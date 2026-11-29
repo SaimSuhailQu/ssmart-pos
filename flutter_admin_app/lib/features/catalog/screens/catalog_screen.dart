@@ -850,10 +850,105 @@ class _ProductCatalogCard extends StatelessWidget {
                 ),
               ],
             ),
+            const SizedBox(height: AppTheme.spacingM),
+            _StockStepper(product: product),
           ],
         ),
       ),
       ),
+    );
+  }
+}
+
+/// Quick stock adjust: − / + stepper on each catalog card, writing
+/// through the same [FirebaseService.saveProduct] the edit dialog
+/// uses (full set with the product's current fields, new stock).
+/// A local pending delta keeps rapid taps correct while the stream
+/// catches up; a failed write rolls the delta back and says so.
+class _StockStepper extends StatefulWidget {
+  final Product product;
+
+  const _StockStepper({required this.product});
+
+  @override
+  State<_StockStepper> createState() => _StockStepperState();
+}
+
+class _StockStepperState extends State<_StockStepper> {
+  int _pending = 0;
+
+  @override
+  void didUpdateWidget(covariant _StockStepper oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The stream caught up with the saved stock: the pending delta is
+    // now baked into the product, so clear it instead of double-counting.
+    if (oldWidget.product.stock != widget.product.stock) _pending = 0;
+  }
+
+  Future<void> _adjust(int delta) async {
+    final next = widget.product.stock + _pending + delta;
+    if (next < 0) return;
+    setState(() => _pending += delta);
+    await Haptics.tap();
+    try {
+      final p = widget.product;
+      await context.read<FirebaseService>().saveProduct(
+            id: p.syncKey,
+            name: p.name,
+            barcode: p.barcode,
+            price: p.price,
+            costPrice: p.costPrice,
+            stock: next,
+            category: p.category,
+          );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _pending -= delta);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not update stock: $e'),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shown = widget.product.stock + _pending;
+    return Row(
+      children: [
+        const Text('STOCK', style: AppTheme.labelSmall),
+        const Spacer(),
+        IconButton(
+          icon: const Icon(CupertinoIcons.minus_circle_fill, size: 24),
+          color: shown > 0 ? GraphiteTheme.platinumLight : GraphiteTheme.slateDim,
+          onPressed: shown > 0 ? () => _adjust(-1) : null,
+          tooltip: 'Decrease stock by 1',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(),
+        ),
+        const SizedBox(width: 12),
+        SizedBox(
+          width: 44,
+          child: Text(
+            '$shown',
+            textAlign: TextAlign.center,
+            style: AppTheme.titleLarge.copyWith(
+              color: shown == 0 ? AppTheme.errorRed : AppTheme.textPrimary,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        IconButton(
+          icon: const Icon(CupertinoIcons.plus_circle_fill, size: 24),
+          color: AppTheme.primaryCyan,
+          onPressed: () => _adjust(1),
+          tooltip: 'Increase stock by 1',
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(),
+        ),
+      ],
     );
   }
 }
