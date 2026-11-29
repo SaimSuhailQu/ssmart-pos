@@ -332,6 +332,10 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                                     ),
                                   ),
                                   IconButton(
+                                    icon: const Icon(CupertinoIcons.pencil, color: GraphiteTheme.slate, size: 18),
+                                    onPressed: () => _showAddExpenseDialog(context, expense),
+                                  ),
+                                  IconButton(
                                     icon: const Icon(CupertinoIcons.trash, color: GraphiteTheme.slateDim, size: 18),
                                     onPressed: () => _confirmDeleteExpense(context, expense),
                                   ),
@@ -351,10 +355,14 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     );
   }
 
-  void _showAddExpenseDialog(BuildContext context) {
-    final amountCtrl = TextEditingController();
-    final descCtrl = TextEditingController();
-    final catCtrl = TextEditingController(text: 'General');
+  void _showAddExpenseDialog(BuildContext context, [ExpenseModel? expense]) {
+    final isEdit = expense != null;
+    final amountCtrl = TextEditingController(
+        text: isEdit ? expense.amount.toStringAsFixed(0) : '');
+    final descCtrl =
+        TextEditingController(text: isEdit ? expense.description : '');
+    final catCtrl =
+        TextEditingController(text: isEdit ? expense.category : 'General');
     final shakeCtrl = ShakeController();
 
     showModalBottomSheet(
@@ -382,7 +390,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Log Business Expense',
+                    isEdit ? 'Edit Expense' : 'Log Business Expense',
                     style: GraphiteTheme.bodyStrong.copyWith(fontSize: 18),
                   ),
                   IconButton(
@@ -436,18 +444,31 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                       }
 
                       Navigator.pop(ctx);
-                      await context.read<FirebaseService>().addExpense(
-                        amount: amount,
-                        description: desc,
-                        category: cat,
-                        loggedBy: 'Mobile Admin',
-                      );
+                      final fb = context.read<FirebaseService>();
+                      if (isEdit) {
+                        await fb.updateExpense(
+                          id: expense.id.toString(),
+                          amount: amount,
+                          description: desc,
+                          category: cat,
+                        );
+                      } else {
+                        await fb.addExpense(
+                          amount: amount,
+                          description: desc,
+                          category: cat,
+                          loggedBy: 'Mobile Admin',
+                        );
+                      }
 
                       if (!context.mounted) return;
-                      showSuccessOverlay(context, message: 'Expense recorded');
+                      showSuccessOverlay(context,
+                          message:
+                              isEdit ? 'Expense updated' : 'Expense recorded');
                     },
                     child: Center(
-                      child: Text('Record Expense', style: GraphiteTheme.primaryButtonText),
+                      child: Text(isEdit ? 'Save Changes' : 'Record Expense',
+                          style: GraphiteTheme.primaryButtonText),
                     ),
                   ),
                 ),

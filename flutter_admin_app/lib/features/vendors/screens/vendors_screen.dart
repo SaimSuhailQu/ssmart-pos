@@ -1575,7 +1575,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                               );
                                               if (context.mounted) {
                                                 ScaffoldMessenger.of(context).showSnackBar(
-                                                  const SnackBar(content: Text('Payment installment removed and balance restored!'), backgroundColor: AppTheme.successGreen),
+                                                  const SnackBar(content: Text('Payment installment removed and balance restored!'), backgroundColor: AppTheme.errorRed),
                                                 );
                                               }
                                             } catch (e) {
@@ -1843,7 +1843,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                               );
                                               if (context.mounted) {
                                                 ScaffoldMessenger.of(context).showSnackBar(
-                                                  const SnackBar(content: Text('Order delivery invoice removed and PO cost adjusted!'), backgroundColor: AppTheme.successGreen),
+                                                  const SnackBar(content: Text('Order delivery invoice removed and PO cost adjusted!'), backgroundColor: AppTheme.errorRed),
                                                 );
                                               }
                                             } catch (e) {
@@ -1925,7 +1925,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                 await context.read<FirebaseService>().deleteVendorPurchaseOrder(po.key.isNotEmpty ? po.key : po.id.toString());
                 if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Deleted PO for ${po.vendorName}'), backgroundColor: AppTheme.successGreen),
+                  SnackBar(content: Text('Deleted PO for ${po.vendorName}'), backgroundColor: AppTheme.errorRed),
                 );
               } catch (e) {
                 if (!context.mounted) return;
@@ -1964,7 +1964,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                 );
                 if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Deleted vendor profile for ${vendor.name}'), backgroundColor: AppTheme.successGreen),
+                  SnackBar(content: Text('Deleted vendor profile for ${vendor.name}'), backgroundColor: AppTheme.errorRed),
                 );
               } catch (e) {
                 if (!context.mounted) return;

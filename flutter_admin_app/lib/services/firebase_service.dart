@@ -788,8 +788,24 @@ class FirebaseService {
     await _database.ref('${FirebasePaths.itemsToBring}/$id').remove();
   }
 
-  /// Process & Complete a Mobile POS Sale Transaction
-  Future<Sale> processMobileSale({
+  /// True when [method] is a khata-credit method: the sale must land in
+  /// a customer's ledger, so it needs a picked customer. Shared by the
+  /// checkout gate and the ledger write below — one predicate, so the
+  /// two can never disagree about what counts as Khata.
+  static bool isKhataPaymentMethod(String method) {
+    final m = method.toLowerCase();
+    return m.contains('khata') || m.contains('udhaar') || m.contains('loan');
+  }
+
+  /// Process & Complete a Mobile POS Sale Transaction.
+  ///
+  /// Returns the recorded sale plus [khataError] when the payment was
+  /// Khata and the ledger entry could not be created (no customer
+  /// picked, or the write failed). The sale and stock moves happen
+  /// before the ledger write, so a ledger failure is reported, never
+  /// swallowed: the caller must tell the cashier the sale is recorded
+  /// but the debt has no ledger trace yet.
+  Future<({Sale sale, String? khataError})> processMobileSale({
     required List<SaleItem> items,
     required double subtotal,
     required double discount,
@@ -850,8 +866,12 @@ class FirebaseService {
     }
 
     // 3. If payment is Khata (Udhaar / Credit), record in customer ledger
-    if (paymentMethod.toLowerCase().contains('khata') || paymentMethod.toLowerCase().contains('udhaar') || paymentMethod.toLowerCase().contains('loan')) {
-      if (customerId != null && customerId.isNotEmpty) {
+    String? khataError;
+    if (isKhataPaymentMethod(paymentMethod)) {
+      if (customerId == null || customerId.isEmpty) {
+        khataError =
+            'No customer was picked for this Khata sale, so no ledger entry was created.';
+      } else {
         try {
           final String entryKey = 'khata_sale_${saleId}_${DateTime.now().millisecondsSinceEpoch}';
           final khataRef = _database.ref('customer_khata/$customerId/$entryKey');
@@ -896,11 +916,12 @@ class FirebaseService {
           }
         } catch (e) {
           print('Khata credit sale update warning: $e');
+          khataError = 'Khata ledger write failed: $e';
         }
       }
     }
 
-    return sale;
+    return (sale: sale, khataError: khataError);
   }
 
   /// Delete a transaction/sale from Firebase Realtime Database
@@ -1481,6 +1502,22 @@ class FirebaseService {
 
   Future<void> deleteExpense(String id) async {
     await _database.ref('${FirebasePaths.expenses}/$id').remove();
+  }
+
+  /// Edit an expense in place: amount, description and category only.
+  /// The id, timestamp and logged-by stay untouched, so an edit never
+  /// rewrites the expense's history.
+  Future<void> updateExpense({
+    required String id,
+    required double amount,
+    required String description,
+    required String category,
+  }) async {
+    await _database.ref('${FirebasePaths.expenses}/$id').update({
+      'amount': amount,
+      'description': description,
+      'category': category,
+    });
   }
 
   /// Vendor CRUD

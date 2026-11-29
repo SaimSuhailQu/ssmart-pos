@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/printing/print_relay_client.dart';
 import 'package:ssmart_pos_admin/core/printing/usb_printer_service.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/receipt_printer_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_loading_indicator.dart';
@@ -415,6 +416,20 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                   ),
                   const SizedBox(height: 16),
 
+                  // A Khata sale with no customer has nowhere to record
+                  // the debt — say so in the modal, before Complete.
+                  if (isKhataPaymentMethod(selectedMethod) &&
+                      _selectedCustomer == null) ...[
+                    const Text(
+                      'Required for Khata: pick the customer above, or the debt has no name in the ledger.',
+                      style: TextStyle(
+                          color: AppTheme.errorRed,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+
                   // Payment Method Selector
                   const Text('Payment Method:', style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
                   const SizedBox(height: 6),
@@ -593,6 +608,21 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
   }) async {
     if (_cart.isEmpty) return;
 
+    // A Khata sale with no picked customer would record the sale and
+    // move stock with no ledger trace — refuse it while the modal is
+    // still open, so the cashier can pick the customer and retry.
+    if (isKhataPaymentMethod(paymentMethod) &&
+        _selectedCustomer == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Pick the customer first — a Khata sale needs a name for the ledger.'),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+      return;
+    }
+
     Navigator.pop(modalCtx); // Close payment modal
 
     final firebaseService = context.read<FirebaseService>();
@@ -608,7 +638,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
     }).toList();
 
     try {
-      final sale = await firebaseService.processMobileSale(
+      final result = await firebaseService.processMobileSale(
         items: saleItems,
         subtotal: _subtotal,
         discount: discount,
@@ -622,6 +652,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
         customerName: _selectedCustomer?.name,
         customerPhone: _selectedCustomer?.phone,
       );
+      final sale = result.sale;
 
       setState(() {
         _cart.clear();
@@ -632,12 +663,26 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
 
       if (!context.mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Sale successfully recorded & stock updated!'),
-          backgroundColor: AppTheme.successGreen,
-        ),
-      );
+      // The sale itself is recorded even when the ledger write failed —
+      // say so plainly, so the cashier adds the entry by hand instead
+      // of assuming the debt is on the books.
+      if (result.khataError != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+                'Sale recorded, but the Khata entry failed: ${result.khataError} Add it from the customer\'s Khata screen.'),
+            backgroundColor: AppTheme.errorRed,
+            duration: const Duration(seconds: 6),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Sale successfully recorded & stock updated!'),
+            backgroundColor: AppTheme.successGreen,
+          ),
+        );
+      }
 
       // Auto-print to the saved USB printer when enabled in USB
       // Printer settings. Fire-and-forget: never blocks the receipt

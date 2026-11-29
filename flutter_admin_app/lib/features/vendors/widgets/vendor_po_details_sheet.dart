@@ -1185,7 +1185,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                         if (context.mounted) {
                                           Navigator.pop(context); // close sheet
                                           ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(content: Text('Order delivery removed!'), backgroundColor: AppTheme.successGreen),
+                                            const SnackBar(content: Text('Order delivery removed!'), backgroundColor: AppTheme.errorRed),
                                           );
                                         }
                                       } catch (e) {
@@ -1352,7 +1352,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                         if (context.mounted) {
                                           Navigator.pop(context); // close sheet
                                           ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(content: Text('Payment installment removed! Balance restored.'), backgroundColor: AppTheme.successGreen),
+                                            const SnackBar(content: Text('Payment installment removed! Balance restored.'), backgroundColor: AppTheme.errorRed),
                                           );
                                         }
                                       } catch (e) {

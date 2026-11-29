@@ -32,3 +32,12 @@ double khataBalanceFromEntries(dynamic entries) {
   }
   return balance;
 }
+
+/// True when [method] is a khata-credit method: the sale must land in a
+/// customer's ledger, so it needs a picked customer. Shared by the
+/// checkout gate and the ledger write in FirebaseService — one
+/// predicate, so the two can never disagree about what counts as Khata.
+bool isKhataPaymentMethod(String method) {
+  final m = method.toLowerCase();
+  return m.contains('khata') || m.contains('udhaar') || m.contains('loan');
+}
