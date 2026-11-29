@@ -1411,7 +1411,7 @@ class _StockStepperState extends State<_StockStepper> {
     final shown = widget.product.stock + _pending;
     return Row(
       children: [
-        const Text('STOCK', style: AppTheme.labelSmall),
+        Text('STOCK', style: AppTheme.labelSmall),
         const Spacer(),
         IconButton(
           icon: const Icon(CupertinoIcons.minus_circle_fill, size: 24),
