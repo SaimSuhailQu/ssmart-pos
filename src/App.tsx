@@ -295,15 +295,29 @@ const AppContent: React.FC = () => {
         category: item.category || 'General'
       });
 
-      const newProduct: Product = {
-        id: newId,
-        name: item.name,
-        barcode: customBarcode,
-        price: item.price,
-        cost_price: item.price,
-        stock: 9999,
-        category: item.category || 'General'
-      };
+      // Re-read the row just created instead of trusting the returned
+      // id alone: the bill and the audit history key off this id, so
+      // the cart must carry the id (and name) the database stored.
+      const created = await window.api.getProduct(customBarcode);
+      const newProduct: Product = created
+        ? {
+            id: created.id,
+            name: created.name,
+            barcode: created.barcode,
+            price: created.price,
+            cost_price: created.cost_price,
+            stock: created.stock,
+            category: created.category,
+          }
+        : {
+            id: newId,
+            name: item.name,
+            barcode: customBarcode,
+            price: item.price,
+            cost_price: item.price,
+            stock: 9999,
+            category: item.category || 'General'
+          };
 
       await loadProducts();
       if (addToCart(newProduct, item.qty)) toast.success(`Added custom item "${item.name}" (x${item.qty}) to cart!`);

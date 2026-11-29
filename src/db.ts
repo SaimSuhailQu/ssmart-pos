@@ -232,6 +232,16 @@ export function initDb() {
     db.exec('ALTER TABLE users ADD COLUMN must_change_pin INTEGER NOT NULL DEFAULT 0');
   }
 
+  // Migration: snapshot the product name on each sale line (v2.6.8).
+  // The audit view used to resolve names live from products, so a
+  // wrong, renamed or deleted product rewrote history — every custom
+  // item on old bills read as one unrelated product. New lines carry
+  // the name as sold; old lines (NULL) keep the live join.
+  const saleItemCols = db.prepare(`PRAGMA table_info(sale_items)`).all() as Array<{ name: string }>;
+  if (!saleItemCols.some((c) => c.name === 'product_name')) {
+    db.exec('ALTER TABLE sale_items ADD COLUMN product_name TEXT');
+  }
+
   // Seed default admin and cashier if users table is empty.
   // PINs are scrypt-hashed at rest and MUST be rotated on first login.
   const userCount = db.prepare('SELECT COUNT(*) as count FROM users').get() as { count: number };
@@ -535,7 +545,7 @@ export function getAllProducts() {
 
 export function saveSale(items: CartItem[], paymentData: { subtotal: number; tax: number; discount: number; total: number; payments: PaymentEntry[]; change: number; userId?: number; customerId?: number }) {
   const insertSale = db.prepare('INSERT INTO sales (subtotal, tax, discount, total, payment_method, amount_tendered, change_given, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-  const insertSaleItem = db.prepare('INSERT INTO sale_items (sale_id, product_id, qty, price) VALUES (?, ?, ?, ?)');
+  const insertSaleItem = db.prepare('INSERT INTO sale_items (sale_id, product_id, qty, price, product_name) VALUES (?, ?, ?, ?, ?)');
   const insertPayment = db.prepare('INSERT INTO payments (sale_id, method, amount) VALUES (?, ?, ?)');
   const updateStock = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?');
   const insertKhata = db.prepare('INSERT INTO customer_khata_entries (customer_id, sale_id, type, amount, notes, payment_method, sync_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
@@ -551,7 +561,7 @@ export function saveSale(items: CartItem[], paymentData: { subtotal: number; tax
     saleId = info.lastInsertRowid as number;
 
     for (const item of items) {
-      insertSaleItem.run(saleId, item.id, item.qty, item.price);
+      insertSaleItem.run(saleId, item.id, item.qty, item.price, item.name || 'Custom Item');
       updateStock.run(item.qty, item.id);
     }
 
@@ -583,7 +593,7 @@ export function addManualDailyClosingSale(data: {
     INSERT INTO sales (subtotal, tax, discount, total, payment_method, amount_tendered, change_given, timestamp, synced, status)
     VALUES (?, 0, 0, ?, ?, ?, 0, ?, 0, 'Completed')
   `);
-  const insertSaleItem = db.prepare('INSERT INTO sale_items (sale_id, product_id, qty, price) VALUES (?, ?, ?, ?)');
+  const insertSaleItem = db.prepare('INSERT INTO sale_items (sale_id, product_id, qty, price, product_name) VALUES (?, ?, ?, ?, ?)');
   const insertPayment = db.prepare('INSERT INTO payments (sale_id, method, amount) VALUES (?, ?, ?)');
 
   const cash = Number(data.cashAmount) || 0;
@@ -613,7 +623,7 @@ export function addManualDailyClosingSale(data: {
     const info = insertSale.run(total, total, primaryMethod, total, timestamp);
     saleId = info.lastInsertRowid as number;
 
-    insertSaleItem.run(saleId, genericProd.id, 1, total);
+    insertSaleItem.run(saleId, genericProd.id, 1, total, 'Daily Closing Sales Total');
 
     if (cash > 0 && online > 0) {
       insertPayment.run(saleId, 'Cash', cash);
@@ -1134,17 +1144,25 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
       itemsList = Object.values(cloudSale.items as Record<string, unknown>) as Record<string, unknown>[];
     }
 
-    const insertSaleItem = db.prepare('INSERT INTO sale_items (sale_id, product_id, qty, price) VALUES (?, ?, ?, ?)');
+    const insertSaleItem = db.prepare('INSERT INTO sale_items (sale_id, product_id, qty, price, product_name) VALUES (?, ?, ?, ?, ?)');
     for (const item of itemsList) {
       if (!item) continue;
       const rawProdId = Number(item.product_id ?? item.productId) || 0;
       let actualProdId: number | null = null;
 
+      // The sale-time name snapshot: the payload's own name wins (it
+      // is what the originating device sold); otherwise the resolved
+      // product's name; the created product's name is filled in below.
+      const payloadName = ((item.product_name as string) || (item.productName as string) || (item.name as string) || '').trim();
+      let snapshotName = payloadName;
+      let resolvedName: string | undefined;
+
       // 1. Try finding by product id
       if (rawProdId > 0) {
-        const prodById = db.prepare('SELECT id FROM products WHERE id = ?').get(rawProdId) as { id: number } | undefined;
+        const prodById = db.prepare('SELECT id, name FROM products WHERE id = ?').get(rawProdId) as { id: number; name: string } | undefined;
         if (prodById) {
           actualProdId = prodById.id;
+          resolvedName = prodById.name;
         }
       }
 
@@ -1152,15 +1170,17 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
       const rawBarcode = item.product_barcode || item.productBarcode || item.barcode;
       if (!actualProdId && rawBarcode && String(rawBarcode).trim().length > 0) {
         const cleanBarcode = String(rawBarcode).trim();
-        const prodByBc = db.prepare('SELECT id FROM products WHERE barcode = ?').get(cleanBarcode) as { id: number } | undefined;
+        const prodByBc = db.prepare('SELECT id, name FROM products WHERE barcode = ?').get(cleanBarcode) as { id: number; name: string } | undefined;
         if (prodByBc) {
           actualProdId = prodByBc.id;
+          resolvedName = prodByBc.name;
         }
       }
 
       // 3. If still not found, create the product safely
       if (!actualProdId) {
         const name = (item.product_name as string) || (item.productName as string) || (item.name as string) || (rawProdId > 0 ? `Product #${rawProdId}` : 'Custom Item');
+        snapshotName = name;
         const category = (item.product_category as string) || (item.productCategory as string) || (item.category as string) || 'General';
         const price = Number(item.price) || 0;
         const barcode = (rawBarcode && String(rawBarcode).trim().length > 0)
@@ -1191,7 +1211,7 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
       const qty = Number(item.qty ?? item.quantity) || 1;
       const price = Number(item.price) || 0;
       if (actualProdId) {
-        insertSaleItem.run(numericId, actualProdId, qty, price);
+        insertSaleItem.run(numericId, actualProdId, qty, price, snapshotName || resolvedName || 'Custom Item');
       }
     }
 
@@ -1234,7 +1254,7 @@ export function getAllSales() {
   // Batch query all sale items and payments with LEFT JOIN so no items are dropped
   const allItems = db.prepare(`
     SELECT si.*, 
-           COALESCE(p.name, 'Product #' || si.product_id) as product_name, 
+           COALESCE(NULLIF(si.product_name, ''), p.name, 'Product #' || si.product_id) as product_name, 
            COALESCE(p.barcode, '') as product_barcode, 
            COALESCE(p.category, 'General') as product_category
     FROM sale_items si
