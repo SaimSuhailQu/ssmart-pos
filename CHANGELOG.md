@@ -4,6 +4,35 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.6.8] — 2026-11-29
+
+### Audit round: all 15 findings implemented
+- Khata gate: a Khata (Udhaar) sale now requires a picked customer, and a
+  failed Khata ledger write is shown on screen instead of only printed.
+- Stream caching + pull-to-refresh on khata, catalog, expenses, daily
+  closings, items-to-bring and transactions; dashboard streams cached.
+- Delete confirmations now use the error (red) colour, not success green.
+- Daily Cash manual corrections: signed cash added/removed entries with a
+  reason, stored in the new `daily_cash_adjustments` Firebase node
+  (rules line added; deploy still required before corrections can save).
+- Offline banner with last-synced time on dashboard and checkout.
+- Expense edit: prefilled dialog, updates in place.
+- Desktop Daily Cash view (read-only) with the same opening/closing rules.
+- Swipe-to-delete on catalog, expense and vendor-PO rows (not on sales).
+- Full-data export from the phone (JSON backup, licensing data excluded).
+- One money formatter everywhere on screens: Rs. with 2 decimals.
+- Quick stock stepper on catalog rows.
+- Phone barcode-label printing + catalog bulk edit (price/cost/stock/
+  category, empty fields keep the current value).
+- Gated, NOT run: sales `ts` backfill and the integer-paisa migration —
+  both need a verified backup and a quiet shop window first.
+
+### Desktop bill fix
+- Bill item names are now snapshotted into `sale_items.product_name` at
+  write time, so a custom item can no longer be shown under another
+  product's name (previously all custom items resolved to one catalog
+  product on desktop bills). Old recorded lines keep the live join.
+
 ## [2.6.7] — 2026-11-29
 
 ### Print relay: iPhone prints via the Android + USB printer (Flutter admin app)

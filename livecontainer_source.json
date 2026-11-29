@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.6.7",
-      "versionDate": "2026-11-29T16:45:00Z",
-      "versionDescription": "SSmart POS v2.6.7 — print relay (iPhone prints via the Android + USB printer over shop Wi-Fi), one bill design on both phones with 0310-8868690, dashboard Refresh crash fixed, and the Khata PKR total scrolls away with the list.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.6.7/ssmartpos.ipa",
+      "version": "2.6.8",
+      "versionDate": "2026-11-29T18:44:00Z",
+      "versionDescription": "SSmart POS v2.6.8 — audit round: Khata sale gate, offline banner, expense edit, Daily Cash corrections, swipe-to-delete, full-data export, Rs. 2-decimal money everywhere, stock stepper, barcode labels + bulk edit, desktop Daily Cash view, and the desktop bill custom-item name fix.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.6.8/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.6.8 Released!",
+      "identifier": "release-v2.6.8",
+      "caption": "SSmart POS v2.6.8 Update — audit round: Khata gate, offline banner, Daily Cash corrections, swipe-to-delete, export, stock stepper, barcode labels + bulk edit, desktop Daily Cash, bill name fix",
+      "date": "2026-11-29",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.6.7 Released!",
       "identifier": "release-v2.6.7",
