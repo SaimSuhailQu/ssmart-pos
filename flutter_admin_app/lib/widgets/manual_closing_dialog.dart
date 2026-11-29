@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 class ManualClosingDialog extends StatefulWidget {
@@ -153,8 +154,8 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
         SnackBar(
           content: Text(
             widget.closingId != null
-                ? '✅ Daily closing of Rs. ${total.toStringAsFixed(2)} updated successfully!'
-                : '✅ Daily closing of Rs. ${total.toStringAsFixed(2)} added successfully!',
+                ? '✅ Daily closing of ${AppDateUtils.formatCurrency(total)} updated successfully!'
+                : '✅ Daily closing of ${AppDateUtils.formatCurrency(total)} added successfully!',
           ),
           backgroundColor: AppTheme.successGreen,
         ),

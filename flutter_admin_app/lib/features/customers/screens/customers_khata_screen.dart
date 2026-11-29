@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
@@ -215,9 +216,9 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                               crossAxisAlignment: CrossAxisAlignment.baseline,
                               textBaseline: TextBaseline.alphabetic,
                               children: [
-                                Text('PKR ', style: GraphiteTheme.heroCurrency),
+                                Text('Rs. ', style: GraphiteTheme.heroCurrency),
                                 Text(
-                                  totalKhata.toStringAsFixed(0),
+                                  AppDateUtils.formatAmount(totalKhata),
                                   style: GraphiteTheme.heroAmount.copyWith(
                                     fontSize: 36,
                                     // Udhaar due = bad → red; nothing owed → slate.
@@ -390,7 +391,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                                         crossAxisAlignment: CrossAxisAlignment.end,
                                         children: [
                                           Text(
-                                            'PKR ${item.balance.toStringAsFixed(0)}',
+                                            '${AppDateUtils.formatCurrency(item.balance)}',
                                             style: GraphiteTheme.metricValue.copyWith(
                                               color: hasDebt
                                                   ? GraphiteTheme.redAccent
@@ -805,7 +806,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
         backgroundColor: AppTheme.surfaceDark,
         title: const Text('Reset All Khata Records?', style: TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.bold)),
         content: const Text(
-          'This will permanently delete all audit loan/payment transactions and reset all customer balances to PKR 0 in the cloud and local system. Are you sure?',
+          'This will permanently delete all audit loan/payment transactions and reset all customer balances to Rs. 0.00 in the cloud and local system. Are you sure?',
           style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
         ),
         actions: [
@@ -819,7 +820,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
               Navigator.pop(ctx);
               await _runCrud(
                 () => context.read<FirebaseService>().clearAllKhataRecords(),
-                'All Khata records cleared & balances reset to PKR 0!',
+                'All Khata records cleared & balances reset to Rs. 0.00!',
               );
             },
             child: const Text('Yes, Reset All', style: TextStyle(fontWeight: FontWeight.bold)),

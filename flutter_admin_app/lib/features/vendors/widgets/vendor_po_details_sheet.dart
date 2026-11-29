@@ -141,7 +141,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                     style: const TextStyle(color: GraphiteTheme.slate, fontSize: 13),
                   ),
                   Text(
-                    'Current Balance Due: PKR ${po.balanceDue.toStringAsFixed(0)}',
+                    'Current Balance Due: ${AppDateUtils.formatCurrency(po.balanceDue)}',
                     style: TextStyle(
                       color: po.balanceDue > 0 ? AppTheme.errorRed : AppTheme.successGreen,
                       fontWeight: FontWeight.bold,
@@ -331,7 +331,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                           if (!context.mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Payment of PKR ${amount.toStringAsFixed(0)} recorded!'),
+                              content: Text('Payment of ${AppDateUtils.formatCurrency(amount)} recorded!'),
                               backgroundColor: AppTheme.successGreen,
                             ),
                           );
@@ -398,7 +398,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                     style: const TextStyle(color: GraphiteTheme.slate, fontSize: 13),
                   ),
                   Text(
-                    'Total Billed so far: PKR ${po.totalCost.toStringAsFixed(0)} | Current Balance: PKR ${po.balanceDue.toStringAsFixed(0)}',
+                    'Total Billed so far: ${AppDateUtils.formatCurrency(po.totalCost)} | Current Balance: ${AppDateUtils.formatCurrency(po.balanceDue)}',
                     style: const TextStyle(
                       color: AppTheme.textSecondary,
                       fontSize: 12,
@@ -562,7 +562,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                           if (!context.mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Bill of PKR ${amount.toStringAsFixed(0)} added to ${po.vendorName}!'),
+                              content: Text('Bill of ${AppDateUtils.formatCurrency(amount)} added to ${po.vendorName}!'),
                               backgroundColor: AppTheme.successGreen,
                             ),
                           );
@@ -809,7 +809,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'PKR ${po.balanceDue.toStringAsFixed(0)}',
+                            '${AppDateUtils.formatCurrency(po.balanceDue)}',
                             style: TextStyle(
                               fontSize: 26,
                               fontWeight: FontWeight.w900,
@@ -846,7 +846,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                       'date': m['timestamp']?.toString() ?? '',
                                       'method': m['payment_method']?.toString() ?? 'Cash',
                                       'notes': (m['notes']?.toString() ?? '').isEmpty ? '-' : m['notes'].toString(),
-                                      'amount': amt.toStringAsFixed(0),
+                                      'amount': amt.toStringAsFixed(2),
                                     });
                                   } catch (_) {}
                                 }
@@ -857,8 +857,8 @@ class VendorPODetailsSheet extends StatelessWidget {
                                   return <String, String>{
                                     'name': (m['product_name']?.toString() ?? m['name']?.toString() ?? 'Item'),
                                     'qty': '$qty',
-                                    'unitCost': 'PKR ${cost.toStringAsFixed(0)}',
-                                    'total': 'PKR ${(qty * cost).toStringAsFixed(0)}',
+                                    'unitCost': '${AppDateUtils.formatCurrency(cost)}',
+                                    'total': '${AppDateUtils.formatCurrency((qty * cost))}',
                                   };
                                 }).toList();
 
@@ -905,8 +905,8 @@ class VendorPODetailsSheet extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      _StatItem(label: 'Total Billed', value: 'PKR ${po.totalCost.toStringAsFixed(0)}', color: GraphiteTheme.ink),
-                      _StatItem(label: 'Total Paid', value: 'PKR ${po.paidAmount.toStringAsFixed(0)}', color: AppTheme.successGreen),
+                      _StatItem(label: 'Total Billed', value: '${AppDateUtils.formatCurrency(po.totalCost)}', color: GraphiteTheme.ink),
+                      _StatItem(label: 'Total Paid', value: '${AppDateUtils.formatCurrency(po.paidAmount)}', color: AppTheme.successGreen),
                       _StatItem(label: 'Status', value: po.status, color: po.isReceived ? AppTheme.successGreen : Colors.orangeAccent),
                     ],
                   ),
@@ -1064,10 +1064,10 @@ class VendorPODetailsSheet extends StatelessWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(name, style: const TextStyle(color: GraphiteTheme.ink, fontSize: 13, fontWeight: FontWeight.w600)),
-                              Text('$qty units @ PKR ${cost.toStringAsFixed(0)}', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
+                              Text('$qty units @ ${AppDateUtils.formatCurrency(cost)}', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
                             ],
                           ),
-                          Text('PKR ${total.toStringAsFixed(0)}', style: const TextStyle(color: GraphiteTheme.ink, fontWeight: FontWeight.bold)),
+                          Text('${AppDateUtils.formatCurrency(total)}', style: const TextStyle(color: GraphiteTheme.ink, fontWeight: FontWeight.bold)),
                         ],
                       ),
                     );
@@ -1154,7 +1154,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                           ),
                           Row(
                             children: [
-                              Text('PKR ${amount.toStringAsFixed(0)}', style: const TextStyle(color: AppTheme.primaryCyan, fontWeight: FontWeight.bold)),
+                              Text('${AppDateUtils.formatCurrency(amount)}', style: const TextStyle(color: AppTheme.primaryCyan, fontWeight: FontWeight.bold)),
                               const SizedBox(width: 8),
                               if (isEditable)
                                 InkWell(
@@ -1165,7 +1165,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                       builder: (c) => AlertDialog(
                                         backgroundColor: AppTheme.surfaceDark,
                                         title: const Text('Undo Order Delivery?'),
-                                        content: Text('Remove this order delivery of PKR ${amount.toStringAsFixed(0)}? ($remainingMins min left in grace window)'),
+                                        content: Text('Remove this order delivery of ${AppDateUtils.formatCurrency(amount)}? ($remainingMins min left in grace window)'),
                                         actions: [
                                           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
                                           ElevatedButton(
@@ -1321,7 +1321,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                           ),
                           Row(
                             children: [
-                              Text('-PKR ${amount.toStringAsFixed(0)}', style: const TextStyle(color: AppTheme.successGreen, fontWeight: FontWeight.bold)),
+                              Text('-${AppDateUtils.formatCurrency(amount)}', style: const TextStyle(color: AppTheme.successGreen, fontWeight: FontWeight.bold)),
                               const SizedBox(width: 8),
                               if (isEditable)
                                 InkWell(
@@ -1332,7 +1332,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                       builder: (c) => AlertDialog(
                                         backgroundColor: AppTheme.surfaceDark,
                                         title: const Text('Undo Payment?'),
-                                        content: Text('Remove this payment installment of PKR ${amount.toStringAsFixed(0)}? ($remainingMins min left in grace window)'),
+                                        content: Text('Remove this payment installment of ${AppDateUtils.formatCurrency(amount)}? ($remainingMins min left in grace window)'),
                                         actions: [
                                           TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
                                           ElevatedButton(

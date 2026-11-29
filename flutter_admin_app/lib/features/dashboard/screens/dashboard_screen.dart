@@ -202,12 +202,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
         '⏰ *Time Recorded:* $timeFormatted\n'
         '──────────────────────\n'
         '📦 *Total Orders Completed:* ${m.transactionCount}\n'
-        '✨ *NET DAILY SALES:* Rs. ${m.totalRevenue.toStringAsFixed(2)}\n'
+        '✨ *NET DAILY SALES:* ${AppDateUtils.formatCurrency(m.totalRevenue)}\n'
         '──────────────────────\n'
         '💳 *PAYMENT BREAKDOWN:*\n'
-        '• Cash in Drawer: Rs. ${cashRev.toStringAsFixed(2)}\n'
-        '• Online / Bank / Card: Rs. ${onlineRev.toStringAsFixed(2)}\n'
-        '• Khata / Credit: Rs. ${khataRev.toStringAsFixed(2)}\n'
+        '• Cash in Drawer: ${AppDateUtils.formatCurrency(cashRev)}\n'
+        '• Online / Bank / Card: ${AppDateUtils.formatCurrency(onlineRev)}\n'
+        '• Khata / Credit: ${AppDateUtils.formatCurrency(khataRev)}\n'
         '──────────────────────\n'
         '✅ *Generated via SS MART Admin Mobile*';
 
@@ -1116,7 +1116,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     border: Border.all(color: GraphiteTheme.cardBorder),
                   ),
                   child: Text(
-                    '${e.key}: Rs. ${e.value.toInt()}',
+                    '${e.key}: ${AppDateUtils.formatCurrency(e.value)}',
                     style: const TextStyle(
                       fontSize: 10,
                       color: GraphiteTheme.slate,

@@ -164,9 +164,13 @@ class AppDateUtils {
     }
   }
 
-  /// Format currency amount
-  /// Example: "PKR 1,234.56"
-  static String formatCurrency(double amount, {String symbol = 'PKR'}) {
+  /// Format currency amount — the app's ONE money formatter. Every
+  /// screen amount goes through here so the readout is always
+  /// "Rs. 1,234.56": the Rs. symbol, 2 decimals, thousands separators,
+  /// matching the unified bill. Callers must not hand-roll
+  /// 'PKR ...' / 'Rs. ...' / toStringAsFixed(0) displays.
+  /// Example: "Rs. 1,234.56"
+  static String formatCurrency(double amount, {String symbol = 'Rs.'}) {
     // NumberFormat concatenates the symbol directly ("PKR0.00"); always
     // separate it with a space for a professional readout.
     final spacedSymbol = symbol.endsWith(' ') ? symbol : '$symbol ';
@@ -176,6 +180,13 @@ class AppDateUtils {
       locale: 'en_PK',
     );
     return formatter.format(amount);
+  }
+
+  /// The number half of [formatCurrency], for hero cards that render
+  /// the symbol in its own smaller Text: "1,234.56" (2 decimals,
+  /// thousands separators, no symbol).
+  static String formatAmount(double amount) {
+    return NumberFormat('#,##0.00', 'en_PK').format(amount);
   }
 
   /// Format number with commas

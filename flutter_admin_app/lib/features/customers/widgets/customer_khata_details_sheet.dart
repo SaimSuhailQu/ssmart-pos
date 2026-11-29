@@ -198,9 +198,9 @@ class _CustomerKhataDetailsSheetState
                                       crossAxisAlignment: CrossAxisAlignment.baseline,
                                       textBaseline: TextBaseline.alphabetic,
                                       children: [
-                                        Text('PKR ', style: GraphiteTheme.heroCurrency),
+                                        Text('Rs. ', style: GraphiteTheme.heroCurrency),
                                         Text(
-                                          displayBalance.toStringAsFixed(0),
+                                          AppDateUtils.formatAmount(displayBalance),
                                           style: GraphiteTheme.heroAmount.copyWith(
                                             fontSize: 28,
                                             color: hasCurrentDebt ? GraphiteTheme.redAccent : GraphiteTheme.platinumLight,
@@ -363,7 +363,7 @@ class _CustomerKhataDetailsSheetState
                                           ],
                                         ),
                                         content: Text(
-                                          'Are you sure you want to delete this ${isPayment ? 'Wasool (Payment)' : 'Udhaar (Loan)'} entry of PKR ${amount.toStringAsFixed(0)}?\n\nThis will adjust the customer balance and ledger permanently.',
+                                          'Are you sure you want to delete this ${isPayment ? 'Wasool (Payment)' : 'Udhaar (Loan)'} entry of ${AppDateUtils.formatCurrency(amount)}?\n\nThis will adjust the customer balance and ledger permanently.',
                                           style: const TextStyle(color: AppTheme.textSecondary, fontSize: 14, height: 1.4),
                                         ),
                                         actions: [
@@ -543,7 +543,7 @@ class _CustomerKhataDetailsSheetState
                                                 fit: BoxFit.scaleDown,
                                                 alignment: Alignment.centerRight,
                                                 child: Text(
-                                                  '${isPayment ? '-' : '+'}PKR ${amount.toStringAsFixed(0)}',
+                                                  '${isPayment ? '-' : '+'}${AppDateUtils.formatCurrency(amount)}',
                                                   style: TextStyle(
                                                     color: isPayment ? AppTheme.successGreen : GraphiteTheme.redAccent,
                                                     fontSize: 14,
@@ -796,7 +796,7 @@ class _CustomerKhataDetailsSheetState
                       Navigator.pop(ctx);
                       ScaffoldMessenger.of(context).showSnackBar(
                         SnackBar(
-                          content: Text('✅ Khata entry updated to PKR ${newAmt.toStringAsFixed(0)}!'),
+                          content: Text('✅ Khata entry updated to ${AppDateUtils.formatCurrency(newAmt)}!'),
                           backgroundColor: AppTheme.successGreen,
                         ),
                       );

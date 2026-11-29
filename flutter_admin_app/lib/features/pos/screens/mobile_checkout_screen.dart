@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/printing/print_relay_client.dart';
 import 'package:ssmart_pos_admin/core/printing/usb_printer_service.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/receipt_printer_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
@@ -248,7 +249,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
                                       Text(item.name, style: const TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.bold, fontSize: 14)),
-                                      Text('PKR ${item.price.toStringAsFixed(0)} each', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+                                      Text('${AppDateUtils.formatCurrency(item.price)} each', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
                                     ],
                                   ),
                                 ),
@@ -281,7 +282,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                                 ),
                                 const SizedBox(width: 8),
                                 Text(
-                                  'PKR ${item.total.toStringAsFixed(0)}',
+                                  '${AppDateUtils.formatCurrency(item.total)}',
                                   style: const TextStyle(color: AppTheme.primaryCyan, fontWeight: FontWeight.bold, fontSize: 14),
                                 ),
                               ],
@@ -295,7 +296,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                   children: [
                     const Text('Total Bill:', style: TextStyle(color: AppTheme.textPrimary, fontSize: 16, fontWeight: FontWeight.bold)),
                     Text(
-                      'PKR ${_total.toStringAsFixed(0)}',
+                      '${AppDateUtils.formatCurrency(_total)}',
                       style: const TextStyle(color: AppTheme.primaryCyan, fontSize: 20, fontWeight: FontWeight.w900),
                     ),
                   ],
@@ -386,7 +387,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                             const Text('TOTAL PAYABLE AMOUNT', style: TextStyle(color: AppTheme.textSecondary, fontSize: 10, fontWeight: FontWeight.bold, letterSpacing: 1.1)),
                             const SizedBox(height: 2),
                             Text(
-                              'PKR ${curTotal.toStringAsFixed(0)}',
+                              '${AppDateUtils.formatCurrency(curTotal)}',
                               style: const TextStyle(color: AppTheme.primaryCyan, fontSize: 24, fontWeight: FontWeight.w900),
                             ),
                           ],
@@ -511,7 +512,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
 
                   if (selectedMethod == 'Cash' && change > 0) ...[
                     Text(
-                      'Change to return: PKR ${change.toStringAsFixed(0)}',
+                      'Change to return: ${AppDateUtils.formatCurrency(change)}',
                       style: const TextStyle(color: AppTheme.successGreen, fontWeight: FontWeight.bold, fontSize: 13),
                     ),
                     const SizedBox(height: 8),
@@ -594,7 +595,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                       return ListTile(
                         leading: const Icon(CupertinoIcons.person_fill, color: AppTheme.textPrimary),
                         title: Text(c.name, style: const TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.bold)),
-                        subtitle: Text('${c.phone} • Udhaar: PKR ${c.balance.toStringAsFixed(0)}', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+                        subtitle: Text('${c.phone} • Udhaar: ${AppDateUtils.formatCurrency(c.balance)}', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
                         onTap: () {
                           setState(() => _selectedCustomer = c);
                           setPayState(() {});
@@ -818,7 +819,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Total: PKR ${_total.toStringAsFixed(0)}',
+                        'Total: ${AppDateUtils.formatCurrency(_total)}',
                         style: const TextStyle(color: AppTheme.primaryCyan, fontWeight: FontWeight.w900, fontSize: 16),
                       ),
                     ],
@@ -1047,7 +1048,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                                       fit: BoxFit.scaleDown,
                                       alignment: Alignment.centerLeft,
                                       child: Text(
-                                        'PKR ${product.price.toStringAsFixed(0)}',
+                                        '${AppDateUtils.formatCurrency(product.price)}',
                                         style: const TextStyle(color: AppTheme.primaryCyan, fontWeight: FontWeight.w900, fontSize: 15),
                                       ),
                                     ),

@@ -1,16 +1,23 @@
 import 'package:intl/intl.dart';
+import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 
-/// Utility class for currency and number formatting
+/// Utility class for currency and number formatting.
+///
+/// This is an alias surface over [AppDateUtils], the app's ONE money
+/// formatter — both default to "Rs. 1,234.56" (Rs. symbol, 2 decimals,
+/// thousands separators). New code should call [AppDateUtils]
+/// directly; this class stays so the existing call sites keep working.
 class CurrencyFormatter {
-  /// Format currency amount with symbol
-  /// Example: "PKR 1,234.56"
-  static String formatCurrency(double amount, {String symbol = 'PKR'}) {
-    final formatter = NumberFormat.currency(
-      symbol: symbol,
-      decimalDigits: 2,
-      locale: 'en_PK',
-    );
-    return formatter.format(amount);
+  /// Format currency amount with symbol.
+  /// Example: "Rs. 1,234.56"
+  static String formatCurrency(double amount, {String symbol = 'Rs.'}) {
+    return AppDateUtils.formatCurrency(amount, symbol: symbol);
+  }
+
+  /// The number half of [formatCurrency], for hero cards that render
+  /// the symbol in its own smaller Text: "1,234.56".
+  static String formatAmount(double amount) {
+    return AppDateUtils.formatAmount(amount);
   }
 
   /// Format date time

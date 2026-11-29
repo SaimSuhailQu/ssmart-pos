@@ -155,9 +155,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                               crossAxisAlignment: CrossAxisAlignment.baseline,
                               textBaseline: TextBaseline.alphabetic,
                               children: [
-                                Text('PKR ', style: GraphiteTheme.heroCurrency),
+                                Text('Rs. ', style: GraphiteTheme.heroCurrency),
                                 Text(
-                                  (_searchQuery.isNotEmpty || _selectedCategory != 'ALL' ? filteredTotal : totalExpenses).toStringAsFixed(0),
+                                  AppDateUtils.formatAmount(_searchQuery.isNotEmpty || _selectedCategory != 'ALL' ? filteredTotal : totalExpenses),
                                   style: GraphiteTheme.heroAmount.copyWith(
                                     fontSize: 36,
                                     color: GraphiteTheme.errorRed,
@@ -352,7 +352,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
                                   Text(
-                                    'PKR ${expense.amount.toStringAsFixed(0)}',
+                                    '${AppDateUtils.formatCurrency(expense.amount)}',
                                     style: GraphiteTheme.metricValue.copyWith(
                                       color: GraphiteTheme.errorRed,
                                       fontSize: 16,
@@ -518,7 +518,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.surfaceDark,
         title: const Text('Delete Expense?'),
-        content: Text('Are you sure you want to delete expense of PKR ${expense.amount.toStringAsFixed(0)}?'),
+        content: Text('Are you sure you want to delete expense of ${AppDateUtils.formatCurrency(expense.amount)}?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),

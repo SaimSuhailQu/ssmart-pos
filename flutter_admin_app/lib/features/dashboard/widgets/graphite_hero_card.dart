@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/pressable.dart';
 import 'package:ssmart_pos_admin/core/widgets/sparkline.dart';
@@ -266,7 +267,7 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                             children: [
                               if (isMoney)
                                 TextSpan(
-                                  text: 'PKR  ',
+                                  text: 'Rs.  ',
                                   style: GraphiteTheme.heroCurrency.copyWith(
                                     fontSize: 20,
                                     fontWeight: FontWeight.w800,
@@ -274,7 +275,9 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                                   ),
                                 ),
                               TextSpan(
-                                text: _formatCompact(value),
+                                text: isMoney
+                                    ? AppDateUtils.formatAmount(value)
+                                    : _formatCompact(value),
                                 // Money in = good → green; count stays platinum.
                                 style: GraphiteTheme.heroAmount.copyWith(
                                   color: _heroNumberColor(),
@@ -306,7 +309,7 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                     children: [
                       _meta('${widget.orderCount}', 'bills'),
                       _metaDivider(),
-                      _meta('avg', 'PKR ${widget.averageOrder.toStringAsFixed(0)}'),
+                      _meta('avg', '${AppDateUtils.formatCurrency(widget.averageOrder)}'),
                       _metaDivider(),
                       Expanded(
                         child: Text(

@@ -98,7 +98,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
         backgroundColor: AppTheme.surfaceDark,
         title: const Text('Delete Daily Closing?'),
         content: Text(
-          'Are you sure you want to delete the daily closing for ${closing.date} (Rs. ${closing.total.toStringAsFixed(2)})? This will remove it permanently.',
+          'Are you sure you want to delete the daily closing for ${closing.date} (${AppDateUtils.formatCurrency(closing.total)})? This will remove it permanently.',
           style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
         ),
         actions: [
@@ -542,10 +542,10 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                           '📅 *DAILY CLOSING SUMMARY*\n'
                           '──────────────────────\n'
                           '🗓️ *Date:* $dateStr\n'
-                          '✨ *TOTAL CLOSING SALE:* Rs. ${totalRevenue.toStringAsFixed(2)}\n'
+                          '✨ *TOTAL CLOSING SALE:* ${AppDateUtils.formatCurrency(totalRevenue)}\n'
                           '──────────────────────\n'
-                          '💵 *Cash in Drawer:* Rs. ${cashAmount.toStringAsFixed(2)}\n'
-                          '💳 *Online / Bank:* Rs. ${onlineAmount.toStringAsFixed(2)}\n'
+                          '💵 *Cash in Drawer:* ${AppDateUtils.formatCurrency(cashAmount)}\n'
+                          '💳 *Online / Bank:* ${AppDateUtils.formatCurrency(onlineAmount)}\n'
                           '${primaryClosing?.notes.isNotEmpty == true ? '📝 *Notes:* ${primaryClosing!.notes}\n' : ''}'
                           '──────────────────────\n'
                           '✅ *Recorded via SS MART Admin*';
@@ -817,7 +817,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                   child: Text(
                     firstClosing?.notes.isNotEmpty == true
                         ? firstClosing!.notes
-                        : 'Cash: Rs. ${firstClosing?.cashAmount.toStringAsFixed(0) ?? '0'} • Online: Rs. ${firstClosing?.onlineAmount.toStringAsFixed(0) ?? '0'}',
+                        : 'Cash: ${firstClosing == null ? 'Rs. 0.00' : AppDateUtils.formatCurrency(firstClosing.cashAmount)} • Online: ${firstClosing == null ? 'Rs. 0.00' : AppDateUtils.formatCurrency(firstClosing.onlineAmount)}',
                     style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,

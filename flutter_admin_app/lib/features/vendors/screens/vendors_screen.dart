@@ -233,9 +233,9 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           crossAxisAlignment: CrossAxisAlignment.baseline,
                           textBaseline: TextBaseline.alphabetic,
                           children: [
-                            Text('PKR ', style: GraphiteTheme.heroCurrency),
+                            Text('Rs. ', style: GraphiteTheme.heroCurrency),
                             Text(
-                              totalPayable.toStringAsFixed(0),
+                              AppDateUtils.formatAmount(totalPayable),
                               style: GraphiteTheme.heroAmount.copyWith(
                                 fontSize: 32,
                                 color: totalPayable > 0 ? GraphiteTheme.errorRed : GraphiteTheme.platinumLight,
@@ -245,7 +245,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'Paid: PKR ${totalPaid.toStringAsFixed(0)} • Pending Fulfillment: $pendingCount',
+                          'Paid: ${AppDateUtils.formatCurrency(totalPaid)} • Pending Fulfillment: $pendingCount',
                           style: GraphiteTheme.body.copyWith(color: GraphiteTheme.slate, fontSize: 11),
                         ),
                       ],
@@ -465,9 +465,9 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    _buildAmountColumn('Total Billed', 'PKR ${po.totalCost.toStringAsFixed(0)}', GraphiteTheme.ink),
-                    _buildAmountColumn('Paid', 'PKR ${po.paidAmount.toStringAsFixed(0)}', AppTheme.successGreen),
-                    _buildAmountColumn('Balance Due', 'PKR ${po.balanceDue.toStringAsFixed(0)}', isCleared ? AppTheme.successGreen : GraphiteTheme.errorRed, isBold: true),
+                    _buildAmountColumn('Total Billed', '${AppDateUtils.formatCurrency(po.totalCost)}', GraphiteTheme.ink),
+                    _buildAmountColumn('Paid', '${AppDateUtils.formatCurrency(po.paidAmount)}', AppTheme.successGreen),
+                    _buildAmountColumn('Balance Due', '${AppDateUtils.formatCurrency(po.balanceDue)}', isCleared ? AppTheme.successGreen : GraphiteTheme.errorRed, isBold: true),
                   ],
                 ),
               ),
@@ -844,7 +844,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                   children: [
                     const Text('Balance Due', style: TextStyle(color: AppTheme.textSecondary, fontSize: 10)),
                     Text(
-                      'PKR ${due.toStringAsFixed(0)}',
+                      '${AppDateUtils.formatCurrency(due)}',
                       style: TextStyle(
                         color: due > 0 ? Colors.redAccent : AppTheme.successGreen,
                         fontWeight: FontWeight.bold,
@@ -1439,7 +1439,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'PKR ${totalPaidAllTime.toStringAsFixed(0)}',
+                          '${AppDateUtils.formatCurrency(totalPaidAllTime)}',
                           style: AppTheme.headlineLarge.copyWith(
                             color: AppTheme.successGreen,
                             fontWeight: FontWeight.bold,
@@ -1546,7 +1546,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                   crossAxisAlignment: CrossAxisAlignment.end,
                                   children: [
                                     Text(
-                                      'PKR ${amount.toStringAsFixed(0)}',
+                                      '${AppDateUtils.formatCurrency(amount)}',
                                       style: AppTheme.titleMedium.copyWith(
                                         color: AppTheme.successGreen,
                                         fontWeight: FontWeight.bold,
@@ -1561,7 +1561,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                             builder: (c) => AlertDialog(
                                               backgroundColor: AppTheme.surfaceDark,
                                               title: const Text('Undo Vendor Payment?'),
-                                              content: Text('Remove this payment installment of PKR ${amount.toStringAsFixed(0)} for $vendorName? ($remainingMins min left in 30-min window)'),
+                                              content: Text('Remove this payment installment of ${AppDateUtils.formatCurrency(amount)} for $vendorName? ($remainingMins min left in 30-min window)'),
                                               actions: [
                                                 TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
                                                 ElevatedButton(
@@ -1708,7 +1708,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'PKR ${totalDeliveriesBilled.toStringAsFixed(0)}',
+                          '${AppDateUtils.formatCurrency(totalDeliveriesBilled)}',
                           style: AppTheme.headlineLarge.copyWith(
                             color: AppTheme.primaryCyan,
                             fontWeight: FontWeight.bold,
@@ -1814,7 +1814,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                   crossAxisAlignment: CrossAxisAlignment.end,
                                   children: [
                                     Text(
-                                      'PKR ${amount.toStringAsFixed(0)}',
+                                      '${AppDateUtils.formatCurrency(amount)}',
                                       style: AppTheme.titleMedium.copyWith(
                                         color: AppTheme.primaryCyan,
                                         fontWeight: FontWeight.bold,
@@ -1829,7 +1829,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                             builder: (c) => AlertDialog(
                                               backgroundColor: AppTheme.surfaceDark,
                                               title: const Text('Undo Order Delivery?'),
-                                              content: Text('Remove this order delivery of PKR ${amount.toStringAsFixed(0)} for $vendorName? ($remainingMins min left in 30-min window)'),
+                                              content: Text('Remove this order delivery of ${AppDateUtils.formatCurrency(amount)} for $vendorName? ($remainingMins min left in 30-min window)'),
                                               actions: [
                                                 TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
                                                 ElevatedButton(
