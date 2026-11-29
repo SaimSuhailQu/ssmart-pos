@@ -604,20 +604,6 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                   children: [
                     Expanded(
                       child: ChoiceChip(
-                        label: const Text('Cash Received (Wasool)'),
-                        selected: type == 'PAYMENT',
-                        selectedColor: AppTheme.successGreen,
-                        onSelected: (val) {
-                          if (val) {
-                            Haptics.select();
-                            setModalState(() => type = 'PAYMENT');
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: AppTheme.spacingS),
-                    Expanded(
-                      child: ChoiceChip(
                         label: const Text('Give Loan (Udhaar)'),
                         selected: type == 'LOAN',
                         selectedColor: GraphiteTheme.redAccent,
@@ -625,6 +611,20 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           if (val) {
                             Haptics.select();
                             setModalState(() => type = 'LOAN');
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: AppTheme.spacingS),
+                    Expanded(
+                      child: ChoiceChip(
+                        label: const Text('Cash Received (Wasool)'),
+                        selected: type == 'PAYMENT',
+                        selectedColor: AppTheme.successGreen,
+                        onSelected: (val) {
+                          if (val) {
+                            Haptics.select();
+                            setModalState(() => type = 'PAYMENT');
                           }
                         },
                       ),

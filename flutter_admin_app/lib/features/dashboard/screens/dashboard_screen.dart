@@ -12,6 +12,7 @@ import 'package:ssmart_pos_admin/core/widgets/graphite_page_route.dart';
 import 'package:ssmart_pos_admin/core/widgets/liquid_scaffold.dart';
 import 'package:ssmart_pos_admin/core/widgets/shimmer.dart';
 import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
+import 'package:ssmart_pos_admin/features/dashboard/screens/daily_cash_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/daily_closings_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_hero_card.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_metric_card.dart';
@@ -930,6 +931,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 CupertinoIcons.calendar,
                 GraphiteTheme.platinum,
                 () => _go(const DailyClosingsScreen()),
+              ),
+              const SizedBox(width: 6),
+              _closingBtn(
+                'Daily Cash',
+                CupertinoIcons.money_dollar_circle_fill,
+                AppTheme.successGreen,
+                () => _go(const DailyCashScreen()),
               ),
               const SizedBox(width: 6),
               _closingBtn(

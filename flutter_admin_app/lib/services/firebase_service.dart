@@ -13,6 +13,7 @@ import 'package:ssmart_pos_admin/models/expense.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/item_to_bring.dart';
 
 /// Service class for Firebase Realtime Database operations
@@ -609,6 +610,87 @@ class FirebaseService {
     });
   }
 
+  /// Real-time stream of EVERY khata entry across all customers, for the
+  /// Daily Cash page. Mirrors getCustomerKhataStream's rules: tombstoned
+  /// entries (deleted_khata_entries) are excluded and entries dedupe by
+  /// sync_id/id/raw key within each customer.
+  Stream<List<KhataCashEntry>> getAllKhataEntriesStream() {
+    final khataRef = _database.ref('customer_khata');
+    final deletedRef = _database.ref('deleted_khata_entries');
+
+    return khataRef.onValue.asyncMap((event) async {
+      final data = event.snapshot.value;
+      if (data == null) return <KhataCashEntry>[];
+
+      // Tombstones for all customers, fetched once per event.
+      final Map<String, Set<String>> deletedByCustomer = {};
+      try {
+        final delSnap = await deletedRef.get();
+        if (delSnap.exists && delSnap.value is Map) {
+          (delSnap.value as Map).forEach((custKey, v) {
+            if (v is Map) {
+              final keys = <String>{};
+              v.forEach((k, val) {
+                if (val == true || val != null) keys.add(k.toString());
+              });
+              deletedByCustomer[custKey.toString()] = keys;
+            }
+          });
+        }
+      } catch (e) {
+        print('Error fetching deleted khata entries: $e');
+      }
+
+      final entries = <KhataCashEntry>[];
+      final seen = <String>{};
+
+      void addCustomerEntries(String customerId, dynamic node) {
+        final deleted = deletedByCustomer[customerId] ?? const <String>{};
+        void addIfValid(String rawKey, dynamic item) {
+          if (item is! Map) return;
+          final entry = Map<String, dynamic>.from(item);
+          final syncId = entry['sync_id']?.toString() ?? '';
+          final id = entry['id']?.toString() ?? '';
+          final entryKey =
+              syncId.isNotEmpty ? syncId : (id.isNotEmpty ? id : rawKey);
+          if (deleted.contains(rawKey) ||
+              (syncId.isNotEmpty && deleted.contains(syncId)) ||
+              (id.isNotEmpty && deleted.contains(id))) {
+            return;
+          }
+          if (!seen.add('$customerId::$entryKey')) return;
+          final rawAmount = entry['amount'];
+          entries.add(KhataCashEntry(
+            customerId: customerId,
+            key: entryKey,
+            type: entry['type']?.toString() ?? 'LOAN',
+            amount: rawAmount is num
+                ? rawAmount.toDouble()
+                : (double.tryParse(rawAmount?.toString() ?? '') ?? 0.0),
+            paymentMethod: entry['payment_method']?.toString() ?? 'Cash',
+            timestamp: entry['timestamp']?.toString() ?? '',
+          ));
+        }
+
+        if (node is Map) {
+          node.forEach((k, v) => addIfValid(k.toString(), v));
+        } else if (node is List) {
+          for (var i = 0; i < node.length; i++) {
+            addIfValid(i.toString(), node[i]);
+          }
+        }
+      }
+
+      if (data is Map) {
+        data.forEach((k, v) => addCustomerEntries(k.toString(), v));
+      }
+      return entries;
+    }).handleError((err) {
+      print('Error in all-khata stream: $err');
+      return <KhataCashEntry>[];
+    });
+  }
+
   /// Get real-time stream of all registered vendors
   Stream<List<VendorModel>> getVendorsStream() {
     return _vendorsCollection.stream.map((list) {
@@ -830,6 +912,195 @@ class FirebaseService {
   /// Get real-time stream of dedicated Daily Closings
   Stream<List<DailyClosingModel>> getDailyClosingsStream() {
     return _dailyClosingsCollection.stream;
+  }
+
+  /// Live drawer summary for [day] (local calendar day). Combines the
+  /// sales, expenses, purchase-order, khata, customer and daily-closings
+  /// streams and recomputes whenever any of them emits. The cash rules
+  /// live in models/daily_cash.dart; the counted closing figure from a
+  /// Daily Closing record is comparison-only and never part of the math.
+  Stream<DailyCashSummary> getDailyCashStream(DateTime day) {
+    final dayStart = DateTime(day.year, day.month, day.day);
+    final controller = StreamController<DailyCashSummary>();
+    List<Sale>? sales;
+    List<ExpenseModel>? expenses;
+    List<PurchaseOrderModel>? orders;
+    List<KhataCashEntry>? khata;
+    List<CustomerModel>? customers;
+    List<DailyClosingModel>? closings;
+    var started = false;
+    final subscriptions = <StreamSubscription>[];
+
+    DateTime? localDay(dynamic timestamp) {
+      final parsed = AppDateUtils.parseDateTime(timestamp);
+      if (parsed == null) return null;
+      final local = parsed.isUtc ? parsed.toLocal() : parsed;
+      return DateTime(local.year, local.month, local.day);
+    }
+
+    String timeLabel(dynamic timestamp) {
+      final parsed = AppDateUtils.parseDateTime(timestamp);
+      if (parsed == null) return '';
+      final local = parsed.isUtc ? parsed.toLocal() : parsed;
+      return '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+    }
+
+    void emitIfReady() {
+      if (sales == null ||
+          expenses == null ||
+          orders == null ||
+          khata == null ||
+          customers == null ||
+          closings == null ||
+          controller.isClosed) {
+        return;
+      }
+      final names = <String, String>{};
+      for (final c in customers!) {
+        names[c.id.toString()] = c.name;
+        names[c.dbKey] = c.name;
+      }
+      final events = <CashFlowEvent>[];
+      for (final s in sales!) {
+        final d = localDay(s.timestamp);
+        if (d == null) continue;
+        final cash = cashFromSale(s);
+        if (cash <= 0) continue;
+        events.add(CashFlowEvent(
+          kind: CashFlowKind.cashSale,
+          day: d,
+          amount: cash,
+          label: 'Sale ${s.id}',
+          detail: timeLabel(s.timestamp),
+          timestamp: AppDateUtils.parseDateTime(s.timestamp),
+        ));
+      }
+      for (final e in expenses!) {
+        final d = localDay(e.timestamp);
+        if (d == null) continue;
+        events.add(CashFlowEvent(
+          kind: CashFlowKind.expense,
+          day: d,
+          amount: e.amount,
+          label: e.description.isEmpty ? 'Expense' : e.description,
+          detail: '${timeLabel(e.timestamp)} · ${e.category}',
+          timestamp: AppDateUtils.parseDateTime(e.timestamp),
+        ));
+      }
+      for (final po in orders!) {
+        for (final raw in po.payments) {
+          if (raw is! Map) continue;
+          final pay = Map<String, dynamic>.from(raw);
+          if (!isCashMethod(pay['payment_method']?.toString() ?? 'Cash')) {
+            continue;
+          }
+          final d = localDay(pay['timestamp']);
+          if (d == null) continue;
+          final rawAmount = pay['amount'];
+          final amount = rawAmount is num
+              ? rawAmount.toDouble()
+              : (double.tryParse(rawAmount?.toString() ?? '') ?? 0.0);
+          if (amount <= 0) continue;
+          events.add(CashFlowEvent(
+            kind: CashFlowKind.vendorPayment,
+            day: d,
+            amount: amount,
+            label: po.vendorName.isEmpty ? 'Vendor payment' : po.vendorName,
+            detail: '${timeLabel(pay['timestamp'])} · PO #${po.id}',
+            timestamp: AppDateUtils.parseDateTime(pay['timestamp']),
+          ));
+        }
+      }
+      for (final k in khata!) {
+        if (!isCashMethod(k.paymentMethod)) continue;
+        final d = localDay(k.timestamp);
+        if (d == null) continue;
+        events.add(CashFlowEvent(
+          kind:
+              k.isPayment ? CashFlowKind.khataReceived : CashFlowKind.khataLoan,
+          day: d,
+          amount: k.amount,
+          label: names[k.customerId] ?? 'Customer ${k.customerId}',
+          detail: timeLabel(k.timestamp),
+          timestamp: AppDateUtils.parseDateTime(k.timestamp),
+        ));
+      }
+
+      double? counted;
+      final dayKey =
+          '${dayStart.year}-${dayStart.month.toString().padLeft(2, '0')}-${dayStart.day.toString().padLeft(2, '0')}';
+      DailyClosingModel? latest;
+      for (final c in closings!) {
+        if (c.date != dayKey) continue;
+        if (latest == null || c.timestamp.compareTo(latest.timestamp) > 0) {
+          latest = c;
+        }
+      }
+      if (latest != null) {
+        final v = latest.cashAmount > 0 ? latest.cashAmount : latest.total;
+        if (v > 0) counted = v;
+      }
+
+      controller.add(
+        summarizeDailyCash(dayStart, events, countedClosing: counted),
+      );
+    }
+
+    controller.onListen = () {
+      if (started) return;
+      started = true;
+      subscriptions.addAll([
+        getSalesStream().listen(
+          (v) {
+            sales = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Daily cash sales stream error: $e'),
+        ),
+        getExpensesStream().listen(
+          (v) {
+            expenses = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Daily cash expenses stream error: $e'),
+        ),
+        getPurchaseOrdersStream().listen(
+          (v) {
+            orders = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Daily cash orders stream error: $e'),
+        ),
+        getAllKhataEntriesStream().listen(
+          (v) {
+            khata = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Daily cash khata stream error: $e'),
+        ),
+        getCustomersStream().listen(
+          (v) {
+            customers = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Daily cash customers stream error: $e'),
+        ),
+        getDailyClosingsStream().listen(
+          (v) {
+            closings = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Daily cash closings stream error: $e'),
+        ),
+      ]);
+    };
+    controller.onCancel = () async {
+      for (final s in subscriptions) {
+        await s.cancel();
+      }
+      subscriptions.clear();
+    };
+    return controller.stream;
   }
 
   /// Save or update a dedicated Daily Closing record

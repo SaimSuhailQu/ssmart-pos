@@ -1,0 +1,170 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/sale.dart';
+
+Sale _sale({
+  double total = 1000,
+  String paymentMethod = 'Cash',
+  List<PaymentDetail>? payments,
+}) {
+  return Sale(
+    id: '1764000000000',
+    subtotal: total,
+    tax: 0,
+    discount: 0,
+    total: total,
+    paymentMethod: paymentMethod,
+    amountTendered: total,
+    changeGiven: 0,
+    timestamp: '2026-11-28T10:00:00',
+    payments: payments,
+  );
+}
+
+CashFlowEvent _event(
+  CashFlowKind kind,
+  DateTime day,
+  double amount, {
+  DateTime? timestamp,
+}) {
+  return CashFlowEvent(
+    kind: kind,
+    day: day,
+    amount: amount,
+    label: kind.name,
+    timestamp: timestamp,
+  );
+}
+
+void main() {
+  group('isCashMethod', () {
+    test('cash spellings count as cash', () {
+      expect(isCashMethod('Cash'), isTrue);
+      expect(isCashMethod(' cash '), isTrue);
+      expect(isCashMethod('CASH'), isTrue);
+      expect(isCashMethod(''), isTrue);
+      expect(isCashMethod(null), isTrue);
+    });
+
+    test('non-cash methods do not touch the drawer', () {
+      expect(isCashMethod('Card'), isFalse);
+      expect(isCashMethod('JazzCash'), isFalse);
+      expect(isCashMethod('EasyPaisa'), isFalse);
+      expect(isCashMethod('Bank Transfer'), isFalse);
+      expect(isCashMethod('Khata (Udhaar)'), isFalse);
+    });
+  });
+
+  group('cashFromSale', () {
+    test('cash sale counts the full total', () {
+      expect(cashFromSale(_sale(total: 1000)), 1000);
+    });
+
+    test('card, online and khata-credit sales add nothing', () {
+      expect(cashFromSale(_sale(paymentMethod: 'Card')), 0);
+      expect(cashFromSale(_sale(paymentMethod: 'JazzCash')), 0);
+      expect(cashFromSale(_sale(paymentMethod: 'Bank Transfer')), 0);
+      expect(cashFromSale(_sale(paymentMethod: 'Khata (Udhaar)')), 0);
+    });
+
+    test('split payments count only the cash part', () {
+      final sale = _sale(
+        total: 1000,
+        paymentMethod: 'Split',
+        payments: [
+          PaymentDetail(method: 'Cash', amount: 400),
+          PaymentDetail(method: 'Card', amount: 600),
+        ],
+      );
+      expect(cashFromSale(sale), 400);
+    });
+
+    test('split payments with no cash part add nothing', () {
+      final sale = _sale(
+        total: 1000,
+        paymentMethod: 'Split',
+        payments: [
+          PaymentDetail(method: 'Card', amount: 1000),
+        ],
+      );
+      expect(cashFromSale(sale), 0);
+    });
+  });
+
+  group('summarizeDailyCash', () {
+    final day1 = DateTime(2026, 11, 28);
+    final day2 = DateTime(2026, 11, 29);
+
+    List<CashFlowEvent> day1Events() => [
+          _event(CashFlowKind.cashSale, day1, 5000,
+              timestamp: DateTime(2026, 11, 28, 10)),
+          _event(CashFlowKind.khataReceived, day1, 1000,
+              timestamp: DateTime(2026, 11, 28, 11)),
+          _event(CashFlowKind.khataLoan, day1, 500,
+              timestamp: DateTime(2026, 11, 28, 12)),
+          _event(CashFlowKind.vendorPayment, day1, 2000,
+              timestamp: DateTime(2026, 11, 28, 13)),
+          _event(CashFlowKind.expense, day1, 300,
+              timestamp: DateTime(2026, 11, 28, 14)),
+        ];
+
+    test('totals, closing and tomorrow opening for one day', () {
+      final s = summarizeDailyCash(day1, day1Events());
+      expect(s.openingCash, 0);
+      expect(s.hasHistory, isFalse);
+      expect(s.cashSales, 5000);
+      expect(s.cashSaleCount, 1);
+      expect(s.khataReceived, 1000);
+      expect(s.khataLoans, 500);
+      expect(s.vendorPayments, 2000);
+      expect(s.expenses, 300);
+      expect(s.totalIn, 6000);
+      expect(s.totalOut, 2800);
+      expect(s.net, 3200);
+      expect(s.closingCash, 3200);
+      expect(s.tomorrowOpeningCash, 3200);
+      expect(s.tomorrow, DateTime(2026, 11, 29));
+    });
+
+    test('opening chains from earlier days, so a vendor payment reduces tomorrow', () {
+      final events = [
+        ...day1Events(),
+        _event(CashFlowKind.vendorPayment, day2, 1200,
+            timestamp: DateTime(2026, 11, 29, 9)),
+      ];
+      final s = summarizeDailyCash(day2, events);
+      expect(s.openingCash, 3200);
+      expect(s.hasHistory, isTrue);
+      expect(s.closingCash, 2000);
+      expect(s.tomorrowOpeningCash, 2000);
+    });
+
+    test('later-day events do not leak into an earlier day', () {
+      final events = [
+        ...day1Events(),
+        _event(CashFlowKind.cashSale, day2, 9999),
+      ];
+      final s = summarizeDailyCash(day1, events);
+      expect(s.cashSales, 5000);
+      expect(s.closingCash, 3200);
+    });
+
+    test('counted closing passes through and difference is computed', () {
+      final s = summarizeDailyCash(day1, day1Events(), countedClosing: 3200);
+      expect(s.countedClosing, 3200);
+      expect(s.countedDifference, 0);
+      final off = summarizeDailyCash(day1, day1Events(), countedClosing: 3000);
+      expect(off.countedDifference, 200);
+      final none = summarizeDailyCash(day1, day1Events());
+      expect(none.countedClosing, isNull);
+      expect(none.countedDifference, isNull);
+    });
+
+    test("today's detail list is newest first", () {
+      final s = summarizeDailyCash(day1, day1Events());
+      expect(s.todaysEvents.length, 5);
+      expect(s.todaysEvents.first.kind, CashFlowKind.expense);
+      expect(s.todaysEvents.last.kind, CashFlowKind.cashSale);
+    });
+  });
+}
