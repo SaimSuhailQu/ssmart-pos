@@ -565,7 +565,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
     final amountCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
     final shakeCtrl = ShakeController();
-    String type = 'PAYMENT'; // PAYMENT (Wasool) or LOAN (Udhaar Diya)
+    String type = 'LOAN'; // LOAN (Udhaar Diya) or PAYMENT (Wasool)
 
     showModalBottomSheet(
       context: context,
