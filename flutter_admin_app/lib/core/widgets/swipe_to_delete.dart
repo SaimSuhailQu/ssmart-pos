@@ -19,6 +19,7 @@ class SwipeToDelete extends StatelessWidget {
     required this.child,
     required this.onDelete,
     this.label = 'Delete',
+    this.enabled = true,
   });
 
   final Widget child;
@@ -29,11 +30,16 @@ class SwipeToDelete extends StatelessWidget {
 
   final String label;
 
+  /// When false the swipe is disabled (e.g. while the list is in
+  /// multi-select mode, where a swipe would fight with selection).
+  final bool enabled;
+
   @override
   Widget build(BuildContext context) {
     return Dismissible(
       key: key!,
-      direction: DismissDirection.endToStart,
+      direction:
+          enabled ? DismissDirection.endToStart : DismissDirection.none,
       confirmDismiss: (_) async {
         await Haptics.medium();
         final deleted = await onDelete();

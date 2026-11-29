@@ -123,6 +123,68 @@ class UsbReceiptBuilder {
     ];
   }
 
+  /// Wrap [text] on word boundaries to [width] columns. Long words
+  /// that exceed the width alone are hard-cut, like the receipt
+  /// builder's truncation — a label must never overflow the roll.
+  static List<String> _wrap(String text, int width) {
+    final lines = <String>[];
+    for (final word in text.split(' ')) {
+      if (word.isEmpty) continue;
+      if (lines.isEmpty || lines.last.length + 1 + word.length > width) {
+        if (word.length > width) {
+          for (var i = 0; i < word.length; i += width) {
+            lines.add(word.substring(
+                i, i + width > word.length ? word.length : i + width));
+          }
+        } else {
+          lines.add(word);
+        }
+      } else {
+        lines[lines.length - 1] = '${lines.last} $word';
+      }
+    }
+    return lines.isEmpty ? [''] : lines;
+  }
+
+  /// One shelf label: centered product name (wrapped to the paper
+  /// width), price, CODE128 barcode of the product barcode, and the
+  /// barcode text under the bars, then feed + cut. One call prints
+  /// ONE label; callers repeat the bytes for multiple copies.
+  /// An empty barcode prints name + price only — never a barcode
+  /// that scans as something else.
+  static List<int> buildBarcodeLabel({
+    required String name,
+    required double price,
+    required String barcode,
+    UsbPaperSize paperSize = UsbPaperSize.mm58,
+  }) {
+    final width = paperSize.columns;
+    final out = <int>[];
+
+    void text(String s) {
+      out.addAll(foldAscii(s).codeUnits);
+      out.add(0x0A);
+    }
+
+    out.addAll(_init());
+    out.addAll(_alignCenter());
+    out.addAll(_boldOn());
+    for (final line in _wrap(foldAscii(name).toUpperCase(), width)) {
+      text(line);
+    }
+    out.addAll(_boldOff());
+    out.addAll(_doubleSizeOn());
+    text(money(price));
+    out.addAll(_doubleSizeOff());
+    if (barcode.isNotEmpty) {
+      out.addAll(_barcode(barcode));
+      text(barcode);
+    }
+    out.addAll(_feed(4));
+    out.addAll(_cut());
+    return out;
+  }
+
   /// Build the full receipt for [sale] at [paperSize].
   ///
   /// Layout mirrors the laptop bill (`src/main/printing/escposBuilder.ts`):

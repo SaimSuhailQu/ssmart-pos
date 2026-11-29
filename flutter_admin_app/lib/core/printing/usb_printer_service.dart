@@ -87,6 +87,35 @@ class UsbPrinterService {
     return _send(device, bytes);
   }
 
+  /// Print [copies] shelf labels (name, price, CODE128 barcode) on
+  /// the saved USB printer, at the saved paper width. One print job:
+  /// the label bytes (including the cut) repeat per copy.
+  Future<UsbPrintResult> printBarcodeLabels({
+    required String name,
+    required double price,
+    required String barcode,
+    int copies = 1,
+  }) async {
+    final settings = await _store.read();
+    final device = settings.device;
+    if (device == null) {
+      return UsbPrintResult.failure(
+        'No USB printer selected. Open USB Printer settings and tap your printer first.',
+      );
+    }
+    final label = UsbReceiptBuilder.buildBarcodeLabel(
+      name: name,
+      price: price,
+      barcode: barcode,
+      paperSize: settings.paperSize,
+    );
+    final bytes = <int>[];
+    for (var i = 0; i < copies; i++) {
+      bytes.addAll(label);
+    }
+    return _send(device, bytes);
+  }
+
   /// Print the short test receipt on the saved USB printer.
   Future<UsbPrintResult> testPrint() async {
     final settings = await _store.read();

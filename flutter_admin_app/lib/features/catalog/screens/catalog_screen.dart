@@ -1,6 +1,11 @@
+import 'dart:io' show Platform;
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/printing/print_relay_client.dart';
+import 'package:ssmart_pos_admin/core/printing/usb_printer_service.dart';
+import 'package:ssmart_pos_admin/core/printing/usb_receipt_builder.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/currency_formatter.dart';
@@ -35,6 +40,27 @@ class _CatalogScreenState extends State<CatalogScreen> {
   bool _showStockAlertsOnly = false;
 
   bool _isStockProblem(Product p) => p.stock < 15;
+
+  /// Bulk-edit selection mode: tapping a card toggles its selection
+  /// instead of opening it; the bottom bar offers Bulk Edit. Keys are
+  /// product syncKeys.
+  bool _selectionMode = false;
+  final Set<String> _selectedKeys = {};
+
+  void _toggleSelection(Product product) {
+    setState(() {
+      if (!_selectedKeys.remove(product.syncKey)) {
+        _selectedKeys.add(product.syncKey);
+      }
+    });
+  }
+
+  void _exitSelectionMode() {
+    setState(() {
+      _selectionMode = false;
+      _selectedKeys.clear();
+    });
+  }
 
   /// Created once in initState and reused by the StreamBuilder:
   /// creating it in build() would resubscribe — and replay the whole
@@ -115,12 +141,30 @@ class _CatalogScreenState extends State<CatalogScreen> {
     return Scaffold(
       backgroundColor: GraphiteTheme.screenBase,
       appBar: AppBar(
-        title: const Text('Items Catalog'),
+        title: Text(_selectionMode
+            ? '${_selectedKeys.length} selected'
+            : 'Items Catalog'),
         leading: IconButton(
           icon: const Icon(CupertinoIcons.back),
           onPressed: () => Navigator.pop(context),
         ),
         actions: [
+          IconButton(
+            icon: Icon(
+              _selectionMode
+                  ? CupertinoIcons.xmark_circle
+                  : CupertinoIcons.checkmark_circle,
+              color: GraphiteTheme.platinum,
+            ),
+            tooltip: _selectionMode ? 'Cancel selection' : 'Select items',
+            onPressed: () {
+              if (_selectionMode) {
+                _exitSelectionMode();
+              } else {
+                setState(() => _selectionMode = true);
+              }
+            },
+          ),
           IconButton(
             icon: const Icon(CupertinoIcons.list_bullet_below_rectangle, color: GraphiteTheme.platinum),
             tooltip: 'Items to Bring',
@@ -159,6 +203,48 @@ class _CatalogScreenState extends State<CatalogScreen> {
           ),
         ),
       ),
+      bottomNavigationBar: _selectionMode
+          ? SafeArea(
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: 16, vertical: 12),
+                decoration: const BoxDecoration(
+                  color: AppTheme.surfaceDark,
+                  border: Border(top: BorderSide(color: AppTheme.borderColor)),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${_selectedKeys.length} selected',
+                        style: const TextStyle(
+                          color: AppTheme.textPrimary,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _exitSelectionMode,
+                      child: const Text('Cancel'),
+                    ),
+                    const SizedBox(width: 8),
+                    ElevatedButton(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primaryCyan,
+                        foregroundColor: Colors.black,
+                      ),
+                      onPressed: _selectedKeys.isEmpty
+                          ? null
+                          : () => _showBulkEditSheet(
+                              context, _selectedKeys.toList()),
+                      child: const Text('Bulk Edit',
+                          style: TextStyle(fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : null,
       body: StreamBuilder<List<Product>>(
         initialData: firebaseService.cachedProducts,
         stream: _productsStream,
@@ -358,17 +444,35 @@ class _CatalogScreenState extends State<CatalogScreen> {
                         itemCount: filteredProducts.length,
                         itemBuilder: (context, index) {
                           final product = filteredProducts[index];
+                          final isSelected =
+                              _selectedKeys.contains(product.syncKey);
                           return SwipeToDelete(
                             key: ValueKey('product_${product.syncKey}'),
+                            enabled: !_selectionMode,
                             onDelete: () =>
                                 _confirmDeleteProduct(context, product),
-                            child: StaggeredEntrance(
-                              delay: Duration(milliseconds: (index % 12) * 35),
-                              child: _ProductCatalogCard(
-                                product: product,
-                                onEdit: () => _showProductDialog(context, product),
-                                onDelete: () => _confirmDeleteProduct(context, product),
-                                onLongPress: () => _showProductDialog(context, product),
+                            child: GestureDetector(
+                              onTap: _selectionMode
+                                  ? () => _toggleSelection(product)
+                                  : null,
+                              child: StaggeredEntrance(
+                                delay:
+                                    Duration(milliseconds: (index % 12) * 35),
+                                child: _ProductCatalogCard(
+                                  product: product,
+                                  isSelected: isSelected,
+                                  selectionMode: _selectionMode,
+                                  onEdit: () =>
+                                      _showProductDialog(context, product),
+                                  onDelete: () =>
+                                      _confirmDeleteProduct(context, product),
+                                  onPrintLabels: () =>
+                                      _showLabelPrintDialog(context, product),
+                                  onLongPress: _selectionMode
+                                      ? () => _toggleSelection(product)
+                                      : () =>
+                                          _showProductDialog(context, product),
+                                ),
                               ),
                             ),
                           );
@@ -582,6 +686,358 @@ class _CatalogScreenState extends State<CatalogScreen> {
     );
   }
 
+  /// Barcode-label print: copies stepper + Print. Prints on the saved
+  /// USB printer when this phone is the Android connected to it, else
+  /// through the shop Wi-Fi relay when the iPhone is paired with it.
+  Future<void> _showLabelPrintDialog(
+      BuildContext context, Product product) async {
+    var copies = 1;
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: AppTheme.surfaceDark,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Print labels · ${product.name}',
+                style: GraphiteTheme.bodyStrong.copyWith(fontSize: 16),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '${AppDateUtils.formatCurrency(product.price)} · ${product.barcode}',
+                style: const TextStyle(
+                    color: GraphiteTheme.slate, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  const Text('Copies',
+                      style: TextStyle(color: AppTheme.textPrimary)),
+                  const Spacer(),
+                  IconButton(
+                    icon: const Icon(CupertinoIcons.minus_circle_fill),
+                    color: copies > 1
+                        ? GraphiteTheme.platinumLight
+                        : GraphiteTheme.slateDim,
+                    onPressed: copies > 1
+                        ? () => setSheetState(() => copies--)
+                        : null,
+                  ),
+                  SizedBox(
+                    width: 40,
+                    child: Text('$copies',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: AppTheme.textPrimary,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 16)),
+                  ),
+                  IconButton(
+                    icon: const Icon(CupertinoIcons.plus_circle_fill),
+                    color: AppTheme.primaryCyan,
+                    onPressed: copies < 50
+                        ? () => setSheetState(() => copies++)
+                        : null,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primaryCyan,
+                    foregroundColor: Colors.black,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  icon: const Icon(CupertinoIcons.printer_fill, size: 18),
+                  label: const Text('Print',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w800, fontSize: 15)),
+                  onPressed: () => Navigator.pop(ctx, true),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Printing labels…')),
+    );
+    final result = await _printLabels(product, copies);
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(result.ok
+            ? 'Printed $copies label${copies == 1 ? '' : 's'}.'
+            : result.message),
+        backgroundColor:
+            result.ok ? AppTheme.successGreen : AppTheme.errorRed,
+      ),
+    );
+  }
+
+  Future<UsbPrintResult> _printLabels(Product product, int copies) async {
+    final settings = await UsbPrinterService().loadSettings();
+    if (Platform.isAndroid && settings.device != null) {
+      return UsbPrinterService().printBarcodeLabels(
+        name: product.name,
+        price: product.price,
+        barcode: product.barcode,
+        copies: copies,
+      );
+    }
+    final relay = settings.pairedRelay;
+    if (relay != null) {
+      final label = UsbReceiptBuilder.buildBarcodeLabel(
+        name: product.name,
+        price: product.price,
+        barcode: product.barcode,
+        paperSize: relay.paperSize,
+      );
+      final bytes = <int>[];
+      for (var i = 0; i < copies; i++) {
+        bytes.addAll(label);
+      }
+      return PrintRelayClient().printBytes(relay, bytes);
+    }
+    return UsbPrintResult.failure(
+      'No USB printer selected. Open USB Printer settings and tap your printer first.',
+    );
+  }
+
+  /// Bulk edit for the selected products: each field is optional —
+  /// empty means "keep each item's current value". Writes go through
+  /// the same saveProduct the single-item dialog uses, one per item.
+  Future<void> _showBulkEditSheet(
+      BuildContext context, List<String> keys) async {
+    final service = context.read<FirebaseService>();
+    final selected = (service.cachedProducts ?? const <Product>[])
+        .where((p) => keys.contains(p.syncKey))
+        .toList();
+    if (selected.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Those items are no longer in the catalog.'),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+      return;
+    }
+
+    final priceCtrl = TextEditingController();
+    final costCtrl = TextEditingController();
+    final stockCtrl = TextEditingController();
+    final categoryCtrl = TextEditingController();
+    var saving = false;
+
+    final applied = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surfaceDark,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+            top: 20,
+            left: 20,
+            right: 20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Bulk edit · ${selected.length} items',
+                      style: GraphiteTheme.bodyStrong.copyWith(fontSize: 16),
+                    ),
+                    IconButton(
+                      icon: const Icon(CupertinoIcons.xmark_circle,
+                          color: GraphiteTheme.slate),
+                      onPressed: () => Navigator.pop(ctx, false),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Leave a field empty to keep each item\u2019s current value.',
+                  style: TextStyle(color: GraphiteTheme.slate, fontSize: 12.5),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: priceCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  style: const TextStyle(color: AppTheme.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Selling price (Rs.)',
+                    prefixIcon: Icon(CupertinoIcons.money_dollar),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: costCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  style: const TextStyle(color: AppTheme.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Cost price (Rs.)',
+                    prefixIcon: Icon(CupertinoIcons.money_dollar),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: stockCtrl,
+                  keyboardType: TextInputType.number,
+                  style: const TextStyle(color: AppTheme.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Stock (set to this amount)',
+                    prefixIcon: Icon(CupertinoIcons.cube_box),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: categoryCtrl,
+                  textCapitalization: TextCapitalization.words,
+                  style: const TextStyle(color: AppTheme.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Category',
+                    prefixIcon: Icon(CupertinoIcons.tag),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primaryCyan,
+                      foregroundColor: Colors.black,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: saving
+                        ? null
+                        : () async {
+                            final price = priceCtrl.text.trim().isEmpty
+                                ? null
+                                : double.tryParse(priceCtrl.text.trim());
+                            final cost = costCtrl.text.trim().isEmpty
+                                ? null
+                                : double.tryParse(costCtrl.text.trim());
+                            final stock = stockCtrl.text.trim().isEmpty
+                                ? null
+                                : int.tryParse(stockCtrl.text.trim());
+                            final category = categoryCtrl.text.trim().isEmpty
+                                ? null
+                                : categoryCtrl.text.trim();
+                            if (price == null &&
+                                cost == null &&
+                                stock == null &&
+                                category == null) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                      'Fill at least one field to change.'),
+                                  backgroundColor: AppTheme.errorRed,
+                                ),
+                              );
+                              return;
+                            }
+                            if ((priceCtrl.text.trim().isNotEmpty &&
+                                    price == null) ||
+                                (costCtrl.text.trim().isNotEmpty &&
+                                    cost == null) ||
+                                (stockCtrl.text.trim().isNotEmpty &&
+                                    stock == null)) {
+                              ScaffoldMessenger.of(ctx).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                      'Check the numbers — one field is not a valid number.'),
+                                  backgroundColor: AppTheme.errorRed,
+                                ),
+                              );
+                              return;
+                            }
+                            setSheetState(() => saving = true);
+                            var failed = 0;
+                            for (final p in selected) {
+                              try {
+                                await service.saveProduct(
+                                  id: p.syncKey,
+                                  name: p.name,
+                                  barcode: p.barcode,
+                                  price: price ?? p.price,
+                                  costPrice: cost ?? p.costPrice,
+                                  stock: stock ?? p.stock,
+                                  category: category ?? p.category,
+                                );
+                              } catch (_) {
+                                failed++;
+                              }
+                            }
+                            if (ctx.mounted) Navigator.pop(ctx, failed == 0);
+                            if (failed > 0 && context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                      'Updated ${selected.length - failed} of ${selected.length} items — $failed failed.'),
+                                  backgroundColor: AppTheme.errorRed,
+                                  duration: const Duration(seconds: 5),
+                                ),
+                              );
+                            }
+                          },
+                    child: Text(
+                      saving
+                          ? 'Updating…'
+                          : 'Apply to ${selected.length} items',
+                      style: const TextStyle(
+                          fontWeight: FontWeight.w800, fontSize: 15),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (applied == true) {
+      _exitSelectionMode();
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Updated ${selected.length} items.'),
+            backgroundColor: AppTheme.successGreen,
+          ),
+        );
+      }
+    }
+  }
+
   /// Confirm dialog + delete. Returns true only when the product was
   /// actually deleted, so the swipe-to-delete row dismisses on success
   /// and snaps back on cancel or failure.
@@ -660,14 +1116,20 @@ class _CatalogScreenState extends State<CatalogScreen> {
 /// Card showing individual product details
 class _ProductCatalogCard extends StatelessWidget {
   final Product product;
+  final bool isSelected;
+  final bool selectionMode;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback onPrintLabels;
   final VoidCallback onLongPress;
 
   const _ProductCatalogCard({
     required this.product,
+    this.isSelected = false,
+    this.selectionMode = false,
     required this.onEdit,
     required this.onDelete,
+    required this.onPrintLabels,
     required this.onLongPress,
   });
 
@@ -689,7 +1151,16 @@ class _ProductCatalogCard extends StatelessWidget {
     return GestureDetector(
       onLongPress: onLongPress,
       child: Card(
-      child: Padding(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppTheme.radiusM),
+          side: BorderSide(
+            color: isSelected
+                ? AppTheme.primaryCyan
+                : AppTheme.borderColor,
+            width: isSelected ? 2 : 1,
+          ),
+        ),
+        child: Padding(
         padding: const EdgeInsets.all(AppTheme.spacingM),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -745,23 +1216,44 @@ class _ProductCatalogCard extends StatelessWidget {
                   ),
                 ),
                 const Spacer(),
-                // Edit button
-                IconButton(
-                  icon: const Icon(CupertinoIcons.pencil, size: 18, color: GraphiteTheme.slate),
-                  onPressed: onEdit,
-                  tooltip: 'Edit Item',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                ),
-                const SizedBox(width: 12),
-                // Delete button
-                IconButton(
-                  icon: const Icon(CupertinoIcons.trash, size: 18, color: GraphiteTheme.errorRed),
-                  onPressed: onDelete,
-                  tooltip: 'Delete Item',
-                  padding: EdgeInsets.zero,
-                  constraints: const BoxConstraints(),
-                ),
+                if (selectionMode)
+                  Icon(
+                    isSelected
+                        ? CupertinoIcons.checkmark_circle_fill
+                        : CupertinoIcons.circle,
+                    size: 22,
+                    color: isSelected
+                        ? AppTheme.primaryCyan
+                        : GraphiteTheme.slate,
+                  )
+                else ...[
+                  // Print barcode labels
+                  IconButton(
+                    icon: const Icon(CupertinoIcons.printer_fill, size: 18, color: GraphiteTheme.slate),
+                    onPressed: onPrintLabels,
+                    tooltip: 'Print barcode labels',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                  ),
+                  const SizedBox(width: 12),
+                  // Edit button
+                  IconButton(
+                    icon: const Icon(CupertinoIcons.pencil, size: 18, color: GraphiteTheme.slate),
+                    onPressed: onEdit,
+                    tooltip: 'Edit Item',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                  ),
+                  const SizedBox(width: 12),
+                  // Delete button
+                  IconButton(
+                    icon: const Icon(CupertinoIcons.trash, size: 18, color: GraphiteTheme.errorRed),
+                    onPressed: onDelete,
+                    tooltip: 'Delete Item',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                  ),
+                ],
               ],
             ),
             const SizedBox(height: AppTheme.spacingS),
