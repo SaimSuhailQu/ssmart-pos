@@ -940,6 +940,56 @@ class FirebaseService {
   /// streams and recomputes whenever any of them emits. The cash rules
   /// live in models/daily_cash.dart; the counted closing figure from a
   /// Daily Closing record is comparison-only and never part of the math.
+  /// Live stream of manual drawer corrections (see daily_cash.dart).
+  /// An empty node yields an empty list, never an error.
+  Stream<List<DailyCashAdjustment>> getDailyCashAdjustmentsStream() {
+    return _database
+        .ref(FirebasePaths.dailyCashAdjustments)
+        .onValue
+        .map((event) {
+      final data = event.snapshot.value;
+      if (data == null) return <DailyCashAdjustment>[];
+      final out = <DailyCashAdjustment>[];
+      if (data is Map) {
+        data.forEach((key, value) {
+          if (value is Map) {
+            out.add(DailyCashAdjustment.fromMap(
+                key.toString(), Map<dynamic, dynamic>.from(value)));
+          }
+        });
+      } else if (data is List) {
+        for (var i = 0; i < data.length; i++) {
+          final value = data[i];
+          if (value is Map) {
+            out.add(DailyCashAdjustment.fromMap(
+                i.toString(), Map<dynamic, dynamic>.from(value)));
+          }
+        }
+      }
+      return out;
+    });
+  }
+
+  /// Save a manual drawer correction for [day]. [amount] is signed:
+  /// positive adds cash to the drawer, negative removes it. The
+  /// timestamp is noon local on [day], so the correction buckets to
+  /// that day under the UTC-to-local rule every other writer uses.
+  /// Throws when the write is refused (e.g. the database rules for
+  /// the new node have not been deployed yet) — the caller surfaces it.
+  Future<void> addDailyCashAdjustment({
+    required DateTime day,
+    required double amount,
+    required String reason,
+  }) async {
+    final at = DateTime(day.year, day.month, day.day, 12);
+    await _database.ref(FirebasePaths.dailyCashAdjustments).push().set({
+      'amount': amount,
+      'reason': reason,
+      'timestamp': at.toIso8601String(),
+      'logged_by': 'Mobile Admin',
+    });
+  }
+
   Stream<DailyCashSummary> getDailyCashStream(DateTime day) {
     final dayStart = DateTime(day.year, day.month, day.day);
     final controller = StreamController<DailyCashSummary>();
@@ -949,6 +999,7 @@ class FirebaseService {
     List<KhataCashEntry>? khata;
     List<CustomerModel>? customers;
     List<DailyClosingModel>? closings;
+    List<DailyCashAdjustment>? adjustments;
     var started = false;
     final subscriptions = <StreamSubscription>[];
 
@@ -973,6 +1024,7 @@ class FirebaseService {
           khata == null ||
           customers == null ||
           closings == null ||
+          adjustments == null ||
           controller.isClosed) {
         return;
       }
@@ -1046,6 +1098,19 @@ class FirebaseService {
           timestamp: AppDateUtils.parseDateTime(k.timestamp),
         ));
       }
+      for (final a in adjustments!) {
+        final d = localDay(a.timestamp);
+        if (d == null) continue;
+        if (a.amount == 0) continue;
+        events.add(CashFlowEvent(
+          kind: CashFlowKind.adjustment,
+          day: d,
+          amount: a.amount,
+          label: a.reason.isEmpty ? 'Drawer correction' : a.reason,
+          detail: timeLabel(a.timestamp),
+          timestamp: AppDateUtils.parseDateTime(a.timestamp),
+        ));
+      }
 
       double? counted;
       final dayKey =
@@ -1112,6 +1177,20 @@ class FirebaseService {
             emitIfReady();
           },
           onError: (e) => print('Daily cash closings stream error: $e'),
+        ),
+        getDailyCashAdjustmentsStream().listen(
+          (v) {
+            adjustments = v;
+            emitIfReady();
+          },
+          // The corrections node needs a rules deploy; until then the
+          // read is refused. Degrade to "no corrections" instead of
+          // hanging the whole page on one missing node.
+          onError: (e) {
+            print('Daily cash adjustments stream error: $e');
+            adjustments = [];
+            emitIfReady();
+          },
         ),
       ]);
     };

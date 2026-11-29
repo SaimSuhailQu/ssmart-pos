@@ -166,5 +166,56 @@ void main() {
       expect(s.todaysEvents.first.kind, CashFlowKind.expense);
       expect(s.todaysEvents.last.kind, CashFlowKind.cashSale);
     });
+
+    test('positive correction adds cash, negative removes it', () {
+      final events = [
+        ...day1Events(),
+        _event(CashFlowKind.adjustment, day1, 2000,
+            timestamp: DateTime(2026, 11, 28, 15)),
+        _event(CashFlowKind.adjustment, day1, -500,
+            timestamp: DateTime(2026, 11, 28, 16)),
+      ];
+      final s = summarizeDailyCash(day1, events);
+      expect(s.adjustmentsIn, 2000);
+      expect(s.adjustmentInCount, 1);
+      expect(s.adjustmentsOut, 500);
+      expect(s.adjustmentOutCount, 1);
+      expect(s.totalIn, 8000);
+      expect(s.totalOut, 3300);
+      expect(s.closingCash, 4700);
+    });
+
+    test('a correction on an earlier day carries into later openings', () {
+      final events = [
+        _event(CashFlowKind.adjustment, day1, 10000,
+            timestamp: DateTime(2026, 11, 28, 9)),
+      ];
+      final s = summarizeDailyCash(day2, events);
+      expect(s.openingCash, 10000);
+      expect(s.hasHistory, isTrue);
+      expect(s.closingCash, 10000);
+    });
+  });
+
+  group('DailyCashAdjustment.fromMap', () {
+    test('parses signed amounts and keeps the reason', () {
+      final a = DailyCashAdjustment.fromMap('k1', {
+        'amount': -750,
+        'reason': 'Cash taken home',
+        'timestamp': '2026-11-28T12:00:00.000',
+      });
+      expect(a.id, 'k1');
+      expect(a.amount, -750);
+      expect(a.reason, 'Cash taken home');
+      expect(a.timestamp, '2026-11-28T12:00:00.000');
+    });
+
+    test('string amounts and missing fields do not crash', () {
+      final a = DailyCashAdjustment.fromMap('k2', {'amount': '250.5'});
+      expect(a.amount, 250.5);
+      expect(a.reason, '');
+      final empty = DailyCashAdjustment.fromMap('k3', {});
+      expect(empty.amount, 0);
+    });
   });
 }

@@ -1,9 +1,11 @@
 /// Daily cash (drawer) computation — pure Dart, no Flutter imports.
 ///
 /// The Daily Cash page is a COMPUTED view over the nodes the shop already
-/// writes (sales, customer_khata, purchase_orders, expenses). Nothing new
-/// is written and no new Firebase node is needed, so this works under the
-/// whitelisted database rules without a rules deploy.
+/// writes (sales, customer_khata, purchase_orders, expenses), plus one
+/// small node for manual drawer corrections (`daily_cash_adjustments`).
+/// The corrections node needs a line in `database.rules.json` (whitelist,
+/// default deny) and a rules deploy before a correction can be SAVED;
+/// reading the page works without it (no corrections, never a hang).
 ///
 /// Cash-flow rules (the shop's drawer logic):
 /// - Cash sales ADD cash. Card / JazzCash / EasyPaisa / Bank Transfer sales
@@ -52,11 +54,45 @@ enum CashFlowKind {
   khataLoan,
   vendorPayment,
   expense,
+
+  /// A manual drawer correction, saved by the shopkeeper. The amount is
+  /// SIGNED: positive adds cash to the drawer, negative removes it.
+  /// Never treat it as a pure in/out kind — see summarizeDailyCash.
+  adjustment,
 }
 
 extension CashFlowKindX on CashFlowKind {
-  /// True for money coming INTO the drawer.
+  /// True for money coming INTO the drawer. Adjustments are signed and
+  /// are deliberately neither: callers must look at the amount's sign.
   bool get isIn => this == CashFlowKind.cashSale || this == CashFlowKind.khataReceived;
+}
+
+/// One manual drawer correction, as stored under
+/// `daily_cash_adjustments`. [amount] is signed: + adds cash, − removes.
+class DailyCashAdjustment {
+  final String id;
+  final double amount;
+  final String reason;
+  final String timestamp;
+
+  const DailyCashAdjustment({
+    required this.id,
+    required this.amount,
+    required this.reason,
+    required this.timestamp,
+  });
+
+  factory DailyCashAdjustment.fromMap(String id, Map<dynamic, dynamic> json) {
+    final raw = json['amount'];
+    return DailyCashAdjustment(
+      id: id,
+      amount: raw is num
+          ? raw.toDouble()
+          : (double.tryParse(raw?.toString() ?? '') ?? 0.0),
+      reason: json['reason']?.toString() ?? '',
+      timestamp: json['timestamp']?.toString() ?? '',
+    );
+  }
 }
 
 /// A single khata ledger entry, as read from `customer_khata/<customerId>`.
@@ -94,6 +130,10 @@ class DailyCashSummary {
   final int vendorPaymentCount;
   final double expenses;
   final int expenseCount;
+  final double adjustmentsIn;
+  final int adjustmentInCount;
+  final double adjustmentsOut;
+  final int adjustmentOutCount;
 
   /// The shopkeeper's counted figure from a Daily Closing record, when one
   /// exists for this day. Shown for comparison only — never part of the math.
@@ -119,13 +159,17 @@ class DailyCashSummary {
     required this.vendorPaymentCount,
     required this.expenses,
     required this.expenseCount,
+    required this.adjustmentsIn,
+    required this.adjustmentInCount,
+    required this.adjustmentsOut,
+    required this.adjustmentOutCount,
     required this.countedClosing,
     required this.todaysEvents,
     required this.hasHistory,
   });
 
-  double get totalIn => cashSales + khataReceived;
-  double get totalOut => khataLoans + vendorPayments + expenses;
+  double get totalIn => cashSales + khataReceived + adjustmentsIn;
+  double get totalOut => khataLoans + vendorPayments + expenses + adjustmentsOut;
   double get net => totalIn - totalOut;
   double get closingCash => openingCash + net;
 
@@ -191,9 +235,16 @@ DailyCashSummary summarizeDailyCash(
   var vendorPaymentCount = 0;
   var expenses = 0.0;
   var expenseCount = 0;
+  var adjustmentsIn = 0.0;
+  var adjustmentInCount = 0;
+  var adjustmentsOut = 0.0;
+  var adjustmentOutCount = 0;
   final todays = <CashFlowEvent>[];
 
-  double signed(CashFlowEvent e) => e.kind.isIn ? e.amount : -e.amount;
+  double signed(CashFlowEvent e) =>
+      e.kind == CashFlowKind.adjustment
+          ? e.amount // signed as stored
+          : (e.kind.isIn ? e.amount : -e.amount);
 
   for (final e in allEvents) {
     if (_isBeforeDay(e.day, dayStart)) {
@@ -213,6 +264,14 @@ DailyCashSummary summarizeDailyCash(
       } else if (e.kind == CashFlowKind.vendorPayment) {
         vendorPayments += e.amount;
         vendorPaymentCount++;
+      } else if (e.kind == CashFlowKind.adjustment) {
+        if (e.amount >= 0) {
+          adjustmentsIn += e.amount;
+          adjustmentInCount++;
+        } else {
+          adjustmentsOut += -e.amount;
+          adjustmentOutCount++;
+        }
       } else {
         expenses += e.amount;
         expenseCount++;
@@ -242,6 +301,10 @@ DailyCashSummary summarizeDailyCash(
     vendorPaymentCount: vendorPaymentCount,
     expenses: expenses,
     expenseCount: expenseCount,
+    adjustmentsIn: adjustmentsIn,
+    adjustmentInCount: adjustmentInCount,
+    adjustmentsOut: adjustmentsOut,
+    adjustmentOutCount: adjustmentOutCount,
     countedClosing: countedClosing,
     todaysEvents: todays,
     hasHistory: hasHistory,

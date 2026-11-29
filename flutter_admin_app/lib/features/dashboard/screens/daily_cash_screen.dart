@@ -86,6 +86,11 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
         backgroundColor: GraphiteTheme.screenBase,
         actions: [
           IconButton(
+            icon: const Icon(CupertinoIcons.plus_circle),
+            tooltip: 'Adjust drawer cash',
+            onPressed: _showAdjustDialog,
+          ),
+          IconButton(
             icon: const Icon(CupertinoIcons.calendar),
             tooltip: 'Pick a date',
             onPressed: _pickDate,
@@ -244,6 +249,13 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                   count: s.khataReceivedCount,
                   countLabel: 'entries',
                 ),
+                if (s.adjustmentInCount > 0)
+                  _flowRow(
+                    'Drawer corrections',
+                    s.adjustmentsIn,
+                    count: s.adjustmentInCount,
+                    countLabel: 'entries',
+                  ),
                 const Divider(color: GraphiteTheme.cardBorder),
                 _flowRow('Total in', s.totalIn, bold: true),
               ],
@@ -280,6 +292,14 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                   countLabel: 'entries',
                   out: true,
                 ),
+                if (s.adjustmentOutCount > 0)
+                  _flowRow(
+                    'Drawer corrections',
+                    s.adjustmentsOut,
+                    count: s.adjustmentOutCount,
+                    countLabel: 'entries',
+                    out: true,
+                  ),
                 const Divider(color: GraphiteTheme.cardBorder),
                 _flowRow('Total out', s.totalOut, bold: true, out: true),
               ],
@@ -295,7 +315,9 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
           const Text(
             'Picked up automatically: cash sales, khata Wasool and Udhaar, '
             'vendor cash payments and expenses. Card, JazzCash, EasyPaisa, '
-            'bank-transfer and Khata-credit sales never touch the drawer.',
+            'bank-transfer and Khata-credit sales never touch the drawer. '
+            'Use the + button above to correct the drawer when the counted '
+            'cash does not match.',
             style: TextStyle(color: GraphiteTheme.slate, fontSize: 12),
             textAlign: TextAlign.center,
           ),
@@ -422,7 +444,14 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
           ),
           const SizedBox(height: 4),
           ...s.todaysEvents.map((e) {
-            final isIn = e.kind.isIn;
+            // Adjustments carry a signed amount: direction comes from
+            // the sign, and the row shows the absolute value.
+            final isIn = e.kind == CashFlowKind.adjustment
+                ? e.amount >= 0
+                : e.kind.isIn;
+            final shownAmount = e.kind == CashFlowKind.adjustment
+                ? e.amount.abs()
+                : e.amount;
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 7),
               child: Row(
@@ -462,7 +491,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                     ),
                   ),
                   Text(
-                    '${isIn ? '+' : '−'}${_money(e.amount)}',
+                    '${isIn ? '+' : '−'}${_money(shownAmount)}',
                     style: TextStyle(
                       color: isIn
                           ? AppTheme.successGreen
@@ -492,6 +521,170 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
         return 'Vendor payment';
       case CashFlowKind.expense:
         return 'Expense';
+      case CashFlowKind.adjustment:
+        return 'Correction';
+    }
+  }
+
+  /// Manual drawer correction: trues the computed cash up when the
+  /// drawer held float before records began, or cash was taken home
+  /// unrecorded. The correction lands on the selected day and flows
+  /// through the opening chain like any other movement.
+  Future<void> _showAdjustDialog() async {
+    final amountCtrl = TextEditingController();
+    final reasonCtrl = TextEditingController();
+    var added = true;
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surfaceDark,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+            top: 20,
+            left: 20,
+            right: 20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Adjust drawer cash · ${_dateLabel(_selectedDate)}',
+                      style: GraphiteTheme.bodyStrong.copyWith(fontSize: 16),
+                    ),
+                    IconButton(
+                      icon: const Icon(CupertinoIcons.xmark_circle,
+                          color: GraphiteTheme.slate),
+                      onPressed: () => Navigator.pop(ctx, false),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Use this when the counted drawer does not match the computed cash — e.g. float from before records began, or cash taken home. The correction applies to this day and carries forward into every later day.',
+                  style: TextStyle(color: GraphiteTheme.slate, fontSize: 12.5),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Cash added'),
+                      selected: added,
+                      selectedColor:
+                          AppTheme.successGreen.withValues(alpha: 0.3),
+                      onSelected: (_) => setSheetState(() => added = true),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text('Cash removed'),
+                      selected: !added,
+                      selectedColor:
+                          GraphiteTheme.errorRed.withValues(alpha: 0.3),
+                      onSelected: (_) => setSheetState(() => added = false),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  style: const TextStyle(color: AppTheme.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Amount (Rs.)',
+                    prefixIcon: Icon(CupertinoIcons.money_dollar),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: reasonCtrl,
+                  textCapitalization: TextCapitalization.sentences,
+                  style: const TextStyle(color: AppTheme.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Reason (e.g. opening float, cash taken home)',
+                    prefixIcon: Icon(CupertinoIcons.pencil),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primaryCyan,
+                      foregroundColor: Colors.black,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () async {
+                      final amount =
+                          double.tryParse(amountCtrl.text.trim()) ?? 0;
+                      if (amount <= 0) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Enter an amount greater than zero.'),
+                            backgroundColor: AppTheme.errorRed,
+                          ),
+                        );
+                        return;
+                      }
+                      final reason = reasonCtrl.text.trim().isEmpty
+                          ? 'Drawer correction'
+                          : reasonCtrl.text.trim();
+                      try {
+                        await context
+                            .read<FirebaseService>()
+                            .addDailyCashAdjustment(
+                              day: _selectedDate,
+                              amount: added ? amount : -amount,
+                              reason: reason,
+                            );
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Could not save the correction: $e. If the database rules have not been deployed yet, deploy database.rules.json first.',
+                            ),
+                            backgroundColor: AppTheme.errorRed,
+                            duration: const Duration(seconds: 6),
+                          ),
+                        );
+                      }
+                    },
+                    child: const Text(
+                      'Save correction',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Drawer correction saved.'),
+          backgroundColor: AppTheme.successGreen,
+        ),
+      );
     }
   }
 
