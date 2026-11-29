@@ -23,6 +23,16 @@ class FirebaseService {
 
   // Connection status
   ConnectionStatus _currentStatus = ConnectionStatus.connecting;
+
+  /// Last time the RTDB connection was confirmed up. Null until the
+  /// first online confirmation this session. While online the live
+  /// streams keep data flowing, so the last online moment is the
+  /// last sync moment the offline banner reports.
+  DateTime? _lastOnlineAt;
+  DateTime? get lastOnlineAt => _lastOnlineAt;
+
+  /// Whether the phone is currently known to be offline.
+  bool get isOffline => _currentStatus == ConnectionStatus.offline;
   final _connectionStatusController = StreamController<ConnectionStatus>.broadcast();
 
   // In-memory caches to prevent screen blinking and redundant queries
@@ -246,6 +256,7 @@ class FirebaseService {
       _database.ref(FirebasePaths.vendors).keepSynced(true);
       _database.ref(FirebasePaths.purchaseOrders).keepSynced(true);
       _database.ref(FirebasePaths.dailyClosings).keepSynced(true);
+      _database.ref(FirebasePaths.dailyCashAdjustments).keepSynced(true);
       _database.ref('customer_khata').keepSynced(true);
     } catch (e) {
       print('keepSynced error: $e');
@@ -258,6 +269,7 @@ class FirebaseService {
     connectedRef.onValue.listen((event) {
       final isConnected = event.snapshot.value as bool? ?? false;
       _currentStatus = isConnected ? ConnectionStatus.online : ConnectionStatus.offline;
+      if (isConnected) _lastOnlineAt = DateTime.now();
       if (!_connectionStatusController.isClosed) {
         _connectionStatusController.add(_currentStatus);
       }

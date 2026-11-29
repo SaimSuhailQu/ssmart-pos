@@ -13,6 +13,7 @@ import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_loading_indicator.dart';
 import 'package:ssmart_pos_admin/core/widgets/barcode_scanner_sheet.dart';
 import 'package:ssmart_pos_admin/core/widgets/glass_card.dart';
+import 'package:ssmart_pos_admin/core/widgets/offline_banner.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
@@ -691,10 +692,16 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
           ),
         );
       } else {
+        // Offline, the sale is recorded locally and syncs later — say
+        // so, instead of the plain "recorded" that reads as synced.
+        final offline = context.read<FirebaseService>().isOffline;
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Sale successfully recorded & stock updated!'),
-            backgroundColor: AppTheme.successGreen,
+          SnackBar(
+            content: Text(offline
+                ? 'Sale recorded on this phone — it will sync when you are back online.'
+                : 'Sale successfully recorded & stock updated!'),
+            backgroundColor:
+                offline ? AppTheme.warningOrange : AppTheme.successGreen,
           ),
         );
       }
@@ -834,7 +841,11 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
           ),
         ),
       ),
-      body: StreamBuilder<List<Product>>(
+      body: Column(
+        children: [
+          const OfflineBanner(),
+          Expanded(
+            child: StreamBuilder<List<Product>>(
         initialData: firebaseService.cachedProducts,
         stream: _productsStream,
         builder: (context, snapshot) {
@@ -1065,7 +1076,9 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
             ],
           );
         },
-      ),
+        ),
+        ),
+      ],
     );
   }
 }

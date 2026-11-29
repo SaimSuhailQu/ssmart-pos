@@ -10,6 +10,7 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
+import 'package:ssmart_pos_admin/core/widgets/offline_banner.dart';
 import 'package:ssmart_pos_admin/core/widgets/pressable.dart';
 import 'package:ssmart_pos_admin/core/widgets/graphite_page_route.dart';
 import 'package:ssmart_pos_admin/core/widgets/liquid_scaffold.dart';
@@ -507,6 +508,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       body: Column(
         children: [
           const LicenseBanner(),
+          const OfflineBanner(),
           Expanded(
             child: RefreshIndicator(
               onRefresh: _handleRefresh,
