@@ -4,6 +4,31 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.6.7] — 2026-11-29
+
+### Print relay: iPhone prints via the Android + USB printer (Flutter admin app)
+- The BC97AC is plugged into the Android, so the iPhone could not print
+  to it. New shop-Wi-Fi relay: the Android shares its saved USB printer
+  (HTTP + UDP discovery, 6-digit PIN pairing), the iPhone builds the
+  bill bytes and sends them over, the Android prints. No new
+  dependencies, no Firebase node. The Android app must be open with
+  sharing on; both phones on the same Wi-Fi. Untested on real devices
+  — the two-phone test is still owed.
+
+### One bill design, both phones
+- The phone USB bill now uses the laptop bill's design (Inv/Date +
+  Cashier/Time rows, price x qty item rows, Rs. with 2 decimals,
+  per-method Paid via rows). Both bills end with THANKS FOR YOUR
+  VISIT, and both print the shop number and 0310-8868690.
+
+### Fixes
+- Dashboard Refresh no longer crashes with "Stream has already been
+  listened to" (the v2.6.4 regression: one stream probed and then
+  handed to the StreamBuilder).
+- Customer Khata: the PKR total card now scrolls away with the list
+  instead of staying pinned; only the search box stays on top. The
+  total label wraps instead of truncating.
+
 ## [2.6.6] — 2026-11-29
 
 ### Daily Cash drawer page (Flutter admin app)

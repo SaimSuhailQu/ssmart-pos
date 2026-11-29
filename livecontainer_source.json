@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.6.6",
-      "versionDate": "2026-11-29T12:40:00Z",
-      "versionDescription": "SSmart POS v2.6.6 — Daily Cash drawer page (opening/closing + tomorrow's opening, cash sales, khata Wasool/Udhaar, vendor cash payments, expenses), Android USB OTG receipt printing, and Khata Entry with Give Loan first and as the default.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.6.6/ssmartpos.ipa",
+      "version": "2.6.7",
+      "versionDate": "2026-11-29T16:45:00Z",
+      "versionDescription": "SSmart POS v2.6.7 — print relay (iPhone prints via the Android + USB printer over shop Wi-Fi), one bill design on both phones with 0310-8868690, dashboard Refresh crash fixed, and the Khata PKR total scrolls away with the list.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.6.7/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.6.7 Released!",
+      "identifier": "release-v2.6.7",
+      "caption": "SSmart POS v2.6.7 Update — iPhone prints via Android relay, one bill design + 0310-8868690, Refresh crash fixed, Khata total scrolls away",
+      "date": "2026-11-29",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.6.6 Released!",
       "identifier": "release-v2.6.6",
