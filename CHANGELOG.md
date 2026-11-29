@@ -4,6 +4,27 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.6.6] — 2026-11-29
+
+### Daily Cash drawer page (Flutter admin app)
+- New Daily Cash page (Dashboard → Daily Closing → Daily Cash): opening
+  cash chained from prior days, cash sales in, khata Wasool in, Udhaar
+  given / vendor cash payments / expenses out, closing cash, and
+  tomorrow's opening cash. A vendor payment made today automatically
+  reduces tomorrow's cash. Card, JazzCash, EasyPaisa, bank-transfer and
+  Khata-credit sales never touch the drawer; split bills count only
+  their cash part. Computed live from the existing Firebase records —
+  no new node, no rules change. The counted Daily Closing figure is
+  shown alongside for comparison.
+- Khata Entry dialog: Give Loan (Udhaar) chip now comes first and is
+  the default selection; Cash Received (Wasool) second.
+
+### Android USB OTG receipt printing (Flutter admin app)
+- Print bills straight to the shop's BlackCopper BC97AC over a USB OTG
+  cable from the Galaxy S8 — no driver app. Hand-rolled MethodChannel
+  + pure-Dart ESC/POS builder, USB Printer (OTG) settings screen, Print
+  USB button on the receipt sheet. Paper size must be set to 80mm.
+
 ## [2.6.5] — 2026-10-25
 
 ### Fix: v2.6.4's laptop build never shipped
