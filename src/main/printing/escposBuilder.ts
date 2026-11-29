@@ -128,7 +128,7 @@ export function buildReceiptBytes(r: ReceiptData): Buffer {
     parts.push(barcode(`SSM${String(r.saleId).padStart(8, '0')}`));
     parts.push(text(''));
   }
-  parts.push(text('Thank you for shopping with us!'));
+  parts.push(text('THANKS FOR YOUR VISIT'));
   for (const f of r.footerLines ?? []) parts.push(text(f));
   parts.push(feed(4), cut());
   return Buffer.concat(parts);

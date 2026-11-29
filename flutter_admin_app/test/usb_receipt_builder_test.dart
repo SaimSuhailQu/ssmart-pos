@@ -85,7 +85,7 @@ void main() {
       ));
       final subtotal = lines.firstWhere((l) => l.startsWith('Subtotal:'));
       expect(subtotal.length, 32);
-      expect(subtotal.endsWith('PKR 100'), isTrue);
+      expect(subtotal.endsWith('Rs. 100.00'), isTrue);
     });
 
     test('contains store header, item, and double-size TOTAL', () {
@@ -93,7 +93,7 @@ void main() {
       final text = String.fromCharCodes(bytes);
       expect(text, contains('SS MART'));
       expect(text, contains('TEST ITEM'));
-      expect(text, contains('TOTAL: PKR 100'));
+      expect(text, contains('TOTAL: Rs. 100.00'));
       // GS ! 0x11 (double size) is emitted for the store name and TOTAL.
       expect(_containsSequence(bytes, [0x1D, 0x21, 0x11]), isTrue);
     });
@@ -126,7 +126,7 @@ void main() {
         _sale(items: const [], subtotal: 0, total: 0, tendered: 0),
       );
       final text = String.fromCharCodes(bytes);
-      expect(text, contains('TOTAL: PKR 0'));
+      expect(text, contains('TOTAL: Rs. 0.00'));
       expect(bytes.sublist(bytes.length - 2), [0x56, 0x01]);
     });
 
@@ -191,6 +191,58 @@ void main() {
       expect(settings.device, isNull);
       expect(settings.paperSize, UsbPaperSize.mm58);
       expect(settings.autoPrint, isFalse);
+    });
+  });
+
+  group('Unified bill layout (desktop design)', () {
+    test('meta rows, both phone numbers, and Android thanks footer',
+        () {
+      final text = String.fromCharCodes(
+          UsbReceiptBuilder.buildSaleReceipt(_sale()));
+      expect(text, contains('Inv #: 1764000000000'));
+      expect(text, contains('Date: 24/11/2026'));
+      expect(text, contains('Cashier: Mobile Admin'));
+      expect(text, contains('Ph: 0316-5915787'));
+      expect(text, contains('Ph: 0310-8868690'));
+      expect(text, contains('THANKS FOR YOUR VISIT'));
+      expect(text, contains('Software Developed By: SSQ'));
+      // Desktop item-row shape: unit price x qty, plain 2-decimal total.
+      expect(text, contains('50.00 x 2'));
+      expect(text, contains('100.00'));
+      expect(text, isNot(contains('PKR')));
+    });
+
+    test('split payments list each method like the desktop bill', () {
+      final sale = Sale(
+        id: '1764000000000',
+        subtotal: 100,
+        tax: 0,
+        discount: 0,
+        total: 100,
+        paymentMethod: 'Cash',
+        amountTendered: 100,
+        changeGiven: 0,
+        timestamp: '2026-11-24T14:06:00.000',
+        userName: 'Mobile Admin',
+        items: [
+          SaleItem(
+            productId: 1,
+            productName: 'Test Item',
+            quantity: 2,
+            price: 50,
+          ),
+        ],
+        payments: const [
+          PaymentDetail(method: 'Cash', amount: 60),
+          PaymentDetail(method: 'JazzCash', amount: 40),
+        ],
+      );
+      final text = String.fromCharCodes(
+          UsbReceiptBuilder.buildSaleReceipt(sale));
+      expect(text, contains('Paid via Cash:'));
+      expect(text, contains('Paid via JazzCash:'));
+      expect(text, contains('Rs. 60.00'));
+      expect(text, contains('Rs. 40.00'));
     });
   });
 }

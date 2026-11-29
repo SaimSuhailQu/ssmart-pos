@@ -82,9 +82,20 @@ export function enqueueReceiptJob(
   }));
   const tendered = payments.reduce((s, p) => s + p.amountMinor, 0);
 
+  // The shop's own number is printed on every bill, next to the
+  // address lines from settings. Appended here (not in the setting)
+  // so it survives a settings reset, and skipped when the setting
+  // already carries it, so it is never printed twice.
+  const storeLines = (getSetting('store.address_lines') ?? '')
+      .split('|')
+      .filter(Boolean);
+  if (!storeLines.some((l) => l.includes('0310-8868690'))) {
+    storeLines.push('Ph: 0310-8868690');
+  }
+
   const data: ReceiptData = {
     storeName: getSetting('store.name') ?? 'SS MART',
-    storeLines: (getSetting('store.address_lines') ?? '').split('|').filter(Boolean),
+    storeLines,
     saleId,
     cashier: cashierName ?? 'Cashier',
     customer: typeof payment.customerName === 'string' ? payment.customerName : undefined,

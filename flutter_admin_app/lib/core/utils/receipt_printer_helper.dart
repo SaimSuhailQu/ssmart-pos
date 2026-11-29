@@ -22,6 +22,7 @@ class ReceiptPrinterHelper {
     String storeName = 'SS MART',
     String storeAddress = 'Old Lakar Mandi, Opposite Railway Station, Havelian',
     String storePhone = '0316-5915787',
+    String storePhone2 = '0310-8868690',
   }) {
     final buffer = StringBuffer();
     final width = 38; // 58mm standard character width
@@ -45,6 +46,7 @@ class ReceiptPrinterHelper {
     buffer.writeln(center('Old Lakar Mandi'));
     buffer.writeln(center('Opposite Railway Station, Havelian'));
     buffer.writeln(center('Ph: $storePhone'));
+    buffer.writeln(center('Ph: $storePhone2'));
     buffer.writeln(line());
     buffer.writeln(formatRow('Inv #: ${sale.id}', ''));
     buffer.writeln(formatRow('Date: ${sale.timestamp.length >= 16 ? sale.timestamp.substring(0, 16) : sale.timestamp}', ''));
@@ -378,6 +380,7 @@ class ReceiptPrinterHelper {
                             Text('Old Lakar Mandi', style: TextStyle(color: Colors.black87, fontSize: 11)),
                             Text('Opposite Railway Station, Havelian', style: TextStyle(color: Colors.black87, fontSize: 11)),
                             Text('Ph: 0316-5915787', style: TextStyle(color: Colors.black87, fontSize: 11, fontWeight: FontWeight.bold)),
+                            Text('Ph: 0310-8868690', style: TextStyle(color: Colors.black87, fontSize: 11, fontWeight: FontWeight.bold)),
                             SizedBox(height: 6),
                             Divider(color: Colors.black, thickness: 1.5),
                           ],

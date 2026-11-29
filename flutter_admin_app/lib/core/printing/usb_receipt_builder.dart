@@ -70,7 +70,27 @@ class UsbReceiptBuilder {
     return out.toString();
   }
 
-  static String money(double amount) => 'PKR ${amount.toStringAsFixed(0)}';
+  static String money(double amount) => 'Rs. ${amount.toStringAsFixed(2)}';
+
+  /// Date + time parts of a sale timestamp, desktop style:
+  /// `29/11/2026` and `08:49 PM`. Falls back to the raw string for
+  /// the date when the timestamp cannot be parsed — never guesses.
+  static ({String date, String time}) _dateAndTime(String timestamp) {
+    final parsed = DateTime.tryParse(timestamp);
+    if (parsed == null) {
+      return (
+        date: timestamp.length >= 10 ? timestamp.substring(0, 10) : timestamp,
+        time: '',
+      );
+    }
+    final hour12 = parsed.hour % 12 == 0 ? 12 : parsed.hour % 12;
+    return (
+      date:
+          '${parsed.day.toString().padLeft(2, '0')}/${parsed.month.toString().padLeft(2, '0')}/${parsed.year}',
+      time:
+          '${hour12.toString().padLeft(2, '0')}:${parsed.minute.toString().padLeft(2, '0')} ${parsed.hour < 12 ? 'AM' : 'PM'}',
+    );
+  }
 
   /// Format an ISO-8601 timestamp the way the phone receipt preview
   /// shows it (`24 Nov 2026  2:06 PM`). Falls back to the raw string
@@ -104,6 +124,12 @@ class UsbReceiptBuilder {
   }
 
   /// Build the full receipt for [sale] at [paperSize].
+  ///
+  /// Layout mirrors the laptop bill (`src/main/printing/escposBuilder.ts`):
+  /// same header, same two-column Inv/Date + Cashier/Time rows, same
+  /// item rows, same totals, same barcode. The two deliberate
+  /// differences are the footer — `THANKS FOR YOUR VISIT`, the
+  /// Android bill's line — and the second phone number.
   static List<int> buildSaleReceipt(
     Sale sale, {
     UsbPaperSize paperSize = UsbPaperSize.mm58,
@@ -111,6 +137,7 @@ class UsbReceiptBuilder {
     String storeAddress1 = 'Old Lakar Mandi',
     String storeAddress2 = 'Opposite Railway Station, Havelian',
     String storePhone = '0316-5915787',
+    String storePhone2 = '0310-8868690',
   }) {
     final width = paperSize.columns;
     final out = <int>[];
@@ -140,16 +167,18 @@ class UsbReceiptBuilder {
     text(storeAddress1);
     text(storeAddress2);
     text('Ph: $storePhone');
+    text('Ph: $storePhone2');
     divider();
 
     out.addAll(_alignLeft());
-    text('Bill #${sale.id}');
-    text(formatTimestamp(sale.timestamp));
-    if (sale.userName != null && sale.userName!.isNotEmpty) {
-      text('Cashier: ${sale.userName}');
-    }
+    final when = _dateAndTime(sale.timestamp);
+    row('Inv #: ${sale.id}', 'Date: ${when.date}');
+    final cashier = sale.userName?.isNotEmpty == true
+        ? sale.userName!
+        : 'Cashier';
+    row('Cashier: $cashier', 'Time: ${when.time}');
     if (sale.customerName != null && sale.customerName!.isNotEmpty) {
-      text('Customer: ${sale.customerName}');
+      row('Customer:', sale.customerName!);
     }
     divider();
 
@@ -160,8 +189,8 @@ class UsbReceiptBuilder {
       text(name.length > width ? name.substring(0, width) : name);
       out.addAll(_boldOff());
       row(
-        '${item.quantity}x @ ${item.price.toStringAsFixed(0)}',
-        money(item.total),
+        '${item.price.toStringAsFixed(2)} x ${item.quantity}',
+        item.total.toStringAsFixed(2),
       );
     }
     divider();
@@ -183,21 +212,27 @@ class UsbReceiptBuilder {
     out.addAll(_alignLeft());
     divider('=');
 
-    row('Payment:', sale.paymentMethod);
-    if (sale.amountTendered > 0) {
-      row('Tendered:', money(sale.amountTendered));
-      if (sale.changeGiven > 0) {
-        row('Change:', money(sale.changeGiven));
+    final payments = sale.payments;
+    if (payments != null && payments.isNotEmpty) {
+      for (final p in payments) {
+        row('Paid via ${p.method}:', money(p.amount));
       }
+    } else {
+      row('Payment:', sale.paymentMethod);
+    }
+    row('Tendered:', money(sale.amountTendered));
+    if (sale.changeGiven > 0) {
+      row('Change:', money(sale.changeGiven));
     }
 
     divider();
     out.addAll(_alignCenter());
     // Sale ids are epoch millis, so they are safe CODE128 data and
     // match the bill number above. Non-numeric ids get no barcode
-    // rather than a barcode that scans as something else.
+    // rather than a barcode that scans as something else. Short
+    // numeric ids are zero-padded like the desktop builder.
     if (RegExp(r'^\d+$').hasMatch(sale.id)) {
-      out.addAll(_barcode('SSM${sale.id}'));
+      out.addAll(_barcode('SSM${sale.id.padLeft(8, '0')}'));
       text('');
     }
     text('THANKS FOR YOUR VISIT');
