@@ -232,7 +232,7 @@ void main() {
             price: 50,
           ),
         ],
-        payments: const [
+        payments: [
           PaymentDetail(method: 'Cash', amount: 60),
           PaymentDetail(method: 'JazzCash', amount: 40),
         ],

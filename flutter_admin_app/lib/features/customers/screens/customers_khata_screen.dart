@@ -155,10 +155,16 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
             return matchesText || matchesPhone;
           }).toList();
 
-          return Column(
-            children: [
+          // One scrollable: the PKR total card scrolls away above
+          // the list, and only the search box stays pinned. The old
+          // Column pinned the total + search and scrolled just the
+          // cards, so the big total ate screen space the whole way
+          // down the list.
+          return CustomScrollView(
+            slivers: [
               // Hero Metric Card — Noir Graphite Signature Styling
-              Container(
+              SliverToBoxAdapter(
+                child: Container(
                 margin: const EdgeInsets.all(AppTheme.spacingM),
                 padding: const EdgeInsets.all(AppTheme.spacingL),
                 decoration: GraphiteTheme.platinumCardDecoration,
@@ -172,7 +178,10 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           Text(
                             'TOTAL CUSTOMER UDHAAR (LOAN)',
                             style: GraphiteTheme.eyebrow,
-                            maxLines: 1,
+                            // Two lines: the full label was ellipsised
+                            // to "TOTAL CUSTOMER UDHAAR (L…" on narrow
+                            // phones next to the book icon.
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                           ),
                           const SizedBox(height: 6),
@@ -210,33 +219,49 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                     ),
                   ],
                 ),
-              ),
-
-              // Search Box
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
-                child: CupertinoSearchTextField(
-                  controller: _searchController,
-                  placeholder: 'Search customer name or phone...',
-                  onChanged: (value) {
-                    setState(() {
-                      _searchQuery = value;
-                    });
-                  },
-                  onSuffixTap: () {
-                    _searchController.clear();
-                    setState(() {
-                      _searchQuery = '';
-                    });
-                  },
                 ),
               ),
-              const SizedBox(height: AppTheme.spacingM),
+
+              // Search Box — pinned while the list scrolls under it.
+              SliverPersistentHeader(
+                pinned: true,
+                delegate: _KhataSearchHeaderDelegate(
+                  child: Container(
+                    color: GraphiteTheme.screenBase,
+                    padding: const EdgeInsets.fromLTRB(
+                      AppTheme.spacingM,
+                      0,
+                      AppTheme.spacingM,
+                      AppTheme.spacingM,
+                    ),
+                    alignment: Alignment.topCenter,
+                    child: SizedBox(
+                      height: 36,
+                      child: CupertinoSearchTextField(
+                        controller: _searchController,
+                        placeholder: 'Search customer name or phone...',
+                        onChanged: (value) {
+                          setState(() {
+                            _searchQuery = value;
+                          });
+                        },
+                        onSuffixTap: () {
+                          _searchController.clear();
+                          setState(() {
+                            _searchQuery = '';
+                          });
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ),
 
               // Customers List
-              Expanded(
-                child: filtered.isEmpty
-                    ? GraphiteEmptyState(
+              if (filtered.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: GraphiteEmptyState(
                         icon: customers.isEmpty
                             ? CupertinoIcons.person_2
                             : CupertinoIcons.search,
@@ -258,13 +283,15 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                                 });
                               },
                       )
-                    : ListView.separated(
-                        padding: const EdgeInsets.only(
-                          left: AppTheme.spacingM,
-                          right: AppTheme.spacingM,
-                          bottom: AppTheme.spacingXL * 2,
-                        ),
-                        itemCount: filtered.length,
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.only(
+                    left: AppTheme.spacingM,
+                    right: AppTheme.spacingM,
+                    bottom: AppTheme.spacingXL * 2,
+                  ),
+                  sliver: SliverList.separated(
+                    itemCount: filtered.length,
                         separatorBuilder: (_, __) => const SizedBox(height: AppTheme.spacingS),
                         itemBuilder: (context, index) {
                           final item = filtered[index];
@@ -776,4 +803,29 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
       ),
     );
   }
+}
+
+/// Fixed-height pinned header for the khata search box: the search
+/// stays on screen while the PKR total card scrolls away above it.
+/// The extent is the search field (36) plus the gap below it.
+class _KhataSearchHeaderDelegate extends SliverPersistentHeaderDelegate {
+  final Widget child;
+
+  const _KhataSearchHeaderDelegate({required this.child});
+
+  @override
+  double get minExtent => 36 + AppTheme.spacingM;
+
+  @override
+  double get maxExtent => 36 + AppTheme.spacingM;
+
+  @override
+  Widget build(
+      BuildContext context, double shrinkOffset, bool overlapsContent) {
+    return child;
+  }
+
+  @override
+  bool shouldRebuild(covariant _KhataSearchHeaderDelegate oldDelegate) =>
+      oldDelegate.child != child;
 }
