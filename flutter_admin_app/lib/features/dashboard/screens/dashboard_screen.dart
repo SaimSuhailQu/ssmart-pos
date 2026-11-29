@@ -72,9 +72,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _handleRefresh() async {
     try {
       final firebaseService = context.read<FirebaseService>();
-      final stream = firebaseService.getDashboardSalesStream();
-      _salesStream = stream;
-      await stream.first.timeout(const Duration(seconds: 4));
+      // Probe a THROWAWAY instance: .first listens to the stream, and a
+      // single-subscription stream throws "Bad state: Stream has already
+      // been listened to" if the StreamBuilder then listens to the SAME
+      // instance (v2.6.4 regression: refresh showed that error over the
+      // empty state). So the StreamBuilder gets its own fresh instance.
+      await firebaseService
+          .getDashboardSalesStream()
+          .first
+          .timeout(const Duration(seconds: 4));
+      _salesStream = firebaseService.getDashboardSalesStream();
       await Haptics.success();
       if (mounted) setState(() => _refreshCycle++);
     } catch (_) {
