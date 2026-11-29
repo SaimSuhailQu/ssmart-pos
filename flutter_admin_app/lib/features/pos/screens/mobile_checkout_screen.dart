@@ -1080,6 +1080,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
         ),
         ),
       ],
-    );
+    ),
+  );
   }
 }
