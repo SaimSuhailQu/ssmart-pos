@@ -4,6 +4,21 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.6.9] — 2026-11-29
+
+### Daily Cash: today's sale cash, tomorrow's sale cash, and khata cash
+- Pay Vendor now offers **Cash (Tomorrow)**: cash paid from tomorrow's
+  sale cash. Today's drawer is untouched; tomorrow's Daily Cash is
+  reduced instead. Plain Cash still deducts from today's sale cash at
+  once, and online / bank / wallet payments never touch the drawer.
+- Khata cash loans now deduct from today's drawer the moment they are
+  added, on the phone and the desktop. Desktop manual Udhaar entries
+  were silently dropped from Daily Cash (stored with the 'Credit /
+  Loan' marker); they now count, while loans created by a Khata sale
+  (goods on credit) still move no cash. The phone's Daily Cash stream
+  was already live; the desktop view also reloads when the app regains
+  focus.
+
 ## [2.6.8] — 2026-11-29
 
 ### Audit round: all 15 findings implemented
