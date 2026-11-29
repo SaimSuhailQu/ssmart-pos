@@ -138,7 +138,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'CASH IN DRAWER · CLOSING',
                   style: GraphiteTheme.metricLabel,
                 ),
@@ -227,7 +227,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'CASH IN',
                   style: GraphiteTheme.metricLabel,
                 ),
@@ -254,7 +254,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
+                Text(
                   'CASH OUT',
                   style: GraphiteTheme.metricLabel,
                 ),
@@ -379,7 +379,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             'COUNTED CLOSING (DAILY CLOSING RECORD)',
             style: GraphiteTheme.metricLabel,
           ),
@@ -416,7 +416,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
+          Text(
             "TODAY'S ENTRIES",
             style: GraphiteTheme.metricLabel,
           ),
