@@ -1002,6 +1002,36 @@ class FirebaseService {
     });
   }
 
+  /// One-shot snapshot of the business collections for a full-data
+  /// backup export. Licensing, user and session nodes are deliberately
+  /// NOT included: a backup file gets shared around, and those nodes
+  /// must never travel in one. Each node is read separately so one
+  /// denied node (e.g. daily_cash_adjustments before its rules deploy)
+  /// degrades to an _error entry instead of failing the whole export.
+  Future<Map<String, dynamic>> fetchBusinessDataForExport() async {
+    const nodes = <String, String>{
+      'sales': FirebasePaths.sales,
+      'products': FirebasePaths.products,
+      'customers': FirebasePaths.customers,
+      'customer_khata': 'customer_khata',
+      'expenses': FirebasePaths.expenses,
+      'vendors': FirebasePaths.vendors,
+      'purchase_orders': FirebasePaths.purchaseOrders,
+      'daily_closings': FirebasePaths.dailyClosings,
+      'items_to_bring': FirebasePaths.itemsToBring,
+      'daily_cash_adjustments': FirebasePaths.dailyCashAdjustments,
+    };
+    final entries = await Future.wait(nodes.entries.map((e) async {
+      try {
+        final snap = await _database.ref(e.value).get();
+        return MapEntry(e.key, snap.value);
+      } catch (err) {
+        return MapEntry(e.key, {'_error': err.toString()});
+      }
+    }));
+    return Map.fromEntries(entries);
+  }
+
   Stream<DailyCashSummary> getDailyCashStream(DateTime day) {
     final dayStart = DateTime(day.year, day.month, day.day);
     final controller = StreamController<DailyCashSummary>();

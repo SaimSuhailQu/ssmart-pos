@@ -9,6 +9,8 @@ import 'package:ssmart_pos_admin/core/printing/print_relay_host.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/full_data_export.dart';
+import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/offline_banner.dart';
 import 'package:ssmart_pos_admin/core/widgets/pressable.dart';
@@ -409,6 +411,43 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 _go(const QuickEntrySettingsScreen());
               } else if (value == 'usb_printer') {
                 _go(const PrinterSettingsScreen());
+              } else if (value == 'export_data') {
+                try {
+                  final result = await exportAndShareFullData(
+                    context,
+                    sharePositionOrigin:
+                        StatementPdfHelper.shareOriginFromContext(context),
+                  );
+                  if (!context.mounted) return;
+                  if (result.failedNodes.isNotEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Backup shared (${result.totalRecords} records), but these sections could not be read: ${result.failedNodes.join(', ')}. Deploy database.rules.json if a section is new.',
+                        ),
+                        backgroundColor: AppTheme.warningOrange,
+                        duration: const Duration(seconds: 6),
+                      ),
+                    );
+                  } else {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Backup shared — ${result.totalRecords} records.',
+                        ),
+                        backgroundColor: AppTheme.successGreen,
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Could not export data: $e'),
+                      backgroundColor: AppTheme.errorRed,
+                    ),
+                  );
+                }
               }
             },
             itemBuilder: (context) => [
@@ -484,6 +523,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     SizedBox(width: 8),
                     Text('USB Printer (OTG)'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'export_data',
+                child: Row(
+                  children: [
+                    Icon(
+                      CupertinoIcons.cloud_download,
+                      size: 18,
+                      color: GraphiteTheme.platinumLight,
+                    ),
+                    SizedBox(width: 8),
+                    Text('Export Full Data (Backup)'),
                   ],
                 ),
               ),
