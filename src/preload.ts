@@ -84,6 +84,8 @@ contextBridge.exposeInMainWorld('api', {
   // Expenses tracking
   getAllExpenses: () => ipcRenderer.invoke('get-all-expenses'),
   getDailyCashData: () => ipcRenderer.invoke('get-daily-cash-data'),
+  getDailyClosings: () => ipcRenderer.invoke('get-daily-closings'),
+  getItemsToBring: () => ipcRenderer.invoke('get-items-to-bring'),
   addExpense: (expense: { amount: number; description: string; category: string; loggedBy: string }) => ipcRenderer.invoke('add-expense', expense),
   updateExpense: (id: number, expense: { amount: number; description: string; category: string; loggedBy: string }) => ipcRenderer.invoke('update-expense', id, expense),
   deleteExpense: (id: number) => ipcRenderer.invoke('delete-expense', id),

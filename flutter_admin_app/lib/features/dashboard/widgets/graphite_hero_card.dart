@@ -307,14 +307,21 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      _meta('${widget.orderCount}', 'bills'),
+                      Flexible(child: _meta('${widget.orderCount}', 'bills')),
                       _metaDivider(),
-                      _meta('avg', '${AppDateUtils.formatCurrency(widget.averageOrder)}'),
+                      Flexible(
+                        child: _meta(
+                          'avg',
+                          AppDateUtils.formatCurrency(widget.averageOrder),
+                        ),
+                      ),
                       _metaDivider(),
                       Expanded(
                         child: Text(
                           widget.dateLabel,
                           textAlign: TextAlign.right,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
                             fontSize: 11.5,
                             color: GraphiteTheme.slate,
@@ -332,11 +339,15 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                         color: GraphiteTheme.slateDim,
                       ),
                       const SizedBox(width: 5),
-                      Text(
-                        'Long-press copies summary · Double-tap switches metric',
-                        style: AppTheme.labelSmall.copyWith(
-                          fontSize: 10,
-                          color: GraphiteTheme.slateDim,
+                      Flexible(
+                        child: Text(
+                          'Long-press copies summary · Double-tap switches metric',
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTheme.labelSmall.copyWith(
+                            fontSize: 10,
+                            color: GraphiteTheme.slateDim,
+                          ),
                         ),
                       ),
                     ],
@@ -396,6 +407,8 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
 
   Widget _meta(String bold, String rest) {
     return RichText(
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
       text: TextSpan(
         children: [
           TextSpan(

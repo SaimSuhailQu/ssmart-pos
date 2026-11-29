@@ -293,6 +293,8 @@ export interface ItemToBring {
 export interface SyncHealthSnapshot {
   lastSuccessfulSyncAt: number | null; // epoch ms, null until the first success
   failedWrites: number; // genuine cloud-write failures since launch (not offline queueing)
+  sections: Record<string, number>; // last success per section, epoch ms
+  lastFailedWriteSection: string | null; // section of the latest failed write
 }
 
 declare global {
@@ -347,6 +349,9 @@ declare global {
       // Daily Cash: one round trip returning every row the drawer
       // computation needs (see src/utils/dailyCash.ts DailyCashRows).
       getDailyCashData: () => Promise<import('./utils/dailyCash').DailyCashRows>;
+      // Daily Records (view-only): phone-mirrored closings + items to bring.
+      getDailyClosings: () => Promise<import('./db').DailyClosingRow[]>;
+      getItemsToBring: () => Promise<import('./db').ItemToBringRow[]>;
       addExpense: (expense: { amount: number; description: string; category: string; loggedBy: string }) => Promise<number>;
       updateExpense: (id: number, expense: { amount: number; description: string; category: string; loggedBy: string }) => Promise<boolean>;
       deleteExpense: (id: number) => Promise<boolean>;

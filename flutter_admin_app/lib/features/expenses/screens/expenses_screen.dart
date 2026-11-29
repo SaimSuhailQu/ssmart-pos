@@ -321,27 +321,37 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                                   children: [
                                     Text(
                                       expense.description,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
                                       style: GraphiteTheme.bodyStrong,
                                     ),
                                     const SizedBox(height: 2),
                                     Row(
                                       children: [
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: GraphiteTheme.cardSurface,
-                                            border: Border.all(color: GraphiteTheme.cardBorder),
-                                            borderRadius: BorderRadius.circular(4),
-                                          ),
-                                          child: Text(
-                                            expense.category,
-                                            style: GraphiteTheme.captionPlatinum.copyWith(fontSize: 10),
+                                        Flexible(
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: GraphiteTheme.cardSurface,
+                                              border: Border.all(color: GraphiteTheme.cardBorder),
+                                              borderRadius: BorderRadius.circular(4),
+                                            ),
+                                            child: Text(
+                                              expense.category,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: GraphiteTheme.captionPlatinum.copyWith(fontSize: 10),
+                                            ),
                                           ),
                                         ),
                                         const SizedBox(width: 8),
-                                        Text(
-                                          formattedDate,
-                                          style: GraphiteTheme.body.copyWith(color: GraphiteTheme.slateDim, fontSize: 11),
+                                        Flexible(
+                                          child: Text(
+                                            formattedDate,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: GraphiteTheme.body.copyWith(color: GraphiteTheme.slateDim, fontSize: 11),
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -351,11 +361,16 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                               Column(
                                 crossAxisAlignment: CrossAxisAlignment.end,
                                 children: [
-                                  Text(
-                                    '${AppDateUtils.formatCurrency(expense.amount)}',
-                                    style: GraphiteTheme.metricValue.copyWith(
-                                      color: GraphiteTheme.errorRed,
-                                      fontSize: 16,
+                                  FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: Text(
+                                      AppDateUtils.formatCurrency(expense.amount),
+                                      maxLines: 1,
+                                      style: GraphiteTheme.metricValue.copyWith(
+                                        color: GraphiteTheme.errorRed,
+                                        fontSize: 16,
+                                      ),
                                     ),
                                   ),
                                   IconButton(

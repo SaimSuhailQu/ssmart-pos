@@ -2288,6 +2288,43 @@ export function getDailyCashRows() {
   return { sales, khata, vendorPayments, expenses, closings, adjustments };
 }
 
+export interface DailyClosingRow {
+  id: string;
+  date: string;
+  total: number;
+  cash_amount: number;
+  online_amount: number;
+  notes: string;
+  logged_by: string;
+  timestamp: string;
+}
+
+/** Daily closings mirrored from the phone (view-only on desktop): newest first.
+ * Written only by phone sales / manual closing entries and by ingest. */
+export function getAllDailyClosings(): DailyClosingRow[] {
+  return db.prepare(
+    'SELECT id, date, total, cash_amount, online_amount, notes, logged_by, timestamp FROM daily_closings ORDER BY date DESC, timestamp DESC',
+  ).all() as DailyClosingRow[];
+}
+
+export interface ItemToBringRow {
+  id: string;
+  name: string;
+  quantity: string;
+  note: string;
+  is_brought: number;
+  created_at: number | null;
+  brought_at: number | null;
+}
+
+/** Items-to-bring mirrored from the phone (view-only on desktop):
+ * still-needed first, newest first within each group. */
+export function getAllItemsToBring(): ItemToBringRow[] {
+  return db.prepare(
+    'SELECT id, name, quantity, note, is_brought, created_at, brought_at FROM items_to_bring ORDER BY is_brought ASC, created_at DESC',
+  ).all() as ItemToBringRow[];
+}
+
 /** Ingest / Upsert an Item-To-Bring record from Firebase Cloud into SQLite. */
 export function upsertCloudItemToBring(cloudId: string, rec: Record<string, unknown>): boolean {
   if (!cloudId || !rec || typeof rec !== 'object') return false;

@@ -125,9 +125,13 @@ class VendorPODetailsSheet extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        'Record Payment to Vendor',
-                        style: AppTheme.headlineMedium.copyWith(color: AppTheme.primaryTeal),
+                      Flexible(
+                        child: Text(
+                          'Record Payment to Vendor',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTheme.headlineMedium.copyWith(color: AppTheme.primaryTeal),
+                        ),
                       ),
                       IconButton(
                         icon: const Icon(CupertinoIcons.xmark_circle, color: AppTheme.textSecondary),

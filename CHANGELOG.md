@@ -4,6 +4,29 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.6.10] — 2026-11-30
+
+### Robust cards, no overflowing text, and the remaining requested features
+- Card/text overflow pass, phone and desktop: long product names,
+  categories, barcodes, khata names, balances and prices now ellipsize or
+  shrink-to-fit instead of pushing past the card edge (hero meta row,
+  catalog cards, khata/expense/vendor/transaction rows, Daily Cash flow
+  rows, checkout cart and totals bar, PO payment sheet); desktop rows
+  truncate with full-text tooltips (Daily Cash, sales records, customers,
+  header line).
+- Transactions "All" list now pages at 50 (desktop parity): "Show more"
+  reveals the next page, and the filter/search reset to the first page.
+- Phone sync-health strip: an always-visible "Synced HH:mm" line on the
+  dashboard and checkout screens, the phone counterpart of the laptop
+  header's Last sync. It hides while offline, where the offline banner
+  already carries the same time.
+- Laptop header now shows per-section sync times (sales, khata, vendors,
+  …) under "Last sync", and the failed-writes pill names the section of
+  the latest failed write.
+- New view-only **Daily Records** laptop screen: daily closings and items
+  to bring, mirrored from the phone, with no edit controls — edits stay
+  on the phone. Reloads on window focus.
+
 ## [2.6.9] — 2026-11-29
 
 ### Daily Cash: today's sale cash, tomorrow's sale cash, and khata cash

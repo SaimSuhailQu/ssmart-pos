@@ -32,6 +32,13 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   String _searchQuery = '';
   String _selectedFilter = 'All';
 
+  /// Client-side paging for the 'All' list (mirrors the desktop 50/page):
+  /// the full stream still arrives, but only the first [_pageSize] rows
+  /// are built; "Show more" reveals the next page. Reset whenever the
+  /// filter or search changes, so a new query never starts mid-list.
+  static const int _pageSize = 50;
+  int _visibleCount = _pageSize;
+
   /// Cached scoped stream for the current date filter (see
   /// _salesStreamForFilter). Cached per (filter, day): creating a new
   /// query stream in build() would make StreamBuilder resubscribe — and
@@ -222,6 +229,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                   onChanged: (value) {
                     setState(() {
                       _searchQuery = value;
+                      _visibleCount = _pageSize;
                     });
                   },
                 ),
@@ -242,6 +250,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                             Haptics.select();
                             setState(() {
                               _selectedFilter = filter;
+                              _visibleCount = _pageSize;
                             });
                           },
                           backgroundColor: GraphiteTheme.cardSurface,
@@ -314,6 +323,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
   Widget _buildTransactionsList(List<Sale> sales) {
     final resultsTotal = sales.fold<double>(0, (sum, s) => sum + s.total);
+    final visible = sales.take(_visibleCount).toList();
+    final hasMore = sales.length > _visibleCount;
     return Column(
       children: [
         // Live results summary for the active search/filter
@@ -332,19 +343,32 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           ),
           child: Row(
             children: [
-              Text(
-                '${sales.length} result${sales.length == 1 ? '' : 's'}',
-                style: AppTheme.labelMedium.copyWith(
-                  fontWeight: FontWeight.w700,
-                  color: AppTheme.primaryCyan,
+              Flexible(
+                child: Text(
+                  hasMore
+                      ? 'Showing ${visible.length} of ${sales.length} results'
+                      : '${sales.length} result${sales.length == 1 ? '' : 's'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTheme.labelMedium.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.primaryCyan,
+                  ),
                 ),
               ),
               const Spacer(),
-              Text(
-                'Total: ${AppDateUtils.formatCurrency(resultsTotal)}',
-                style: AppTheme.labelMedium.copyWith(
-                  fontWeight: FontWeight.w800,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    'Total: ${AppDateUtils.formatCurrency(resultsTotal)}',
+                    maxLines: 1,
+                    style: AppTheme.labelMedium.copyWith(
+                      fontWeight: FontWeight.w800,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
                 ),
               ),
             ],
@@ -356,12 +380,24 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
             child: ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(),
               padding: const EdgeInsets.symmetric(vertical: AppTheme.spacingM),
-            itemCount: sales.length,
+            itemCount: visible.length + (hasMore ? 1 : 0),
             separatorBuilder: (context, index) => const SizedBox(
               height: AppTheme.spacingS,
             ),
             itemBuilder: (context, index) {
-              final sale = sales[index];
+              if (index >= visible.length) {
+                // Paging footer: reveal the next page of the same list.
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
+                  child: OutlinedButton(
+                    onPressed: () => setState(() {
+                      _visibleCount += _pageSize;
+                    }),
+                    child: Text('Show more (${sales.length - _visibleCount} remaining)'),
+                  ),
+                );
+              }
+              final sale = visible[index];
               return StaggeredEntrance(
                 delay: Duration(milliseconds: (index % 12) * 35),
                 child: _TransactionCard(sale: sale),
@@ -396,6 +432,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           _searchController.clear();
           _searchQuery = '';
           _selectedFilter = 'All';
+          _visibleCount = _pageSize;
         });
       },
     );
@@ -427,13 +464,15 @@ class _TransactionCard extends StatelessWidget {
                   Expanded(
                     child: Text(
                       AppDateUtils.formatCurrency(sale.total),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: AppTheme.titleLarge.copyWith(
                         color: AppTheme.successGreen,
                         fontWeight: FontWeight.bold,
                       ),
                     ),
                   ),
-                  _buildPaymentMethodChip(),
+                  Flexible(child: _buildPaymentMethodChip()),
                 ],
               ),
               const SizedBox(height: AppTheme.spacingS),
@@ -480,15 +519,21 @@ class _TransactionCard extends StatelessWidget {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Row(
-                      children: [
-                        const Icon(CupertinoIcons.cart_fill, size: 14, color: AppTheme.primaryCyan),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Items ($totalUnits total units, ${sale.items!.length} unique)',
-                          style: AppTheme.labelMedium.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
-                        ),
-                      ],
+                    Expanded(
+                      child: Row(
+                        children: [
+                          const Icon(CupertinoIcons.cart_fill, size: 14, color: AppTheme.primaryCyan),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Items ($totalUnits total units, ${sale.items!.length} unique)',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: AppTheme.labelMedium.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                     const Icon(CupertinoIcons.chevron_right, size: 14, color: AppTheme.textSecondary),
                   ],
@@ -544,6 +589,8 @@ class _TransactionCard extends StatelessWidget {
       decoration: GraphiteTheme.pillDecoration(filled: false),
       child: Text(
         sale.paymentMethod,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
         style: GraphiteTheme.pillText(filled: false).copyWith(fontSize: 10),
       ),
     );
@@ -594,9 +641,13 @@ class _TransactionDetailsSheet extends StatelessWidget {
             padding: const EdgeInsets.all(AppTheme.spacingM),
             child: Row(
               children: [
-                Text(
-                  'Transaction Details',
-                  style: AppTheme.titleLarge,
+                Flexible(
+                  child: Text(
+                    'Transaction Details',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.titleLarge,
+                  ),
                 ),
                 const Spacer(),
                 IconButton(

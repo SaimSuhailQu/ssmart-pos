@@ -13,6 +13,7 @@ import 'package:ssmart_pos_admin/core/utils/full_data_export.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/offline_banner.dart';
+import 'package:ssmart_pos_admin/core/widgets/sync_health_strip.dart';
 import 'package:ssmart_pos_admin/core/widgets/pressable.dart';
 import 'package:ssmart_pos_admin/core/widgets/graphite_page_route.dart';
 import 'package:ssmart_pos_admin/core/widgets/liquid_scaffold.dart';
@@ -562,6 +563,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         children: [
           const LicenseBanner(),
           const OfflineBanner(),
+          const SyncHealthStrip(),
           Expanded(
             child: RefreshIndicator(
               onRefresh: _handleRefresh,

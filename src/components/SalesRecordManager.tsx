@@ -479,18 +479,18 @@ export const SalesRecordManager: React.FC = () => {
                       {new Date(s.timestamp.replace(' ', 'T')).toLocaleString()}
                     </span>
                   </td>
-                  <td className="py-2.5 px-4 text-xs font-medium text-content-secondary">
-                    <span className="flex items-center gap-1.5">
-                      <User size={13} className="text-content-muted" />
-                      {s.cashier_name || 'System Cashier'}
+                  <td className="py-2.5 px-4 text-xs font-medium text-content-secondary max-w-[160px]">
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <User size={13} className="text-content-muted shrink-0" />
+                      <span className="truncate" title={s.cashier_name || 'System Cashier'}>{s.cashier_name || 'System Cashier'}</span>
                     </span>
                   </td>
-                  <td className="py-2.5 px-4">
-                    <span className="px-2 py-0.5 bg-canvas-subtle border border-canvas-hover/80 rounded text-[11px] font-medium text-content-secondary uppercase">
+                  <td className="py-2.5 px-4 max-w-[150px]">
+                    <span className="px-2 py-0.5 bg-canvas-subtle border border-canvas-hover/80 rounded text-[11px] font-medium text-content-secondary uppercase truncate inline-block max-w-full" title={s.payment_method}>
                       {s.payment_method}
                     </span>
                   </td>
-                  <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-content-primary">Rs. {s.total.toFixed(2)}</td>
+                  <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-content-primary whitespace-nowrap">Rs. {s.total.toFixed(2)}</td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums font-semibold text-status-coral">
                     {s.refund_amount > 0 ? `-Rs. ${s.refund_amount.toFixed(2)}` : 'Rs. 0.00'}
                   </td>

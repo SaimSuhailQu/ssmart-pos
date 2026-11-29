@@ -10,7 +10,7 @@ import { initDb, getAllProducts, getProductByBarcode, saveSale, getNextSaleId, a
   getAllExpenses, addExpense, updateExpense, deleteExpense,
   getAllVendors, addVendor, updateVendor, deleteVendor,  getAllPurchaseOrders, createPurchaseOrder, receivePurchaseOrder, deletePurchaseOrder,
   addVendorPayment, deleteVendorPayment, updateVendorPayment, deleteVendorOrderEntry, updateVendorOrderEntry,
-  getVendorPayments, getVendorOrderEntries, getDailyCashRows, addManualDailyClosingSale, getSetting, setSetting } from './db';
+  getVendorPayments, getVendorOrderEntries, getDailyCashRows, getAllDailyClosings, getAllItemsToBring, addManualDailyClosingSale, getSetting, setSetting } from './db';
 import { printReceipt, printBarcode, printBarcodesBatchA4 } from './printer';
 import { startSyncWorker, setTenant, syncProductsToCloud, deleteProductFromCloud, syncCustomersToCloud, syncCustomerKhataToCloud, deleteCustomerKhataEntryFromCloud, clearAllKhataFromCloudAndLocal, syncVendorsToCloud, syncExpensesToCloud, syncSalesToCloud, deleteSaleFromCloud } from './syncEngine';
 import { sendWhatsAppMessage } from './whatsappService';
@@ -586,6 +586,14 @@ ipcMain.handle('get-all-expenses', () => {
 
 ipcMain.handle('get-daily-cash-data', () => {
   return getDailyCashRows();
+});
+
+ipcMain.handle('get-daily-closings', () => {
+  return getAllDailyClosings();
+});
+
+ipcMain.handle('get-items-to-bring', () => {
+  return getAllItemsToBring();
 });
 
 ipcMain.handle('add-expense', async (_event, expense: unknown) => {

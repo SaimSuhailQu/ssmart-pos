@@ -741,6 +741,8 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
               children: [
                 Text(
                   label,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: GraphiteTheme.platinumLight,
                     fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
@@ -750,6 +752,8 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                 if (subtitle != null)
                   Text(
                     subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: GraphiteTheme.slate,
                       fontSize: 12,
@@ -758,6 +762,8 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                 else if (count != null)
                   Text(
                     '$count $countLabel',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
                       color: GraphiteTheme.slate,
                       fontSize: 12,
@@ -766,12 +772,19 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
               ],
             ),
           ),
-          Text(
-            '$prefix${_money(amount.abs())}',
-            style: TextStyle(
-              color: amountColor,
-              fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
-              fontSize: 14.5,
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
+              child: Text(
+                '$prefix${_money(amount.abs())}',
+                maxLines: 1,
+                style: TextStyle(
+                  color: amountColor,
+                  fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
+                  fontSize: 14.5,
+                ),
+              ),
             ),
           ),
         ],

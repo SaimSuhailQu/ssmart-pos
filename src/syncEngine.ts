@@ -94,13 +94,13 @@ function emitSyncHealth(): void {
   if (syncHealthReporter) syncHealthReporter(syncHealth.snapshot());
 }
 
-function recordSyncSuccess(): void {
-  syncHealth.recordSuccess();
+function recordSyncSuccess(section?: string): void {
+  syncHealth.recordSuccess(section);
   emitSyncHealth();
 }
 
-function recordFailedWrite(): void {
-  syncHealth.recordFailedWrite();
+function recordFailedWrite(section?: string): void {
+  syncHealth.recordFailedWrite(section);
   emitSyncHealth();
 }
 
@@ -403,7 +403,7 @@ export async function syncSalesToCloud(silent = false) {
   try {
     const unsynced = getUnsyncedSales();
     if (unsynced.length === 0) {
-      recordSyncSuccess();
+      recordSyncSuccess('sales');
       return { success: true, syncedCount: 0, status: "ONLINE" };
     }
 
@@ -442,11 +442,11 @@ export async function syncSalesToCloud(silent = false) {
     }
 
     if (!silent) console.log(`Successfully synced ${count} transactions.`);
-    recordSyncSuccess();
+    recordSyncSuccess('sales');
     return { success: true, syncedCount: count, status: "ONLINE" };
   } catch (err) {
     console.error("Sync transaction failed:", err);
-    recordFailedWrite();
+    recordFailedWrite('sales');
     return { success: false, syncedCount: 0, status: "OFFLINE" };
   }
 }
@@ -458,7 +458,7 @@ export async function deleteSaleFromCloud(saleId: number) {
     await set(ref(dbInstance, cp(`sales/${saleId}`)), null);
   } catch (err) {
     console.warn(`Failed to delete sale #${saleId} from cloud:`, err);
-    recordFailedWrite();
+    recordFailedWrite('sales');
   }
 }
 
@@ -469,7 +469,7 @@ export async function deleteProductFromCloud(productId: number | string) {
     await set(ref(dbInstance, cp(`products/${productId}`)), null);
   } catch (err) {
     console.warn(`Failed to delete product #${productId} from cloud:`, err);
-    recordFailedWrite();
+    recordFailedWrite('products');
   }
 }
 
@@ -496,11 +496,11 @@ export async function syncProductsToCloud(silent = false) {
       }),
       { deleteMissing: false }
     );
-    if (pushed >= 0) recordSyncSuccess();
+    if (pushed >= 0) recordSyncSuccess('products');
     return { success: true, status: "ONLINE" };
   } catch (err) {
     console.error("Sync products failed:", err);
-    recordFailedWrite();
+    recordFailedWrite('products');
     return { success: false, status: "OFFLINE" };
   }
 }
@@ -527,11 +527,11 @@ export async function syncExpensesToCloud(silent = false) {
       }),
       { deleteMissing: true }
     );
-    if (pushed >= 0) recordSyncSuccess();
+    if (pushed >= 0) recordSyncSuccess('expenses');
     return { success: true, status: "ONLINE" };
   } catch (err) {
     console.error("Sync expenses failed:", err);
-    recordFailedWrite();
+    recordFailedWrite('expenses');
     return { success: false, status: "OFFLINE" };
   }
 }
@@ -559,11 +559,11 @@ export async function syncCustomersToCloud(silent = false) {
       }),
       { deleteMissing: false }
     );
-    if (pushed >= 0) recordSyncSuccess();
+    if (pushed >= 0) recordSyncSuccess('customers');
     return { success: true, status: "ONLINE" };
   } catch (err) {
     console.error("Sync customers failed:", err);
-    recordFailedWrite();
+    recordFailedWrite('customers');
     return { success: false, status: "OFFLINE" };
   }
 }
@@ -586,7 +586,7 @@ export async function syncCustomerKhataToCloud(silent = false) {
     const entries = getAllCustomerKhataEntries() as (CustomerKhataEntry & { sync_id?: string })[];
 
     if (entries.length === 0) {
-      recordSyncSuccess();
+      recordSyncSuccess('khata');
       return { success: true, status: "ONLINE" };
     }
 
@@ -641,7 +641,7 @@ export async function syncCustomerKhataToCloud(silent = false) {
 
     const nodeHash = combineHashes(localHashes);
     if (lastPushedNodeHash.get('khata') === nodeHash && lastPushedItemHashes.has('khata')) {
-      recordSyncSuccess();
+      recordSyncSuccess('khata');
       return { success: true, status: "ONLINE" };
     }
 
@@ -687,11 +687,11 @@ export async function syncCustomerKhataToCloud(silent = false) {
 
     lastPushedItemHashes.set('khata', localHashes);
     lastPushedNodeHash.set('khata', nodeHash);
-    recordSyncSuccess();
+    recordSyncSuccess('khata');
     return { success: true, status: "ONLINE" };
   } catch (err) {
     console.error("Sync customer khata failed:", err);
-    recordFailedWrite();
+    recordFailedWrite('khata');
     return { success: false, status: "OFFLINE" };
   } finally {
     inFlightSyncs.delete('khata');
@@ -709,7 +709,7 @@ export async function deleteCustomerKhataEntryFromCloud(customerId: number, sync
     }
   } catch (err) {
     console.warn("Delete khata entry from cloud warning:", err);
-    recordFailedWrite();
+    recordFailedWrite('khata');
   }
 }
 
@@ -785,11 +785,11 @@ export async function syncVendorsToCloud(silent = false) {
       { deleteMissing: false }
     );
 
-    if (pushedVendors >= 0 && pushedPos >= 0) recordSyncSuccess();
+    if (pushedVendors >= 0 && pushedPos >= 0) recordSyncSuccess('vendors');
     return { success: true, status: "ONLINE" };
   } catch (err) {
     console.error("Sync vendors failed:", err);
-    recordFailedWrite();
+    recordFailedWrite('vendors');
     return { success: false, status: "OFFLINE" };
   }
 }
@@ -1112,7 +1112,7 @@ async function runFullSyncPass() {
       await syncCustomerKhataToCloud(true),
       await syncVendorsToCloud(true),
     ];
-    if (pushResults.every((r) => r?.success)) recordSyncSuccess();
+    if (pushResults.every((r) => r?.success)) recordSyncSuccess('all');
   } catch (err) {
     console.warn("Full sync pass error:", err);
   } finally {
@@ -1220,7 +1220,7 @@ export function startSyncWorker(
         }
       },
       onFlushed: (flush) => {
-        recordSyncSuccess();
+        recordSyncSuccess(flush.name);
         if (onDataIngested) onDataIngested(flush.name);
       },
       onError: (flush, err) => {

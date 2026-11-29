@@ -5,7 +5,7 @@ import { Product, PaymentData } from './types';
 import { usePos, posActions, posStore } from './state/posStore';
 import { toast } from './state/toast';
 import { fromMinor } from './core/money';
-import { ShoppingCart, PackageSearch, Printer, LayoutGrid, PackageOpen, Users, Shield, BarChart3, History, DollarSign, Truck, RefreshCw, Sparkles, PlusCircle, Wallet } from 'lucide-react';
+import { ShoppingCart, PackageSearch, Printer, LayoutGrid, PackageOpen, Users, Shield, BarChart3, History, DollarSign, Truck, RefreshCw, Sparkles, PlusCircle, Wallet, ClipboardList } from 'lucide-react';
 import { ProductGrid } from './components/ProductGrid';
 import { Cart } from './components/Cart';
 import { OrderControls } from './components/OrderControls';
@@ -20,6 +20,7 @@ import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import { SalesRecordManager } from './components/SalesRecordManager';
 import { ExpenseManager } from './components/ExpenseManager';
 import { DailyCashView } from './components/DailyCashView';
+import { DailyRecordsView } from './components/DailyRecordsView';
 import { BarcodePrintManager } from './components/BarcodePrintManager';
 import { LicenseGate } from './components/LicenseGate';
 import { ToastHost } from './components/ui/Toast';
@@ -55,7 +56,7 @@ const AppContent: React.FC = () => {
   const [nextSaleId, setNextSaleId] = useState<number>(1);
   const [isCatalogOpen, setIsCatalogOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState<string>('ONLINE');
-  const [syncHealth, setSyncHealth] = useState<{ lastSuccessfulSyncAt: number | null; failedWrites: number }>({ lastSuccessfulSyncAt: null, failedWrites: 0 });
+  const [syncHealth, setSyncHealth] = useState<{ lastSuccessfulSyncAt: number | null; failedWrites: number; sections: Record<string, number>; lastFailedWriteSection: string | null }>({ lastSuccessfulSyncAt: null, failedWrites: 0, sections: {}, lastFailedWriteSection: null });
   const authBlockedToastRef = useRef(false);
   const [isNetworkOnline, setIsNetworkOnline] = useState<boolean>(navigator.onLine);
   const [updateInfo, setUpdateInfo] = useState<{ status: string; version?: string } | null>(null);
@@ -142,6 +143,12 @@ const AppContent: React.FC = () => {
   const lastSyncLabel = syncHealth.lastSuccessfulSyncAt
     ? new Date(syncHealth.lastSuccessfulSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
     : 'never';
+  // Per-section freshness, newest first; sections that never synced are
+  // absent by design (never shown as a guessed time).
+  const sectionSyncLabel = Object.entries(syncHealth.sections || {})
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, at]) => `${name} ${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)
+    .join(' • ');
 
   // Initial load
   const loadProducts = async () => {
@@ -607,6 +614,17 @@ const AppContent: React.FC = () => {
         >
           <Wallet size={15} /> Daily Cash
         </button>
+
+        <button 
+          onClick={() => posActions.setView('DAILY_RECORDS')} 
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
+            viewMode === 'DAILY_RECORDS' 
+              ? 'bg-brand-200 text-canvas shadow-sm' 
+              : 'text-content-secondary hover:text-white hover:bg-canvas-card/60'
+          }`}
+        >
+          <ClipboardList size={15} /> Daily Records
+        </button>
       </div>
 
       {/* Right: Updater & User session */}
@@ -775,6 +793,18 @@ const AppContent: React.FC = () => {
     );
   }
 
+  // Render Daily Records View (view-only: daily closings + items to bring)
+  if (viewMode === 'DAILY_RECORDS') {
+    return (
+      <div className="h-screen w-full flex flex-col font-outfit bg-transparent p-2.5 gap-2 overflow-hidden">
+        <div className="flex-1 overflow-hidden min-h-0">
+          <DailyRecordsView />
+        </div>
+        {renderNavbar()}
+      </div>
+    );
+  }
+
   // Render POS View
   return (
     <div className="flex flex-col h-screen font-sans bg-transparent p-3 gap-2.5 overflow-hidden">
@@ -818,15 +848,18 @@ const AppContent: React.FC = () => {
                   {syncHealth.failedWrites > 0 && (
                     <span
                       className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-bold tracking-wider border uppercase bg-status-coral/10 text-status-coral border-status-coral/30"
-                      title="Cloud writes that failed since launch (not offline queueing). Check the console log for the failing operation."
+                      title={`Cloud writes that failed since launch (not offline queueing)${syncHealth.lastFailedWriteSection ? ` — latest failure in: ${syncHealth.lastFailedWriteSection}` : ''}. Check the console log for the failing operation.`}
                     >
-                      Failed writes: {syncHealth.failedWrites}
+                      Failed writes: {syncHealth.failedWrites}{syncHealth.lastFailedWriteSection ? ` (${syncHealth.lastFailedWriteSection})` : ''}
                     </span>
                   )}
                   {/* Print spooler queue status */}
                   <PrintQueueBadge />
                 </div>
-                <p className="text-[11px] text-content-secondary font-mono mt-0.5">Terminal ID: #01 • Cashier: {currentUser.name} • Last sync: {lastSyncLabel}</p>
+                <p className="text-[11px] text-content-secondary font-mono mt-0.5 truncate" title={`Terminal ID: #01 • Cashier: ${currentUser.name} • Last sync: ${lastSyncLabel}${sectionSyncLabel ? ` • ${sectionSyncLabel}` : ''}`}>Terminal ID: #01 • Cashier: {currentUser.name} • Last sync: {lastSyncLabel}</p>
+                {sectionSyncLabel && (
+                  <p className="text-[10px] text-content-tertiary font-mono truncate" title={sectionSyncLabel}>Sync: {sectionSyncLabel}</p>
+                )}
               </div>
             </div>
 

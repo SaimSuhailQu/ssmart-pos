@@ -15,6 +15,7 @@ import 'package:ssmart_pos_admin/core/widgets/app_loading_indicator.dart';
 import 'package:ssmart_pos_admin/core/widgets/barcode_scanner_sheet.dart';
 import 'package:ssmart_pos_admin/core/widgets/glass_card.dart';
 import 'package:ssmart_pos_admin/core/widgets/offline_banner.dart';
+import 'package:ssmart_pos_admin/core/widgets/sync_health_strip.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
@@ -248,8 +249,8 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                                   child: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      Text(item.name, style: const TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.bold, fontSize: 14)),
-                                      Text('${AppDateUtils.formatCurrency(item.price)} each', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+                                      Text(item.name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.bold, fontSize: 14)),
+                                      Text('${AppDateUtils.formatCurrency(item.price)} each', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
                                     ],
                                   ),
                                 ),
@@ -281,9 +282,16 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                                   ],
                                 ),
                                 const SizedBox(width: 8),
-                                Text(
-                                  '${AppDateUtils.formatCurrency(item.total)}',
-                                  style: const TextStyle(color: AppTheme.primaryCyan, fontWeight: FontWeight.bold, fontSize: 14),
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    alignment: Alignment.centerRight,
+                                    child: Text(
+                                      AppDateUtils.formatCurrency(item.total),
+                                      maxLines: 1,
+                                      style: const TextStyle(color: AppTheme.primaryCyan, fontWeight: FontWeight.bold, fontSize: 14),
+                                    ),
+                                  ),
                                 ),
                               ],
                             );
@@ -820,6 +828,8 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                       const SizedBox(height: 2),
                       Text(
                         'Total: ${AppDateUtils.formatCurrency(_total)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(color: AppTheme.primaryCyan, fontWeight: FontWeight.w900, fontSize: 16),
                       ),
                     ],
@@ -845,6 +855,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
       body: Column(
         children: [
           const OfflineBanner(),
+          const SyncHealthStrip(),
           Expanded(
             child: StreamBuilder<List<Product>>(
         initialData: firebaseService.cachedProducts,

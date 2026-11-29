@@ -34,6 +34,7 @@ export type PosView =
   | 'SALES_RECORD'
   | 'EXPENSES'
   | 'DAILY_CASH'
+  | 'DAILY_RECORDS'
   | 'VENDORS'
   | 'BARCODE_PRINT';
 

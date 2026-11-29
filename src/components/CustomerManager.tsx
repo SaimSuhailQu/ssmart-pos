@@ -362,7 +362,7 @@ export const CustomerManager: React.FC = () => {
               {filtered.map(c => (
                 <tr key={c.id} className="hover:bg-white/5 transition-colors group">
                   <td className="py-4 px-4">
-                    <div className="font-extrabold text-white text-base">{c.name}</div>
+                    <div className="font-extrabold text-white text-base truncate max-w-[260px]" title={c.name}>{c.name}</div>
                     <div className="text-xs text-content-secondary">Customer ID: #{c.id}</div>
                   </td>
                   <td className="py-4 px-4">
@@ -374,7 +374,7 @@ export const CustomerManager: React.FC = () => {
                       ) : (
                         <span className="text-gray-500 text-xs italic">No phone registered</span>
                       )}
-                      {c.email && <span className="text-gray-400 text-xs flex items-center gap-1.5"><Mail size={12} className="text-content-secondary" /> {c.email}</span>}
+                      {c.email && <span className="text-gray-400 text-xs flex items-center gap-1.5 max-w-[220px] truncate" title={c.email}><Mail size={12} className="text-content-secondary shrink-0" /> {c.email}</span>}
                     </div>
                   </td>
                   <td className="py-4 px-4 text-center">

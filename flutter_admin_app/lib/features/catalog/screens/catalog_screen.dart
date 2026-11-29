@@ -1169,17 +1169,22 @@ class _ProductCatalogCard extends StatelessWidget {
             // Row 1: Category Tag, Stock Level Badge & Action Buttons
             Row(
               children: [
-                // Category badge
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: GraphiteTheme.platinumFaint,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: GraphiteTheme.cardBorder, width: 0.5),
-                  ),
-                  child: Text(
-                    product.category,
-                    style: GraphiteTheme.captionPlatinum.copyWith(fontSize: 10),
+                // Category badge — shrinks instead of pushing the
+                // stock badge and action buttons off the card.
+                Flexible(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: GraphiteTheme.platinumFaint,
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: GraphiteTheme.cardBorder, width: 0.5),
+                    ),
+                    child: Text(
+                      product.category,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GraphiteTheme.captionPlatinum.copyWith(fontSize: 10),
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -1262,6 +1267,8 @@ class _ProductCatalogCard extends StatelessWidget {
             // Row 2: Product Name
             Text(
               product.name,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: GraphiteTheme.bodyStrong,
             ),
             const SizedBox(height: AppTheme.spacingXS),
@@ -1271,9 +1278,13 @@ class _ProductCatalogCard extends StatelessWidget {
               children: [
                 const Icon(CupertinoIcons.barcode, size: 14, color: AppTheme.textSecondary),
                 const SizedBox(width: 4),
-                Text(
-                  product.barcode,
-                  style: AppTheme.bodySmall.copyWith(fontFamily: 'monospace'),
+                Expanded(
+                  child: Text(
+                    product.barcode,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTheme.bodySmall.copyWith(fontFamily: 'monospace'),
+                  ),
                 ),
               ],
             ),
@@ -1287,34 +1298,52 @@ class _ProductCatalogCard extends StatelessWidget {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
                 // Selling Price
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'SELLING PRICE',
-                      style: AppTheme.labelSmall,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      CurrencyFormatter.formatCurrency(product.price),
-                      style: AppTheme.titleLarge.copyWith(color: AppTheme.primaryCyan),
-                    ),
-                  ],
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'SELLING PRICE',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTheme.labelSmall,
+                      ),
+                      const SizedBox(height: 2),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          CurrencyFormatter.formatCurrency(product.price),
+                          maxLines: 1,
+                          style: AppTheme.titleLarge.copyWith(color: AppTheme.primaryCyan),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 // Cost Price
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'COST PRICE',
-                      style: AppTheme.labelSmall,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      CurrencyFormatter.formatCurrency(product.costPrice),
-                      style: AppTheme.titleLarge.copyWith(color: AppTheme.textSecondary),
-                    ),
-                  ],
+                Flexible(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'COST PRICE',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTheme.labelSmall,
+                      ),
+                      const SizedBox(height: 2),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          CurrencyFormatter.formatCurrency(product.costPrice),
+                          maxLines: 1,
+                          style: AppTheme.titleLarge.copyWith(color: AppTheme.textSecondary),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
                 // Markup
                 Column(

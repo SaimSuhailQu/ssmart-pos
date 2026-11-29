@@ -74,13 +74,13 @@ export const DailyCashView: React.FC = () => {
 
   const flowRow = (label: string, amount: number, count?: number, countLabel?: string, out = false) => (
     <div className="flex items-center justify-between py-1.5">
-      <span className="text-sm text-content-secondary">
+      <span className="text-sm text-content-secondary min-w-0 truncate" title={label}>
         {label}
         {count !== undefined && (
           <span className="ml-2 text-xs text-content-tertiary">({count} {countLabel})</span>
         )}
       </span>
-      <span className={`text-sm font-bold ${out ? 'text-status-coral' : 'text-status-emerald'}`}>
+      <span className={`text-sm font-bold shrink-0 whitespace-nowrap tabular-nums ${out ? 'text-status-coral' : 'text-status-emerald'}`}>
         {money(amount)}
       </span>
     </div>

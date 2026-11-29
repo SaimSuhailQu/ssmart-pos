@@ -376,6 +376,8 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                                             const SizedBox(height: 2),
                                             Text(
                                               item.phone.isNotEmpty ? item.phone : 'No Phone Listed',
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                               style: GraphiteTheme.body.copyWith(color: GraphiteTheme.slate, fontSize: 12),
                                             ),
                                             const SizedBox(height: 2),
@@ -390,15 +392,20 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                                       Column(
                                         crossAxisAlignment: CrossAxisAlignment.end,
                                         children: [
-                                          Text(
-                                            '${AppDateUtils.formatCurrency(item.balance)}',
-                                            style: GraphiteTheme.metricValue.copyWith(
-                                              color: hasDebt
-                                                  ? GraphiteTheme.redAccent
-                                                  : hasCredit
-                                                      ? GraphiteTheme.slate
-                                                      : GraphiteTheme.platinumLight,
-                                              fontSize: 18,
+                                          FittedBox(
+                                            fit: BoxFit.scaleDown,
+                                            alignment: Alignment.centerRight,
+                                            child: Text(
+                                              AppDateUtils.formatCurrency(item.balance),
+                                              maxLines: 1,
+                                              style: GraphiteTheme.metricValue.copyWith(
+                                                color: hasDebt
+                                                    ? GraphiteTheme.redAccent
+                                                    : hasCredit
+                                                        ? GraphiteTheme.slate
+                                                        : GraphiteTheme.platinumLight,
+                                                fontSize: 18,
+                                              ),
                                             ),
                                           ),
                                           const SizedBox(height: 2),
