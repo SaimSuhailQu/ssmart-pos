@@ -283,6 +283,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                                 });
                               },
                       )
+                )
               else
                 SliverPadding(
                   padding: const EdgeInsets.only(
