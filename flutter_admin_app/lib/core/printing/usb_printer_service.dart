@@ -13,8 +13,17 @@ class UsbPrintResult {
   factory UsbPrintResult.success() =>
       const UsbPrintResult._(true, 'Printed via USB printer.');
 
+  /// A bill printed through the shop Wi-Fi relay (iPhone → Android →
+  /// USB printer). Same outcome, honest wording.
+  factory UsbPrintResult.relaySuccess() => const UsbPrintResult._(
+      true, 'Printed on the shop printer via the Android phone.');
+
   factory UsbPrintResult.failure(String message) =>
       UsbPrintResult._(false, message);
+
+  /// A success with caller-chosen wording (e.g. the relay ping, which
+  /// reaches the printer without printing anything).
+  factory UsbPrintResult.ok(String message) => UsbPrintResult._(true, message);
 }
 
 /// Orchestrates USB OTG bill printing: settings + receipt bytes +
@@ -59,6 +68,22 @@ class UsbPrinterService {
       sale,
       paperSize: settings.paperSize,
     );
+    return _send(device, bytes);
+  }
+
+  /// Print raw ESC/POS [bytes] on the saved USB printer.
+  ///
+  /// Used by the print relay server: the iPhone builds the same bytes
+  /// the app builds locally and sends them over the shop Wi-Fi.
+  /// Same busy guard and the same no-printer message as [printSale].
+  Future<UsbPrintResult> printRawBytes(List<int> bytes) async {
+    final settings = await _store.read();
+    final device = settings.device;
+    if (device == null) {
+      return UsbPrintResult.failure(
+        'No USB printer selected. Open USB Printer settings and tap your printer first.',
+      );
+    }
     return _send(device, bytes);
   }
 

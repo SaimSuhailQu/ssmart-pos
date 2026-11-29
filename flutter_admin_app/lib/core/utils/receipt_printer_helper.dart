@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/printing/print_relay_client.dart';
 import 'package:ssmart_pos_admin/core/printing/printer_settings_store.dart';
 import 'package:ssmart_pos_admin/core/printing/usb_printer_service.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
@@ -256,6 +257,77 @@ class ReceiptPrinterHelper {
                           );
                           final result =
                               await UsbPrinterService().printSale(sale);
+                          if (!ctx.mounted) return;
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            SnackBar(
+                              content: Text(result.ok
+                                  ? '🖨️ ${result.message}'
+                                  : result.message),
+                              backgroundColor: result.ok
+                                  ? AppTheme.successGreen
+                                  : AppTheme.errorRed,
+                            ),
+                          );
+                        },
+                      ),
+                    );
+                  },
+                ),
+              ),
+
+            // Print via the Android phone's USB printer over the shop
+            // Wi-Fi (iPhone only). Same second-row placement as the
+            // Android USB button. When no shop printer is paired yet,
+            // the button opens printer setup instead. Settings are
+            // re-read on every tap, so pairing then coming back
+            // prints immediately.
+            if (!Platform.isAndroid)
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+                child: FutureBuilder<PrinterSettings>(
+                  future: UsbPrinterService().loadSettings(),
+                  builder: (context, snapshot) {
+                    final relay = snapshot.data?.pairedRelay;
+                    return SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: Colors.white10,
+                          foregroundColor: Colors.white,
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10)),
+                        ),
+                        icon: const Icon(CupertinoIcons.printer_fill,
+                            size: 18),
+                        label: Text(
+                          relay != null
+                              ? 'Print via Android'
+                              : 'Set up shop printer',
+                          style: const TextStyle(
+                              fontWeight: FontWeight.bold, fontSize: 13),
+                        ),
+                        onPressed: () async {
+                          final settings =
+                              await UsbPrinterService().loadSettings();
+                          if (!ctx.mounted) return;
+                          final paired = settings.pairedRelay;
+                          if (paired == null) {
+                            await Navigator.push(
+                              ctx,
+                              MaterialPageRoute(
+                                  builder: (_) =>
+                                      const PrinterSettingsScreen()),
+                            );
+                            return;
+                          }
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            const SnackBar(
+                                content: Text(
+                                    'Sending to the shop printer…')),
+                          );
+                          final result = await PrintRelayClient()
+                              .printSale(paired, sale);
                           if (!ctx.mounted) return;
                           ScaffoldMessenger.of(ctx).showSnackBar(
                             SnackBar(

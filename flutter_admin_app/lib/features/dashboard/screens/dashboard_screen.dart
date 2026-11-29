@@ -1,8 +1,11 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
+import 'package:ssmart_pos_admin/core/printing/print_relay_host.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
@@ -67,6 +70,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     _salesStream = context.read<FirebaseService>().getDashboardSalesStream();
+    // Restart the print relay server when sharing is switched on
+    // (Android only; the host no-ops on iOS and when sharing is off).
+    // Without this, sharing would die with the app process and only
+    // come back when the settings screen is opened again.
+    unawaited(PrintRelayHost.instance.ensureStartedIfEnabled());
   }
 
   Future<void> _handleRefresh() async {

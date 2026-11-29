@@ -1,8 +1,10 @@
 import 'dart:async' show unawaited;
+import 'dart:io' show Platform;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/printing/print_relay_client.dart';
 import 'package:ssmart_pos_admin/core/printing/usb_printer_service.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/receipt_printer_helper.dart';
@@ -655,11 +657,28 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
 
   /// Sends the bill to the saved USB printer when auto-print is on.
   /// Silent no-op when auto-print is off or no printer is saved, so
-  /// checkout behaviour is unchanged for everyone else.
+  /// checkout behaviour is unchanged for everyone else. On iPhone,
+  /// "saved printer" means the paired Android relay: the bill goes
+  /// over the shop Wi-Fi to the Android, which prints it on USB.
   Future<void> _autoPrintIfEnabled(Sale sale) async {
     final settings = await UsbPrinterService().loadSettings();
-    if (!settings.autoPrint || settings.device == null) return;
-    final result = await UsbPrinterService().printSale(sale);
+    if (!settings.autoPrint) return;
+    if (Platform.isAndroid) {
+      if (settings.device == null) return;
+      final result = await UsbPrinterService().printSale(sale);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(result.ok ? '🖨️ ${result.message}' : result.message),
+          backgroundColor:
+              result.ok ? AppTheme.successGreen : AppTheme.errorRed,
+        ),
+      );
+      return;
+    }
+    final relay = settings.pairedRelay;
+    if (relay == null) return;
+    final result = await PrintRelayClient().printSale(relay, sale);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(

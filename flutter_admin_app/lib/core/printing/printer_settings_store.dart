@@ -1,26 +1,33 @@
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:ssmart_pos_admin/core/printing/print_relay_protocol.dart';
 import 'package:ssmart_pos_admin/core/printing/usb_printer_channel.dart';
 import 'package:ssmart_pos_admin/core/printing/usb_receipt_builder.dart';
 
 /// Persisted USB printer settings: which printer, which paper width,
 /// and whether bills print automatically after a sale.
 ///
-/// Stored in `flutter_secure_storage` (same store the license code
-/// uses) so no new dependency is needed. These are not secrets — the
-/// secure store is used because it is already in the app and already
-/// works on both platforms. A corrupt or foreign value reads back as
-/// defaults, never as a crash.
+/// Plus the print-relay fields: on the Android, whether this phone
+/// shares its USB printer over the shop Wi-Fi and the PIN that gates
+/// it; on the iPhone, the paired Android relay to send bills to.
+/// All three are optional and default off/empty, so settings saved
+/// by older builds read back unchanged.
 class PrinterSettings {
   final UsbPrinterDevice? device;
   final UsbPaperSize paperSize;
   final bool autoPrint;
+  final bool relayEnabled;
+  final String relayPin;
+  final RelayPrinter? pairedRelay;
 
   const PrinterSettings({
     this.device,
     this.paperSize = UsbPaperSize.mm58,
     this.autoPrint = false,
+    this.relayEnabled = false,
+    this.relayPin = '',
+    this.pairedRelay,
   });
 
   PrinterSettings copyWith({
@@ -28,11 +35,19 @@ class PrinterSettings {
     bool clearDevice = false,
     UsbPaperSize? paperSize,
     bool? autoPrint,
+    bool? relayEnabled,
+    String? relayPin,
+    RelayPrinter? pairedRelay,
+    bool clearPairedRelay = false,
   }) {
     return PrinterSettings(
       device: clearDevice ? null : (device ?? this.device),
       paperSize: paperSize ?? this.paperSize,
       autoPrint: autoPrint ?? this.autoPrint,
+      relayEnabled: relayEnabled ?? this.relayEnabled,
+      relayPin: relayPin ?? this.relayPin,
+      pairedRelay:
+          clearPairedRelay ? null : (pairedRelay ?? this.pairedRelay),
     );
   }
 
@@ -41,6 +56,9 @@ class PrinterSettings {
         if (device != null) 'device': device!.toJson(),
         'paperSize': paperSize.name,
         'autoPrint': autoPrint,
+        'relayEnabled': relayEnabled,
+        'relayPin': relayPin,
+        if (pairedRelay != null) 'pairedRelay': pairedRelay!.toJson(),
       };
 
   factory PrinterSettings.fromJson(Map<String, dynamic> json) {
@@ -56,10 +74,21 @@ class PrinterSettings {
       'mm80' => UsbPaperSize.mm80,
       _ => UsbPaperSize.mm58,
     };
+    RelayPrinter? pairedRelay;
+    final rawRelay = json['pairedRelay'];
+    if (rawRelay is Map<String, dynamic>) {
+      pairedRelay = RelayPrinter.fromJson(rawRelay);
+    } else if (rawRelay is Map) {
+      pairedRelay = RelayPrinter.fromJson(
+          rawRelay.map((k, v) => MapEntry(k.toString(), v)));
+    }
     return PrinterSettings(
       device: device,
       paperSize: paper,
       autoPrint: json['autoPrint'] == true,
+      relayEnabled: json['relayEnabled'] == true,
+      relayPin: (json['relayPin'] as String?) ?? '',
+      pairedRelay: pairedRelay,
     );
   }
 }
