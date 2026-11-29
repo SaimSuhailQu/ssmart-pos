@@ -344,6 +344,9 @@ declare global {
 
       // Expense Tracking
       getAllExpenses: () => Promise<Expense[]>;
+      // Daily Cash: one round trip returning every row the drawer
+      // computation needs (see src/utils/dailyCash.ts DailyCashRows).
+      getDailyCashData: () => Promise<import('./utils/dailyCash').DailyCashRows>;
       addExpense: (expense: { amount: number; description: string; category: string; loggedBy: string }) => Promise<number>;
       updateExpense: (id: number, expense: { amount: number; description: string; category: string; loggedBy: string }) => Promise<boolean>;
       deleteExpense: (id: number) => Promise<boolean>;

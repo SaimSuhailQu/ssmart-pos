@@ -5,7 +5,7 @@ import { Product, PaymentData } from './types';
 import { usePos, posActions, posStore } from './state/posStore';
 import { toast } from './state/toast';
 import { fromMinor } from './core/money';
-import { ShoppingCart, PackageSearch, Printer, LayoutGrid, PackageOpen, Users, Shield, BarChart3, History, DollarSign, Truck, RefreshCw, Sparkles, PlusCircle } from 'lucide-react';
+import { ShoppingCart, PackageSearch, Printer, LayoutGrid, PackageOpen, Users, Shield, BarChart3, History, DollarSign, Truck, RefreshCw, Sparkles, PlusCircle, Wallet } from 'lucide-react';
 import { ProductGrid } from './components/ProductGrid';
 import { Cart } from './components/Cart';
 import { OrderControls } from './components/OrderControls';
@@ -19,6 +19,7 @@ import { VendorManager } from './components/VendorManager';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
 import { SalesRecordManager } from './components/SalesRecordManager';
 import { ExpenseManager } from './components/ExpenseManager';
+import { DailyCashView } from './components/DailyCashView';
 import { BarcodePrintManager } from './components/BarcodePrintManager';
 import { LicenseGate } from './components/LicenseGate';
 import { ToastHost } from './components/ui/Toast';
@@ -595,6 +596,17 @@ const AppContent: React.FC = () => {
         >
           <DollarSign size={15} /> Expenses
         </button>
+
+        <button 
+          onClick={() => posActions.setView('DAILY_CASH')} 
+          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
+            viewMode === 'DAILY_CASH' 
+              ? 'bg-brand-200 text-canvas shadow-sm' 
+              : 'text-content-secondary hover:text-white hover:bg-canvas-card/60'
+          }`}
+        >
+          <Wallet size={15} /> Daily Cash
+        </button>
       </div>
 
       {/* Right: Updater & User session */}
@@ -745,6 +757,18 @@ const AppContent: React.FC = () => {
       <div className="h-screen w-full flex flex-col font-outfit bg-transparent p-2.5 gap-2 overflow-hidden">
         <div className="flex-1 overflow-hidden min-h-0">
           <ExpenseManager currentUser={currentUser} />
+        </div>
+        {renderNavbar()}
+      </div>
+    );
+  }
+
+  // Render Daily Cash View
+  if (viewMode === 'DAILY_CASH') {
+    return (
+      <div className="h-screen w-full flex flex-col font-outfit bg-transparent p-2.5 gap-2 overflow-hidden">
+        <div className="flex-1 overflow-hidden min-h-0">
+          <DailyCashView />
         </div>
         {renderNavbar()}
       </div>

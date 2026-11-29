@@ -1,0 +1,225 @@
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { ChevronLeft, ChevronRight, Calendar, RefreshCw, Wallet, ArrowDownLeft, ArrowUpRight } from 'lucide-react';
+import {
+  buildCashFlowEvents,
+  summarizeDailyCash,
+  localDayKey,
+  type CashFlowKind,
+  type DailyCashRows,
+} from '../utils/dailyCash';
+
+const KIND_LABEL: Record<CashFlowKind, string> = {
+  cashSale: 'Cash sale',
+  khataReceived: 'Wasool',
+  khataLoan: 'Udhaar',
+  vendorPayment: 'Vendor payment',
+  expense: 'Expense',
+  adjustment: 'Correction',
+};
+
+const money = (n: number) => `Rs. ${n.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+
+function shiftDay(day: string, delta: number): string {
+  const d = new Date(`${day}T12:00:00`);
+  d.setDate(d.getDate() + delta);
+  return localDayKey(d);
+}
+
+/** Desktop Daily Cash view: the same drawer computation as the phone's
+ * Daily Cash page, over the laptop's local SQLite (its own sales plus
+ * everything ingested from the phone). Corrections are entered on the
+ * phone and mirrored here by sync — this view is read-only. */
+export const DailyCashView: React.FC = () => {
+  const [rows, setRows] = useState<DailyCashRows | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [selectedDay, setSelectedDay] = useState(() => localDayKey(new Date()));
+
+  const load = useCallback(async () => {
+    try {
+      setRows(await window.api.getDailyCashData());
+      setLoadError(null);
+    } catch (err) {
+      console.error('Failed to load daily cash data:', err);
+      setLoadError('Could not load the drawer data. Try Refresh.');
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const summary = useMemo(() => {
+    if (!rows) return null;
+    return summarizeDailyCash(selectedDay, buildCashFlowEvents(rows), rows.closings);
+  }, [rows, selectedDay]);
+
+  const dayLabel = useMemo(() => {
+    const d = new Date(`${selectedDay}T12:00:00`);
+    return d.toLocaleDateString('en-PK', { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric' });
+  }, [selectedDay]);
+
+  const flowRow = (label: string, amount: number, count?: number, countLabel?: string, out = false) => (
+    <div className="flex items-center justify-between py-1.5">
+      <span className="text-sm text-content-secondary">
+        {label}
+        {count !== undefined && (
+          <span className="ml-2 text-xs text-content-tertiary">({count} {countLabel})</span>
+        )}
+      </span>
+      <span className={`text-sm font-bold ${out ? 'text-status-coral' : 'text-status-emerald'}`}>
+        {money(amount)}
+      </span>
+    </div>
+  );
+
+  return (
+    <div className="h-full overflow-y-auto p-4 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2">
+          <Wallet size={20} className="text-brand-200" />
+          <h2 className="text-lg font-bold text-content-primary">Daily Cash</h2>
+          <span className="text-xs text-content-tertiary">Drawer cash, computed from sales, khata, vendor payments and expenses</span>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => setSelectedDay(shiftDay(selectedDay, -1))}
+            className="p-2 rounded-lg text-content-secondary hover:bg-canvas-card/60 cursor-pointer"
+            title="Previous day"
+          >
+            <ChevronLeft size={18} />
+          </button>
+          <label className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-canvas-card/60 cursor-pointer">
+            <Calendar size={15} className="text-content-secondary" />
+            <input
+              type="date"
+              value={selectedDay}
+              onChange={(e) => e.target.value && setSelectedDay(e.target.value)}
+              className="bg-transparent text-sm text-content-primary outline-none cursor-pointer"
+            />
+          </label>
+          <button
+            onClick={() => setSelectedDay(shiftDay(selectedDay, 1))}
+            className="p-2 rounded-lg text-content-secondary hover:bg-canvas-card/60 cursor-pointer"
+            title="Next day"
+          >
+            <ChevronRight size={18} />
+          </button>
+          <button
+            onClick={load}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-content-secondary hover:bg-canvas-card/60 cursor-pointer"
+            title="Reload from the local database"
+          >
+            <RefreshCw size={14} /> Refresh
+          </button>
+        </div>
+      </div>
+
+      <p className="text-sm font-semibold text-content-primary">{dayLabel}</p>
+
+      {loadError && (
+        <div className="enterprise-card p-4 text-sm text-status-coral">{loadError}</div>
+      )}
+
+      {!rows || !summary ? (
+        <div className="enterprise-card p-6 text-sm text-content-secondary">Loading drawer data…</div>
+      ) : (
+        <>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="enterprise-card p-4">
+              <p className="text-xs font-semibold tracking-wide text-content-tertiary">OPENING CASH</p>
+              <p className="mt-1 text-xl font-black text-content-primary">{money(summary.openingCash)}</p>
+              <p className="text-xs text-content-tertiary">{summary.hasHistory ? "Yesterday's closing cash" : 'Start of recorded history'}</p>
+            </div>
+            <div className="enterprise-card p-4">
+              <p className="text-xs font-semibold tracking-wide text-content-tertiary">CLOSING CASH</p>
+              <p className="mt-1 text-xl font-black text-status-emerald">{money(summary.closingCash)}</p>
+              <p className="text-xs text-content-tertiary">Carries into tomorrow's opening</p>
+            </div>
+            <div className="enterprise-card p-4">
+              <p className="text-xs font-semibold tracking-wide text-content-tertiary">NET FOR THE DAY</p>
+              <p className={`mt-1 text-xl font-black ${summary.net >= 0 ? 'text-status-emerald' : 'text-status-coral'}`}>
+                {summary.net >= 0 ? '+' : '−'}{money(Math.abs(summary.net))}
+              </p>
+              <p className="text-xs text-content-tertiary">In {money(summary.totalIn)} · Out {money(summary.totalOut)}</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="enterprise-card p-4">
+              <p className="text-xs font-semibold tracking-wide text-content-tertiary">CASH IN</p>
+              <div className="mt-2">
+                {flowRow('Cash sales', summary.cashSales, summary.cashSaleCount, 'bills')}
+                {flowRow('Khata received (Wasool)', summary.khataReceived, summary.khataReceivedCount, 'entries')}
+                {summary.adjustmentInCount > 0 && flowRow('Drawer corrections', summary.adjustmentsIn, summary.adjustmentInCount, 'entries')}
+              </div>
+              <div className="border-t border-canvas-card mt-2 pt-2 flex items-center justify-between">
+                <span className="text-sm font-bold text-content-primary">Total in</span>
+                <span className="text-sm font-black text-status-emerald">{money(summary.totalIn)}</span>
+              </div>
+            </div>
+            <div className="enterprise-card p-4">
+              <p className="text-xs font-semibold tracking-wide text-content-tertiary">CASH OUT</p>
+              <div className="mt-2">
+                {flowRow('Udhaar given (Loans)', summary.khataLoans, summary.khataLoanCount, 'entries', true)}
+                {flowRow('Vendor payments (cash)', summary.vendorPayments, summary.vendorPaymentCount, 'payments', true)}
+                {flowRow('Expenses (Kharcha)', summary.expenses, summary.expenseCount, 'entries', true)}
+                {summary.adjustmentOutCount > 0 && flowRow('Drawer corrections', summary.adjustmentsOut, summary.adjustmentOutCount, 'entries', true)}
+              </div>
+              <div className="border-t border-canvas-card mt-2 pt-2 flex items-center justify-between">
+                <span className="text-sm font-bold text-content-primary">Total out</span>
+                <span className="text-sm font-black text-status-coral">{money(summary.totalOut)}</span>
+              </div>
+            </div>
+          </div>
+
+          {summary.countedClosing !== null && (
+            <div className="enterprise-card p-4 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm text-content-secondary">
+                Counted closing (Daily Closing record): <b className="text-content-primary">{money(summary.countedClosing)}</b>
+              </span>
+              <span className={`text-sm font-bold ${Math.abs(summary.countedDifference ?? 0) < 0.5 ? 'text-status-emerald' : 'text-status-coral'}`}>
+                {Math.abs(summary.countedDifference ?? 0) < 0.5
+                  ? 'Matches the computed cash'
+                  : `Difference ${money(Math.abs(summary.countedDifference ?? 0))} ${summary.countedDifference! < 0 ? 'short' : 'over'}`}
+              </span>
+            </div>
+          )}
+
+          <div className="enterprise-card p-4">
+            <p className="text-xs font-semibold tracking-wide text-content-tertiary">TODAY'S ENTRIES</p>
+            {summary.todaysEvents.length === 0 ? (
+              <p className="mt-3 text-sm text-content-secondary text-center">No cash movement recorded for this day.</p>
+            ) : (
+              <div className="mt-2 divide-y divide-canvas-card">
+                {summary.todaysEvents.map((e, i) => {
+                  const isIn = e.kind === 'adjustment' ? e.amount >= 0 : e.kind === 'cashSale' || e.kind === 'khataReceived';
+                  const shown = e.kind === 'adjustment' ? Math.abs(e.amount) : e.amount;
+                  return (
+                    <div key={i} className="flex items-center gap-3 py-2">
+                      {isIn
+                        ? <ArrowDownLeft size={16} className="text-status-emerald shrink-0" />
+                        : <ArrowUpRight size={16} className="text-status-coral shrink-0" />}
+                      <div className="flex-1 min-w-0">
+                        <p className="text-sm font-semibold text-content-primary truncate">{e.label}</p>
+                        <p className="text-xs text-content-tertiary">{KIND_LABEL[e.kind]}{e.detail ? ` · ${e.detail}` : ''}</p>
+                      </div>
+                      <span className={`text-sm font-bold ${isIn ? 'text-status-emerald' : 'text-status-coral'}`}>
+                        {isIn ? '+' : '−'}{money(shown)}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          <p className="text-xs text-content-tertiary text-center">
+            Picked up automatically: cash sales, khata Wasool and Udhaar, vendor cash payments and expenses.
+            Card, JazzCash, EasyPaisa, bank-transfer and Khata-credit sales never touch the drawer.
+            Drawer corrections are entered on the phone and sync here.
+          </p>
+        </>
+      )}
+    </div>
+  );
+};

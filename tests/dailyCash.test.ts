@@ -1,0 +1,124 @@
+// Unit tests for src/utils/dailyCash.ts (the desktop port of the phone's
+// Daily Cash computation). Run with: npm test  (node --test, no extra deps)
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  isCashMethod,
+  cashFromSale,
+  dayKey,
+  buildCashFlowEvents,
+  summarizeDailyCash,
+  type DailyCashRows,
+} from '../src/utils/dailyCash.ts';
+
+const day1 = '2026-11-28';
+const day2 = '2026-11-29';
+
+function rows(): DailyCashRows {
+  return {
+    sales: [
+      { id: 1, total: 5000, payment_method: 'Cash', timestamp: '2026-11-28T10:00:00', payments: [{ method: 'Cash', amount: 5000 }] },
+      { id: 2, total: 2000, payment_method: 'Card', timestamp: '2026-11-28T11:00:00', payments: [{ method: 'Card', amount: 2000 }] },
+      // Split: only the cash part touches the drawer.
+      { id: 3, total: 3000, payment_method: 'Split', timestamp: '2026-11-28T12:00:00', payments: [{ method: 'Cash', amount: 1000 }, { method: 'JazzCash', amount: 2000 }] },
+    ],
+    khata: [
+      { customer_name: 'Jamshad', type: 'PAYMENT', amount: 1000, payment_method: 'Cash', timestamp: '2026-11-28T13:00:00' },
+      { customer_name: 'Jamshad', type: 'LOAN', amount: 500, payment_method: 'Cash', timestamp: '2026-11-28T14:00:00' },
+      // Bank Wasool never touches the drawer.
+      { customer_name: 'Jamshad', type: 'PAYMENT', amount: 9000, payment_method: 'Bank Transfer', timestamp: '2026-11-28T15:00:00' },
+    ],
+    vendorPayments: [
+      { vendor_name: 'Zia', po_id: 7, amount: 2000, payment_method: 'Cash', timestamp: '2026-11-28T16:00:00' },
+      { vendor_name: 'Zia', po_id: 7, amount: 4000, payment_method: 'Bank Transfer', timestamp: '2026-11-28T17:00:00' },
+    ],
+    expenses: [
+      { amount: 300, description: 'Tea', category: 'Staff Tea & Food', timestamp: '2026-11-28T18:00:00' },
+    ],
+    closings: [],
+    adjustments: [
+      { amount: 2000, reason: 'Opening float', timestamp: '2026-11-28T12:00:00' },
+      { amount: -500, reason: 'Cash taken home', timestamp: '2026-11-28T12:30:00' },
+    ],
+  };
+}
+
+test('isCashMethod: only empty and Cash count', () => {
+  assert.equal(isCashMethod('Cash'), true);
+  assert.equal(isCashMethod(' cash '), true);
+  assert.equal(isCashMethod(''), true);
+  assert.equal(isCashMethod(null), true);
+  assert.equal(isCashMethod('Card'), false);
+  assert.equal(isCashMethod('JazzCash'), false);
+  assert.equal(isCashMethod('Khata (Udhaar)'), false);
+});
+
+test('cashFromSale: split payments count only the cash part', () => {
+  assert.equal(cashFromSale({ total: 3000, payment_method: 'Split', payments: [{ method: 'Cash', amount: 1000 }, { method: 'JazzCash', amount: 2000 }] }), 1000);
+  assert.equal(cashFromSale({ total: 5000, payment_method: 'Cash', payments: [] }), 5000);
+  assert.equal(cashFromSale({ total: 2000, payment_method: 'Card' }), 0);
+});
+
+test('dayKey takes the stored YYYY-MM-DD prefix', () => {
+  assert.equal(dayKey('2026-11-28T10:00:00'), '2026-11-28');
+  assert.equal(dayKey('2026-11-28 10:00:00'), '2026-11-28');
+  assert.equal(dayKey(''), null);
+  assert.equal(dayKey('not-a-date'), null);
+});
+
+test('totals, closing and tomorrow opening for one day', () => {
+  const s = summarizeDailyCash(day1, buildCashFlowEvents(rows()), []);
+  assert.equal(s.openingCash, 0);
+  assert.equal(s.hasHistory, false);
+  assert.equal(s.cashSales, 6000);
+  assert.equal(s.cashSaleCount, 2);
+  assert.equal(s.khataReceived, 1000);
+  assert.equal(s.khataLoans, 500);
+  assert.equal(s.vendorPayments, 2000);
+  assert.equal(s.expenses, 300);
+  assert.equal(s.adjustmentsIn, 2000);
+  assert.equal(s.adjustmentsOut, 500);
+  assert.equal(s.totalIn, 9000);
+  assert.equal(s.totalOut, 3300);
+  assert.equal(s.net, 5700);
+  assert.equal(s.closingCash, 5700);
+  assert.equal(s.tomorrowOpeningCash, 5700);
+});
+
+test('opening chains from earlier days, so a vendor payment reduces tomorrow', () => {
+  const r = rows();
+  r.vendorPayments.push({ vendor_name: 'Zia', po_id: 7, amount: 1200, payment_method: 'Cash', timestamp: '2026-11-29T09:00:00' });
+  const s = summarizeDailyCash(day2, buildCashFlowEvents(r), []);
+  assert.equal(s.openingCash, 5700);
+  assert.equal(s.hasHistory, true);
+  assert.equal(s.closingCash, 4500);
+});
+
+test('later-day events do not leak into an earlier day', () => {
+  const r = rows();
+  r.sales.push({ id: 9, total: 9999, payment_method: 'Cash', timestamp: '2026-11-29T09:00:00', payments: [] });
+  const s = summarizeDailyCash(day1, buildCashFlowEvents(r), []);
+  assert.equal(s.cashSales, 6000);
+  assert.equal(s.closingCash, 5700);
+});
+
+test('counted closing uses the latest record, cash amount preferred', () => {
+  const closings: DailyCashRows['closings'] = [
+    { date: day1, total: 6000, cash_amount: 0, timestamp: '2026-11-28T20:00:00' },
+    { date: day1, total: 6000, cash_amount: 5700, timestamp: '2026-11-28T21:00:00' },
+  ];
+  const s = summarizeDailyCash(day1, buildCashFlowEvents(rows()), closings);
+  assert.equal(s.countedClosing, 5700);
+  assert.equal(s.countedDifference, 0);
+  const none = summarizeDailyCash(day1, buildCashFlowEvents(rows()), []);
+  assert.equal(none.countedClosing, null);
+  assert.equal(none.countedDifference, null);
+});
+
+test("today's detail list is newest first", () => {
+  const s = summarizeDailyCash(day1, buildCashFlowEvents(rows()), []);
+  assert.ok(s.todaysEvents.length > 0);
+  const times = s.todaysEvents.map((e) => Date.parse(e.timestamp));
+  assert.deepEqual(times, [...times].sort((a, b) => b - a));
+});

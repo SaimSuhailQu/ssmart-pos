@@ -10,7 +10,7 @@ import { initDb, getAllProducts, getProductByBarcode, saveSale, getNextSaleId, a
   getAllExpenses, addExpense, updateExpense, deleteExpense,
   getAllVendors, addVendor, updateVendor, deleteVendor,  getAllPurchaseOrders, createPurchaseOrder, receivePurchaseOrder, deletePurchaseOrder,
   addVendorPayment, deleteVendorPayment, updateVendorPayment, deleteVendorOrderEntry, updateVendorOrderEntry,
-  getVendorPayments, getVendorOrderEntries, addManualDailyClosingSale, getSetting, setSetting } from './db';
+  getVendorPayments, getVendorOrderEntries, getDailyCashRows, addManualDailyClosingSale, getSetting, setSetting } from './db';
 import { printReceipt, printBarcode, printBarcodesBatchA4 } from './printer';
 import { startSyncWorker, setTenant, syncProductsToCloud, deleteProductFromCloud, syncCustomersToCloud, syncCustomerKhataToCloud, deleteCustomerKhataEntryFromCloud, clearAllKhataFromCloudAndLocal, syncVendorsToCloud, syncExpensesToCloud, syncSalesToCloud, deleteSaleFromCloud } from './syncEngine';
 import { sendWhatsAppMessage } from './whatsappService';
@@ -582,6 +582,10 @@ ipcMain.handle('delete-user', (_event, id: number) => {
 // --- Expense Tracking IPC Handlers ---
 ipcMain.handle('get-all-expenses', () => {
   return getAllExpenses();
+});
+
+ipcMain.handle('get-daily-cash-data', () => {
+  return getDailyCashRows();
 });
 
 ipcMain.handle('add-expense', async (_event, expense: unknown) => {

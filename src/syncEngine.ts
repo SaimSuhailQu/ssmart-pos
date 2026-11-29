@@ -24,6 +24,8 @@ import {
   upsertCloudPurchaseOrder,
   upsertCloudDailyClosing,
   deleteCloudDailyClosing,
+  upsertCloudDailyCashAdjustment,
+  deleteCloudDailyCashAdjustment,
   upsertCloudItemToBring,
   deleteCloudItemToBring,
   checkpointDb
@@ -1026,6 +1028,21 @@ function ingestDailyClosings(raw: unknown) {
   }
 }
 
+function ingestDailyCashAdjustments(raw: unknown) {
+  if (!raw || typeof raw !== 'object') return;
+  const entries = Array.isArray(raw)
+    ? raw.map((v, i) => [String(i), v] as const).filter(([, v]) => v && typeof v === 'object')
+    : Object.entries(raw as Record<string, unknown>);
+  for (const [key, v] of entries) {
+    if (!v || typeof v !== 'object') continue;
+    try {
+      upsertCloudDailyCashAdjustment(key, v as Record<string, unknown>);
+    } catch (err) {
+      console.warn(`Failed to upsert cloud daily cash adjustment #${key}:`, err);
+    }
+  }
+}
+
 function ingestItemsToBring(raw: unknown) {
   if (!raw || typeof raw !== 'object') return;
   const entries = Array.isArray(raw)
@@ -1077,6 +1094,7 @@ async function runFullSyncPass() {
     await ingestNode('purchase_orders', cp('purchase_orders'), ingestPurchaseOrders);
     await ingestNode('sales', cp('sales'), ingestSales);
     await ingestNode('daily_closings', cp('daily_closings'), ingestDailyClosings);
+    await ingestNode('daily_cash_adjustments', cp('daily_cash_adjustments'), ingestDailyCashAdjustments);
     await ingestNode('items_to_bring', cp('items_to_bring'), ingestItemsToBring);
     await processDeletedKhataTombstones();
     await ingestNode('customer_khata', cp('customer_khata'), ingestKhata);
@@ -1147,6 +1165,7 @@ export function startSyncWorker(
       ['purchase_orders', cp('purchase_orders')],
       ['sales', cp('sales')],
       ['daily_closings', cp('daily_closings')],
+      ['daily_cash_adjustments', cp('daily_cash_adjustments')],
       ['items_to_bring', cp('items_to_bring')],
       ['deleted_khata_entries', cp('deleted_khata_entries')]
     ];
@@ -1159,6 +1178,7 @@ export function startSyncWorker(
       purchase_orders: ingestPurchaseOrders,
       sales: ingestSales,
       daily_closings: ingestDailyClosings,
+      daily_cash_adjustments: ingestDailyCashAdjustments,
       items_to_bring: ingestItemsToBring,
       customer_khata: async (raw) => {
         await processDeletedKhataTombstones();
@@ -1193,6 +1213,8 @@ export function startSyncWorker(
         await ingestHandlers[flush.name](flush.records);
         if (flush.name === 'daily_closings') {
           for (const key of flush.removed) deleteCloudDailyClosing(key);
+        } else if (flush.name === 'daily_cash_adjustments') {
+          for (const key of flush.removed) deleteCloudDailyCashAdjustment(key);
         } else if (flush.name === 'items_to_bring') {
           for (const key of flush.removed) deleteCloudItemToBring(key);
         }

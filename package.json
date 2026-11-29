@@ -14,7 +14,7 @@
     "publish": "electron-forge publish",
     "rebuild": "electron-rebuild",
     "typecheck": "tsc --noEmit",
-    "test": "node --test tests/batchQueue.test.ts tests/syncHealth.test.ts",
+    "test": "node --test tests/batchQueue.test.ts tests/syncHealth.test.ts tests/dailyCash.test.ts",
     "lint": "eslint --ext .ts,.tsx ."
   },
   "keywords": [],

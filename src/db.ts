@@ -195,6 +195,18 @@ export function initDb() {
       brought_at INTEGER
     );
 
+    -- Manual drawer corrections, entered on the phone (Daily Cash >
+    -- Adjust drawer cash) and mirrored here by ingest ONLY. The
+    -- desktop has no write path for corrections. Cloud keys are the
+    -- phone's push ids, so the local id is TEXT. The timestamp is
+    -- noon local on the corrected day, so it buckets to that day.
+    CREATE TABLE IF NOT EXISTS daily_cash_adjustments (
+      id TEXT PRIMARY KEY,
+      amount REAL NOT NULL DEFAULT 0,
+      reason TEXT NOT NULL DEFAULT '',
+      timestamp TEXT NOT NULL DEFAULT ''
+    );
+
     -- Performance Indexes
     CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode);
     CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
@@ -217,6 +229,7 @@ export function initDb() {
     CREATE INDEX IF NOT EXISTS idx_vendor_order_entries_po_id ON vendor_order_entries(po_id);
     CREATE INDEX IF NOT EXISTS idx_daily_closings_date ON daily_closings(date);
     CREATE INDEX IF NOT EXISTS idx_items_to_bring_brought ON items_to_bring(is_brought);
+    CREATE INDEX IF NOT EXISTS idx_daily_cash_adjustments_ts ON daily_cash_adjustments(timestamp);
 
     -- Simple key/value store for terminal settings (printer transport, etc.)
     CREATE TABLE IF NOT EXISTS settings (
@@ -2221,6 +2234,57 @@ export function upsertCloudDailyClosing(cloudId: string, rec: Record<string, unk
 export function deleteCloudDailyClosing(cloudId: string): boolean {
   if (!cloudId) return false;
   return db.prepare('DELETE FROM daily_closings WHERE id = ?').run(cloudId).changes > 0;
+}
+
+/** Ingest / Upsert a manual drawer correction from Firebase into SQLite.
+ * Corrections are entered on the phone only; this is a read mirror. */
+export function upsertCloudDailyCashAdjustment(cloudId: string, rec: Record<string, unknown>): boolean {
+  if (!cloudId || !rec || typeof rec !== 'object') return false;
+  db.prepare(`
+    INSERT INTO daily_cash_adjustments (id, amount, reason, timestamp)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      amount = excluded.amount,
+      reason = excluded.reason,
+      timestamp = excluded.timestamp
+  `).run(
+    cloudId,
+    Number(rec.amount) || 0,
+    typeof rec.reason === 'string' ? rec.reason : '',
+    typeof rec.timestamp === 'string' ? rec.timestamp : '',
+  );
+  return true;
+}
+
+/** Delete a locally mirrored drawer correction (phone deleted it in the cloud). */
+export function deleteCloudDailyCashAdjustment(cloudId: string): boolean {
+  if (!cloudId) return false;
+  return db.prepare('DELETE FROM daily_cash_adjustments WHERE id = ?').run(cloudId).changes > 0;
+}
+
+/** All rows the Daily Cash view computes from, in one round trip.
+ * Sales carry their split-payment rows (getAllSales attaches them);
+ * khata and vendor payments carry joined names for the detail list. */
+export function getDailyCashRows() {
+  const sales = getAllSales().map((s) => ({
+    id: s.id,
+    total: s.total,
+    payment_method: s.payment_method,
+    timestamp: s.timestamp,
+    payments: (s.payments ?? []).map((p) => ({ method: p.method, amount: p.amount })),
+  }));
+  const khata = db.prepare(`
+    SELECT k.type, k.amount, k.payment_method, k.timestamp,
+           COALESCE(c.name, 'Customer #' || k.customer_id) as customer_name
+    FROM customer_khata_entries k
+    LEFT JOIN customers c ON k.customer_id = c.id
+    ORDER BY k.timestamp ASC
+  `).all() as { type: 'LOAN' | 'PAYMENT'; amount: number; payment_method?: string; timestamp: string; customer_name: string }[];
+  const vendorPayments = getVendorPayments() as { vendor_name?: string; po_id: number | null; amount: number; payment_method: string; timestamp: string }[];
+  const expenses = getAllExpenses() as { amount: number; description: string; category: string; timestamp: string }[];
+  const closings = db.prepare('SELECT date, total, cash_amount, timestamp FROM daily_closings').all() as { date: string; total: number; cash_amount: number; timestamp: string }[];
+  const adjustments = db.prepare('SELECT amount, reason, timestamp FROM daily_cash_adjustments').all() as { amount: number; reason: string; timestamp: string }[];
+  return { sales, khata, vendorPayments, expenses, closings, adjustments };
 }
 
 /** Ingest / Upsert an Item-To-Bring record from Firebase Cloud into SQLite. */

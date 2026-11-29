@@ -1,0 +1,354 @@
+/**
+ * Daily cash (drawer) computation — pure TypeScript, no Electron/Firebase
+ * imports, so it runs under `node --test` unchanged.
+ *
+ * This is the desktop port of the phone's `lib/models/daily_cash.dart`:
+ * the same rules, the same field names, the same opening chain. The two
+ * views must agree on the same data, so any rule change here must be
+ * mirrored there (and vice versa).
+ *
+ * Day bucketing follows the desktop convention used everywhere else in
+ * this app (SalesRecordManager's "today" filter): the first 10
+ * characters of the stored timestamp string. Every timestamp this shop
+ * writes — SQLite CURRENT_TIMESTAMP, the phone's local ISO strings,
+ * ingested cloud ISO strings — starts with the local YYYY-MM-DD, so
+ * the prefix IS the local day. Do not "fix" this to a Date parse: a
+ * parse would shift UTC-stamped rows across midnight in PKT.
+ */
+
+export type CashFlowKind =
+  | 'cashSale'
+  | 'khataReceived'
+  | 'khataLoan'
+  | 'vendorPayment'
+  | 'expense'
+  | 'adjustment';
+
+export interface CashFlowEvent {
+  kind: CashFlowKind;
+  /** Local day key, YYYY-MM-DD. */
+  day: string;
+  amount: number;
+  label: string;
+  detail?: string;
+  /** Raw stored timestamp, for newest-first ordering. */
+  timestamp: string;
+}
+
+export interface DailyCashSummary {
+  day: string;
+  openingCash: number;
+  hasHistory: boolean;
+  cashSales: number;
+  cashSaleCount: number;
+  khataReceived: number;
+  khataReceivedCount: number;
+  khataLoans: number;
+  khataLoanCount: number;
+  vendorPayments: number;
+  vendorPaymentCount: number;
+  expenses: number;
+  expenseCount: number;
+  adjustmentsIn: number;
+  adjustmentInCount: number;
+  adjustmentsOut: number;
+  adjustmentOutCount: number;
+  countedClosing: number | null;
+  todaysEvents: CashFlowEvent[];
+  totalIn: number;
+  totalOut: number;
+  net: number;
+  closingCash: number;
+  tomorrowOpeningCash: number;
+  countedDifference: number | null;
+}
+
+export function isCashMethod(method: string | null | undefined): boolean {
+  const m = (method ?? '').trim().toLowerCase();
+  return m === '' || m === 'cash';
+}
+
+/** The drawer-cash part of a sale: split payments contribute only their
+ * cash part; otherwise the whole total when the method is cash. */
+export function cashFromSale(sale: {
+  total: number;
+  payment_method: string;
+  payments?: { method: string; amount: number }[];
+}): number {
+  const payments = sale.payments;
+  if (payments && payments.length > 0) {
+    let cash = 0;
+    for (const p of payments) {
+      if (isCashMethod(p.method)) cash += p.amount;
+    }
+    return cash;
+  }
+  return isCashMethod(sale.payment_method) ? sale.total : 0;
+}
+
+/** Local day key of a stored timestamp: its YYYY-MM-DD prefix. */
+export function dayKey(timestamp: string | null | undefined): string | null {
+  if (!timestamp) return null;
+  const prefix = timestamp.substring(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(prefix)) return null;
+  return prefix;
+}
+
+export function timeLabel(timestamp: string): string {
+  const m = timestamp.match(/T(\d{2}):(\d{2})| (\d{2}):(\d{2})/);
+  if (!m) return '';
+  return `${m[1] ?? m[3]}:${m[2] ?? m[4]}`;
+}
+
+/** Raw rows the computation needs, as returned by `getDailyCashData`. */
+export interface DailyCashRows {
+  sales: {
+    id: number;
+    total: number;
+    payment_method: string;
+    timestamp: string;
+    payments: { method: string; amount: number }[];
+  }[];
+  khata: {
+    customer_name: string;
+    type: 'LOAN' | 'PAYMENT';
+    amount: number;
+    payment_method?: string;
+    timestamp: string;
+  }[];
+  vendorPayments: {
+    vendor_name: string;
+    po_id: number | null;
+    amount: number;
+    payment_method: string;
+    timestamp: string;
+  }[];
+  expenses: {
+    amount: number;
+    description: string;
+    category: string;
+    timestamp: string;
+  }[];
+  closings: {
+    date: string;
+    total: number;
+    cash_amount: number;
+    timestamp: string;
+  }[];
+  adjustments: { amount: number; reason: string; timestamp: string }[];
+}
+
+/** Build the flat event list from the raw rows, applying the phone's
+ * filters: cash-only methods, positive amounts where the phone skips
+ * zero/negative, signed amounts for corrections. */
+export function buildCashFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
+  const events: CashFlowEvent[] = [];
+
+  for (const s of rows.sales) {
+    const day = dayKey(s.timestamp);
+    if (day === null) continue;
+    const cash = cashFromSale(s);
+    if (cash <= 0) continue;
+    events.push({
+      kind: 'cashSale',
+      day,
+      amount: cash,
+      label: `Sale ${s.id}`,
+      detail: timeLabel(s.timestamp),
+      timestamp: s.timestamp,
+    });
+  }
+
+  for (const e of rows.expenses) {
+    const day = dayKey(e.timestamp);
+    if (day === null) continue;
+    events.push({
+      kind: 'expense',
+      day,
+      amount: e.amount,
+      label: e.description || 'Expense',
+      detail: `${timeLabel(e.timestamp)} · ${e.category}`,
+      timestamp: e.timestamp,
+    });
+  }
+
+  for (const p of rows.vendorPayments) {
+    if (!isCashMethod(p.payment_method ?? 'Cash')) continue;
+    const day = dayKey(p.timestamp);
+    if (day === null) continue;
+    if (p.amount <= 0) continue;
+    events.push({
+      kind: 'vendorPayment',
+      day,
+      amount: p.amount,
+      label: p.vendor_name || 'Vendor payment',
+      detail: `${timeLabel(p.timestamp)} · PO #${p.po_id ?? ''}`,
+      timestamp: p.timestamp,
+    });
+  }
+
+  for (const k of rows.khata) {
+    if (!isCashMethod(k.payment_method)) continue;
+    const day = dayKey(k.timestamp);
+    if (day === null) continue;
+    events.push({
+      kind: k.type === 'PAYMENT' ? 'khataReceived' : 'khataLoan',
+      day,
+      amount: k.amount,
+      label: k.customer_name,
+      detail: timeLabel(k.timestamp),
+      timestamp: k.timestamp,
+    });
+  }
+
+  for (const a of rows.adjustments) {
+    const day = dayKey(a.timestamp);
+    if (day === null) continue;
+    if (a.amount === 0) continue;
+    events.push({
+      kind: 'adjustment',
+      day,
+      amount: a.amount,
+      label: a.reason || 'Drawer correction',
+      detail: timeLabel(a.timestamp),
+      timestamp: a.timestamp,
+    });
+  }
+
+  return events;
+}
+
+function signed(e: CashFlowEvent): number {
+  if (e.kind === 'adjustment') return e.amount; // signed as stored
+  return e.kind === 'cashSale' || e.kind === 'khataReceived'
+    ? e.amount
+    : -e.amount;
+}
+
+/** Summarize one day from the full event history. Events from earlier
+ * days build the opening chain; events from later days are ignored.
+ * The counted figure is the latest Daily Closing record for the day:
+ * its cash amount when positive, else its total, only when positive. */
+export function summarizeDailyCash(
+  day: string,
+  allEvents: CashFlowEvent[],
+  closings: DailyCashRows['closings'],
+): DailyCashSummary {
+  let opening = 0;
+  let hasHistory = false;
+
+  let cashSales = 0;
+  let cashSaleCount = 0;
+  let khataReceived = 0;
+  let khataReceivedCount = 0;
+  let khataLoans = 0;
+  let khataLoanCount = 0;
+  let vendorPayments = 0;
+  let vendorPaymentCount = 0;
+  let expenses = 0;
+  let expenseCount = 0;
+  let adjustmentsIn = 0;
+  let adjustmentInCount = 0;
+  let adjustmentsOut = 0;
+  let adjustmentOutCount = 0;
+  const todays: CashFlowEvent[] = [];
+
+  for (const e of allEvents) {
+    if (e.day < day) {
+      opening += signed(e);
+      hasHistory = true;
+    } else if (e.day === day) {
+      todays.push(e);
+      switch (e.kind) {
+        case 'cashSale':
+          cashSales += e.amount;
+          cashSaleCount++;
+          break;
+        case 'khataReceived':
+          khataReceived += e.amount;
+          khataReceivedCount++;
+          break;
+        case 'khataLoan':
+          khataLoans += e.amount;
+          khataLoanCount++;
+          break;
+        case 'vendorPayment':
+          vendorPayments += e.amount;
+          vendorPaymentCount++;
+          break;
+        case 'adjustment':
+          if (e.amount >= 0) {
+            adjustmentsIn += e.amount;
+            adjustmentInCount++;
+          } else {
+            adjustmentsOut += -e.amount;
+            adjustmentOutCount++;
+          }
+          break;
+        default:
+          expenses += e.amount;
+          expenseCount++;
+          break;
+      }
+    }
+    // Later days are ignored.
+  }
+
+  // Newest first, by stored timestamp; unparseable timestamps go last.
+  const timeOf = (ts: string) => {
+    const t = Date.parse(ts);
+    return Number.isNaN(t) ? 0 : t;
+  };
+  todays.sort((a, b) => timeOf(b.timestamp) - timeOf(a.timestamp));
+
+  let countedClosing: number | null = null;
+  let latest: DailyCashRows['closings'][number] | null = null;
+  for (const c of closings) {
+    if (c.date !== day) continue;
+    if (latest === null || c.timestamp > latest.timestamp) latest = c;
+  }
+  if (latest !== null) {
+    const v = latest.cash_amount > 0 ? latest.cash_amount : latest.total;
+    if (v > 0) countedClosing = v;
+  }
+
+  const totalIn = cashSales + khataReceived + adjustmentsIn;
+  const totalOut = khataLoans + vendorPayments + expenses + adjustmentsOut;
+  const net = totalIn - totalOut;
+  const closingCash = opening + net;
+
+  return {
+    day,
+    openingCash: opening,
+    hasHistory,
+    cashSales,
+    cashSaleCount,
+    khataReceived,
+    khataReceivedCount,
+    khataLoans,
+    khataLoanCount,
+    vendorPayments,
+    vendorPaymentCount,
+    expenses,
+    expenseCount,
+    adjustmentsIn,
+    adjustmentInCount,
+    adjustmentsOut,
+    adjustmentOutCount,
+    countedClosing,
+    todaysEvents: todays,
+    totalIn,
+    totalOut,
+    net,
+    closingCash,
+    tomorrowOpeningCash: closingCash,
+    countedDifference:
+      countedClosing === null ? null : countedClosing - closingCash,
+  };
+}
+
+/** Local YYYY-MM-DD key for a Date. */
+export function localDayKey(d: Date): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
