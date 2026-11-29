@@ -11,7 +11,7 @@ import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 /// Full Customer Khata Statement & Details Modal Sheet
-class CustomerKhataDetailsSheet extends StatelessWidget {
+class CustomerKhataDetailsSheet extends StatefulWidget {
   final CustomerModel customer;
   final VoidCallback onAddEntry;
 
@@ -20,6 +20,27 @@ class CustomerKhataDetailsSheet extends StatelessWidget {
     required this.customer,
     required this.onAddEntry,
   });
+
+  @override
+  State<CustomerKhataDetailsSheet> createState() =>
+      _CustomerKhataDetailsSheetState();
+}
+
+class _CustomerKhataDetailsSheetState
+    extends State<CustomerKhataDetailsSheet> {
+  CustomerModel get customer => widget.customer;
+
+  /// Ledger stream created once in initState: creating it in build()
+  /// would resubscribe — and replay every entry — on each rebuild.
+  late final Stream<List<Map<String, dynamic>>> _khataStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _khataStream = context
+        .read<FirebaseService>()
+        .getCustomerKhataStream(widget.customer.id.toString());
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -102,7 +123,7 @@ class CustomerKhataDetailsSheet extends StatelessWidget {
           // Stream of ledger entries & live balance calculation
           Expanded(
             child: StreamBuilder<List<Map<String, dynamic>>>(
-              stream: firebaseService.getCustomerKhataStream(customer.id.toString()),
+              stream: _khataStream,
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator(color: GraphiteTheme.platinum));
@@ -255,7 +276,7 @@ class CustomerKhataDetailsSheet extends StatelessWidget {
                                   tooltip: 'Add Khata Entry',
                                   onPressed: (_) {
                                     Navigator.pop(context);
-                                    onAddEntry();
+                                    widget.onAddEntry();
                                   },
                                 ),
                               ],

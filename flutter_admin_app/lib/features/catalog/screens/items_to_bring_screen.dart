@@ -23,6 +23,25 @@ class _ItemsToBringScreenState extends State<ItemsToBringScreen> {
   String _searchQuery = '';
   bool _showBroughtOnly = false;
 
+  /// Created once in initState and reused by the StreamBuilder:
+  /// creating it in build() would resubscribe — and replay the whole
+  /// list — on every rebuild. Pull-to-refresh swaps in a fresh
+  /// instance via setState; never .first-probe the live one.
+  late Stream<List<ItemToBring>> _itemsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _itemsStream = context.read<FirebaseService>().getItemsToBringStream();
+  }
+
+  Future<void> _refreshItems() async {
+    setState(() {
+      _itemsStream =
+          context.read<FirebaseService>().getItemsToBringStream();
+    });
+  }
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -224,7 +243,7 @@ class _ItemsToBringScreenState extends State<ItemsToBringScreen> {
         onPressed: () => _showAddOrEditDialog(context),
       ),
       body: StreamBuilder<List<ItemToBring>>(
-        stream: firebaseService.getItemsToBringStream(),
+        stream: _itemsStream,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData) {
             return const AppLoadingIndicator(message: 'Loading items to bring...');
@@ -305,8 +324,12 @@ class _ItemsToBringScreenState extends State<ItemsToBringScreen> {
               Expanded(
                 child: displayList.isEmpty
                     ? _buildEmptyState(_showBroughtOnly, pendingItems.length)
-                    : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
+                    : RefreshIndicator(
+                        onRefresh: _refreshItems,
+                        child: ListView.separated(
+                          physics:
+                              const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 88),
                         itemCount: displayList.length,
                         separatorBuilder: (_, __) => const SizedBox(height: 8),
                         itemBuilder: (context, index) {
@@ -321,6 +344,7 @@ class _ItemsToBringScreenState extends State<ItemsToBringScreen> {
                             onDelete: () => _confirmDelete(context, item),
                           );
                         },
+                        ),
                       ),
               ),
             ],

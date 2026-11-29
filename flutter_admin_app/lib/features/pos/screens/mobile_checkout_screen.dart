@@ -52,6 +52,21 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
   double _discount = 0.0;
   double _tax = 0.0;
 
+  /// Streams created once in initState and reused by the two
+  /// StreamBuilders (catalog grid + customer picker): creating them
+  /// in build() would resubscribe — and replay the whole list — on
+  /// every cart tap.
+  late final Stream<List<Product>> _productsStream;
+  late final Stream<List<CustomerModel>> _customersStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _productsStream = context.read<FirebaseService>().getProductsStream();
+    _customersStream =
+        context.read<FirebaseService>().getCustomersStream();
+  }
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -544,7 +559,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
         final fService = context.read<FirebaseService>();
         return StreamBuilder<List<CustomerModel>>(
           initialData: fService.cachedCustomers,
-          stream: fService.getCustomersStream(),
+          stream: _customersStream,
           builder: (context, snap) {
             final customers = snap.data ?? [];
           return Container(
@@ -821,7 +836,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
       ),
       body: StreamBuilder<List<Product>>(
         initialData: firebaseService.cachedProducts,
-        stream: firebaseService.getProductsStream(),
+        stream: _productsStream,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting && (!snapshot.hasData || snapshot.data == null)) {
             return const AppLoadingIndicator(message: 'Loading product catalog...');

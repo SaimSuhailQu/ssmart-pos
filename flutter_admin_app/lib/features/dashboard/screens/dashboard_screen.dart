@@ -66,10 +66,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
   /// so the window rolls past midnight for a session left open overnight.
   Stream<List<Sale>>? _salesStream;
 
+  /// Items-to-bring streams created once in initState, one instance
+  /// per StreamBuilder: these are single-subscription streams, so
+  /// sharing one instance between the badge and the banner would
+  /// double-listen, and creating them in build() would replay the
+  /// list on every rebuild.
+  late final Stream<List<ItemToBring>> _itemsBadgeStream;
+  late final Stream<List<ItemToBring>> _itemsBannerStream;
+
   @override
   void initState() {
     super.initState();
     _salesStream = context.read<FirebaseService>().getDashboardSalesStream();
+    _itemsBadgeStream =
+        context.read<FirebaseService>().getItemsToBringStream();
+    _itemsBannerStream =
+        context.read<FirebaseService>().getItemsToBringStream();
     // Restart the print relay server when sharing is switched on
     // (Android only; the host no-ops on iOS and when sharing is off).
     // Without this, sharing would die with the app process and only
@@ -335,7 +347,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             onTap: () => _go(const DailyClosingsScreen()),
           ),
           StreamBuilder<List<ItemToBring>>(
-            stream: context.read<FirebaseService>().getItemsToBringStream(),
+            stream: _itemsBadgeStream,
             builder: (context, snap) {
               final pendingCount = (snap.data ?? []).where((i) => !i.isBrought).length;
               return Stack(
@@ -650,7 +662,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
             child: StreamBuilder<List<ItemToBring>>(
-              stream: context.read<FirebaseService>().getItemsToBringStream(),
+              stream: _itemsBannerStream,
               builder: (context, snap) {
                 final pending = (snap.data ?? []).where((i) => !i.isBrought).toList();
                 if (pending.isEmpty) return const SizedBox.shrink();

@@ -27,6 +27,24 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
   String _searchQuery = '';
   String _selectedCategory = 'ALL';
 
+  /// Created once in initState and reused by the StreamBuilder:
+  /// creating it in build() would resubscribe — and replay every
+  /// expense — on every rebuild. Pull-to-refresh swaps in a fresh
+  /// instance via setState; never .first-probe the live one.
+  late Stream<List<ExpenseModel>> _expensesStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _expensesStream = context.read<FirebaseService>().getExpensesStream();
+  }
+
+  Future<void> _refreshExpenses() async {
+    setState(() {
+      _expensesStream = context.read<FirebaseService>().getExpensesStream();
+    });
+  }
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -72,7 +90,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
       ),
       body: StreamBuilder<List<ExpenseModel>>(
         initialData: firebaseService.cachedExpenses,
-        stream: firebaseService.getExpensesStream(),
+        stream: _expensesStream,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting && (!snapshot.hasData || snapshot.data == null)) {
             return const ShimmerList(itemCount: 6, itemHeight: 96);
@@ -256,8 +274,12 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                                 });
                               },
                       )
-                    : ListView.separated(
-                        padding: const EdgeInsets.only(
+                    : RefreshIndicator(
+                        onRefresh: _refreshExpenses,
+                        child: ListView.separated(
+                          physics:
+                              const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.only(
                           left: AppTheme.spacingM,
                           right: AppTheme.spacingM,
                           bottom: AppTheme.spacingXL * 2,
@@ -346,6 +368,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                             ),
                           );
                         },
+                        ),
                       ),
               ),
             ],

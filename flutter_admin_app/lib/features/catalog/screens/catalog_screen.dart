@@ -35,6 +35,24 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   bool _isStockProblem(Product p) => p.stock < 15;
 
+  /// Created once in initState and reused by the StreamBuilder:
+  /// creating it in build() would resubscribe — and replay the whole
+  /// catalog — on every rebuild. Pull-to-refresh swaps in a fresh
+  /// instance via setState; never .first-probe the live one.
+  late Stream<List<Product>> _productsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _productsStream = context.read<FirebaseService>().getProductsStream();
+  }
+
+  Future<void> _refreshProducts() async {
+    setState(() {
+      _productsStream = context.read<FirebaseService>().getProductsStream();
+    });
+  }
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -142,7 +160,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
       ),
       body: StreamBuilder<List<Product>>(
         initialData: firebaseService.cachedProducts,
-        stream: firebaseService.getProductsStream(),
+        stream: _productsStream,
         builder: (context, snapshot) {
           // Loading state - only display if no cached data is present yet
           if (snapshot.connectionState == ConnectionState.waiting && (!snapshot.hasData || snapshot.data == null)) {
@@ -330,8 +348,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
               Expanded(
                 child: filteredProducts.isEmpty
                     ? _buildNoResultsState()
-                    : ListView.builder(
-                        padding: const EdgeInsets.only(bottom: AppTheme.spacingXL * 2),
+                    : RefreshIndicator(
+                        onRefresh: _refreshProducts,
+                        child: ListView.builder(
+                          physics:
+                              const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.only(bottom: AppTheme.spacingXL * 2),
                         itemCount: filteredProducts.length,
                         itemBuilder: (context, index) {
                           final product = filteredProducts[index];
@@ -345,6 +367,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                             ),
                           );
                         },
+                        ),
                       ),
               ),
             ],

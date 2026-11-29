@@ -27,6 +27,26 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
+  /// Created once in initState and reused by the StreamBuilder:
+  /// creating it in build() would resubscribe — and replay the whole
+  /// customer list — on every rebuild. Pull-to-refresh swaps in a
+  /// fresh instance via setState; never .first-probe the live one
+  /// (that is the dashboard double-listen bug).
+  late Stream<List<CustomerModel>> _customersStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _customersStream = context.read<FirebaseService>().getCustomersStream();
+  }
+
+  Future<void> _refreshCustomers() async {
+    setState(() {
+      _customersStream =
+          context.read<FirebaseService>().getCustomersStream();
+    });
+  }
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -123,7 +143,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
       ),
       body: StreamBuilder<List<CustomerModel>>(
         initialData: firebaseService.cachedCustomers,
-        stream: firebaseService.getCustomersStream(),
+        stream: _customersStream,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting && (!snapshot.hasData || snapshot.data == null)) {
             return const Padding(
@@ -160,8 +180,11 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
           // Column pinned the total + search and scrolled just the
           // cards, so the big total ate screen space the whole way
           // down the list.
-          return CustomScrollView(
-            slivers: [
+          return RefreshIndicator(
+            onRefresh: _refreshCustomers,
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
               // Hero Metric Card — Noir Graphite Signature Styling
               SliverToBoxAdapter(
                 child: Container(
@@ -463,6 +486,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                       ),
               ),
             ],
+            ),
           );
         },
       ),

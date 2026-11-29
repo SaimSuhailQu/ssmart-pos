@@ -39,6 +39,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   Stream<List<Sale>>? _scopedStream;
   String? _scopedStreamKey;
 
+  /// Cached full-history stream for the 'All' filter, same rule as
+  /// the scoped one: a fresh instance per build would resubscribe —
+  /// and re-download — on every rebuild (e.g. each search keystroke).
+  Stream<List<Sale>>? _fullStream;
+
   /// The stream the list listens to. When the ts backfill gate is on and
   /// a date filter is selected, the list listens to the server-side ts
   /// query for that filter's window instead of the full-history stream
@@ -54,7 +59,8 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   ({Stream<List<Sale>> stream, bool scoped}) _salesStreamForFilter() {
     final service = context.read<FirebaseService>();
     if (!SalesTsConfig.backfillComplete || _selectedFilter == 'All') {
-      return (stream: service.getSalesStream(), scoped: false);
+      _fullStream ??= service.getSalesStream();
+      return (stream: _fullStream!, scoped: false);
     }
     final now = DateTime.now();
     final dayKey = '${now.year}-${now.month}-${now.day}';
@@ -89,6 +95,20 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     'This Week',
     'This Month',
   ];
+
+  /// Pull-to-refresh: swap the cached stream for a fresh instance so
+  /// the list re-attaches and replays the latest snapshot. No probe:
+  /// .first on the live single-subscription stream would double-listen
+  /// (the dashboard bug class).
+  Future<void> _refreshSales() async {
+    if (!SalesTsConfig.backfillComplete || _selectedFilter == 'All') {
+      _fullStream = context.read<FirebaseService>().getSalesStream();
+    } else {
+      _scopedStream = null;
+      _scopedStreamKey = null;
+    }
+    setState(() {});
+  }
 
   @override
   void dispose() {
@@ -331,8 +351,11 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
           ),
         ),
         Expanded(
-          child: ListView.separated(
-            padding: const EdgeInsets.symmetric(vertical: AppTheme.spacingM),
+          child: RefreshIndicator(
+            onRefresh: _refreshSales,
+            child: ListView.separated(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.symmetric(vertical: AppTheme.spacingM),
             itemCount: sales.length,
             separatorBuilder: (context, index) => const SizedBox(
               height: AppTheme.spacingS,
@@ -344,6 +367,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                 child: _TransactionCard(sale: sale),
               );
             },
+            ),
           ),
         ),
       ],

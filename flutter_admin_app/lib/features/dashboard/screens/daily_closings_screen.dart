@@ -25,6 +25,26 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
 
+  /// Created once in initState and reused by the StreamBuilder:
+  /// creating it in build() would resubscribe — and replay every
+  /// closing record — on every rebuild. Pull-to-refresh swaps in a
+  /// fresh instance via setState; never .first-probe the live one.
+  late Stream<List<DailyClosingModel>> _closingsStream;
+
+  @override
+  void initState() {
+    super.initState();
+    _closingsStream =
+        context.read<FirebaseService>().getDailyClosingsStream();
+  }
+
+  Future<void> _refreshClosings() async {
+    setState(() {
+      _closingsStream =
+          context.read<FirebaseService>().getDailyClosingsStream();
+    });
+  }
+
   @override
   void dispose() {
     _searchController.dispose();
@@ -148,7 +168,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
         ],
       ),
       body: StreamBuilder<List<DailyClosingModel>>(
-        stream: firebaseService.getDailyClosingsStream(),
+        stream: _closingsStream,
         builder: (context, snapshot) {
           if (snapshot.connectionState == ConnectionState.waiting && (!snapshot.hasData || snapshot.data == null)) {
             return const AppLoadingIndicator(message: 'Loading closing records...');
@@ -168,9 +188,11 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
           final selectedDateKey = '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
           final selectedDayClosings = grouped[selectedDateKey] ?? [];
 
-          return CustomScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
+          return RefreshIndicator(
+            onRefresh: _refreshClosings,
+            child: CustomScrollView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
               // Top Date Control & Selector Strip
               SliverToBoxAdapter(
                 child: _buildDateControlHeader(),
@@ -192,7 +214,8 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
               const SliverToBoxAdapter(
                 child: SizedBox(height: 80),
               ),
-            ],
+              ],
+            ),
           );
         },
       ),
