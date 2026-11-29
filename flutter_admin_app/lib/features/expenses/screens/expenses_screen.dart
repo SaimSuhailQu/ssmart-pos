@@ -12,6 +12,7 @@ import 'package:ssmart_pos_admin/core/widgets/liquid_scaffold.dart';
 import 'package:ssmart_pos_admin/core/widgets/shakable.dart';
 import 'package:ssmart_pos_admin/core/widgets/shimmer.dart';
 import 'package:ssmart_pos_admin/core/widgets/success_overlay.dart';
+import 'package:ssmart_pos_admin/core/widgets/swipe_to_delete.dart';
 import 'package:ssmart_pos_admin/models/expense.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
@@ -290,9 +291,13 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                           final expense = filteredExpenses[index];
                           final formattedDate = AppDateUtils.formatDateTime(DateTime.parse(expense.date));
 
-                          return StaggeredEntrance(
-                            delay: Duration(milliseconds: (index % 12) * 35),
-                            child: Container(
+                          return SwipeToDelete(
+                            key: ValueKey('expense_${expense.id}'),
+                            onDelete: () =>
+                                _confirmDeleteExpense(context, expense),
+                            child: StaggeredEntrance(
+                              delay: Duration(milliseconds: (index % 12) * 35),
+                              child: Container(
                           padding: const EdgeInsets.all(AppTheme.spacingM),
                           decoration: BoxDecoration(
                             color: GraphiteTheme.graphiteCard,
@@ -504,8 +509,11 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     );
   }
 
-  void _confirmDeleteExpense(BuildContext context, ExpenseModel expense) {
-    showDialog(
+  /// Confirm dialog + delete. Returns true only when the expense was
+  /// actually deleted, so the swipe-to-delete row dismisses on success
+  /// and snaps back on cancel or failure.
+  Future<bool> _confirmDeleteExpense(BuildContext context, ExpenseModel expense) async {
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.surfaceDark,
@@ -513,21 +521,32 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         content: Text('Are you sure you want to delete expense of PKR ${expense.amount.toStringAsFixed(0)}?'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await context.read<FirebaseService>().deleteExpense(expense.id.toString());
-              if (!context.mounted) return;
-              showSuccessOverlay(context, message: 'Expense deleted');
-            },
+            onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
+    if (confirmed != true) return false;
+    try {
+      await context.read<FirebaseService>().deleteExpense(expense.id.toString());
+    } catch (e) {
+      if (!context.mounted) return false;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to delete expense: $e'),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+      return false;
+    }
+    if (!context.mounted) return true;
+    showSuccessOverlay(context, message: 'Expense deleted');
+    return true;
   }
 }

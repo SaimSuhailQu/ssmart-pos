@@ -10,6 +10,7 @@ import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/shakable.dart';
 import 'package:ssmart_pos_admin/core/widgets/shimmer.dart';
 import 'package:ssmart_pos_admin/core/widgets/success_overlay.dart';
+import 'package:ssmart_pos_admin/core/widgets/swipe_to_delete.dart';
 import 'package:ssmart_pos_admin/core/widgets/barcode_scanner_sheet.dart';
 import 'package:ssmart_pos_admin/core/widgets/graphite_empty_state.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
@@ -357,13 +358,18 @@ class _CatalogScreenState extends State<CatalogScreen> {
                         itemCount: filteredProducts.length,
                         itemBuilder: (context, index) {
                           final product = filteredProducts[index];
-                          return StaggeredEntrance(
-                            delay: Duration(milliseconds: (index % 12) * 35),
-                            child: _ProductCatalogCard(
-                              product: product,
-                              onEdit: () => _showProductDialog(context, product),
-                              onDelete: () => _confirmDeleteProduct(context, product),
-                              onLongPress: () => _showProductDialog(context, product),
+                          return SwipeToDelete(
+                            key: ValueKey('product_${product.syncKey}'),
+                            onDelete: () =>
+                                _confirmDeleteProduct(context, product),
+                            child: StaggeredEntrance(
+                              delay: Duration(milliseconds: (index % 12) * 35),
+                              child: _ProductCatalogCard(
+                                product: product,
+                                onEdit: () => _showProductDialog(context, product),
+                                onDelete: () => _confirmDeleteProduct(context, product),
+                                onLongPress: () => _showProductDialog(context, product),
+                              ),
                             ),
                           );
                         },
@@ -576,8 +582,11 @@ class _CatalogScreenState extends State<CatalogScreen> {
     );
   }
 
-  void _confirmDeleteProduct(BuildContext context, Product product) {
-    showDialog(
+  /// Confirm dialog + delete. Returns true only when the product was
+  /// actually deleted, so the swipe-to-delete row dismisses on success
+  /// and snaps back on cancel or failure.
+  Future<bool> _confirmDeleteProduct(BuildContext context, Product product) async {
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.surfaceDark,
@@ -585,24 +594,38 @@ class _CatalogScreenState extends State<CatalogScreen> {
         content: Text('Are you sure you want to delete "${product.name}" (${product.barcode})?'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await context.read<FirebaseService>().deleteProduct(product.syncKey);
-              if (!context.mounted) return;
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('Deleted "${product.name}"')),
-              );
-            },
+            onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
+    if (confirmed != true) return false;
+    try {
+      await context.read<FirebaseService>().deleteProduct(product.syncKey);
+    } catch (e) {
+      if (!context.mounted) return false;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Failed to delete "${product.name}": $e'),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+      return false;
+    }
+    if (!context.mounted) return true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Deleted "${product.name}"'),
+        backgroundColor: AppTheme.errorRed,
+      ),
+    );
+    return true;
   }
 
   Widget _buildEmptyState() {

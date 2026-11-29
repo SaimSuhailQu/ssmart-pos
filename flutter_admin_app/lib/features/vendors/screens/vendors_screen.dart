@@ -11,6 +11,7 @@ import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/shimmer.dart';
+import 'package:ssmart_pos_admin/core/widgets/swipe_to_delete.dart';
 import 'package:ssmart_pos_admin/features/vendors/widgets/vendor_po_details_sheet.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
@@ -332,9 +333,14 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                         separatorBuilder: (_, __) => const SizedBox(height: AppTheme.spacingS),
                         itemBuilder: (context, index) {
                           final po = filtered[index];
-                          return StaggeredEntrance(
-                            delay: Duration(milliseconds: (index % 12) * 35),
-                            child: _buildPOCard(context, po),
+                          return SwipeToDelete(
+                            key: ValueKey('po_${po.key.isNotEmpty ? po.key : po.id}'),
+                            label: 'Delete PO',
+                            onDelete: () => _confirmDeletePO(context, po),
+                            child: StaggeredEntrance(
+                              delay: Duration(milliseconds: (index % 12) * 35),
+                              child: _buildPOCard(context, po),
+                            ),
                           );
                         },
                       ),
@@ -1895,18 +1901,22 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
     );
   }
 
-  void _confirmDeletePO(BuildContext context, PurchaseOrderModel po) {
+  /// Confirm dialog + delete. Returns true only when the PO was
+  /// actually deleted, so the swipe-to-delete row dismisses on success
+  /// and snaps back on cancel, failure, or the 30-minute permanence
+  /// rule. POs older than 30 minutes are permanent and never delete.
+  Future<bool> _confirmDeletePO(BuildContext context, PurchaseOrderModel po) async {
     final created = DateTime.tryParse(po.timestamp.replaceAll(' ', 'T')) ?? DateTime.now();
     final diffMins = DateTime.now().difference(created).inMinutes;
     if (diffMins > 30) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('This Purchase Order is older than 30 minutes and is permanent.'), backgroundColor: AppTheme.errorRed),
       );
-      return;
+      return false;
     }
     final remainingMins = (30 - diffMins).clamp(0, 30);
 
-    showDialog(
+    final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         backgroundColor: AppTheme.surfaceDark,
@@ -1914,31 +1924,32 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
         content: Text('Are you sure you want to delete PO #${po.id} for "${po.vendorName}"? ($remainingMins min left to undo)'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx),
+            onPressed: () => Navigator.pop(ctx, false),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              try {
-                await context.read<FirebaseService>().deleteVendorPurchaseOrder(po.key.isNotEmpty ? po.key : po.id.toString());
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Deleted PO for ${po.vendorName}'), backgroundColor: AppTheme.errorRed),
-                );
-              } catch (e) {
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.errorRed),
-                );
-              }
-            },
+            onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Delete'),
           ),
         ],
       ),
     );
+    if (confirmed != true) return false;
+    try {
+      await context.read<FirebaseService>().deleteVendorPurchaseOrder(po.key.isNotEmpty ? po.key : po.id.toString());
+    } catch (e) {
+      if (!context.mounted) return false;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.errorRed),
+      );
+      return false;
+    }
+    if (!context.mounted) return true;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Deleted PO for ${po.vendorName}'), backgroundColor: AppTheme.errorRed),
+    );
+    return true;
   }
 
   void _confirmDeleteVendor(BuildContext context, VendorModel vendor) {
