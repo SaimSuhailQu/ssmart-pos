@@ -96,6 +96,9 @@ class DailyCashAdjustment {
 }
 
 /// A single khata ledger entry, as read from `customer_khata/<customerId>`.
+/// [saleId] is set only for entries written by a sale (desktop rows carry
+/// the sale id; phone sale entries carry none but are marked by their
+/// 'Khata Bill #…' payment method instead — see [khataEntryMovesCash]).
 class KhataCashEntry {
   final String customerId;
   final String key;
@@ -103,6 +106,7 @@ class KhataCashEntry {
   final double amount;
   final String paymentMethod;
   final String timestamp;
+  final dynamic saleId;
 
   const KhataCashEntry({
     required this.customerId,
@@ -111,6 +115,7 @@ class KhataCashEntry {
     required this.amount,
     required this.paymentMethod,
     required this.timestamp,
+    this.saleId,
   });
 
   bool get isPayment => type.toUpperCase() == 'PAYMENT';
@@ -194,10 +199,61 @@ bool _isBeforeDay(DateTime a, DateTime b) {
 
 /// Whether a payment-method string means drawer cash. Empty / missing
 /// counts as cash: every writer defaults to 'Cash' and pre-method records
-/// were all cash.
+/// were all cash. 'Cash (Tomorrow)' is drawer cash too — it just counts
+/// against tomorrow's sale cash (see [isTomorrowCashMethod]).
 bool isCashMethod(String? method) {
   final m = (method ?? '').trim().toLowerCase();
-  return m.isEmpty || m == 'cash';
+  return m.isEmpty || m == 'cash' || m == 'cash (tomorrow)';
+}
+
+/// Whether the cash counts against tomorrow's sale cash instead of
+/// today's: a vendor paid from tomorrow's takings.
+bool isTomorrowCashMethod(String? method) {
+  final m = (method ?? '').trim().toLowerCase();
+  return m == 'cash (tomorrow)';
+}
+
+/// Whether a payment method is explicitly NOT drawer cash (bank, wallet,
+/// card, cheque) — as opposed to a credit/loan marker, which says nothing
+/// about cash movement on its own.
+bool _isExplicitNonCashMethod(String? method) {
+  final m = (method ?? '').trim().toLowerCase();
+  return m.contains('bank') ||
+      m.contains('jazzcash') ||
+      m.contains('easypaisa') ||
+      m.contains('card') ||
+      m.contains('cheque');
+}
+
+/// Whether a khata ledger entry moves drawer cash, and therefore belongs
+/// in Daily Cash for its day.
+///
+/// - Wasool (PAYMENT): only when the money came in as cash.
+/// - Udhaar (LOAN): cash handed to the customer moves cash OUT — but
+///   only for a manual cash loan. A loan created BY A SALE (goods on
+///   credit) moves no cash: the sale itself is the record, and its
+///   payment was credit, so it already contributes zero cash. Sale
+///   loans are recognised by a linked sale id (desktop) or by the
+///   'Khata Bill #…' method marker (phone). A manual loan stored with
+///   the 'Credit / Loan' marker and no linked sale is a cash loan
+///   taken by the customer, so it deducts from today's drawer.
+bool khataEntryMovesCash({
+  required String type,
+  required String? paymentMethod,
+  required dynamic saleId,
+  String? notes,
+}) {
+  if (_isExplicitNonCashMethod(paymentMethod)) return false;
+  final m = (paymentMethod ?? '').trim().toLowerCase();
+  if (m.startsWith('khata bill')) return false;
+  final isPayment = type.toUpperCase() == 'PAYMENT';
+  if (isPayment) return isCashMethod(paymentMethod);
+  final hasSale =
+      saleId != null && saleId.toString().isNotEmpty && saleId.toString() != '0';
+  if (hasSale) return false;
+  if (m.isEmpty || m == 'cash' || m == 'credit / loan') return true;
+  if ((notes ?? '').contains('Store POS Order #')) return false;
+  return false;
 }
 
 /// The drawer-cash part of a sale: split payments contribute only their

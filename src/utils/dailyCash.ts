@@ -65,7 +65,66 @@ export interface DailyCashSummary {
 
 export function isCashMethod(method: string | null | undefined): boolean {
   const m = (method ?? '').trim().toLowerCase();
-  return m === '' || m === 'cash';
+  return m === '' || m === 'cash' || m === 'cash (tomorrow)';
+}
+
+/** Whether the cash counts against tomorrow's sale cash instead of
+ * today's: a vendor paid from tomorrow's takings. */
+export function isTomorrowCashMethod(
+  method: string | null | undefined,
+): boolean {
+  const m = (method ?? '').trim().toLowerCase();
+  return m === 'cash (tomorrow)';
+}
+
+function isExplicitNonCashMethod(
+  method: string | null | undefined,
+): boolean {
+  const m = (method ?? '').trim().toLowerCase();
+  return (
+    m.includes('bank') ||
+    m.includes('jazzcash') ||
+    m.includes('easypaisa') ||
+    m.includes('card') ||
+    m.includes('cheque')
+  );
+}
+
+/** Whether a khata ledger entry moves drawer cash. Mirrors the phone's
+ * `khataEntryMovesCash` in `lib/models/daily_cash.dart`: Wasool only
+ * when paid in cash; a manual cash loan (cash taken by the customer,
+ * no linked sale) deducts from today's drawer at once; a loan created
+ * by a sale (goods on credit, linked sale id or 'Khata Bill #…'
+ * marker) moves no cash. */
+export function khataEntryMovesCash(entry: {
+  type: string;
+  payment_method?: string | null;
+  sale_id?: number | string | null;
+  notes?: string | null;
+}): boolean {
+  const method = entry.payment_method ?? null;
+  if (isExplicitNonCashMethod(method)) return false;
+  const m = (method ?? '').trim().toLowerCase();
+  if (m.startsWith('khata bill')) return false;
+  const isPayment = entry.type.toUpperCase() === 'PAYMENT';
+  if (isPayment) return isCashMethod(method);
+  const saleId = entry.sale_id;
+  const hasSale =
+    saleId !== null &&
+    saleId !== undefined &&
+    String(saleId) !== '' &&
+    String(saleId) !== '0';
+  if (hasSale) return false;
+  if (m === '' || m === 'cash' || m === 'credit / loan') return true;
+  if ((entry.notes ?? '').includes('Store POS Order #')) return false;
+  return false;
+}
+
+/** Next local day key (YYYY-MM-DD + 1 day). */
+export function nextDayKey(day: string): string {
+  const d = new Date(`${day}T12:00:00`);
+  d.setDate(d.getDate() + 1);
+  return localDayKey(d);
 }
 
 /** The drawer-cash part of a sale: split payments contribute only their
@@ -115,6 +174,8 @@ export interface DailyCashRows {
     amount: number;
     payment_method?: string;
     timestamp: string;
+    sale_id?: number | string | null;
+    notes?: string | null;
   }[];
   vendorPayments: {
     vendor_name: string;
@@ -174,8 +235,11 @@ export function buildCashFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
 
   for (const p of rows.vendorPayments) {
     if (!isCashMethod(p.payment_method ?? 'Cash')) continue;
-    const day = dayKey(p.timestamp);
+    let day = dayKey(p.timestamp);
     if (day === null) continue;
+    // 'Cash (Tomorrow)' = paid from tomorrow's sale cash: counts
+    // against tomorrow's drawer, never today's.
+    if (isTomorrowCashMethod(p.payment_method)) day = nextDayKey(day);
     if (p.amount <= 0) continue;
     events.push({
       kind: 'vendorPayment',
@@ -188,7 +252,12 @@ export function buildCashFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
   }
 
   for (const k of rows.khata) {
-    if (!isCashMethod(k.payment_method)) continue;
+    // Manual cash loans deduct from today's drawer the moment they are
+    // added; sale-linked credit loans move no cash — see
+    // khataEntryMovesCash. This is what makes a desktop Udhaar entry
+    // (stored with the 'Credit / Loan' marker, no linked sale) count,
+    // where the old cash-only check silently dropped it.
+    if (!khataEntryMovesCash(k)) continue;
     const day = dayKey(k.timestamp);
     if (day === null) continue;
     events.push({

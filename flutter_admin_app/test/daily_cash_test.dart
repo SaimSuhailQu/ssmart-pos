@@ -218,4 +218,71 @@ void main() {
       expect(empty.amount, 0);
     });
   });
+
+  group('tomorrow cash', () {
+    test('Cash (Tomorrow) is drawer cash, bucketed to the next day', () {
+      expect(isCashMethod('Cash (Tomorrow)'), isTrue);
+      expect(isTomorrowCashMethod('Cash (Tomorrow)'), isTrue);
+      expect(isTomorrowCashMethod('Cash'), isFalse);
+      expect(isTomorrowCashMethod('Bank Transfer'), isFalse);
+      // A tomorrow payment on day 1 leaves day 1 untouched and lands
+      // in day 2's summary when its event day is shifted by one.
+      final day1 = DateTime(2026, 11, 28);
+      final day2 = DateTime(2026, 11, 29);
+      final events = [
+        _event(CashFlowKind.vendorPayment, day2, 1500),
+      ];
+      expect(summarizeDailyCash(day1, events).vendorPayments, 0);
+      expect(summarizeDailyCash(day2, events).vendorPayments, 1500);
+    });
+  });
+
+  group('khataEntryMovesCash', () {
+    test('manual cash loan deducts; sale-linked credit loan does not', () {
+      expect(
+        khataEntryMovesCash(type: 'LOAN', paymentMethod: 'Cash', saleId: null),
+        isTrue,
+      );
+      expect(
+        khataEntryMovesCash(
+          type: 'LOAN',
+          paymentMethod: 'Credit / Loan',
+          saleId: null,
+        ),
+        isTrue,
+      );
+      expect(
+        khataEntryMovesCash(
+          type: 'LOAN',
+          paymentMethod: 'Credit / Loan',
+          saleId: 42,
+        ),
+        isFalse,
+      );
+      expect(
+        khataEntryMovesCash(
+          type: 'LOAN',
+          paymentMethod: 'Khata Bill #12',
+          saleId: null,
+        ),
+        isFalse,
+      );
+      expect(
+        khataEntryMovesCash(
+          type: 'PAYMENT',
+          paymentMethod: 'Cash',
+          saleId: null,
+        ),
+        isTrue,
+      );
+      expect(
+        khataEntryMovesCash(
+          type: 'PAYMENT',
+          paymentMethod: 'Bank Transfer',
+          saleId: null,
+        ),
+        isFalse,
+      );
+    });
+  });
 }

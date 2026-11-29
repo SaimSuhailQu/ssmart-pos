@@ -5,6 +5,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isCashMethod,
+  isTomorrowCashMethod,
+  khataEntryMovesCash,
   cashFromSale,
   dayKey,
   buildCashFlowEvents,
@@ -121,4 +123,31 @@ test("today's detail list is newest first", () => {
   assert.ok(s.todaysEvents.length > 0);
   const times = s.todaysEvents.map((e) => Date.parse(e.timestamp));
   assert.deepEqual(times, [...times].sort((a, b) => b - a));
+});
+
+test('Cash (Tomorrow) vendor payment counts tomorrow, never today', () => {
+  const r = rows();
+  r.vendorPayments.push({ vendor_name: 'Zia', po_id: 7, amount: 1500, payment_method: 'Cash (Tomorrow)', timestamp: '2026-11-28T19:00:00' });
+  const today = summarizeDailyCash(day1, buildCashFlowEvents(r), []);
+  assert.equal(today.vendorPayments, 2000);
+  assert.equal(today.closingCash, 5700);
+  const tomorrow = summarizeDailyCash(day2, buildCashFlowEvents(r), []);
+  assert.equal(tomorrow.openingCash, 5700);
+  assert.equal(tomorrow.vendorPayments, 1500);
+  assert.equal(tomorrow.closingCash, 4200);
+});
+
+test('manual khata loan (no linked sale) deducts; sale-linked credit loan does not', () => {
+  const r = rows();
+  // Desktop manual Udhaar: 'Credit / Loan' marker, no sale attached.
+  r.khata.push({ customer_name: 'Jamshad', type: 'LOAN', amount: 700, payment_method: 'Credit / Loan', timestamp: '2026-11-28T19:00:00', sale_id: null });
+  // Sale-linked credit loan: goods on credit, the sale is the record.
+  r.khata.push({ customer_name: 'Jamshad', type: 'LOAN', amount: 9999, payment_method: 'Credit / Loan', timestamp: '2026-11-28T19:30:00', sale_id: 42 });
+  const s = summarizeDailyCash(day1, buildCashFlowEvents(r), []);
+  assert.equal(s.khataLoans, 1200);
+  assert.equal(s.closingCash, 5000);
+  assert.equal(khataEntryMovesCash({ type: 'LOAN', payment_method: 'Credit / Loan', sale_id: null }), true);
+  assert.equal(khataEntryMovesCash({ type: 'LOAN', payment_method: 'Credit / Loan', sale_id: 42 }), false);
+  assert.equal(khataEntryMovesCash({ type: 'LOAN', payment_method: 'Khata Bill #12' }), false);
+  assert.equal(khataEntryMovesCash({ type: 'PAYMENT', payment_method: 'Bank Transfer' }), false);
 });

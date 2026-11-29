@@ -48,6 +48,20 @@ export const DailyCashView: React.FC = () => {
     load();
   }, [load]);
 
+  // A khata entry or vendor payment added on this laptop (or synced in
+  // while the app was in the background) must show the moment the
+  // shopkeeper looks at the drawer again — reload on window focus too,
+  // not only when the tab is first opened.
+  useEffect(() => {
+    const onFocus = () => load();
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [load]);
+
   const summary = useMemo(() => {
     if (!rows) return null;
     return summarizeDailyCash(selectedDay, buildCashFlowEvents(rows), rows.closings);

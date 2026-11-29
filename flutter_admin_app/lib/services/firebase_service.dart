@@ -681,6 +681,7 @@ class FirebaseService {
                 : (double.tryParse(rawAmount?.toString() ?? '') ?? 0.0),
             paymentMethod: entry['payment_method']?.toString() ?? 'Cash',
             timestamp: entry['timestamp']?.toString() ?? '',
+            saleId: entry['sale_id'],
           ));
         }
 
@@ -1109,8 +1110,14 @@ class FirebaseService {
           if (!isCashMethod(pay['payment_method']?.toString() ?? 'Cash')) {
             continue;
           }
-          final d = localDay(pay['timestamp']);
+          var d = localDay(pay['timestamp']);
           if (d == null) continue;
+          // 'Cash (Tomorrow)' = paid from tomorrow's sale cash: the
+          // payment still happened today, but it counts against
+          // tomorrow's drawer, never today's.
+          if (isTomorrowCashMethod(pay['payment_method']?.toString())) {
+            d = d.add(const Duration(days: 1));
+          }
           final rawAmount = pay['amount'];
           final amount = rawAmount is num
               ? rawAmount.toDouble()
@@ -1127,7 +1134,16 @@ class FirebaseService {
         }
       }
       for (final k in khata!) {
-        if (!isCashMethod(k.paymentMethod)) continue;
+        // Manual cash loans (cash taken by the customer) deduct from
+        // today's drawer the moment they are added; sale-linked credit
+        // loans move no cash and are skipped — see khataEntryMovesCash.
+        if (!khataEntryMovesCash(
+          type: k.type,
+          paymentMethod: k.paymentMethod,
+          saleId: k.saleId,
+        )) {
+          continue;
+        }
         final d = localDay(k.timestamp);
         if (d == null) continue;
         events.add(CashFlowEvent(

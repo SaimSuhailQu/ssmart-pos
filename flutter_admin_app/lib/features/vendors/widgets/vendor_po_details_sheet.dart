@@ -167,7 +167,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
-                    children: ['Cash', 'Bank Transfer', 'JazzCash', 'EasyPaisa', 'Cheque'].map((method) {
+                    children: ['Cash', 'Cash (Tomorrow)', 'Bank Transfer', 'JazzCash', 'EasyPaisa', 'Cheque'].map((method) {
                       final isSelected = selectedMethod == method;
                       return ChoiceChip(
                         label: Text(method),
@@ -184,6 +184,22 @@ class VendorPODetailsSheet extends StatelessWidget {
                       );
                     }).toList(),
                   ),
+                  if (selectedMethod == 'Cash (Tomorrow)')
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                        "Paid from tomorrow's sale cash: today's drawer is untouched; tomorrow's Daily Cash is reduced.",
+                        style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+                      ),
+                    ),
+                  if (selectedMethod == 'Cash')
+                    const Padding(
+                      padding: EdgeInsets.only(top: 8),
+                      child: Text(
+                        "Paid from today's sale cash: today's Daily Cash is reduced at once.",
+                        style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+                      ),
+                    ),
                   const SizedBox(height: 14),
                   TextField(
                     controller: noteCtrl,

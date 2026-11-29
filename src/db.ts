@@ -2274,12 +2274,13 @@ export function getDailyCashRows() {
     payments: (s.payments ?? []).map((p) => ({ method: p.method, amount: p.amount })),
   }));
   const khata = db.prepare(`
-    SELECT k.type, k.amount, k.payment_method, k.timestamp,
+    SELECT k.type, k.amount, k.payment_method, k.timestamp, k.sale_id,
+           k.notes,
            COALESCE(c.name, 'Customer #' || k.customer_id) as customer_name
     FROM customer_khata_entries k
     LEFT JOIN customers c ON k.customer_id = c.id
     ORDER BY k.timestamp ASC
-  `).all() as { type: 'LOAN' | 'PAYMENT'; amount: number; payment_method?: string; timestamp: string; customer_name: string }[];
+  `).all() as { type: 'LOAN' | 'PAYMENT'; amount: number; payment_method?: string; timestamp: string; sale_id?: number | string | null; notes?: string | null; customer_name: string }[];
   const vendorPayments = getVendorPayments() as { vendor_name?: string; po_id: number | null; amount: number; payment_method: string; timestamp: string }[];
   const expenses = getAllExpenses() as { amount: number; description: string; category: string; timestamp: string }[];
   const closings = db.prepare('SELECT date, total, cash_amount, timestamp FROM daily_closings').all() as { date: string; total: number; cash_amount: number; timestamp: string }[];
