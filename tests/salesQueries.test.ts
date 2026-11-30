@@ -1,13 +1,14 @@
 // Tests for src/utils/salesQueries.ts: paging order, search/status
 // filter semantics, stats aggregates, export shape. Run with:
-// npm test (node --test, no extra deps beyond better-sqlite3).
+// npm test (node --test, node:sqlite — built into Node 24; see
+// analyticsQueries.test.ts for why better-sqlite3 is not used).
 //
 // Paging order is (timestamp DESC, id DESC): two sales sharing one
 // timestamp must still page without skipping or duplicating.
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 import {
   saleHeaderQuery,
   salesFilterClause,
@@ -15,8 +16,8 @@ import {
   SALES_TODAY_SQL,
 } from '../src/utils/salesQueries.ts';
 
-function scratchDb(): InstanceType<typeof Database> {
-  const db = new Database(':memory:');
+function scratchDb(): DatabaseSync {
+  const db = new DatabaseSync(':memory:');
   db.exec(`
     CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);
     CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, barcode TEXT, category TEXT);

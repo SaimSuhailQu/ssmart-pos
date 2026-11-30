@@ -8,6 +8,9 @@
 //
 // This test replays initDb's own SQL statements, in file order,
 // against an empty :memory: database — no Electron, no live data.
+// Uses node:sqlite (built into Node 24): the CI test job installs
+// with --ignore-scripts, so better-sqlite3's native binding is
+// unavailable there.
 // It cannot import src/db.ts (Electron import), so it extracts the
 // db.exec(...) string literals from the initDb body. ALTER statements
 // that target an already-present column are ignored, mimicking the
@@ -16,7 +19,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 
 function initDbSqlStatements(): string[] {
   const src = fs.readFileSync(new URL('../src/db.ts', import.meta.url), 'utf8');
@@ -43,17 +46,17 @@ function initDbSqlStatements(): string[] {
   return statements;
 }
 
-function columnNames(db: InstanceType<typeof Database>, table: string): string[] {
+function columnNames(db: DatabaseSync, table: string): string[] {
   return (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
 }
 
-function indexNames(db: InstanceType<typeof Database>): string[] {
+function indexNames(db: DatabaseSync): string[] {
   return (db.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%'`).all() as Array<{ name: string }>).map((r) => r.name);
 }
 
 test('fresh-database init: opening exec block completes without throwing', () => {
   const statements = initDbSqlStatements();
-  const db = new Database(':memory:');
+  const db = new DatabaseSync(':memory:');
   // The P0-1 regression: this single call used to throw
   // "no such column: user_id" on a fresh database.
   assert.doesNotThrow(() => db.exec(statements[0]));
@@ -66,7 +69,7 @@ test('fresh-database init: opening exec block completes without throwing', () =>
 
 test('fresh-database init: full statement replay creates the whole schema', () => {
   const statements = initDbSqlStatements();
-  const db = new Database(':memory:');
+  const db = new DatabaseSync(':memory:');
   for (const sql of statements) {
     try {
       db.exec(sql);

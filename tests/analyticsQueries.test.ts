@@ -1,6 +1,8 @@
 // Tests for src/utils/analyticsQueries.ts: bare-date range bucketing over
 // mixed timestamp formats, and index usage. Run with: npm test
-// (node --test, no extra deps beyond better-sqlite3, already a dep).
+// (node --test, node:sqlite — built into Node 24, no native module:
+// the CI test job installs with --ignore-scripts, so better-sqlite3's
+// native binding is unavailable there).
 //
 // The key semantic: a day is the first 10 characters of the stored
 // timestamp (the Daily Cash convention). A desktop-stamped sale at
@@ -11,7 +13,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import Database from 'better-sqlite3';
+import { DatabaseSync } from 'node:sqlite';
 import {
   FINANCIALS_SQL,
   EXPENSES_TOTAL_SQL,
@@ -23,8 +25,8 @@ import {
   addDays,
 } from '../src/utils/analyticsQueries.ts';
 
-function scratchDb(): InstanceType<typeof Database> {
-  const db = new Database(':memory:');
+function scratchDb(): DatabaseSync {
+  const db = new DatabaseSync(':memory:');
   db.exec(`
     CREATE TABLE sales (id INTEGER PRIMARY KEY, total REAL, refund_amount REAL, timestamp TEXT);
     CREATE TABLE sale_items (id INTEGER PRIMARY KEY, sale_id INTEGER, product_id INTEGER, qty REAL, price REAL, returned_qty INTEGER NOT NULL DEFAULT 0);
@@ -139,15 +141,14 @@ test('financials query uses the timestamp index (SEARCH, no SCAN)', () => {
   // mirroring the 20k-row measurement that motivated the rewrite.
   const db = scratchDb();
   const addSale = db.prepare('INSERT INTO sales (total, refund_amount, timestamp) VALUES (?, 0, ?)');
-  const tx = db.transaction(() => {
-    for (let i = 0; i < 2000; i++) {
-      const day = 1 + (i % 28);
-      const month = 1 + (Math.floor(i / 28) % 12);
-      const year = 2025 + Math.floor(i / 336);
-      addSale.run(100, `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')} 10:00:00`);
-    }
-  });
-  tx();
+  // No transaction helper on DatabaseSync; 2,000 single inserts are
+  // still fast enough for a test (~0.1 s).
+  for (let i = 0; i < 2000; i++) {
+    const day = 1 + (i % 28);
+    const month = 1 + (Math.floor(i / 28) % 12);
+    const year = 2025 + Math.floor(i / 336);
+    addSale.run(100, `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')} 10:00:00`);
+  }
   db.exec('ANALYZE');
   const [s, e] = dayRange('2026-12-01');
   const plan = db.prepare(`EXPLAIN QUERY PLAN ${FINANCIALS_SQL}`).all(s, e) as Array<{ detail: string }>;
