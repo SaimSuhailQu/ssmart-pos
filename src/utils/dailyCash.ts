@@ -444,7 +444,8 @@ export interface MonthCashSummary {
    * month, when one exists. Comparison-only, never part of the math. */
   countedClosing: number | null;
   /** Final expected closing minus the last counted closing, when a
-   * count exists. Negative means the count is short. */
+   * count exists. Positive means the count is short of the computed
+   * closing; negative means the count exceeds it. */
   countedDifference: number | null;
   /** True when the month has any drawer movement or closing record. */
   hasActivity: boolean;

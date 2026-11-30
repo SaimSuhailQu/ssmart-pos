@@ -25,8 +25,8 @@
 /// - Vendor payments with a cash payment method REMOVE cash; bank/online
 ///   payments do not touch the drawer.
 /// - Expenses are cash OUT of the drawer.
-/// - Opening cash for a day = the net cash of every earlier recorded day
-///   (the chain starts at 0 at the beginning of recorded history).
+/// - Opening cash for a day = the net cash of every earlier day IN THE
+///   SAME CALENDAR MONTH (the chain restarts at 0 on the 1st).
 ///   Closing cash = opening + today's net.
 ///   Tomorrow's opening cash = today's closing cash — so a vendor payment
 ///   made today automatically reduces tomorrow's cash.
@@ -619,7 +619,8 @@ class MonthCashSummary {
   });
 
   /// Final expected closing minus the last counted closing, when a
-  /// count exists. Negative means the count is short.
+  /// count exists. Positive means the count is short of the computed
+  /// closing; negative means the count exceeds it.
   double? get countedDifference =>
       countedClosing == null ? null : expectedClosing - countedClosing!;
 }
