@@ -4,6 +4,30 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.6.14] — 2026-11-30
+
+### Automatic Drive backup, backup history, dashboard status, Settings screen
+
+- **Automatic backup (phone).** After the first manual backup grants
+  the Drive permission, backups run on their own: a debounced run 90
+  seconds after every sale, and one run a day the first time the app
+  is opened or brought forward. Automatic runs never prompt — with
+  no grant yet they silently skip. Both switches live in Settings
+  and default on. Test mode never backs up.
+- **Backup history, Git-style.** Every successful upload records
+  what changed since the previous snapshot (records added, changed,
+  removed per section, from per-record content hashes), shown in the
+  backup screen newest-first and embedded in the uploaded file. A
+  failed upload never advances the baseline, so the next backup
+  still reports what the failed one missed. Newest 50 entries kept.
+- **Dashboard backup strip.** A slim row under the sync strip shows
+  the last successful backup time in green, or amber when backup
+  never ran or last failed; tapping opens the backup screen.
+- **Settings screen.** One hub for all app settings (backup and its
+  switches, test mode, USB printer, AI settings, License Manager,
+  full-data export), reached from the profile menu; the old menu
+  entries stay where they were.
+
 ## [2.6.13] — 2026-11-30
 
 ### Phone backup to Google Drive

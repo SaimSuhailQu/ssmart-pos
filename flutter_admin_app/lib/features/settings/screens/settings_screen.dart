@@ -1,0 +1,240 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import 'package:ssmart_pos_admin/core/app_settings.dart';
+import 'package:ssmart_pos_admin/core/demo_mode.dart';
+import 'package:ssmart_pos_admin/core/drive_backup.dart';
+import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/full_data_export.dart';
+import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
+import 'package:ssmart_pos_admin/features/backup/screens/drive_backup_screen.dart';
+import 'package:ssmart_pos_admin/features/licensing/screens/license_manager_screen.dart';
+import 'package:ssmart_pos_admin/features/printing/screens/printer_settings_screen.dart';
+import 'package:ssmart_pos_admin/features/quick_entry/screens/quick_entry_settings_screen.dart';
+import 'package:ssmart_pos_admin/services/auth_service.dart';
+import 'package:ssmart_pos_admin/services/firebase_service.dart';
+
+/// One settings screen for the whole app. The dashboard profile menu
+/// used to scatter these across separate entries; this is the hub:
+/// backup, printing, Quick Entry / AI, account and licence, data
+/// export, and test mode. Each row opens the screen that already
+/// owns that area — nothing is duplicated here, so settings cannot
+/// drift between two places.
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key});
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  bool _autoAfterSale = true;
+  bool _autoNightly = true;
+  DriveBackupStatus _backupStatus = const DriveBackupStatus();
+  bool _exporting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final afterSale = await AppBackupSettings.autoAfterSale();
+    final nightly = await AppBackupSettings.autoNightly();
+    final status = await DriveBackupStatus.load();
+    if (!mounted) return;
+    setState(() {
+      _autoAfterSale = afterSale;
+      _autoNightly = nightly;
+      _backupStatus = status;
+    });
+  }
+
+  Future<void> _open(Widget screen) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => screen),
+    );
+    if (mounted) _load();
+  }
+
+  Future<void> _exitTestMode() async {
+    final firebaseService = context.read<FirebaseService>();
+    final authService = context.read<AuthService>();
+    await DemoMode.setDemo(false);
+    firebaseService.rebindToCurrentNamespace();
+    if (!mounted) return;
+    await authService.signOut();
+  }
+
+  Future<void> _exportData() async {
+    if (_exporting) return;
+    setState(() => _exporting = true);
+    try {
+      final result = await exportAndShareFullData(
+        context,
+        sharePositionOrigin: StatementPdfHelper.shareOriginFromContext(context),
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            result.failedNodes.isNotEmpty
+                ? 'Backup shared (${result.totalRecords} records), but these sections could not be read: ${result.failedNodes.join(', ')}.'
+                : 'Backup shared — ${result.totalRecords} records.',
+          ),
+          backgroundColor: result.failedNodes.isNotEmpty
+              ? AppTheme.warningOrange
+              : AppTheme.successGreen,
+          duration: const Duration(seconds: 6),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not export data: $e'),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final inDemo = DemoMode.isDemo;
+    final last = _backupStatus.lastSuccess;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Settings'),
+      ),
+      body: ListView(
+        children: [
+          _section('Backup & safety'),
+          ListTile(
+            leading: const Icon(Icons.cloud_upload_outlined),
+            title: const Text('Cloud backup (Google Drive)'),
+            subtitle: Text(
+              last == null
+                  ? 'Never backed up'
+                  : 'Last backup ${_formatDateTime(last)}',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _open(const DriveBackupScreen()),
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.bolt_outlined),
+            title: const Text('Back up after every sale'),
+            subtitle: const Text(
+              'Saves a snapshot to Drive a moment after each sale.',
+            ),
+            value: _autoAfterSale,
+            onChanged: (value) async {
+              setState(() => _autoAfterSale = value);
+              await AppBackupSettings.setAutoAfterSale(value);
+            },
+          ),
+          SwitchListTile(
+            secondary: const Icon(Icons.nightlight_outlined),
+            title: const Text('Back up once a day'),
+            subtitle: const Text(
+              'First time the app is opened each day.',
+            ),
+            value: _autoNightly,
+            onChanged: (value) async {
+              setState(() => _autoNightly = value);
+              await AppBackupSettings.setAutoNightly(value);
+            },
+          ),
+          ListTile(
+            leading: const Icon(Icons.science_outlined),
+            title: const Text('Test mode'),
+            subtitle: Text(
+              inDemo
+                  ? 'ON — demo data only, real data untouched'
+                  : 'Off — enter from the login screen',
+            ),
+            trailing: inDemo
+                ? TextButton(
+                    onPressed: _exitTestMode,
+                    child: const Text('Exit test mode'),
+                  )
+                : null,
+          ),
+          _section('Printing'),
+          ListTile(
+            leading: const Icon(Icons.print_outlined),
+            title: const Text('USB Printer (OTG)'),
+            subtitle: const Text('Thermal printer and shop print relay.'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _open(const PrinterSettingsScreen()),
+          ),
+          _section('Quick Entry'),
+          ListTile(
+            leading: const Icon(Icons.auto_awesome_outlined),
+            title: const Text('AI Settings (Gemini key)'),
+            subtitle: const Text('Quick Entry voice and AI setup.'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _open(const QuickEntrySettingsScreen()),
+          ),
+          _section('Account & licence'),
+          ListTile(
+            leading: const Icon(Icons.shield_outlined),
+            title: const Text('License Manager'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _open(const LicenseManagerScreen()),
+          ),
+          _section('Data'),
+          ListTile(
+            leading: const Icon(Icons.download_outlined),
+            title: const Text('Export full data (backup file)'),
+            subtitle: const Text(
+              'Whole shop dataset as one file, shared from this phone.',
+            ),
+            trailing: _exporting
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.chevron_right),
+            onTap: _exporting ? null : _exportData,
+          ),
+          const SizedBox(height: 24),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Text(
+              'Automatic backups use the Google sign-in from your last '
+              'manual backup and never ask again. Signing out of the '
+              'app does not revoke Drive access — revoke it in your '
+              'Google Account settings if you ever need to.',
+              style: AppTheme.bodySmall,
+            ),
+          ),
+          const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+
+  Widget _section(String title) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+      child: Text(
+        title,
+        style: AppTheme.titleMedium,
+      ),
+    );
+  }
+
+  String _formatDateTime(DateTime value) {
+    final local = value.toLocal();
+    final day = local.day.toString().padLeft(2, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    final hour = local.hour.toString().padLeft(2, '0');
+    final minute = local.minute.toString().padLeft(2, '0');
+    return '$day/$month/${local.year} $hour:$minute';
+  }
+}

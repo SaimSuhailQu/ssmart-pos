@@ -8,6 +8,7 @@ import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 
+import 'package:ssmart_pos_admin/core/backup_history.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
@@ -24,12 +25,20 @@ import 'package:ssmart_pos_admin/services/firebase_service.dart';
 /// cloud the moment it is entered; this is the versioned snapshot
 /// that survives a bad sync or a bad cloud write.
 ///
-/// Deliberately manual (one tap): getting a Drive access token
-/// requires a Google sign-in prompt, which must never pop up
-/// uninvited. The laptop's backup is the automatic daily one.
+/// Two ways to run: one tap ("Back up now"), and automatic — a
+/// debounced run after every sale plus one run a day when the app is
+/// opened. Automatic runs NEVER prompt: they use only a Drive
+/// permission granted earlier, silently skipping when there is none,
+/// so the first manual backup is what switches auto-backup on. The
+/// Google session is deliberately left signed in after a backup for
+/// exactly that silent reuse; signing out of the app stays driven by
+/// FirebaseAuth, and every attempt re-checks the owner account.
 ///
 /// Never runs in test/demo mode: demo data must never land in the
 /// owner's Drive folder, mirroring the laptop's test-profile rule.
+///
+/// Every successful upload is recorded in a local history log with
+/// what changed since the previous snapshot, Git-style.
 class DriveBackupException implements Exception {
   final String message;
   final String code;
@@ -75,23 +84,43 @@ List<DriveBackupFile> selectDriveFilesToDelete(
 
 /// Last successful phone backup, persisted in secure storage. Any
 /// storage failure settles to "never backed up" — status must never
-/// crash the screen or block a backup.
+/// crash the screen or block a backup. The last failure is recorded
+/// too, so the dashboard strip can say the backup failed instead of
+/// silently showing an old success.
 class DriveBackupStatus {
   static const String _lastOkKey = 'sspos_drive_backup_last_ok';
   static const String _lastFileKey = 'sspos_drive_backup_last_file';
+  static const String _lastFailKey = 'sspos_drive_backup_last_fail';
+  static const String _lastFailMsgKey = 'sspos_drive_backup_last_fail_msg';
   static final _storage = FlutterSecureStorage();
 
   final DateTime? lastSuccess;
   final String? lastFileName;
+  final DateTime? lastFailure;
+  final String? lastFailureMessage;
 
-  const DriveBackupStatus({this.lastSuccess, this.lastFileName});
+  const DriveBackupStatus({
+    this.lastSuccess,
+    this.lastFileName,
+    this.lastFailure,
+    this.lastFailureMessage,
+  });
 
   static Future<DriveBackupStatus> load() async {
     try {
       final raw = await _storage.read(key: _lastOkKey);
       final parsed = raw == null ? null : DateTime.tryParse(raw);
       final file = await _storage.read(key: _lastFileKey);
-      return DriveBackupStatus(lastSuccess: parsed, lastFileName: file);
+      final rawFail = await _storage.read(key: _lastFailKey);
+      final failParsed =
+          rawFail == null ? null : DateTime.tryParse(rawFail);
+      final failMsg = await _storage.read(key: _lastFailMsgKey);
+      return DriveBackupStatus(
+        lastSuccess: parsed,
+        lastFileName: file,
+        lastFailure: failParsed,
+        lastFailureMessage: failMsg,
+      );
     } catch (_) {
       return const DriveBackupStatus();
     }
@@ -108,6 +137,18 @@ class DriveBackupStatus {
       // Best-effort only; the upload already succeeded.
     }
   }
+
+  static Future<void> recordFailure(String message) async {
+    try {
+      await _storage.write(
+        key: _lastFailKey,
+        value: DateTime.now().toIso8601String(),
+      );
+      await _storage.write(key: _lastFailMsgKey, value: message);
+    } catch (_) {
+      // Best-effort only.
+    }
+  }
 }
 
 class DriveBackupService {
@@ -118,9 +159,11 @@ class DriveBackupService {
 
   static const int _keepNewest = 30;
 
-  /// Snapshot the real shop data, upload it to Drive, prune old
-  /// snapshots. Throws [DriveBackupException] with a plain-words
-  /// message on every expected failure; the caller shows it as-is.
+  /// Manual backup (the "Back up now" button). Prompts for Google
+  /// sign-in + Drive permission as needed. Throws [DriveBackupException]
+  /// with a plain-words message on every expected failure; the caller
+  /// shows it as-is. The failure is also recorded in the status, so
+  /// the dashboard strip can report it.
   static Future<DriveBackupResult> backupNow(
     FirebaseService service,
   ) async {
@@ -131,38 +174,98 @@ class DriveBackupService {
         code: 'demo-mode',
       );
     }
+    try {
+      // The manual path never silently skips: a null result here
+      // would mean the prompting auth returned no token, which
+      // _driveAccessToken already reports as an exception.
+      return (await _run(service, 'manual', silent: false))!;
+    } on DriveBackupException catch (e) {
+      await DriveBackupStatus.recordFailure(e.message);
+      rethrow;
+    }
+  }
 
+  /// Automatic backup (after a sale, or the daily run). Never throws
+  /// and never prompts: without a previously granted Drive permission
+  /// it silently skips and returns null. A failed upload is recorded
+  /// in the status and also returns null.
+  static Future<DriveBackupResult?> runAutoBackup(
+    FirebaseService service,
+    String trigger,
+  ) async {
+    if (DemoMode.isDemo) return null;
+    try {
+      return await _run(service, trigger, silent: true);
+    } on DriveBackupException catch (e) {
+      await DriveBackupStatus.recordFailure(e.message);
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Shared run: snapshot, authorize, upload, prune, record history.
+  /// Returns null only when the silent path has no usable grant.
+  static Future<DriveBackupResult?> _run(
+    FirebaseService service,
+    String trigger, {
+    required bool silent,
+  }) async {
     // Snapshot BEFORE any sign-in UI: a read failure must fail
     // before the user is asked for anything.
-    final payload = await _buildPayload(service);
-    final recordCount = _countRecords(payload['data'] as Map<String, dynamic>);
+    final data = await _snapshotData(service);
+    final recordCount = _countRecords(data);
+    final manifest = buildManifest(data);
 
-    final token = await _driveAccessToken();
-    try {
-      final stamp = DateFormat('yyyyMMdd-HHmm').format(DateTime.now());
-      final fileName = 'ssmart-pos-backup-$stamp-phone.json';
-      await _upload(token, fileName, jsonEncode(payload));
-      // Prune is best-effort: a prune failure must not report the
-      // backup itself as failed.
-      await _prune(token);
-      await DriveBackupStatus.saveSuccess(fileName);
-      return DriveBackupResult(fileName: fileName, recordCount: recordCount);
-    } finally {
-      // Same hygiene as AuthService: sign-out is driven by
-      // FirebaseAuth, so detach the Google session after the upload.
-      try {
-        await GoogleSignIn.instance.disconnect();
-      } catch (_) {
-        // Non-fatal.
-      }
-    }
+    final previous = await BackupHistoryStore.load();
+    final isFirst = previous.manifest.isEmpty && previous.entries.isEmpty;
+    final changes = isFirst
+        ? const <BackupChange>[]
+        : diffManifests(previous.manifest, manifest);
+
+    final token =
+        silent ? await _silentAccessToken() : await _driveAccessToken();
+    if (token == null) return null;
+
+    final payload = <String, dynamic>{
+      'app': 'SSmart POS',
+      'format': 1,
+      'source': 'phone',
+      'trigger': trigger,
+      'exported_at': DateTime.now().toIso8601String(),
+      'changes_since_last':
+          isFirst ? 'initial' : changes.map((c) => c.toJson()).toList(),
+      'data': data,
+    };
+
+    final stamp = DateFormat('yyyyMMdd-HHmm').format(DateTime.now());
+    final fileName = 'ssmart-pos-backup-$stamp-phone.json';
+    await _upload(token, fileName, jsonEncode(payload));
+    // Prune is best-effort: a prune failure must not report the
+    // backup itself as failed.
+    await _prune(token);
+    await DriveBackupStatus.saveSuccess(fileName);
+    // The baseline advances only now: a failed upload must not eat
+    // the changes it never delivered.
+    await BackupHistoryStore.record(
+      manifest,
+      BackupHistoryEntry(
+        occurredAt: DateTime.now(),
+        trigger: trigger,
+        fileName: fileName,
+        recordCount: recordCount,
+        isFirst: isFirst,
+        changes: changes,
+      ),
+    );
+    return DriveBackupResult(fileName: fileName, recordCount: recordCount);
   }
 
   /// Whole-dataset snapshot. A node that cannot be read FAILS the
   /// backup instead of being snapshotted as an `_error` marker the
   /// way the share-sheet export degrades — a backup containing an
   /// error marker as data would be worse than no backup.
-  static Future<Map<String, dynamic>> _buildPayload(
+  static Future<Map<String, dynamic>> _snapshotData(
     FirebaseService service,
   ) async {
     final Map<String, dynamic> data;
@@ -185,13 +288,7 @@ class DriveBackupService {
         code: 'snapshot-failed',
       );
     }
-    return <String, dynamic>{
-      'app': 'SSmart POS',
-      'format': 1,
-      'source': 'phone',
-      'exported_at': DateTime.now().toIso8601String(),
-      'data': _toJsonable(data),
-    };
+    return _toJsonable(data) as Map<String, dynamic>;
   }
 
   /// Firebase snapshot values use `Map<dynamic, dynamic>`; JSON
@@ -302,6 +399,29 @@ class DriveBackupService {
         'Could not get Drive permission: ${e.description ?? e.code.name}',
         code: 'sign-in-failed',
       );
+    }
+  }
+
+  /// Silent Drive token for automatic backups: reuse the Google
+  /// session and the Drive grant from an earlier manual backup, with
+  /// no prompt of any kind. Returns null when there is no signed-in
+  /// session, the account is not the owner's, the grant was never
+  /// given, or anything at all goes wrong — the caller treats null
+  /// as "skip quietly". Never throws.
+  static Future<String?> _silentAccessToken() async {
+    try {
+      final signIn = GoogleSignIn.instance;
+      await signIn.initialize(serverClientId: _androidServerClientId());
+      final account = await signIn.attemptLightweightAuthentication();
+      if (account == null || !OwnerConfig.isMasterEmail(account.email)) {
+        return null;
+      }
+      final authorization = await signIn.authorizationClient
+          .authorizationForScopes(<String>[driveAppdataScope]);
+      final token = authorization?.accessToken;
+      return (token == null || token.isEmpty) ? null : token;
+    } catch (_) {
+      return null;
     }
   }
 

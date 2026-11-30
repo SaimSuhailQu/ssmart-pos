@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:ssmart_pos_admin/core/backup_trigger_bus.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
@@ -1074,6 +1075,11 @@ class FirebaseService {
       }
     }
 
+    // The sale is written (khata trouble or not): announce it to the
+    // debounced auto-backup scheduler. Never throws into the sale flow.
+    try {
+      BackupTriggerBus.onSaleSaved?.call();
+    } catch (_) {}
     return (sale: sale, khataError: khataError);
   }
 
@@ -1493,6 +1499,10 @@ class FirebaseService {
     );
 
     await _database.ref('${FirebasePaths.sales}/$saleId').set(sale.toJson());
+    // A closing writes a sale record too: same auto-backup announcement.
+    try {
+      BackupTriggerBus.onSaleSaved?.call();
+    } catch (_) {}
     return sale;
   }
 

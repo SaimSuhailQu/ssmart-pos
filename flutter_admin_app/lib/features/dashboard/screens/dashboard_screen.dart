@@ -32,6 +32,9 @@ import 'package:ssmart_pos_admin/features/quick_entry/screens/quick_entry_settin
 import 'package:ssmart_pos_admin/features/printing/screens/printer_settings_screen.dart';
 import 'package:ssmart_pos_admin/features/transactions/screens/transactions_screen.dart';
 import 'package:ssmart_pos_admin/features/backup/screens/drive_backup_screen.dart';
+import 'package:ssmart_pos_admin/core/drive_backup_scheduler.dart';
+import 'package:ssmart_pos_admin/core/widgets/drive_backup_strip.dart';
+import 'package:ssmart_pos_admin/features/settings/screens/settings_screen.dart';
 import 'package:ssmart_pos_admin/features/catalog/screens/catalog_screen.dart';
 import 'package:ssmart_pos_admin/features/catalog/screens/items_to_bring_screen.dart';
 import 'package:ssmart_pos_admin/models/item_to_bring.dart';
@@ -61,7 +64,8 @@ class DashboardScreen extends StatefulWidget {
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class _DashboardScreenState extends State<DashboardScreen>
+    with WidgetsBindingObserver {
   /// Bumped on every successful refresh so entrance animations replay.
   int _refreshCycle = 0;
 
@@ -93,6 +97,28 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // Without this, sharing would die with the app process and only
     // come back when the settings screen is opened again.
     unawaited(PrintRelayHost.instance.ensureStartedIfEnabled());
+
+    // Automatic Drive backups: bind the scheduler to this screen's
+    // FirebaseService (the dashboard outlives every sale screen),
+    // and run the once-a-day check now and whenever the app comes
+    // back to the foreground.
+    WidgetsBinding.instance.addObserver(this);
+    DriveBackupScheduler.bind(context.read<FirebaseService>());
+    unawaited(DriveBackupScheduler.maybeNightly());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    DriveBackupScheduler.unbind();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(DriveBackupScheduler.maybeNightly());
+    }
   }
 
   Future<void> _handleRefresh() async {
@@ -404,7 +430,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
             onSelected: (value) async {
               await Haptics.tap();
               if (!context.mounted) return;
-              if (value == 'logout') {
+              if (value == 'settings') {
+                _go(const SettingsScreen());
+              } else if (value == 'logout') {
                 _handleLogout();
               } else if (value == 'licenses') {
                 _go(const LicenseManagerScreen());
@@ -470,6 +498,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         authService.userEmail!,
                         style: AppTheme.bodySmall,
                       ),
+                  ],
+                ),
+              ),
+              const PopupMenuDivider(),
+              const PopupMenuItem(
+                value: 'settings',
+                child: Row(
+                  children: [
+                    Icon(
+                      CupertinoIcons.settings,
+                      size: 18,
+                      color: GraphiteTheme.platinumLight,
+                    ),
+                    SizedBox(width: 8),
+                    Text('Settings'),
                   ],
                 ),
               ),
@@ -583,6 +626,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           const LicenseBanner(),
           const OfflineBanner(),
           const SyncHealthStrip(),
+          const DriveBackupStrip(),
           Expanded(
             child: RefreshIndicator(
               onRefresh: _handleRefresh,
