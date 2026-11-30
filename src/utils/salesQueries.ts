@@ -31,9 +31,9 @@ export function saleHeaderQuery(where: string): string {
  * Search matches what the records view promises: sale id, cashier,
  * payment method, and item name/barcode. Status 'Returned' covers
  * both 'Returned' and 'Partially Returned', as the view does. */
-export function salesFilterClause(filter: SalesPageFilter): { clause: string; params: unknown[] } {
+export function salesFilterClause(filter: SalesPageFilter): { clause: string; params: string[] } {
   const conditions: string[] = [];
-  const params: unknown[] = [];
+  const params: string[] = [];
   const q = (filter.search ?? '').trim();
   if (q) {
     const like = `%${q.toLowerCase()}%`;
