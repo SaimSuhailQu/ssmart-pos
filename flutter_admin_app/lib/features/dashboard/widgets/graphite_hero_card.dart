@@ -21,6 +21,7 @@ class GraphiteHeroCard extends StatefulWidget {
   final double deltaPct; // vs yesterday, e.g. 12.4
   final String dateLabel;
   final List<double> hourlyRevenue; // intraday buckets for the sparkline
+  final double yesterdayRevenue; // for the calm no-sales-day line
   final VoidCallback onCopySummary;
 
   const GraphiteHeroCard({
@@ -31,6 +32,7 @@ class GraphiteHeroCard extends StatefulWidget {
     required this.deltaPct,
     required this.dateLabel,
     this.hourlyRevenue = const [],
+    this.yesterdayRevenue = 0,
     required this.onCopySummary,
   });
 
@@ -290,8 +292,12 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                     },
                   ),
                   const SizedBox(height: 10),
-                  // Delta pill — green up, red down, gray flat.
-                  _deltaPill(dir),
+                  // No sales yet: a calm line instead of a red -100%
+                  // delta pill. A quiet day is not a bad day.
+                  if (widget.revenue == 0)
+                    _emptyDayLine()
+                  else
+                    _deltaPill(dir),
                   const SizedBox(height: 12),
                   // Intraday sparkline.
                   Sparkline(
@@ -358,6 +364,22 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
           ],
         ),
       ),
+      ),
+    );
+  }
+
+  Widget _emptyDayLine() {
+    final text = widget.yesterdayRevenue > 0
+        ? 'No sales yet today · ${AppDateUtils.formatCurrency(widget.yesterdayRevenue)} yesterday'
+        : 'No sales yet today';
+    return Text(
+      text,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w600,
+        color: GraphiteTheme.slate,
       ),
     );
   }

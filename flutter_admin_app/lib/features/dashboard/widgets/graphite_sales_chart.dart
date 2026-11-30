@@ -33,7 +33,7 @@ class _GraphiteSalesChartState extends State<GraphiteSalesChart> {
 
     return Container(
       decoration: GraphiteTheme.cardDecoration,
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 12),
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

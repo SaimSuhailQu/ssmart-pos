@@ -24,7 +24,11 @@
 /// - A missing/legacy payment method counts as cash, matching the
 ///   historical default ('Cash') used by the sale, khata and vendor writers.
 
+import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
+import 'package:ssmart_pos_admin/models/expense.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
+import 'package:ssmart_pos_admin/models/vendor.dart';
 
 /// One drawer movement, already bucketed to its local calendar day by the
 /// caller (see FirebaseService.getDailyCashStream, which uses
@@ -365,4 +369,200 @@ DailyCashSummary summarizeDailyCash(
     todaysEvents: todays,
     hasHistory: hasHistory,
   );
+}
+
+/// The local calendar day of a stored timestamp, or null when it cannot
+/// be parsed. Same UTC-to-local rule as the sales date views.
+DateTime? cashFlowDay(dynamic timestamp) {
+  final parsed = AppDateUtils.parseDateTime(timestamp);
+  if (parsed == null) return null;
+  final local = parsed.isUtc ? parsed.toLocal() : parsed;
+  return DateTime(local.year, local.month, local.day);
+}
+
+/// 'HH:mm' label for a stored timestamp, '' when it cannot be parsed.
+String cashFlowTimeLabel(dynamic timestamp) {
+  final parsed = AppDateUtils.parseDateTime(timestamp);
+  if (parsed == null) return '';
+  final local = parsed.isUtc ? parsed.toLocal() : parsed;
+  return '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+}
+
+/// Builds the full drawer-movement history from the nodes the shop
+/// already writes. This is the ONE place the event mapping lives:
+/// the Daily Cash page stream and the dashboard's latest-closing
+/// stream both call it, so the two views can never drift apart.
+///
+/// [customerNames] maps both a customer's numeric id and its database
+/// key to the display name (the caller owns the customer list).
+List<CashFlowEvent> buildCashFlowEvents({
+  required List<Sale> sales,
+  required List<ExpenseModel> expenses,
+  required List<PurchaseOrderModel> orders,
+  required List<KhataCashEntry> khata,
+  required Map<String, String> customerNames,
+  required List<DailyCashAdjustment> adjustments,
+}) {
+  final events = <CashFlowEvent>[];
+  for (final s in sales) {
+    final d = cashFlowDay(s.timestamp);
+    if (d == null) continue;
+    final cash = cashFromSale(s);
+    if (cash <= 0) continue;
+    events.add(CashFlowEvent(
+      kind: CashFlowKind.cashSale,
+      day: d,
+      amount: cash,
+      label: 'Sale ${s.id}',
+      detail: cashFlowTimeLabel(s.timestamp),
+      timestamp: AppDateUtils.parseDateTime(s.timestamp),
+    ));
+  }
+  for (final e in expenses) {
+    final d = cashFlowDay(e.timestamp);
+    if (d == null) continue;
+    events.add(CashFlowEvent(
+      kind: CashFlowKind.expense,
+      day: d,
+      amount: e.amount,
+      label: e.description.isEmpty ? 'Expense' : e.description,
+      detail: '${cashFlowTimeLabel(e.timestamp)} · ${e.category}',
+      timestamp: AppDateUtils.parseDateTime(e.timestamp),
+    ));
+  }
+  for (final po in orders) {
+    for (final raw in po.payments) {
+      if (raw is! Map) continue;
+      final pay = Map<String, dynamic>.from(raw);
+      if (!isCashMethod(pay['payment_method']?.toString() ?? 'Cash')) {
+        continue;
+      }
+      var d = cashFlowDay(pay['timestamp']);
+      if (d == null) continue;
+      // 'Cash (Tomorrow)' = paid from tomorrow's sale cash: the
+      // payment still happened today, but it counts against
+      // tomorrow's drawer, never today's.
+      if (isTomorrowCashMethod(pay['payment_method']?.toString())) {
+        d = d.add(const Duration(days: 1));
+      }
+      final rawAmount = pay['amount'];
+      final amount = rawAmount is num
+          ? rawAmount.toDouble()
+          : (double.tryParse(rawAmount?.toString() ?? '') ?? 0.0);
+      if (amount <= 0) continue;
+      events.add(CashFlowEvent(
+        kind: CashFlowKind.vendorPayment,
+        day: d,
+        amount: amount,
+        label: po.vendorName.isEmpty ? 'Vendor payment' : po.vendorName,
+        detail: '${cashFlowTimeLabel(pay['timestamp'])} · PO #${po.id}',
+        timestamp: AppDateUtils.parseDateTime(pay['timestamp']),
+      ));
+    }
+  }
+  for (final k in khata) {
+    // Manual cash loans (cash taken by the customer) deduct from
+    // today's drawer the moment they are added; sale-linked credit
+    // loans move no cash and are skipped — see khataEntryMovesCash.
+    if (!khataEntryMovesCash(
+      type: k.type,
+      paymentMethod: k.paymentMethod,
+      saleId: k.saleId,
+    )) {
+      continue;
+    }
+    final d = cashFlowDay(k.timestamp);
+    if (d == null) continue;
+    events.add(CashFlowEvent(
+      kind: k.isPayment ? CashFlowKind.khataReceived : CashFlowKind.khataLoan,
+      day: d,
+      amount: k.amount,
+      label: customerNames[k.customerId] ?? 'Customer ${k.customerId}',
+      detail: cashFlowTimeLabel(k.timestamp),
+      timestamp: AppDateUtils.parseDateTime(k.timestamp),
+    ));
+  }
+  for (final a in adjustments) {
+    final d = cashFlowDay(a.timestamp);
+    if (d == null) continue;
+    if (a.amount == 0) continue;
+    events.add(CashFlowEvent(
+      kind: CashFlowKind.adjustment,
+      day: d,
+      amount: a.amount,
+      label: a.reason.isEmpty ? 'Drawer correction' : a.reason,
+      detail: cashFlowTimeLabel(a.timestamp),
+      timestamp: AppDateUtils.parseDateTime(a.timestamp),
+    ));
+  }
+  return events;
+}
+
+/// The counted figure from the latest Daily Closing record for [day],
+/// or null when no closing was recorded that day. Closing records carry
+/// a 'YYYY-MM-DD' date key; [day] is a local calendar day.
+double? countedClosingForDay(
+  List<DailyClosingModel> closings,
+  DateTime day,
+) {
+  final dayKey =
+      '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+  DailyClosingModel? latest;
+  for (final c in closings) {
+    if (c.date != dayKey) continue;
+    if (latest == null || c.timestamp.compareTo(latest.timestamp) > 0) {
+      latest = c;
+    }
+  }
+  if (latest == null) return null;
+  final v = latest.cashAmount > 0 ? latest.cashAmount : latest.total;
+  return v > 0 ? v : null;
+}
+
+/// Parses a Daily Closing 'YYYY-MM-DD' date key into a local calendar
+/// day, or null when malformed. Built by hand: DateTime.parse treats
+/// date-only strings as UTC, which would shift the day.
+DateTime? closingDateKeyDay(String dateKey) {
+  final parts = dateKey.split('-');
+  if (parts.length != 3) return null;
+  final y = int.tryParse(parts[0]);
+  final m = int.tryParse(parts[1]);
+  final d = int.tryParse(parts[2]);
+  if (y == null || m == null || d == null) return null;
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  return DateTime(y, m, d);
+}
+
+/// The latest day with any drawer activity: the newest cash-flow event
+/// day or Daily Closing date, whichever is later. Null when there is
+/// nothing at all (fresh shop, no records yet).
+DateTime? latestCashDay(
+  List<CashFlowEvent> events,
+  List<DailyClosingModel> closings,
+) {
+  DateTime? latest;
+  for (final e in events) {
+    if (latest == null || e.day.isAfter(latest)) latest = e.day;
+  }
+  for (final c in closings) {
+    final d = closingDateKeyDay(c.date);
+    if (d == null) continue;
+    if (latest == null || d.isAfter(latest)) latest = d;
+  }
+  return latest;
+}
+
+/// The dashboard closing card's data: the computed drawer summary for
+/// the latest day with any drawer activity, plus that day's total sales
+/// revenue (all payment methods) for the NET SALES figure.
+class LatestClosingSnapshot {
+  final DateTime day;
+  final DailyCashSummary summary;
+  final double netSales;
+
+  const LatestClosingSnapshot({
+    required this.day,
+    required this.summary,
+    required this.netSales,
+  });
 }

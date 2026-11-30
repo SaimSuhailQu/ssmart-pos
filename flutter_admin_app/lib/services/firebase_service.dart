@@ -1220,20 +1220,6 @@ class FirebaseService {
     var started = false;
     final subscriptions = <StreamSubscription>[];
 
-    DateTime? localDay(dynamic timestamp) {
-      final parsed = AppDateUtils.parseDateTime(timestamp);
-      if (parsed == null) return null;
-      final local = parsed.isUtc ? parsed.toLocal() : parsed;
-      return DateTime(local.year, local.month, local.day);
-    }
-
-    String timeLabel(dynamic timestamp) {
-      final parsed = AppDateUtils.parseDateTime(timestamp);
-      if (parsed == null) return '';
-      final local = parsed.isUtc ? parsed.toLocal() : parsed;
-      return '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
-    }
-
     void emitIfReady() {
       if (sales == null ||
           expenses == null ||
@@ -1250,114 +1236,18 @@ class FirebaseService {
         names[c.id.toString()] = c.name;
         names[c.dbKey] = c.name;
       }
-      final events = <CashFlowEvent>[];
-      for (final s in sales!) {
-        final d = localDay(s.timestamp);
-        if (d == null) continue;
-        final cash = cashFromSale(s);
-        if (cash <= 0) continue;
-        events.add(CashFlowEvent(
-          kind: CashFlowKind.cashSale,
-          day: d,
-          amount: cash,
-          label: 'Sale ${s.id}',
-          detail: timeLabel(s.timestamp),
-          timestamp: AppDateUtils.parseDateTime(s.timestamp),
-        ));
-      }
-      for (final e in expenses!) {
-        final d = localDay(e.timestamp);
-        if (d == null) continue;
-        events.add(CashFlowEvent(
-          kind: CashFlowKind.expense,
-          day: d,
-          amount: e.amount,
-          label: e.description.isEmpty ? 'Expense' : e.description,
-          detail: '${timeLabel(e.timestamp)} · ${e.category}',
-          timestamp: AppDateUtils.parseDateTime(e.timestamp),
-        ));
-      }
-      for (final po in orders!) {
-        for (final raw in po.payments) {
-          if (raw is! Map) continue;
-          final pay = Map<String, dynamic>.from(raw);
-          if (!isCashMethod(pay['payment_method']?.toString() ?? 'Cash')) {
-            continue;
-          }
-          var d = localDay(pay['timestamp']);
-          if (d == null) continue;
-          // 'Cash (Tomorrow)' = paid from tomorrow's sale cash: the
-          // payment still happened today, but it counts against
-          // tomorrow's drawer, never today's.
-          if (isTomorrowCashMethod(pay['payment_method']?.toString())) {
-            d = d.add(const Duration(days: 1));
-          }
-          final rawAmount = pay['amount'];
-          final amount = rawAmount is num
-              ? rawAmount.toDouble()
-              : (double.tryParse(rawAmount?.toString() ?? '') ?? 0.0);
-          if (amount <= 0) continue;
-          events.add(CashFlowEvent(
-            kind: CashFlowKind.vendorPayment,
-            day: d,
-            amount: amount,
-            label: po.vendorName.isEmpty ? 'Vendor payment' : po.vendorName,
-            detail: '${timeLabel(pay['timestamp'])} · PO #${po.id}',
-            timestamp: AppDateUtils.parseDateTime(pay['timestamp']),
-          ));
-        }
-      }
-      for (final k in khata!) {
-        // Manual cash loans (cash taken by the customer) deduct from
-        // today's drawer the moment they are added; sale-linked credit
-        // loans move no cash and are skipped — see khataEntryMovesCash.
-        if (!khataEntryMovesCash(
-          type: k.type,
-          paymentMethod: k.paymentMethod,
-          saleId: k.saleId,
-        )) {
-          continue;
-        }
-        final d = localDay(k.timestamp);
-        if (d == null) continue;
-        events.add(CashFlowEvent(
-          kind:
-              k.isPayment ? CashFlowKind.khataReceived : CashFlowKind.khataLoan,
-          day: d,
-          amount: k.amount,
-          label: names[k.customerId] ?? 'Customer ${k.customerId}',
-          detail: timeLabel(k.timestamp),
-          timestamp: AppDateUtils.parseDateTime(k.timestamp),
-        ));
-      }
-      for (final a in adjustments!) {
-        final d = localDay(a.timestamp);
-        if (d == null) continue;
-        if (a.amount == 0) continue;
-        events.add(CashFlowEvent(
-          kind: CashFlowKind.adjustment,
-          day: d,
-          amount: a.amount,
-          label: a.reason.isEmpty ? 'Drawer correction' : a.reason,
-          detail: timeLabel(a.timestamp),
-          timestamp: AppDateUtils.parseDateTime(a.timestamp),
-        ));
-      }
-
-      double? counted;
-      final dayKey =
-          '${dayStart.year}-${dayStart.month.toString().padLeft(2, '0')}-${dayStart.day.toString().padLeft(2, '0')}';
-      DailyClosingModel? latest;
-      for (final c in closings!) {
-        if (c.date != dayKey) continue;
-        if (latest == null || c.timestamp.compareTo(latest.timestamp) > 0) {
-          latest = c;
-        }
-      }
-      if (latest != null) {
-        final v = latest.cashAmount > 0 ? latest.cashAmount : latest.total;
-        if (v > 0) counted = v;
-      }
+      // One shared computation: the event mapping lives in
+      // buildCashFlowEvents (daily_cash.dart) so the Daily Cash page
+      // and the dashboard closing card can never drift apart.
+      final events = buildCashFlowEvents(
+        sales: sales!,
+        expenses: expenses!,
+        orders: orders!,
+        khata: khata!,
+        customerNames: names,
+        adjustments: adjustments!,
+      );
+      final counted = countedClosingForDay(closings!, dayStart);
 
       controller.add(
         summarizeDailyCash(dayStart, events, countedClosing: counted),
@@ -1420,6 +1310,148 @@ class FirebaseService {
           // hanging the whole page on one missing node.
           onError: (e) {
             print('Daily cash adjustments stream error: $e');
+            adjustments = [];
+            emitIfReady();
+          },
+        ),
+      ]);
+    };
+    controller.onCancel = () async {
+      for (final s in subscriptions) {
+        await s.cancel();
+      }
+      subscriptions.clear();
+    };
+    return controller.stream;
+  }
+
+  /// Dashboard latest-closing stream: the same seven sources as
+  /// [getDailyCashStream], summarized for the latest day with any
+  /// drawer activity. Emits null once all sources have delivered and
+  /// there is nothing at all (fresh shop, no records yet) — the
+  /// dashboard card shows its "no closing recorded yet" state then.
+  /// The drawer math is shared ([buildCashFlowEvents] /
+  /// [summarizeDailyCash]), so the dashboard card and the Daily Cash
+  /// page can never disagree.
+  Stream<LatestClosingSnapshot?> getLatestDailyCashStream() {
+    final controller = StreamController<LatestClosingSnapshot?>();
+    List<Sale>? sales;
+    List<ExpenseModel>? expenses;
+    List<PurchaseOrderModel>? orders;
+    List<KhataCashEntry>? khata;
+    List<CustomerModel>? customers;
+    List<DailyClosingModel>? closings;
+    List<DailyCashAdjustment>? adjustments;
+    var started = false;
+    final subscriptions = <StreamSubscription>[];
+
+    void emitIfReady() {
+      if (sales == null ||
+          expenses == null ||
+          orders == null ||
+          khata == null ||
+          customers == null ||
+          closings == null ||
+          adjustments == null ||
+          controller.isClosed) {
+        return;
+      }
+      final names = <String, String>{};
+      for (final c in customers!) {
+        names[c.id.toString()] = c.name;
+        names[c.dbKey] = c.name;
+      }
+      final events = buildCashFlowEvents(
+        sales: sales!,
+        expenses: expenses!,
+        orders: orders!,
+        khata: khata!,
+        customerNames: names,
+        adjustments: adjustments!,
+      );
+      final latestDay = latestCashDay(events, closings!);
+      if (latestDay == null) {
+        controller.add(null);
+        return;
+      }
+      var netSales = 0.0;
+      for (final s in sales!) {
+        final d = cashFlowDay(s.timestamp);
+        if (d == null) continue;
+        if (d.year == latestDay.year &&
+            d.month == latestDay.month &&
+            d.day == latestDay.day) {
+          netSales += s.total;
+        }
+      }
+      controller.add(
+        LatestClosingSnapshot(
+          day: latestDay,
+          summary: summarizeDailyCash(
+            latestDay,
+            events,
+            countedClosing: countedClosingForDay(closings!, latestDay),
+          ),
+          netSales: netSales,
+        ),
+      );
+    }
+
+    controller.onListen = () {
+      if (started) return;
+      started = true;
+      subscriptions.addAll([
+        getSalesStream().listen(
+          (v) {
+            sales = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Latest closing sales stream error: $e'),
+        ),
+        getExpensesStream().listen(
+          (v) {
+            expenses = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Latest closing expenses stream error: $e'),
+        ),
+        getPurchaseOrdersStream().listen(
+          (v) {
+            orders = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Latest closing orders stream error: $e'),
+        ),
+        getAllKhataEntriesStream().listen(
+          (v) {
+            khata = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Latest closing khata stream error: $e'),
+        ),
+        getCustomersStream().listen(
+          (v) {
+            customers = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Latest closing customers stream error: $e'),
+        ),
+        getDailyClosingsStream().listen(
+          (v) {
+            closings = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Latest closing closings stream error: $e'),
+        ),
+        getDailyCashAdjustmentsStream().listen(
+          (v) {
+            adjustments = v;
+            emitIfReady();
+          },
+          // Same degrade as getDailyCashStream: a refused corrections
+          // node means "no corrections", never a hung stream.
+          onError: (e) {
+            print('Latest closing adjustments stream error: $e');
             adjustments = [];
             emitIfReady();
           },

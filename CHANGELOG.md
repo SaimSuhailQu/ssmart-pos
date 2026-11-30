@@ -4,6 +4,38 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.1] — 2026-11-30
+
+### Dashboard refinement: one status pill, full closing card, one card system
+
+- **One status pill.** The two separate sync + Drive backup strips
+  are gone: a single pill in the card system shows the sync state
+  and the last backup side by side (green when healthy, amber when
+  a backup is needed or failed). Tapping it opens a bottom sheet
+  with both statuses in full and a button to the Drive backup
+  screen. The sync and backup sources are unchanged — same streams,
+  same stored status, same logic.
+- **Daily Closing card shows the whole closing.** The card now
+  carries the latest closing's full drawer picture, computed by the
+  same shared helper as the Daily Cash page: opening cash, cash-in
+  / cash-out breakdown (cash sales, Khata Wasool, vendor payments,
+  expenses, Udhaar out, corrections when present), expected vs
+  counted closing, and a signed difference chip (red when the count
+  is short, green when balanced or over). It shows the latest day
+  with drawer activity — yesterday's closing when today has none —
+  labeled with its date. While the closing loads, the card keeps
+  its net-sales-only shape; with no closing record at all it says
+  so. View All, Daily Cash, and Add all survive, as equal-width
+  pills that fit at 360px wide.
+- **One card system.** Every dashboard card now uses
+  `GraphiteTheme.cardDecoration` (same radius, border, padding):
+  the closing card's special platinum border and glow are gone,
+  sections sit on uniform 16px gaps with a shared section-header
+  style, and the hero shows a calm "No sales yet today · Rs. X
+  yesterday" line on a no-sales day instead of a red −100% delta
+  pill. Count-up animation, long-press copy, haptics, the
+  items-to-bring banner, and the bottom action bar are unchanged.
+
 ## [2.7.0] — 2026-11-30
 
 ### Critique fixes: owner-UID database lock, server-time sync, phone restore

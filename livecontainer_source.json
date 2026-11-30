@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.0",
-      "versionDate": "2026-11-30T13:30:00Z",
-      "versionDescription": "SSmart POS v2.7.0 — Owner-UID database lock, server-time sync stamps, phone restore from Drive, sync simulation tests, business-rules spec, disaster-recovery runbook.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.0/ssmartpos.ipa",
+      "version": "2.7.1",
+      "versionDate": "2026-11-30T15:36:00Z",
+      "versionDescription": "SSmart POS v2.7.1 — Dashboard refinement: one sync + backup status pill, Daily Closing card with the full drawer picture, one consistent card system, calm no-sales hero.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.1/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.1 Released!",
+      "identifier": "release-v2.7.1",
+      "caption": "SSmart POS v2.7.1 Update — one status pill, full Daily Closing card, one card system, calm no-sales hero",
+      "date": "2026-11-30",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.0 Released!",
       "identifier": "release-v2.7.0",

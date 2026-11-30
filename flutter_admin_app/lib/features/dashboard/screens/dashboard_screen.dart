@@ -12,9 +12,9 @@ import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/full_data_export.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
+import 'package:ssmart_pos_admin/core/widgets/dashboard_status_pill.dart';
 import 'package:ssmart_pos_admin/core/widgets/demo_mode_banner.dart';
 import 'package:ssmart_pos_admin/core/widgets/offline_banner.dart';
-import 'package:ssmart_pos_admin/core/widgets/sync_health_strip.dart';
 import 'package:ssmart_pos_admin/core/widgets/pressable.dart';
 import 'package:ssmart_pos_admin/core/widgets/graphite_page_route.dart';
 import 'package:ssmart_pos_admin/core/widgets/liquid_scaffold.dart';
@@ -33,7 +33,6 @@ import 'package:ssmart_pos_admin/features/printing/screens/printer_settings_scre
 import 'package:ssmart_pos_admin/features/transactions/screens/transactions_screen.dart';
 import 'package:ssmart_pos_admin/features/backup/screens/drive_backup_screen.dart';
 import 'package:ssmart_pos_admin/core/drive_backup_scheduler.dart';
-import 'package:ssmart_pos_admin/core/widgets/drive_backup_strip.dart';
 import 'package:ssmart_pos_admin/features/settings/screens/settings_screen.dart';
 import 'package:ssmart_pos_admin/features/catalog/screens/catalog_screen.dart';
 import 'package:ssmart_pos_admin/features/catalog/screens/items_to_bring_screen.dart';
@@ -41,6 +40,7 @@ import 'package:ssmart_pos_admin/models/item_to_bring.dart';
 import 'package:ssmart_pos_admin/features/customers/screens/customers_khata_screen.dart';
 import 'package:ssmart_pos_admin/features/expenses/screens/expenses_screen.dart';
 import 'package:ssmart_pos_admin/features/vendors/screens/vendors_screen.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/auth_service.dart';
@@ -84,6 +84,12 @@ class _DashboardScreenState extends State<DashboardScreen>
   late final Stream<List<ItemToBring>> _itemsBadgeStream;
   late final Stream<List<ItemToBring>> _itemsBannerStream;
 
+  /// Latest-closing stream for the closing card: one instance, created
+  /// once, for the same single-subscription reason as the streams
+  /// above. The card subscribes when sales data exists; until the
+  /// stream emits, the card shows its net-sales-only shape.
+  late final Stream<LatestClosingSnapshot?> _latestClosingStream;
+
   @override
   void initState() {
     super.initState();
@@ -92,6 +98,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         context.read<FirebaseService>().getItemsToBringStream();
     _itemsBannerStream =
         context.read<FirebaseService>().getItemsToBringStream();
+    _latestClosingStream =
+        context.read<FirebaseService>().getLatestDailyCashStream();
     // Restart the print relay server when sharing is switched on
     // (Android only; the host no-ops on iOS and when sharing is off).
     // Without this, sharing would die with the app process and only
@@ -634,8 +642,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           const DemoModeBanner(),
           const LicenseBanner(),
           const OfflineBanner(),
-          const SyncHealthStrip(),
-          const DriveBackupStrip(),
+          const DashboardStatusPill(),
           Expanded(
             child: RefreshIndicator(
               onRefresh: _handleRefresh,
@@ -921,11 +928,12 @@ class _DashboardScreenState extends State<DashboardScreen>
                 deltaPct: deltaPct,
                 dateLabel: dateLabel,
                 hourlyRevenue: hourlyRevenue,
+                yesterdayRevenue: yesterdayRevenue,
                 onCopySummary: () => _copyDailySummary(todaysMetrics),
               ),
             ),
           ),
-          const SizedBox(height: AppTheme.spacingL),
+          const SizedBox(height: AppTheme.spacingM),
 
           // Metrics grid
           Padding(
@@ -1007,7 +1015,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               ),
             ),
           ),
-          const SizedBox(height: AppTheme.spacingL),
+          const SizedBox(height: AppTheme.spacingM),
 
           // Weekly chart
           Padding(
@@ -1020,7 +1028,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               ),
             ),
           ),
-          const SizedBox(height: AppTheme.spacingL),
+          const SizedBox(height: AppTheme.spacingM),
 
           // Daily closing card
           Padding(
@@ -1028,7 +1036,14 @@ class _DashboardScreenState extends State<DashboardScreen>
             child: StaggeredEntrance(
               delay: const Duration(milliseconds: 350),
               repeatKey: _refreshCycle,
-              child: _closingCard(todaysMetrics),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  GraphiteTheme.sectionHeader('Daily Closing'),
+                  const SizedBox(height: 10),
+                  _closingCard(todaysMetrics),
+                ],
+              ),
             ),
           ),
           const SizedBox(height: AppTheme.spacingL),
@@ -1037,171 +1052,225 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  /// Graphite-styled daily closing card (platinum accents, haptic buttons).
+  /// Daily closing card: the latest closing's full drawer picture, on
+  /// the same computation as the Daily Cash page (see
+  /// FirebaseService.getLatestDailyCashStream). While the closing
+  /// loads, the card keeps its net-sales-only shape; with no closing
+  /// record at all it says so instead of inventing numbers. The card
+  /// uses plain GraphiteTheme.cardDecoration like every other
+  /// dashboard card — no special border or glow.
   Widget _closingCard(DashboardMetrics m) {
-    return Container(
-      decoration: GraphiteTheme.cardDecoration.copyWith(
-        border: Border.all(
-          color: GraphiteTheme.platinum.withValues(alpha: 0.3),
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: GraphiteTheme.platinum.withValues(alpha: 0.07),
-            blurRadius: 22,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
-      padding: const EdgeInsets.all(AppTheme.spacingM),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+    return StreamBuilder<LatestClosingSnapshot?>(
+      stream: _latestClosingStream,
+      builder: (context, snapshot) {
+        final closing = snapshot.data;
+        // A null event is a real answer ("nothing recorded"), not
+        // loading: AsyncSnapshot.hasData is false for null events, so
+        // loading is judged on the connection state instead.
+        final loading =
+            snapshot.connectionState == ConnectionState.waiting;
+        final netSales = closing?.netSales ?? m.totalRevenue;
+        return Container(
+          decoration: GraphiteTheme.cardDecoration,
+          padding: const EdgeInsets.all(AppTheme.spacingM),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                padding: const EdgeInsets.all(7),
-                decoration: BoxDecoration(
-                  color: GraphiteTheme.platinumFaint,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: GraphiteTheme.platinum.withValues(alpha: 0.3),
+              _closingHeader(),
+              const SizedBox(height: 12),
+              if (closing != null) ...[
+                Text(
+                  _closingEyebrow(closing.day),
+                  style: GraphiteTheme.metricLabel.copyWith(
+                    letterSpacing: 2.4,
                   ),
                 ),
-                child: const Icon(
-                  CupertinoIcons.doc_on_clipboard_fill,
-                  color: GraphiteTheme.platinumLight,
-                  size: 16,
+                const SizedBox(height: 6),
+              ],
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'NET DAILY SALES',
+                          style: GraphiteTheme.metricLabel,
+                        ),
+                        const SizedBox(height: 4),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            AppDateUtils.formatCurrency(netSales),
+                            style: GraphiteTheme.metricValue.copyWith(
+                              fontSize: 26,
+                              color: GraphiteTheme.platinumLight,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () async {
+                      await Haptics.medium();
+                      _copyDailySummary(m);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 9,
+                      ),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [
+                            GraphiteTheme.platinumLight,
+                            GraphiteTheme.graphiteDeep,
+                          ],
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            CupertinoIcons.doc_on_clipboard,
+                            size: 14,
+                            color: GraphiteTheme.graphiteDeep,
+                          ),
+                          SizedBox(width: 6),
+                          Text(
+                            'Copy Note',
+                            style: TextStyle(
+                              color: GraphiteTheme.graphiteDeep,
+                              fontWeight: FontWeight.w800,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (closing != null)
+                _closingBreakdown(closing.summary)
+              else ...[
+                if (!loading) ...[
+                  const SizedBox(height: 10),
+                  const Text(
+                    'No closing recorded yet — add one at the end of the day.',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: GraphiteTheme.slate,
+                    ),
+                  ),
+                ],
+                if (m.revenueByPaymentMethod.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: m.revenueByPaymentMethod.entries.map((e) {
+                      return Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: GraphiteTheme.cardSurface,
+                          borderRadius: BorderRadius.circular(8),
+                          border:
+                              Border.all(color: GraphiteTheme.cardBorder),
+                        ),
+                        child: Text(
+                          '${e.key}: ${AppDateUtils.formatCurrency(e.value)}',
+                          style: const TextStyle(
+                            fontSize: 10,
+                            color: GraphiteTheme.slate,
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ],
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  /// Card header: title row, then the three actions as equal-width
+  /// pills on their own row — all three survive at 360px wide with
+  /// room to spare, where a single row would clip.
+  Widget _closingHeader() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: GraphiteTheme.platinumFaint,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: GraphiteTheme.platinum.withValues(alpha: 0.3),
                 ),
               ),
-              const SizedBox(width: 10),
-              Text(
-                'Daily Closing',
-                style: GraphiteTheme.bodyStrong.copyWith(
-                  fontWeight: FontWeight.w700,
-                  fontSize: 15,
-                ),
+              child: const Icon(
+                CupertinoIcons.doc_on_clipboard_fill,
+                color: GraphiteTheme.platinumLight,
+                size: 16,
               ),
-              const Spacer(),
-              _closingBtn(
+            ),
+            const SizedBox(width: 10),
+            Text(
+              'Daily Closing',
+              style: GraphiteTheme.bodyStrong.copyWith(
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: _closingBtn(
                 'View All',
                 CupertinoIcons.calendar,
                 GraphiteTheme.platinum,
                 () => _go(const DailyClosingsScreen()),
               ),
-              const SizedBox(width: 6),
-              _closingBtn(
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _closingBtn(
                 'Daily Cash',
                 CupertinoIcons.money_dollar_circle_fill,
                 AppTheme.successGreen,
                 () => _go(const DailyCashScreen()),
               ),
-              const SizedBox(width: 6),
-              _closingBtn(
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: _closingBtn(
                 'Add',
                 CupertinoIcons.plus,
                 GraphiteTheme.platinumLight,
                 () => ManualClosingDialog.show(context),
               ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'NET DAILY SALES',
-                      style: GraphiteTheme.metricLabel,
-                    ),
-                    const SizedBox(height: 4),
-                    FittedBox(
-                      fit: BoxFit.scaleDown,
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        AppDateUtils.formatCurrency(m.totalRevenue),
-                        style: GraphiteTheme.metricValue.copyWith(
-                          fontSize: 26,
-                          color: GraphiteTheme.platinumLight,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              GestureDetector(
-                onTap: () async {
-                  await Haptics.medium();
-                  _copyDailySummary(m);
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    gradient: const LinearGradient(
-                      colors: [
-                        GraphiteTheme.platinumLight,
-                        GraphiteTheme.graphiteDeep,
-                      ],
-                    ),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        CupertinoIcons.doc_on_clipboard,
-                        size: 14,
-                        color: GraphiteTheme.graphiteDeep,
-                      ),
-                      SizedBox(width: 6),
-                      Text(
-                        'Copy Note',
-                        style: TextStyle(
-                          color: GraphiteTheme.graphiteDeep,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 13,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          if (m.revenueByPaymentMethod.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: m.revenueByPaymentMethod.entries.map((e) {
-                return Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: GraphiteTheme.cardSurface,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: GraphiteTheme.cardBorder),
-                  ),
-                  child: Text(
-                    '${e.key}: ${AppDateUtils.formatCurrency(e.value)}',
-                    style: const TextStyle(
-                      fontSize: 10,
-                      color: GraphiteTheme.slate,
-                    ),
-                  ),
-                );
-              }).toList(),
             ),
           ],
-        ],
-      ),
+        ),
+      ],
     );
   }
 
@@ -1217,25 +1286,290 @@ class _DashboardScreenState extends State<DashboardScreen>
         onTap();
       },
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(9),
           border: Border.all(color: color.withValues(alpha: 0.5)),
         ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
+        alignment: Alignment.center,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 12, color: color),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                maxLines: 1,
+                style: TextStyle(
+                  color: color,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 11,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  String _closingEyebrow(DateTime day) {
+    final now = DateTime.now();
+    final isToday = day.year == now.year &&
+        day.month == now.month &&
+        day.day == now.day;
+    if (isToday) return 'TODAY · LATEST CLOSING';
+    return '${_weekday(day.weekday).toUpperCase()} ${day.day} ${_month(day.month).toUpperCase()} · LATEST CLOSING';
+  }
+
+  /// Whole rupees for the dense breakdown rows: drawer counts are
+  /// whole rupees in practice, and "11,200" reads cleaner than
+  /// "11,200.00" at this size. Paisa is kept when present.
+  String _wholeRs(double value) {
+    final formatted = AppDateUtils.formatAmount(value);
+    return formatted.endsWith('.00')
+        ? formatted.substring(0, formatted.length - 3)
+        : formatted;
+  }
+
+  Widget _closingBreakdown(DailyCashSummary s) {
+    final chip = _differenceChip(s);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 12),
+        _closingFigureRow('Opening cash', s.openingCash),
+        const SizedBox(height: 12),
+        Container(
+          height: 1,
+          color: GraphiteTheme.platinum.withValues(alpha: 0.08),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Icon(icon, size: 12, color: color),
-            const SizedBox(width: 4),
-            Text(
-              label,
-              style: TextStyle(
-                color: color,
-                fontWeight: FontWeight.w700,
-                fontSize: 11,
+            Expanded(
+              child: _cashColumn(
+                'CASH IN',
+                [
+                  ('Cash sales', s.cashSales),
+                  ('Khata Wasool', s.khataReceived),
+                  if (s.adjustmentsIn > 0) ('Corrections', s.adjustmentsIn),
+                ],
+                'Total in',
+                s.totalIn,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: _cashColumn(
+                'CASH OUT',
+                [
+                  ('Vendor payments', s.vendorPayments),
+                  ('Expenses', s.expenses),
+                  ('Udhaar out', s.khataLoans),
+                  if (s.adjustmentsOut > 0)
+                    ('Corrections', s.adjustmentsOut),
+                ],
+                'Total out',
+                s.totalOut,
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 12),
+        Container(
+          height: 1,
+          color: GraphiteTheme.platinum.withValues(alpha: 0.08),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(child: _expectedCounted('EXPECTED', s.closingCash)),
+            const SizedBox(width: 12),
+            Expanded(
+              child: _expectedCounted('COUNTED', s.countedClosing),
+            ),
+            if (chip != null) ...[
+              const SizedBox(width: 10),
+              chip,
+            ],
+          ],
+        ),
+        if (s.countedClosing == null) ...[
+          const SizedBox(height: 6),
+          const Text(
+            'No count recorded for this day yet.',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: GraphiteTheme.slate,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _closingFigureRow(String label, double value) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: GraphiteTheme.platinum.withValues(alpha: 0.72),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          'Rs. ${_wholeRs(value)}',
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: GraphiteTheme.ink,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _cashColumn(
+    String head,
+    List<(String, double)> rows,
+    String totalLabel,
+    double total,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(head, style: GraphiteTheme.metricLabel),
+        for (final row in rows) ...[
+          const SizedBox(height: 7),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  row.$1,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: GraphiteTheme.platinum.withValues(alpha: 0.72),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                _wholeRs(row.$2),
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: GraphiteTheme.ink,
+                ),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 9),
+        Container(
+          height: 1,
+          color: GraphiteTheme.platinum.withValues(alpha: 0.08),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                totalLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: GraphiteTheme.ink,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              'Rs. ${_wholeRs(total)}',
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: GraphiteTheme.ink,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _expectedCounted(String label, double? value) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: GraphiteTheme.metricLabel),
+        const SizedBox(height: 3),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value == null ? '—' : 'Rs. ${_wholeRs(value)}',
+            style: const TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: GraphiteTheme.ink,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// Signed difference between the counted drawer and the computed
+  /// closing: short (counted below expected) is red, balanced or over
+  /// is green. Null when no count was recorded.
+  Widget? _differenceChip(DailyCashSummary s) {
+    final counted = s.countedClosing;
+    if (counted == null) return null;
+    final shortfall = counted - s.closingCash;
+    final Color color;
+    final String text;
+    if (shortfall == 0) {
+      color = GraphiteTheme.success;
+      text = 'Balanced';
+    } else if (shortfall < 0) {
+      color = GraphiteTheme.errorRed;
+      text = '−Rs. ${_wholeRs(shortfall.abs())}';
+    } else {
+      color = GraphiteTheme.success;
+      text = '+Rs. ${_wholeRs(shortfall)}';
+    }
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Text(
+        text,
+        maxLines: 1,
+        style: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w800,
+          color: color,
         ),
       ),
     );
