@@ -31,6 +31,7 @@ import 'package:ssmart_pos_admin/features/quick_entry/screens/quick_entry_screen
 import 'package:ssmart_pos_admin/features/quick_entry/screens/quick_entry_settings_screen.dart';
 import 'package:ssmart_pos_admin/features/printing/screens/printer_settings_screen.dart';
 import 'package:ssmart_pos_admin/features/transactions/screens/transactions_screen.dart';
+import 'package:ssmart_pos_admin/features/backup/screens/drive_backup_screen.dart';
 import 'package:ssmart_pos_admin/features/catalog/screens/catalog_screen.dart';
 import 'package:ssmart_pos_admin/features/catalog/screens/items_to_bring_screen.dart';
 import 'package:ssmart_pos_admin/models/item_to_bring.dart';
@@ -413,6 +414,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 _go(const QuickEntrySettingsScreen());
               } else if (value == 'usb_printer') {
                 _go(const PrinterSettingsScreen());
+              } else if (value == 'drive_backup') {
+                _go(const DriveBackupScreen());
               } else if (value == 'export_data') {
                 try {
                   final result = await exportAndShareFullData(
@@ -539,6 +542,20 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                     SizedBox(width: 8),
                     Text('Export Full Data (Backup)'),
+                  ],
+                ),
+              ),
+              const PopupMenuItem(
+                value: 'drive_backup',
+                child: Row(
+                  children: [
+                    Icon(
+                      CupertinoIcons.cloud_upload,
+                      size: 18,
+                      color: GraphiteTheme.platinumLight,
+                    ),
+                    SizedBox(width: 8),
+                    Text('Cloud Backup (Google Drive)'),
                   ],
                 ),
               ),

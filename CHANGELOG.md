@@ -4,6 +4,24 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.6.13] — 2026-11-30
+
+### Phone backup to Google Drive
+
+- **Cloud Backup (phone).** The profile menu on the dashboard gains a
+  "Cloud Backup (Google Drive)" screen: one tap snapshots the whole
+  shop dataset (sales, products, customers, khata, expenses, vendors,
+  purchase orders, daily closings, items to bring, drawer corrections,
+  and the delete markers) and uploads it to the same hidden Drive
+  appDataFolder the laptop's daily backup uses, newest 30 kept. The
+  phone has no local database file, so this snapshot is its versioned
+  safety copy next to the live Firebase sync. It asks for the Drive
+  permission on first use (owner account only, app-folder scope only),
+  never runs in test mode, and fails in plain words if a section
+  cannot be read or the Drive API is not enabled. The share-sheet
+  export now also includes the delete markers, so a restored snapshot
+  cannot resurrect deleted customers.
+
 ## [2.6.12] — 2026-11-30
 
 ### Daily cloud backup to Google Drive, test mode on both platforms, and in-app restore

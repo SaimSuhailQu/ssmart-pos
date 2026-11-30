@@ -1161,6 +1161,10 @@ class FirebaseService {
       'daily_closings': FirebasePaths.dailyClosings,
       'items_to_bring': FirebasePaths.itemsToBring,
       'daily_cash_adjustments': FirebasePaths.dailyCashAdjustments,
+      // Delete markers: without them a restored snapshot could bring
+      // back customers and khata entries that were deleted on purpose.
+      'deleted_customers': FirebasePaths.deletedCustomers,
+      'deleted_khata_entries': FirebasePaths.deletedKhataEntries,
     };
     final entries = await Future.wait(nodes.entries.map((e) async {
       try {
