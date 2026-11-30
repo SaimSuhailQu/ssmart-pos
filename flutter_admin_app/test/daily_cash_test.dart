@@ -285,4 +285,211 @@ void main() {
       );
     });
   });
+
+  group('daily cash reset', () {
+    // Mirrors tests/dailyCash.test.ts "fresh-start reset". The day-1
+    // fixture nets +3200 (sales 5000, Wasool 1000, Udhaar 500,
+    // vendor 2000, expense 300).
+    final resetDay = DateTime(2026, 12, 1);
+    const reset = DailyCashReset(
+      effectiveDate: '2026-12-01',
+      createdAt: '2026-11-30T23:00:00',
+      createdBy: 'owner-uid',
+      previousBalance: -650261,
+    );
+
+    List<CashFlowEvent> resetEvents() => [
+          _event(CashFlowKind.cashSale, DateTime(2026, 11, 28), 5000,
+              timestamp: DateTime(2026, 11, 28, 10)),
+          _event(CashFlowKind.khataReceived, DateTime(2026, 11, 28), 1000,
+              timestamp: DateTime(2026, 11, 28, 11)),
+          _event(CashFlowKind.khataLoan, DateTime(2026, 11, 28), 500,
+              timestamp: DateTime(2026, 11, 28, 12)),
+          _event(CashFlowKind.vendorPayment, DateTime(2026, 11, 28), 2000,
+              timestamp: DateTime(2026, 11, 28, 13)),
+          _event(CashFlowKind.expense, DateTime(2026, 11, 28), 300,
+              timestamp: DateTime(2026, 11, 28, 14)),
+          // Manual cash Udhaar on Nov 30.
+          _event(CashFlowKind.khataLoan, DateTime(2026, 11, 30), 13103,
+              timestamp: DateTime(2026, 11, 30, 10)),
+          // First post-reset trading: a cash sale on Dec 1.
+          _event(CashFlowKind.cashSale, resetDay, 5000,
+              timestamp: DateTime(2026, 12, 1, 10)),
+        ];
+
+    test('DailyCashReset.fromMap parses the marker defensively', () {
+      final r = DailyCashReset.fromMap({
+        'effectiveDate': '2026-12-01',
+        'createdAt': '2026-11-30T23:00:00',
+        'createdBy': 'uid-1',
+        'previousBalance': '-650261',
+      });
+      expect(r.effectiveDate, '2026-12-01');
+      expect(r.effectiveDay, DateTime(2026, 12, 1));
+      expect(r.previousBalance, -650261);
+      expect(r.createdBy, 'uid-1');
+      final malformed = DailyCashReset.fromMap({'effectiveDate': 'bogus'});
+      expect(malformed.effectiveDay, isNull);
+      expect(dailyCashResetDay, DateTime(2026, 12, 1));
+      expect(dayKeyOf(DateTime(2026, 12, 1)), '2026-12-01');
+    });
+
+    test('pre-reset days are unchanged', () {
+      final events = resetEvents();
+      final nov28 = summarizeDailyCash(
+        DateTime(2026, 11, 28),
+        events,
+        reset: reset,
+      );
+      expect(nov28.openingCash, 0);
+      expect(nov28.closingCash, 3200);
+      expect(nov28.resetApplied, isFalse);
+      final nov29 = summarizeDailyCash(
+        DateTime(2026, 11, 29),
+        events,
+        reset: reset,
+      );
+      expect(nov29.openingCash, 3200);
+      expect(nov29.hasHistory, isTrue);
+      expect(nov29.resetApplied, isFalse);
+    });
+
+    test('the reset day opens at zero', () {
+      final s = summarizeDailyCash(resetDay, resetEvents(), reset: reset);
+      expect(s.openingCash, 0);
+      expect(s.hasHistory, isFalse);
+      expect(s.resetApplied, isTrue);
+      expect(s.cashSales, 5000);
+      expect(s.closingCash, 5000);
+    });
+
+    test('post-reset opening chains only from the reset date', () {
+      final s = summarizeDailyCash(
+        DateTime(2026, 12, 2),
+        resetEvents(),
+        reset: reset,
+      );
+      // Only the Dec 1 net (+5000) counts. The Nov 28 net (+3200)
+      // and the Nov 30 Udhaar (-13103) are excluded.
+      expect(s.openingCash, 5000);
+      expect(s.hasHistory, isTrue);
+      expect(s.resetApplied, isTrue);
+      expect(s.closingCash, 5000);
+      final noReset = summarizeDailyCash(DateTime(2026, 12, 2), resetEvents());
+      expect(noReset.openingCash, 3200 - 13103 + 5000);
+    });
+
+    test('a late pre-reset entry never enters a post-reset opening', () {
+      final events = [
+        ...resetEvents(),
+        // A Nov 30 cash sale recorded after the marker was written.
+        _event(CashFlowKind.cashSale, DateTime(2026, 11, 30), 9999,
+            timestamp: DateTime(2026, 11, 30, 23, 30)),
+      ];
+      final s = summarizeDailyCash(
+        DateTime(2026, 12, 2),
+        events,
+        reset: reset,
+      );
+      expect(s.openingCash, 5000);
+      // Nov 30 itself is untouched by the reset.
+      final nov30 = summarizeDailyCash(
+        DateTime(2026, 11, 30),
+        events,
+        reset: reset,
+      );
+      expect(nov30.openingCash, 3200);
+      expect(nov30.resetApplied, isFalse);
+    });
+
+    test('adjustments respect the boundary', () {
+      final events = [
+        ...resetEvents(),
+        // Pre-boundary correction: excluded from post-reset openings.
+        _event(CashFlowKind.adjustment, DateTime(2026, 11, 28), 10000,
+            timestamp: DateTime(2026, 11, 28, 9)),
+        // Post-boundary correction: included.
+        _event(CashFlowKind.adjustment, resetDay, -500,
+            timestamp: DateTime(2026, 12, 1, 12)),
+      ];
+      final s = summarizeDailyCash(
+        DateTime(2026, 12, 2),
+        events,
+        reset: reset,
+      );
+      expect(s.openingCash, 4500);
+      expect(s.adjustmentsOut, 0);
+      final dec1 = summarizeDailyCash(resetDay, events, reset: reset);
+      expect(dec1.adjustmentsOut, 500);
+    });
+
+    test('malformed reset behaves as no reset', () {
+      const bogus = DailyCashReset(effectiveDate: 'bogus');
+      final s = summarizeDailyCash(
+        DateTime(2026, 12, 2),
+        resetEvents(),
+        reset: bogus,
+      );
+      expect(s.openingCash, 3200 - 13103 + 5000);
+      expect(s.resetApplied, isFalse);
+    });
+  });
+
+  group('dashboardClosingDay', () {
+    const reset = DailyCashReset(effectiveDate: '2026-12-01');
+    final nov30 = DateTime(2026, 11, 30);
+
+    test('no reset: the latest activity day', () {
+      final events = [
+        _event(CashFlowKind.khataLoan, nov30, 13103),
+      ];
+      expect(
+        dashboardClosingDay(events, [], null, DateTime(2026, 12, 1)),
+        nov30,
+      );
+    });
+
+    test('before the reset date: the latest activity day', () {
+      final events = [
+        _event(CashFlowKind.khataLoan, nov30, 13103),
+      ];
+      expect(
+        dashboardClosingDay(events, [], reset, DateTime(2026, 11, 30)),
+        nov30,
+      );
+    });
+
+    test('reset in effect, no post-reset activity: the baseline day', () {
+      final events = [
+        _event(CashFlowKind.khataLoan, nov30, 13103),
+      ];
+      expect(
+        dashboardClosingDay(events, [], reset, DateTime(2026, 12, 1)),
+        DateTime(2026, 12, 1),
+      );
+      expect(
+        dashboardClosingDay(events, [], reset, DateTime(2026, 12, 3)),
+        DateTime(2026, 12, 1),
+      );
+    });
+
+    test('post-reset activity wins over the baseline', () {
+      final events = [
+        _event(CashFlowKind.khataLoan, nov30, 13103),
+        _event(CashFlowKind.cashSale, DateTime(2026, 12, 2), 5000),
+      ];
+      expect(
+        dashboardClosingDay(events, [], reset, DateTime(2026, 12, 3)),
+        DateTime(2026, 12, 2),
+      );
+    });
+
+    test('no activity at all, reset in effect: the baseline day', () {
+      expect(
+        dashboardClosingDay([], [], reset, DateTime(2026, 12, 1)),
+        DateTime(2026, 12, 1),
+      );
+      expect(dashboardClosingDay([], [], null, DateTime(2026, 12, 1)), isNull);
+    });
+  });
 }

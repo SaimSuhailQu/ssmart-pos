@@ -39,6 +39,9 @@ export interface DailyCashSummary {
   day: string;
   openingCash: number;
   hasHistory: boolean;
+  /** True when a fresh-start reset covers this day: the opening was
+   * built only from events on/after the reset date. */
+  resetApplied: boolean;
   cashSales: number;
   cashSaleCount: number;
   khataReceived: number;
@@ -159,6 +162,29 @@ export function timeLabel(timestamp: string): string {
   return `${m[1] ?? m[3]}:${m[2] ?? m[4]}`;
 }
 
+/** The fresh-start (reset) marker: ONE object at `daily_cash_reset`.
+ * Days before `effectiveDate` keep their original numbers; days
+ * on/after it build their opening only from events dated on/after it.
+ * `previousBalance` is the accumulated balance at write time,
+ * audit-only — the semantics are date-based. Removing the node
+ * restores the old computation. Mirrors the phone's `DailyCashReset`
+ * in `lib/models/daily_cash.dart`. */
+export interface DailyCashReset {
+  /** Local day key, YYYY-MM-DD. */
+  effectiveDate: string;
+  createdAt?: string;
+  createdBy?: string;
+  previousBalance?: number;
+}
+
+/** Whether a reset marker is well-formed: a malformed marker behaves
+ * as no marker at all. */
+export function isValidReset(
+  reset: DailyCashReset | null | undefined,
+): reset is DailyCashReset {
+  return !!reset && /^\d{4}-\d{2}-\d{2}$/.test(reset.effectiveDate);
+}
+
 /** Raw rows the computation needs, as returned by `getDailyCashData`. */
 export interface DailyCashRows {
   sales: {
@@ -197,6 +223,7 @@ export interface DailyCashRows {
     timestamp: string;
   }[];
   adjustments: { amount: number; reason: string; timestamp: string }[];
+  reset?: DailyCashReset | null;
 }
 
 /** Build the flat event list from the raw rows, applying the phone's
@@ -297,12 +324,20 @@ function signed(e: CashFlowEvent): number {
 /** Summarize one day from the full event history. Events from earlier
  * days build the opening chain; events from later days are ignored.
  * The counted figure is the latest Daily Closing record for the day:
- * its cash amount when positive, else its total, only when positive. */
+ * its cash amount when positive, else its total, only when positive.
+ *
+ * With a fresh-start [reset]: days before the reset date are
+ * untouched, and days on/after it build their opening ONLY from
+ * events dated on/after the reset date (pre-reset events are
+ * excluded, even late ones). The reset day itself opens at 0. */
 export function summarizeDailyCash(
   day: string,
   allEvents: CashFlowEvent[],
   closings: DailyCashRows['closings'],
+  reset?: DailyCashReset | null,
 ): DailyCashSummary {
+  const resetDay = isValidReset(reset) ? reset.effectiveDate : null;
+  const resetApplies = resetDay !== null && day >= resetDay;
   let opening = 0;
   let hasHistory = false;
 
@@ -324,6 +359,10 @@ export function summarizeDailyCash(
 
   for (const e of allEvents) {
     if (e.day < day) {
+      // Before the reset date, an event never enters a post-reset
+      // opening — not even one recorded late, after the marker.
+      // Day keys are YYYY-MM-DD, so string comparison is chronological.
+      if (resetApplies && e.day < resetDay!) continue;
       opening += signed(e);
       hasHistory = true;
     } else if (e.day === day) {
@@ -390,6 +429,7 @@ export function summarizeDailyCash(
     day,
     openingCash: opening,
     hasHistory,
+    resetApplied: resetApplies,
     cashSales,
     cashSaleCount,
     khataReceived,

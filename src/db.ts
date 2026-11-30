@@ -222,6 +222,19 @@ export function initDb() {
       timestamp TEXT NOT NULL DEFAULT ''
     );
 
+    -- Fresh-start (reset) marker, entered on the phone (Daily Cash >
+    -- Start fresh) and mirrored here by ingest ONLY. The desktop has
+    -- no write path for it. ONE row (id = 1): the marker is a single
+    -- object in the cloud, not a push-id map. Removing the marker
+    -- restores the old opening chain exactly.
+    CREATE TABLE IF NOT EXISTS daily_cash_reset (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      effective_date TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT '',
+      created_by TEXT NOT NULL DEFAULT '',
+      previous_balance REAL NOT NULL DEFAULT 0
+    );
+
     -- Performance Indexes
     CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode);
     CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
@@ -2308,6 +2321,61 @@ export function deleteCloudDailyCashAdjustment(cloudId: string): boolean {
   return db.prepare('DELETE FROM daily_cash_adjustments WHERE id = ?').run(cloudId).changes > 0;
 }
 
+/** Ingest / replace the fresh-start (reset) marker from Firebase into
+ * SQLite. The marker is a single object, so the row is replaced, not
+ * keyed by push id. A null/malformed payload clears the row: absent
+ * marker means the old computation. The desktop never writes it. */
+export function upsertCloudDailyCashReset(rec: Record<string, unknown> | null | undefined): boolean {
+  if (!rec || typeof rec !== 'object') {
+    return deleteCloudDailyCashReset();
+  }
+  const effectiveDate = typeof rec.effectiveDate === 'string' ? rec.effectiveDate : '';
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(effectiveDate)) {
+    return deleteCloudDailyCashReset();
+  }
+  db.prepare(`
+    INSERT INTO daily_cash_reset (id, effective_date, created_at, created_by, previous_balance)
+    VALUES (1, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      effective_date = excluded.effective_date,
+      created_at = excluded.created_at,
+      created_by = excluded.created_by,
+      previous_balance = excluded.previous_balance
+  `).run(
+    effectiveDate,
+    typeof rec.createdAt === 'string' ? rec.createdAt : '',
+    typeof rec.createdBy === 'string' ? rec.createdBy : '',
+    Number(rec.previousBalance) || 0,
+  );
+  return true;
+}
+
+/** Delete the locally mirrored reset marker (phone removed it, or the
+ * cloud node is absent/malformed). Restores the old opening chain. */
+export function deleteCloudDailyCashReset(): boolean {
+  db.prepare('DELETE FROM daily_cash_reset WHERE id = 1').run();
+  return true;
+}
+
+/** The mirrored fresh-start marker, or null when none exists. */
+export function getDailyCashReset(): {
+  effectiveDate: string;
+  createdAt: string;
+  createdBy: string;
+  previousBalance: number;
+} | null {
+  const row = db.prepare('SELECT effective_date, created_at, created_by, previous_balance FROM daily_cash_reset WHERE id = 1').get() as
+    | { effective_date: string; created_at: string; created_by: string; previous_balance: number }
+    | undefined;
+  if (!row) return null;
+  return {
+    effectiveDate: row.effective_date,
+    createdAt: row.created_at,
+    createdBy: row.created_by,
+    previousBalance: row.previous_balance,
+  };
+}
+
 /** All rows the Daily Cash view computes from, in one round trip.
  * Sales carry their split-payment rows (getAllSales attaches them);
  * khata and vendor payments carry joined names for the detail list. */
@@ -2331,7 +2399,8 @@ export function getDailyCashRows() {
   const expenses = getAllExpenses() as { amount: number; description: string; category: string; timestamp: string }[];
   const closings = db.prepare('SELECT date, total, cash_amount, timestamp FROM daily_closings').all() as { date: string; total: number; cash_amount: number; timestamp: string }[];
   const adjustments = db.prepare('SELECT amount, reason, timestamp FROM daily_cash_adjustments').all() as { amount: number; reason: string; timestamp: string }[];
-  return { sales, khata, vendorPayments, expenses, closings, adjustments };
+  const reset = getDailyCashReset();
+  return { sales, khata, vendorPayments, expenses, closings, adjustments, reset };
 }
 
 export interface DailyClosingRow {

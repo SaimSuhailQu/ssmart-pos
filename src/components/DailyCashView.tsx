@@ -64,13 +64,20 @@ export const DailyCashView: React.FC = () => {
 
   const summary = useMemo(() => {
     if (!rows) return null;
-    return summarizeDailyCash(selectedDay, buildCashFlowEvents(rows), rows.closings);
+    return summarizeDailyCash(selectedDay, buildCashFlowEvents(rows), rows.closings, rows.reset ?? null);
   }, [rows, selectedDay]);
 
   const dayLabel = useMemo(() => {
     const d = new Date(`${selectedDay}T12:00:00`);
     return d.toLocaleDateString('en-PK', { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric' });
   }, [selectedDay]);
+
+  const resetDateLabel = useMemo(() => {
+    if (!rows?.reset) return null;
+    const d = new Date(`${rows.reset.effectiveDate}T12:00:00`);
+    if (Number.isNaN(d.getTime())) return rows.reset.effectiveDate;
+    return d.toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' });
+  }, [rows]);
 
   const flowRow = (label: string, amount: number, count?: number, countLabel?: string, out = false) => (
     <div className="flex items-center justify-between py-1.5">
@@ -138,11 +145,19 @@ export const DailyCashView: React.FC = () => {
         <div className="enterprise-card p-6 text-sm text-content-secondary">Loading drawer data…</div>
       ) : (
         <>
+          {summary.resetApplied && rows.reset && (
+            <div className="enterprise-card p-4 text-sm text-content-primary">
+              Fresh start from {resetDateLabel} — earlier history is kept, the running total restarted at Rs. 0.
+              {rows.reset.previousBalance !== undefined && (
+                <> Balance zeroed at reset time: {money(rows.reset.previousBalance)}.</>
+              )}
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="enterprise-card p-4">
               <p className="text-xs font-semibold tracking-wide text-content-tertiary">OPENING CASH</p>
               <p className="mt-1 text-xl font-black text-content-primary">{money(summary.openingCash)}</p>
-              <p className="text-xs text-content-tertiary">{summary.hasHistory ? "Yesterday's closing cash" : 'Start of recorded history'}</p>
+              <p className="text-xs text-content-tertiary">{summary.resetApplied ? `Fresh start — total restarted ${resetDateLabel ?? ''}` : summary.hasHistory ? "Yesterday's closing cash" : 'Start of recorded history'}</p>
             </div>
             <div className="enterprise-card p-4">
               <p className="text-xs font-semibold tracking-wide text-content-tertiary">CLOSING CASH</p>

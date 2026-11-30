@@ -11,6 +11,8 @@ import {
   dayKey,
   buildCashFlowEvents,
   summarizeDailyCash,
+  isValidReset,
+  type DailyCashReset,
   type DailyCashRows,
 } from '../src/utils/dailyCash.ts';
 
@@ -150,4 +152,96 @@ test('manual khata loan (no linked sale) deducts; sale-linked credit loan does n
   assert.equal(khataEntryMovesCash({ type: 'LOAN', payment_method: 'Credit / Loan', sale_id: 42 }), false);
   assert.equal(khataEntryMovesCash({ type: 'LOAN', payment_method: 'Khata Bill #12' }), false);
   assert.equal(khataEntryMovesCash({ type: 'PAYMENT', payment_method: 'Bank Transfer' }), false);
+});
+
+// --- Fresh-start reset (v2.7.2): mirrors
+// flutter_admin_app/test/daily_cash_test.dart group "daily cash reset". ---
+// The Nov 28 fixture nets +5700 (cash sales 6000, Wasool 1000,
+// Udhaar 500, vendor 2000, expenses 300, corrections +2000/-500).
+const resetDay = '2026-12-01';
+const reset: DailyCashReset = {
+  effectiveDate: resetDay,
+  createdAt: '2026-11-30T23:00:00',
+  createdBy: 'owner-uid',
+  previousBalance: -650261,
+};
+
+function resetRows(): DailyCashRows {
+  const r = rows();
+  // A manual cash Udhaar on Nov 30, after the fixture days.
+  r.khata.push({ customer_name: 'Jamshad', type: 'LOAN', amount: 13103, payment_method: 'Cash', timestamp: '2026-11-30T10:00:00' });
+  // First post-reset trading: a cash sale on Dec 1.
+  r.sales.push({ id: 4, total: 5000, payment_method: 'Cash', timestamp: '2026-12-01T10:00:00', payments: [{ method: 'Cash', amount: 5000 }] });
+  return r;
+}
+
+test('fresh-start reset: pre-reset days are unchanged', () => {
+  const events = buildCashFlowEvents(rows());
+  const s28 = summarizeDailyCash(day1, events, [], reset);
+  assert.equal(s28.openingCash, 0);
+  assert.equal(s28.closingCash, 5700);
+  assert.equal(s28.resetApplied, false);
+  const s29 = summarizeDailyCash(day2, events, [], reset);
+  assert.equal(s29.openingCash, 5700);
+  assert.equal(s29.hasHistory, true);
+  assert.equal(s29.resetApplied, false);
+});
+
+test('fresh-start reset: the reset day opens at zero', () => {
+  const s = summarizeDailyCash(resetDay, buildCashFlowEvents(resetRows()), [], reset);
+  assert.equal(s.openingCash, 0);
+  assert.equal(s.hasHistory, false);
+  assert.equal(s.resetApplied, true);
+  assert.equal(s.cashSales, 5000);
+  assert.equal(s.closingCash, 5000);
+});
+
+test('fresh-start reset: post-reset opening chains only from the reset date', () => {
+  const s = summarizeDailyCash('2026-12-02', buildCashFlowEvents(resetRows()), [], reset);
+  // Only the Dec 1 net (+5000) counts. The Nov 28 net (+5700) and the
+  // Nov 30 Udhaar (-13103) are excluded.
+  assert.equal(s.openingCash, 5000);
+  assert.equal(s.hasHistory, true);
+  assert.equal(s.resetApplied, true);
+  assert.equal(s.closingCash, 5000);
+  const noReset = summarizeDailyCash('2026-12-02', buildCashFlowEvents(resetRows()), []);
+  assert.equal(noReset.openingCash, 5700 - 13103 + 5000);
+});
+
+test('fresh-start reset: a late pre-reset entry never enters a post-reset opening', () => {
+  const r = resetRows();
+  // A Nov 30 cash sale recorded after the marker was written.
+  r.sales.push({ id: 5, total: 9999, payment_method: 'Cash', timestamp: '2026-11-30T23:30:00', payments: [{ method: 'Cash', amount: 9999 }] });
+  const s = summarizeDailyCash('2026-12-02', buildCashFlowEvents(r), [], reset);
+  assert.equal(s.openingCash, 5000);
+  // Nov 30 itself is untouched by the reset.
+  const nov30 = summarizeDailyCash('2026-11-30', buildCashFlowEvents(r), [], reset);
+  assert.equal(nov30.openingCash, 5700);
+  assert.equal(nov30.resetApplied, false);
+});
+
+test('fresh-start reset: adjustments respect the boundary', () => {
+  const r = resetRows();
+  // Pre-boundary correction: excluded from post-reset openings.
+  r.adjustments.push({ amount: 10000, reason: 'Old float', timestamp: '2026-11-28T12:00:00' });
+  // Post-boundary correction: included.
+  r.adjustments.push({ amount: -500, reason: 'Cash taken home', timestamp: '2026-12-01T12:00:00' });
+  const s = summarizeDailyCash('2026-12-02', buildCashFlowEvents(r), [], reset);
+  assert.equal(s.openingCash, 4500);
+  assert.equal(s.adjustmentsOut, 0);
+  const dec1 = summarizeDailyCash(resetDay, buildCashFlowEvents(r), [], reset);
+  assert.equal(dec1.adjustmentsOut, 500);
+});
+
+test('fresh-start reset: malformed or missing reset behaves as no reset', () => {
+  const events = buildCashFlowEvents(resetRows());
+  const bogus = summarizeDailyCash('2026-12-02', events, [], { effectiveDate: 'bogus' });
+  assert.equal(bogus.openingCash, 5700 - 13103 + 5000);
+  assert.equal(bogus.resetApplied, false);
+  const empty = summarizeDailyCash('2026-12-02', events, [], { effectiveDate: '' });
+  assert.equal(empty.openingCash, 5700 - 13103 + 5000);
+  assert.equal(isValidReset(reset), true);
+  assert.equal(isValidReset({ effectiveDate: 'bogus' }), false);
+  assert.equal(isValidReset(null), false);
+  assert.equal(isValidReset(undefined), false);
 });

@@ -7,6 +7,16 @@
 /// default deny) and a rules deploy before a correction can be SAVED;
 /// reading the page works without it (no corrections, never a hang).
 ///
+/// FRESH START (reset): a single `daily_cash_reset` node can restart
+/// the running total from a chosen date (1 Dec 2026) without deleting
+/// anything. Days BEFORE the reset date compute exactly as they always
+/// did (history preserved, original numbers); days ON/AFTER it build
+/// their opening ONLY from events dated on/after the reset date, so
+/// the effective day's opening is 0. Removing the node restores the
+/// old computation. The reset node needs its own rules line, under the
+/// same owner-UID pattern as the corrections node, before a reset can
+/// be SAVED; reading works without it (no reset, never a hang).
+///
 /// Cash-flow rules (the shop's drawer logic):
 /// - Cash sales ADD cash. Card / JazzCash / EasyPaisa / Bank Transfer sales
 ///   never touch the drawer. A 'Khata (Udhaar)' sale is credit: no cash
@@ -99,6 +109,54 @@ class DailyCashAdjustment {
   }
 }
 
+/// The fresh-start (reset) marker, stored as ONE object under
+/// `daily_cash_reset`. [effectiveDate] is a 'YYYY-MM-DD' day key: days
+/// before it keep their original numbers, days on/after it build their
+/// opening only from events dated on/after it. [previousBalance] is the
+/// accumulated running balance at write time, audit-only — the
+/// semantics are date-based, so late entries for earlier days never
+/// change what the reset does. Removing the node restores the old
+/// computation exactly.
+class DailyCashReset {
+  final String effectiveDate;
+  final String createdAt;
+  final String createdBy;
+  final double previousBalance;
+
+  const DailyCashReset({
+    required this.effectiveDate,
+    this.createdAt = '',
+    this.createdBy = '',
+    this.previousBalance = 0.0,
+  });
+
+  factory DailyCashReset.fromMap(Map<dynamic, dynamic> json) {
+    final raw = json['previousBalance'];
+    return DailyCashReset(
+      effectiveDate: json['effectiveDate']?.toString() ?? '',
+      createdAt: json['createdAt']?.toString() ?? '',
+      createdBy: json['createdBy']?.toString() ?? '',
+      previousBalance: raw is num
+          ? raw.toDouble()
+          : (double.tryParse(raw?.toString() ?? '') ?? 0.0),
+    );
+  }
+
+  /// The reset date as a local calendar day, or null when the stored
+  /// key is malformed — a malformed marker must behave as no marker.
+  DateTime? get effectiveDay => closingDateKeyDay(effectiveDate);
+}
+
+/// The effective day of the shop's fresh start: 1 December 2026.
+/// Days before it keep their history; the running total restarts at 0
+/// from this day.
+const DateTime dailyCashResetDay = DateTime(2026, 12, 1);
+
+/// 'YYYY-MM-DD' key for a local calendar day. Built by hand, like
+/// [closingDateKeyDay] in reverse: no Date parse, no UTC shift.
+String dayKeyOf(DateTime day) =>
+    '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+
 /// A single khata ledger entry, as read from `customer_khata/<customerId>`.
 /// [saleId] is set only for entries written by a sale (desktop rows carry
 /// the sale id; phone sale entries carry none but are marked by their
@@ -155,6 +213,11 @@ class DailyCashSummary {
   /// figure comes from the chain rather than from the start of records.
   final bool hasHistory;
 
+  /// True when a fresh-start reset covers this day: the opening was
+  /// built only from events on/after the reset date. Lets the UI say
+  /// "fresh start" instead of "start of recorded history".
+  final bool resetApplied;
+
   const DailyCashSummary({
     required this.day,
     required this.openingCash,
@@ -175,6 +238,7 @@ class DailyCashSummary {
     required this.countedClosing,
     required this.todaysEvents,
     required this.hasHistory,
+    required this.resetApplied,
   });
 
   double get totalIn => cashSales + khataReceived + adjustmentsIn;
@@ -276,12 +340,22 @@ double cashFromSale(Sale sale) {
 
 /// Summarizes one day from the full event history. Events from earlier days
 /// build the opening chain; events from later days are ignored.
+///
+/// With a fresh-start [reset]: days before the reset date are
+/// untouched, and days on/after it build their opening ONLY from
+/// events dated on/after the reset date (pre-reset events are
+/// excluded, even late ones). The reset day itself opens at 0.
 DailyCashSummary summarizeDailyCash(
   DateTime day,
   List<CashFlowEvent> allEvents, {
   double? countedClosing,
+  DailyCashReset? reset,
 }) {
   final dayStart = DateTime(day.year, day.month, day.day);
+  final resetDay = reset?.effectiveDay;
+  // A malformed marker behaves as no marker at all.
+  final resetApplies =
+      resetDay != null && !_isBeforeDay(dayStart, resetDay);
   var opening = 0.0;
   var hasHistory = false;
 
@@ -308,6 +382,9 @@ DailyCashSummary summarizeDailyCash(
 
   for (final e in allEvents) {
     if (_isBeforeDay(e.day, dayStart)) {
+      // Before the reset date, an event never enters a post-reset
+      // opening — not even one recorded late, after the marker.
+      if (resetApplies && _isBeforeDay(e.day, resetDay!)) continue;
       hasHistory = true;
       opening += signed(e);
     } else if (_isSameDay(e.day, dayStart)) {
@@ -368,6 +445,7 @@ DailyCashSummary summarizeDailyCash(
     countedClosing: countedClosing,
     todaysEvents: todays,
     hasHistory: hasHistory,
+    resetApplied: resetApplies,
   );
 }
 
@@ -549,6 +627,27 @@ DateTime? latestCashDay(
     if (d == null) continue;
     if (latest == null || d.isAfter(latest)) latest = d;
   }
+  return latest;
+}
+
+/// The day the dashboard closing card summarizes: the latest day with
+/// drawer activity — except once a fresh start has taken effect and no
+/// post-reset activity exists yet, the card shows the reset baseline
+/// day (opening 0, zeros) instead of a pre-reset negative closing as
+/// "today". Before the reset date, or with no reset, this is exactly
+/// [latestCashDay].
+DateTime? dashboardClosingDay(
+  List<CashFlowEvent> events,
+  List<DailyClosingModel> closings,
+  DailyCashReset? reset,
+  DateTime today,
+) {
+  final latest = latestCashDay(events, closings);
+  final resetDay = reset?.effectiveDay;
+  if (resetDay == null) return latest;
+  final todayStart = DateTime(today.year, today.month, today.day);
+  if (todayStart.isBefore(resetDay)) return latest;
+  if (latest == null || latest.isBefore(resetDay)) return resetDay;
   return latest;
 }
 

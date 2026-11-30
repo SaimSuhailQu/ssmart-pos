@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.1",
-      "versionDate": "2026-11-30T15:36:00Z",
-      "versionDescription": "SSmart POS v2.7.1 — Dashboard refinement: one sync + backup status pill, Daily Closing card with the full drawer picture, one consistent card system, calm no-sales hero.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.1/ssmartpos.ipa",
+      "version": "2.7.2",
+      "versionDate": "2026-11-30T18:08:00Z",
+      "versionDescription": "SSmart POS v2.7.2 — Daily Cash fresh start: restart the running total from 1 Dec 2026 without deleting history, same rule on phone and laptop.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.2/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.2 Released!",
+      "identifier": "release-v2.7.2",
+      "caption": "SSmart POS v2.7.2 Update — Daily Cash fresh start from 1 Dec 2026, same rule on phone and laptop",
+      "date": "2026-11-30",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.1 Released!",
       "identifier": "release-v2.7.1",
@@ -126,7 +135,7 @@
     {
       "title": "SSmart POS v2.6.5 Released!",
       "identifier": "release-v2.6.5",
-      "caption": "SSmart POS v2.6.5 Update \u2014 Build fix: laptop installer ships again",
+      "caption": "SSmart POS v2.6.5 Update — Build fix: laptop installer ships again",
       "date": "2026-10-25",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -135,7 +144,7 @@
     {
       "title": "SSmart POS v2.6.4 Released!",
       "identifier": "release-v2.6.4",
-      "caption": "SSmart POS v2.6.4 Update \u2014 Desktop ingest, sync health, and scoped sales views",
+      "caption": "SSmart POS v2.6.4 Update — Desktop ingest, sync health, and scoped sales views",
       "date": "2026-10-25",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -144,7 +153,7 @@
     {
       "title": "SSmart POS v2.6.3 Released!",
       "identifier": "release-v2.6.3",
-      "caption": "SSmart POS v2.6.3 Update \u2014 Test fix on top of v2.6.2",
+      "caption": "SSmart POS v2.6.3 Update — Test fix on top of v2.6.2",
       "date": "2026-10-25",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -153,7 +162,7 @@
     {
       "title": "SSmart POS v2.6.2 Released!",
       "identifier": "release-v2.6.2",
-      "caption": "SSmart POS v2.6.2 Update \u2014 Lower data usage, part 2",
+      "caption": "SSmart POS v2.6.2 Update — Lower data usage, part 2",
       "date": "2026-10-25",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -162,7 +171,7 @@
     {
       "title": "SSmart POS v2.6.1 Released!",
       "identifier": "release-v2.6.1",
-      "caption": "SSmart POS v2.6.1 Update \u2014 Lower data usage",
+      "caption": "SSmart POS v2.6.1 Update — Lower data usage",
       "date": "2026-10-24",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -171,7 +180,7 @@
     {
       "title": "SSmart POS v2.6.0 Released!",
       "identifier": "release-v2.6.0",
-      "caption": "SSmart POS v2.6.0 Update \u2014 Production hardening",
+      "caption": "SSmart POS v2.6.0 Update — Production hardening",
       "date": "2026-10-24",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -180,7 +189,7 @@
     {
       "title": "SSmart POS v2.5.16 Released!",
       "identifier": "release-v2.5.16",
-      "caption": "SSmart POS v2.5.16 Update \u2014 Sync production hardening",
+      "caption": "SSmart POS v2.5.16 Update — Sync production hardening",
       "date": "2026-10-24",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -189,7 +198,7 @@
     {
       "title": "SSmart POS v2.5.5 Released!",
       "identifier": "release-v2.5.5",
-      "caption": "SSmart POS v2.5.5 Update \u2014 Quick Entry in bottom bar",
+      "caption": "SSmart POS v2.5.5 Update — Quick Entry in bottom bar",
       "date": "2026-10-12",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -198,7 +207,7 @@
     {
       "title": "SSmart POS v2.5.4 Released!",
       "identifier": "release-v2.5.4",
-      "caption": "SSmart POS v2.5.4 Update \u2014 Quick Entry menu + AI settings",
+      "caption": "SSmart POS v2.5.4 Update — Quick Entry menu + AI settings",
       "date": "2026-10-12",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -207,7 +216,7 @@
     {
       "title": "SSmart POS v2.5.3 Released!",
       "identifier": "release-v2.5.3",
-      "caption": "SSmart POS v2.5.3 Update \u2014 widget rendering fix",
+      "caption": "SSmart POS v2.5.3 Update — widget rendering fix",
       "date": "2026-10-12",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -216,7 +225,7 @@
     {
       "title": "SSmart POS v2.5.2 Released!",
       "identifier": "release-v2.5.2",
-      "caption": "SSmart POS v2.5.2 Update \u2014 widget install fix",
+      "caption": "SSmart POS v2.5.2 Update — widget install fix",
       "date": "2026-10-12",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -225,7 +234,7 @@
     {
       "title": "SSmart POS v2.5.1 Released!",
       "identifier": "release-v2.5.1",
-      "caption": "SSmart POS v2.5.1 Update \u2014 Quick Entry build fixes",
+      "caption": "SSmart POS v2.5.1 Update — Quick Entry build fixes",
       "date": "2026-10-12",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -234,7 +243,7 @@
     {
       "title": "SSmart POS v2.5.0 Released!",
       "identifier": "release-v2.5.0",
-      "caption": "SSmart POS v2.5.0 Update \u2014 Quick Entry + iOS widget + AI fallback",
+      "caption": "SSmart POS v2.5.0 Update — Quick Entry + iOS widget + AI fallback",
       "date": "2026-10-12",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -243,7 +252,7 @@
     {
       "title": "SSmart POS v2.4.13 Released!",
       "identifier": "release-v2.4.13",
-      "caption": "SSmart POS v2.4.13 Update \u2014 Live bidirectional product catalog sync with desktop POS scanner",
+      "caption": "SSmart POS v2.4.13 Update — Live bidirectional product catalog sync with desktop POS scanner",
       "date": "2026-10-11",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -252,7 +261,7 @@
     {
       "title": "SSmart POS v2.4.11 Released!",
       "identifier": "release-v2.4.11",
-      "caption": "SSmart POS v2.4.11 Update \u2014 swipe actions removed",
+      "caption": "SSmart POS v2.4.11 Update — swipe actions removed",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -261,7 +270,7 @@
     {
       "title": "SSmart POS v2.4.10 Released!",
       "identifier": "release-v2.4.10",
-      "caption": "SSmart POS v2.4.10 Update \u2014 swipe actions hidden until swiped",
+      "caption": "SSmart POS v2.4.10 Update — swipe actions hidden until swiped",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -270,7 +279,7 @@
     {
       "title": "SSmart POS v2.4.9 Released!",
       "identifier": "release-v2.4.9",
-      "caption": "SSmart POS v2.4.9 Update \u2014 swipe actions restyled",
+      "caption": "SSmart POS v2.4.9 Update — swipe actions restyled",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -279,7 +288,7 @@
     {
       "title": "SSmart POS v2.4.8 Released!",
       "identifier": "release-v2.4.8",
-      "caption": "SSmart POS v2.4.8 Update \u2014 swipe action colors fixed",
+      "caption": "SSmart POS v2.4.8 Update — swipe action colors fixed",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -288,7 +297,7 @@
     {
       "title": "SSmart POS v2.4.7 Released!",
       "identifier": "release-v2.4.7",
-      "caption": "SSmart POS v2.4.7 Update \u2014 daily closings screen fixes",
+      "caption": "SSmart POS v2.4.7 Update — daily closings screen fixes",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -297,7 +306,7 @@
     {
       "title": "SSmart POS v2.4.6 Released!",
       "identifier": "release-v2.4.6",
-      "caption": "SSmart POS v2.4.6 Update \u2014 swipe-back gesture fixed everywhere",
+      "caption": "SSmart POS v2.4.6 Update — swipe-back gesture fixed everywhere",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -306,7 +315,7 @@
     {
       "title": "SSmart POS v2.4.5 Released!",
       "identifier": "release-v2.4.5",
-      "caption": "SSmart POS v2.4.5 Update \u2014 iOS build hotfix",
+      "caption": "SSmart POS v2.4.5 Update — iOS build hotfix",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -315,7 +324,7 @@
     {
       "title": "SSmart POS v2.4.4 Released!",
       "identifier": "release-v2.4.4",
-      "caption": "SSmart POS v2.4.4 Update \u2014 swipe actions, double-tap hero, success animations",
+      "caption": "SSmart POS v2.4.4 Update — swipe actions, double-tap hero, success animations",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -324,7 +333,7 @@
     {
       "title": "SSmart POS v2.4.3 Released!",
       "identifier": "release-v2.4.3",
-      "caption": "SSmart POS v2.4.3 Update \u2014 PDF export fixed + swipe back gesture",
+      "caption": "SSmart POS v2.4.3 Update — PDF export fixed + swipe back gesture",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -333,7 +342,7 @@
     {
       "title": "SSmart POS v2.4.2 Released!",
       "identifier": "release-v2.4.2",
-      "caption": "SSmart POS v2.4.2 Update \u2014 New hero widget design + smoother animations across the app",
+      "caption": "SSmart POS v2.4.2 Update — New hero widget design + smoother animations across the app",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -342,7 +351,7 @@
     {
       "title": "SSmart POS v2.4.1 Released!",
       "identifier": "release-v2.4.1",
-      "caption": "SSmart POS v2.4.1 Update \u2014 Semantic colors: green for good, red for bad across the app",
+      "caption": "SSmart POS v2.4.1 Update — Semantic colors: green for good, red for bad across the app",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -351,7 +360,7 @@
     {
       "title": "SSmart POS v2.4.0 Released!",
       "identifier": "release-v2.4.0",
-      "caption": "SSmart POS v2.4.0 Update \u2014 Crimson editorial theme, Customer Khata fixes & record delete/edit reliability",
+      "caption": "SSmart POS v2.4.0 Update — Crimson editorial theme, Customer Khata fixes & record delete/edit reliability",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",

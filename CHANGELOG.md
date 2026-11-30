@@ -4,6 +4,37 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.2] — 2026-11-30
+
+### Daily Cash fresh start: restart the running total from 1 Dec 2026
+
+- **Fresh-start reset, no deletions.** The dashboard showed a
+  negative opening (Rs. -650,261) built up over the shop's whole
+  recorded history. Deleting records would not fix it — the balance
+  recomputes from sales, khata, vendor and expense entries — so
+  v2.7.2 adds ONE `daily_cash_reset` marker instead: days before
+  1 Dec 2026 keep their original numbers, days on/after it build
+  their opening only from events dated on/after 1 Dec, so 1 Dec
+  opens at Rs. 0. Removing the marker restores the old computation
+  exactly. The dashboard closing card shows the reset baseline day
+  once 1 Dec arrives and no post-reset activity exists yet, never a
+  pre-reset negative closing as "today".
+- **Daily Cash screen controls it.** A "Start fresh from 1 Dec 2026"
+  button opens a confirm sheet showing the live balance being
+  zeroed, the last Drive backup with a one-tap "Back up now", and a
+  two-tap confirm. A "Remove fresh start" button appears while a
+  reset exists, also confirm-guarded. A failed save (e.g. the
+  database rules for the new node have not been deployed yet) is
+  shown in the sheet, never silent.
+- **Both platforms, same rule.** The desktop mirrors the marker
+  exactly: `daily_cash_reset` is ingested into SQLite (read-only
+  mirror, like corrections), the Daily Cash view honors the same
+  boundary and shows a fresh-start note, and both test suites carry
+  the same reset vectors. The rules line for `daily_cash_reset`
+  ships in `database.rules.json` under the same owner-UID pattern
+  (repo-only until the v2.7.0 deploy gate clears). The reset rule
+  is specified in `docs/business-rules.md` §4.
+
 ## [2.7.1] — 2026-11-30
 
 ### Dashboard refinement: one status pill, full closing card, one card system

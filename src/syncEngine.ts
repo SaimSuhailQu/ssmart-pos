@@ -29,6 +29,7 @@ import {
   deleteCloudDailyClosing,
   upsertCloudDailyCashAdjustment,
   deleteCloudDailyCashAdjustment,
+  upsertCloudDailyCashReset,
   upsertCloudItemToBring,
   deleteCloudItemToBring,
   checkpointDb
@@ -1267,6 +1268,20 @@ function ingestDailyCashAdjustments(raw: unknown) {
   }
 }
 
+/** Ingest the fresh-start (reset) marker. Unlike the push-id maps
+ * above, the marker is ONE object: a null/absent/malformed value
+ * clears the local row, restoring the old opening chain. The desktop
+ * never writes this node. */
+function ingestDailyCashReset(raw: unknown) {
+  try {
+    upsertCloudDailyCashReset(
+      raw as Record<string, unknown> | null | undefined,
+    );
+  } catch (err) {
+    console.warn('Failed to ingest daily cash reset:', err);
+  }
+}
+
 function ingestItemsToBring(raw: unknown) {
   if (!raw || typeof raw !== 'object') return;
   const entries = Array.isArray(raw)
@@ -1320,6 +1335,7 @@ async function runFullSyncPass() {
     await ingestNode('sales', cp('sales'), ingestSales);
     await ingestNode('daily_closings', cp('daily_closings'), ingestDailyClosings);
     await ingestNode('daily_cash_adjustments', cp('daily_cash_adjustments'), ingestDailyCashAdjustments);
+    await ingestNode('daily_cash_reset', cp('daily_cash_reset'), ingestDailyCashReset);
     await ingestNode('items_to_bring', cp('items_to_bring'), ingestItemsToBring);
     await processDeletedKhataTombstones();
     await ingestNode('customer_khata', cp('customer_khata'), ingestKhata);
@@ -1466,6 +1482,32 @@ export function startSyncWorker(
           batchQueue.enqueue(name, snap.key, snap.val(), false));
         onChildRemoved(nodeRef, (snap) =>
           batchQueue.enqueue(name, snap.key, null, true));
+      }
+
+      // Realtime listener for the fresh-start (reset) marker. It is a
+      // SINGLE object, not a push-id map, so child events do not fit:
+      // one onValue listener mirrors the whole object (or clears the
+      // local row when the node is absent). A denied read reports an
+      // error, never a null value, so the row is only cleared on an
+      // allowed read of an absent node — never on an auth hiccup.
+      // The upsert is idempotent, so re-emits after auth are free.
+      try {
+        onValue(
+          ref(dbInstance, cp('daily_cash_reset')),
+          (snap) => {
+            try {
+              if (snap.exists()) ingestDailyCashReset(snap.val());
+              else ingestDailyCashReset(null);
+            } catch (err) {
+              console.warn('Daily cash reset listener error:', err);
+            }
+          },
+          (err) => {
+            console.warn('Daily cash reset listener denied:', err);
+          },
+        );
+      } catch (err) {
+        console.warn('Failed to watch daily_cash_reset:', err);
       }
 
       // Realtime listener for Remote Print Requests sent from Mobile POS
