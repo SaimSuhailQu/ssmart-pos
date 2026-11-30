@@ -10,6 +10,7 @@ import {
   parseCloudUpdatedAt,
   shouldApplyCloudCustomer,
   shouldPushCustomerRow,
+  withoutUpdatedAt,
 } from '../src/core/customerSync.ts';
 
 test('placeholder phones are never real numbers', () => {
@@ -56,4 +57,13 @@ test('push guard is the mirror image of the ingest guard', () => {
   assert.equal(shouldPushCustomerRow(5, 10), false);
   assert.equal(shouldPushCustomerRow(undefined, 10), false);
   assert.equal(shouldPushCustomerRow(10, undefined), true);
+});
+
+test('withoutUpdatedAt strips only the stamp (v2.7.0 server-time hashing)', () => {
+  const row = { id: 7, name: 'Nayar', balance: 640, updated_at: 1793708689669 };
+  const stripped = withoutUpdatedAt(row);
+  assert.deepEqual(stripped, { id: 7, name: 'Nayar', balance: 640 });
+  // The original row is untouched (the sync pass hashes both sides).
+  assert.equal(row.updated_at, 1793708689669);
+  assert.deepEqual(withoutUpdatedAt({ name: 'x' }), { name: 'x' });
 });

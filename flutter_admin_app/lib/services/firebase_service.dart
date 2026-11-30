@@ -202,6 +202,30 @@ class FirebaseService {
     _rebindNamespace();
   }
 
+  /// Claim `tenantOwners/master` for [uid] when nobody has claimed it
+  /// yet. The UID-locked database rules (v2.7.0) admit only the uid
+  /// recorded here to the master business nodes; the owner's phone
+  /// app is the one place allowed to make the first claim, because
+  /// its sign-in already enforces the owner allowlist. First write
+  /// wins (the rules reject overwriting another uid), so a second
+  /// device or a wrong account can never steal it — and if the wrong
+  /// account ever does claim it first, deleting the node in the
+  /// console and signing in on the phone re-claims it. Best-effort
+  /// and idempotent: never throws, safe to call on every launch.
+  /// [uid] must be the signed-in Firebase user's uid; null is a no-op.
+  Future<void> ensureMasterOwnership(String? uid) async {
+    if (uid == null || uid.isEmpty) return;
+    try {
+      final ref = _database.ref('tenantOwners/master');
+      final snap = await ref.get();
+      if (!snap.exists) {
+        await ref.set(uid);
+      }
+    } catch (_) {
+      // Best-effort: sync and login must never depend on the claim.
+    }
+  }
+
   void _rebindNamespace() {
     // 1. Stop background-syncing the namespace being left.
     _applyOfflineSyncing(_boundDemo, false);
@@ -1066,7 +1090,7 @@ class FirebaseService {
                 }
               }
             }
-            await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': DateTime.now().millisecondsSinceEpoch});
+            await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
           }
         } catch (e) {
           print('Khata credit sale update warning: $e');
@@ -1536,7 +1560,7 @@ class FirebaseService {
       'points': points,
       // Last-edit stamp: the desktop's cloud-first sync compares this so
       // a stale device can never overwrite a newer edit from the phone.
-      'updated_at': DateTime.now().millisecondsSinceEpoch,
+      'updated_at': ServerValue.timestamp,
     });
   }
 
@@ -1602,7 +1626,7 @@ class FirebaseService {
     // Mirror the cache listener's rule (credit clamps to 0 for display).
     _khataBalanceCache[customerId] =
         optimisticBalance > 0 ? optimisticBalance : 0.0;
-    await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': optimisticBalance, 'updated_at': DateTime.now().millisecondsSinceEpoch});
+    await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': optimisticBalance, 'updated_at': ServerValue.timestamp});
 
     // 3. Fetch all khata entries to calculate the exact, authoritative balance
     // (single shared helper — see khata_utils.dart).
@@ -1610,14 +1634,14 @@ class FirebaseService {
       final snap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
       if (snap.exists && snap.value != null) {
         final double calcBal = khataBalanceFromEntries(snap.value);
-        await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': DateTime.now().millisecondsSinceEpoch});
+        await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
       } else {
         final double newBalance = type == 'LOAN' ? currentBalance + amount : currentBalance - amount;
-        await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': newBalance, 'updated_at': DateTime.now().millisecondsSinceEpoch});
+        await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': newBalance, 'updated_at': ServerValue.timestamp});
       }
     } catch (e) {
       final double newBalance = type == 'LOAN' ? currentBalance + amount : currentBalance - amount;
-      await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': newBalance, 'updated_at': DateTime.now().millisecondsSinceEpoch});
+      await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': newBalance, 'updated_at': ServerValue.timestamp});
     }
 
     // Best-effort: keep the legacy numeric-id node's balance in sync too when
@@ -1697,7 +1721,7 @@ class FirebaseService {
             if (v is Map) processEntry(v);
           }
         }
-        await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': DateTime.now().millisecondsSinceEpoch});
+        await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
       }
     } catch (e) {
       print('Recalculate balance on edit warning: $e');
@@ -1763,7 +1787,7 @@ class FirebaseService {
           }
         }
       }
-      await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': DateTime.now().millisecondsSinceEpoch});
+      await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
     } catch (e) {
       print('Recalculate balance on delete warning: $e');
     }
@@ -1779,7 +1803,7 @@ class FirebaseService {
       final val = custSnap.value;
       if (val is Map) {
         for (final key in val.keys) {
-          await _database.ref('${FirebasePaths.customers}/$key').update({'balance': 0, 'updated_at': DateTime.now().millisecondsSinceEpoch});
+          await _database.ref('${FirebasePaths.customers}/$key').update({'balance': 0, 'updated_at': ServerValue.timestamp});
         }
       }
     }

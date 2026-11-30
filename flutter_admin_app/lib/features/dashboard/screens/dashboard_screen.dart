@@ -105,6 +105,15 @@ class _DashboardScreenState extends State<DashboardScreen>
     WidgetsBinding.instance.addObserver(this);
     DriveBackupScheduler.bind(context.read<FirebaseService>());
     unawaited(DriveBackupScheduler.maybeNightly());
+
+    // Claim master ownership for the UID-locked database rules
+    // (first write wins; a no-op when already claimed). The phone is
+    // the only claimer: its sign-in already enforces the owner account.
+    unawaited(
+      context.read<FirebaseService>().ensureMasterOwnership(
+            context.read<AuthService>().currentUser?.uid,
+          ),
+    );
   }
 
   @override

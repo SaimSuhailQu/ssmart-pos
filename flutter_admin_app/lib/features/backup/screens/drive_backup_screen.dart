@@ -1,11 +1,34 @@
+import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:ssmart_pos_admin/core/backup_history.dart';
+import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/drive_backup.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
+
+/// Node keys a Drive snapshot is allowed to restore. This is the same
+/// key set the backup snapshotter writes (see
+/// FirebaseService.fetchBusinessDataForExport). Anything else in a
+/// snapshot file is ignored on restore — a hand-edited or foreign
+/// file must never be able to write to licensing, tenant, or other
+/// nodes through restore.
+const _restoreAllowlist = <String>{
+  'sales',
+  'products',
+  'customers',
+  'customer_khata',
+  'expenses',
+  'vendors',
+  'purchase_orders',
+  'daily_closings',
+  'items_to_bring',
+  'daily_cash_adjustments',
+  'deleted_customers',
+  'deleted_khata_entries',
+};
 
 /// Cloud backup: a versioned snapshot of the whole shop dataset in
 /// the owner's Google Drive (hidden app-only folder, shared with the
@@ -28,6 +51,12 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
   DriveBackupStatus _status = const DriveBackupStatus();
   List<BackupHistoryEntry> _history = const [];
   bool _backingUp = false;
+
+  /// Snapshots listed from Drive. Null means the list has never been
+  /// loaded (the button below loads it on demand).
+  List<DriveBackupFile>? _snapshots;
+  bool _loadingSnapshots = false;
+  bool _restoring = false;
 
   @override
   void initState() {
@@ -83,6 +112,165 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
     } finally {
       if (mounted) setState(() => _backingUp = false);
     }
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: AppTheme.errorRed,
+        duration: const Duration(seconds: 6),
+      ),
+    );
+  }
+
+  Future<void> _loadSnapshots() async {
+    if (_loadingSnapshots) return;
+    setState(() => _loadingSnapshots = true);
+    try {
+      final files = await DriveBackupService.listDriveSnapshots();
+      if (!mounted) return;
+      setState(() => _snapshots = files);
+    } on DriveBackupException catch (e) {
+      if (!mounted) return;
+      _showError(e.message);
+    } catch (e) {
+      if (!mounted) return;
+      _showError('Could not list the Drive backups: $e');
+    } finally {
+      if (mounted) setState(() => _loadingSnapshots = false);
+    }
+  }
+
+  /// Tapping a listed snapshot downloads and validates it, then asks
+  /// for confirmation before anything is written. No uncaught throws:
+  /// every failure is a red snackbar.
+  Future<void> _onSnapshotTap(DriveBackupFile file) async {
+    if (_restoring) return;
+    // Capture the services before the first await: the context must
+    // not be re-read across async gaps.
+    final firebaseService = context.read<FirebaseService>();
+    final database = context.read<FirebaseDatabase>();
+    late final ParsedBackupSnapshot snapshot;
+    try {
+      snapshot = await DriveBackupService.downloadDriveSnapshot(file.id);
+    } on DriveBackupException catch (e) {
+      if (!mounted) return;
+      _showError(e.message);
+      return;
+    } catch (e) {
+      if (!mounted) return;
+      _showError('Could not download that backup: $e');
+      return;
+    }
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Restore this backup?'),
+        content: Text(
+          '${file.name}\n'
+          'Saved ${_snapshotDateLabel(file)}\n'
+          '${snapshot.recordCount} records'
+          '${snapshot.trigger == null ? '' : ' • ${_triggerLabel(snapshot.trigger!)}'}\n\n'
+          'This replaces your current shop data — sales, customers, '
+          'khata and everything else — with this snapshot. A safety '
+          'backup of the current data is saved to Drive first, so '
+          'this restore can itself be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            style: TextButton.styleFrom(
+              foregroundColor: AppTheme.errorRed,
+            ),
+            child: const Text('Restore'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    await _performRestore(firebaseService, database, snapshot, file);
+  }
+
+  /// Safety backup first (the restore aborts if it fails), then each
+  /// allowlisted node is written to the REAL namespace, then the
+  /// service rebinds so every collection re-reads the restored data.
+  /// A failure part-way through the writes is reported honestly: the
+  /// safety backup saved just before is the way back.
+  Future<void> _performRestore(
+    FirebaseService firebaseService,
+    FirebaseDatabase database,
+    ParsedBackupSnapshot snapshot,
+    DriveBackupFile file,
+  ) async {
+    if (_restoring) return;
+    setState(() => _restoring = true);
+    try {
+      try {
+        await DriveBackupService.backupNow(firebaseService);
+      } on DriveBackupException catch (e) {
+        if (!mounted) return;
+        _showError(
+          'Restore cancelled: the safety backup could not be saved '
+          '(${e.message}). Nothing was changed.',
+        );
+        return;
+      }
+      final totalSections = snapshot.data.keys
+          .where((key) => _restoreAllowlist.contains(key))
+          .length;
+      var wroteSections = 0;
+      try {
+        for (final entry in snapshot.data.entries) {
+          if (!_restoreAllowlist.contains(entry.key)) continue;
+          final path = FirebasePaths.inNamespace(entry.key, false);
+          await database.ref(path).set(entry.value);
+          wroteSections++;
+        }
+      } catch (e) {
+        if (!mounted) return;
+        _showError(
+          'Restore stopped after $wroteSections of $totalSections '
+          'sections. A safety backup was saved to Drive just before '
+          'this restore — restore that file to get your previous '
+          'data back.',
+        );
+        return;
+      }
+      firebaseService.rebindToCurrentNamespace();
+      if (!mounted) return;
+      await _loadStatus();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Restored ${snapshot.recordCount} records from ${file.name}.',
+          ),
+          backgroundColor: AppTheme.successGreen,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      _showError('Restore failed: $e');
+    } finally {
+      if (mounted) setState(() => _restoring = false);
+    }
+  }
+
+  String _triggerLabel(String trigger) => switch (trigger) {
+        'sale' => 'After sale',
+        'nightly' => 'Daily',
+        _ => 'Manual',
+      };
+
+  String _snapshotDateLabel(DriveBackupFile file) {
+    final parsed = DateTime.tryParse(file.createdTime);
+    if (parsed == null) return file.createdTime;
+    return _formatDateTime(parsed);
   }
 
   @override
@@ -173,6 +361,77 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
             for (final entry in _history) ...[
               _historyRow(entry),
               const SizedBox(height: 8),
+            ],
+            const SizedBox(height: 24),
+            Text(
+              'Restore from Drive',
+              style: AppTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            if (inDemo)
+              Text(
+                'Restore only works on real data. Exit test mode to '
+                'restore a backup.',
+                style: AppTheme.bodySmall,
+              ),
+            if (!inDemo) ...[
+              Text(
+                'Replace the current shop data with a snapshot saved '
+                'in Drive. A safety backup is saved first, so a '
+                'restore can itself be undone.',
+                style: AppTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              if (_snapshots == null)
+                ElevatedButton(
+                  onPressed: _loadingSnapshots ? null : _loadSnapshots,
+                  child: _loadingSnapshots
+                      ? const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            SizedBox(
+                              width: 18,
+                              height: 18,
+                              child:
+                                  CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            SizedBox(width: 10),
+                            Text('Loading…'),
+                          ],
+                        )
+                      : const Text('Show Drive backups'),
+                ),
+              if (_snapshots != null) ...[
+                if (_snapshots!.isEmpty)
+                  Text(
+                    'No Drive backups found.',
+                    style: AppTheme.bodySmall,
+                  ),
+                for (final file in _snapshots!)
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(
+                      file.name,
+                      style: AppTheme.bodyMedium,
+                    ),
+                    subtitle: Text(
+                      _snapshotDateLabel(file),
+                      style: AppTheme.bodySmall,
+                    ),
+                    trailing: _restoring
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.restore),
+                    onTap: _restoring ? null : () => _onSnapshotTap(file),
+                  ),
+                TextButton(
+                  onPressed: _loadingSnapshots ? null : _loadSnapshots,
+                  child: const Text('Refresh list'),
+                ),
+              ],
             ],
           ],
         ),

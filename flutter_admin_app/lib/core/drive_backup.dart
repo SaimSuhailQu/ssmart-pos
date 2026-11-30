@@ -39,16 +39,12 @@ import 'package:ssmart_pos_admin/services/firebase_service.dart';
 ///
 /// Every successful upload is recorded in a local history log with
 /// what changed since the previous snapshot, Git-style.
-class DriveBackupException implements Exception {
-  final String message;
-  final String code;
-
-  const DriveBackupException(this.message, {required this.code});
-
-  @override
-  String toString() => message;
-}
-
+///
+/// Restoring a snapshot from Drive is supported too: see
+/// [DriveBackupService.listDriveSnapshots] and
+/// [DriveBackupService.downloadDriveSnapshot]. (The [DriveBackupException]
+/// type lives in backup_history.dart, so the snapshot parser there can
+/// throw it without a circular import.)
 class DriveBackupResult {
   final String fileName;
   final int recordCount;
@@ -204,6 +200,109 @@ class DriveBackupService {
     }
   }
 
+  /// Prompting Drive token for restore flows: Google sign-in plus the
+  /// drive.appdata scope plus the owner-account check, exactly as the
+  /// manual backup authorizes. Delegates to [_driveAccessToken].
+  static Future<String> driveAccessTokenInteractive() =>
+      _driveAccessToken();
+
+  /// Lists the backup snapshots in appDataFolder, newest first
+  /// (Drive's `createdTime desc` order, newest 30). Tries the silent
+  /// grant first so listing can start without a prompt; falls back
+  /// to prompting sign-in. Throws [DriveBackupException] with a
+  /// plain-words message on failure.
+  static Future<List<DriveBackupFile>> listDriveSnapshots() async {
+    final token = await _readAccessToken();
+    final query = Uri.encodeQueryComponent(
+      "'appDataFolder' in parents and "
+      "name contains 'ssmart-pos-backup-' and trashed = false",
+    );
+    late final http.Response response;
+    try {
+      response = await http.get(
+        Uri.parse(
+          'https://www.googleapis.com/drive/v3/files?q=$query'
+          '&orderBy=createdTime desc'
+          '&fields=files(id,name,createdTime)&pageSize=30',
+        ),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+    } catch (_) {
+      throw const DriveBackupException(
+        'Could not reach Google Drive. Check the connection and try again.',
+        code: 'drive-unreachable',
+      );
+    }
+    if (response.statusCode != 200) {
+      throw DriveBackupException(
+        'Could not list the Drive backups (${response.statusCode}). '
+        'Check the connection and try again.',
+        code: 'drive-list-failed',
+      );
+    }
+    try {
+      final decoded = jsonDecode(response.body) as Map<String, dynamic>;
+      return (decoded['files'] as List? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(
+            (f) => DriveBackupFile(
+              id: f['id'] as String? ?? '',
+              name: f['name'] as String? ?? '',
+              createdTime: f['createdTime'] as String? ?? '',
+            ),
+          )
+          .where((f) => f.id.isNotEmpty)
+          .toList();
+    } catch (_) {
+      throw const DriveBackupException(
+        'Google Drive gave an answer this app cannot read. Try again.',
+        code: 'drive-list-failed',
+      );
+    }
+  }
+
+  /// Downloads one snapshot file and validates it. Same token
+  /// strategy as [listDriveSnapshots]. Returns the parsed snapshot;
+  /// throws [DriveBackupException] with a plain-words message when
+  /// the download fails or the file is not a valid SSmart POS backup.
+  static Future<ParsedBackupSnapshot> downloadDriveSnapshot(
+    String fileId,
+  ) async {
+    final token = await _readAccessToken();
+    late final http.Response response;
+    try {
+      response = await http.get(
+        Uri.parse(
+          'https://www.googleapis.com/drive/v3/files/$fileId?alt=media',
+        ),
+        headers: {'Authorization': 'Bearer $token'},
+      );
+    } catch (_) {
+      throw const DriveBackupException(
+        'Could not reach Google Drive. Check the connection and try again.',
+        code: 'drive-unreachable',
+      );
+    }
+    if (response.statusCode != 200) {
+      throw DriveBackupException(
+        'Could not download that backup (${response.statusCode}). It may '
+        'have been deleted — try another one.',
+        code: 'drive-download-failed',
+      );
+    }
+    return parseBackupSnapshot(response.body);
+  }
+
+  /// Token for read-only Drive flows (list/download): prefer the
+  /// silent grant from an earlier manual backup, fall back to
+  /// prompting sign-in. The prompting path throws
+  /// [DriveBackupException] when no token can be had.
+  static Future<String> _readAccessToken() async {
+    final silent = await _silentAccessToken();
+    if (silent != null) return silent;
+    return _driveAccessToken();
+  }
+
   /// Shared run: snapshot, authorize, upload, prune, record history.
   /// Returns null only when the silent path has no usable grant.
   static Future<DriveBackupResult?> _run(
@@ -306,17 +405,8 @@ class DriveBackupService {
     return value;
   }
 
-  static int _countRecords(Map<String, dynamic> data) {
-    var total = 0;
-    for (final v in data.values) {
-      if (v is Map) {
-        total += v.length;
-      } else if (v is List) {
-        total += v.where((x) => x != null).length;
-      }
-    }
-    return total;
-  }
+  static int _countRecords(Map<String, dynamic> data) =>
+      countBackupRecords(data);
 
   /// Web OAuth client ID for Google sign-in on Android, mirroring
   /// AuthService: Android has no google-services.json bundled, iOS

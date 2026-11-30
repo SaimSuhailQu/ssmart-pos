@@ -6,10 +6,15 @@
 // they can run without Firebase or Electron:
 //
 // 1. A stale device must never overwrite a newer cloud row. Every customer
-//    row carries `updated_at` (millisecond epoch, stamped by whichever
-//    device last edited it). The cloud row wins when it is newer, the
-//    local row wins when it is newer, and equal timestamps converge
-//    through the hash comparison in the sync pass.
+//    row carries `updated_at`. LOCAL stamps are device-clock time; CLOUD
+//    stamps are Firebase server time (v2.7.0: the desktop push writes
+//    `serverTimestamp()` and the phone writes `ServerValue.timestamp`,
+//    so the stamp a device's clock produced never decides an ordering
+//    after the first round-trip — ingest adopts the cloud stamp). The
+//    cloud row wins when it is newer, the local row wins when it is
+//    newer, and equal timestamps converge through the content-hash
+//    comparison in the sync pass (the hash IGNORES `updated_at`, so a
+//    stamp change alone never re-triggers a push).
 // 2. A phone number is never an identity. Placeholder numbers ("0", "00",
 //    "0300000000") are what the app stores when no real number is known,
 //    so matching rows by phone merged unrelated customers into one row.
@@ -52,4 +57,19 @@ export function shouldPushCustomerRow(
   cloudUpdatedAt: number | undefined,
 ): boolean {
   return (localUpdatedAt ?? 0) >= (cloudUpdatedAt ?? 0);
+}
+
+/**
+ * Shallow copy of a customer row WITHOUT its `updated_at` stamp, for
+ * content hashing. The stamp is server time on the cloud side and
+ * device time locally (and a server-timestamp sentinel while a push
+ * is in flight), so including it would make equal content hash
+ * differently and re-trigger a push on every cycle.
+ */
+export function withoutUpdatedAt(
+  row: Record<string, unknown>,
+): Record<string, unknown> {
+  const copy = { ...row };
+  delete copy.updated_at;
+  return copy;
 }

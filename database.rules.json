@@ -1,64 +1,74 @@
 {
   "rules": {
     // ------------------------------------------------------------------
-    // SSmart POS security rules — Google device-binding edition.
+    // SSmart POS security rules — owner-UID edition (v2.7.0).
     //
     // Deploy: Firebase Console → Realtime Database → Rules → paste → Publish.
     // Or: firebase deploy --only database  (with firebase.json pointing here)
     //
     // Layout:
     //   sales/, products/, customers/, customer_khata/, ...   MASTER (root)
-    //       business data. The desktop POS master device syncs here
-    //       UNAUTHENTICATED (see src/syncEngine.ts — it never signs in), and
-    //       the mobile admin app reads/writes the same root paths. These must
-    //       stay public read/write or master sync breaks. Isolation for sold
-    //       copies is provided by the tenants/ subtree below, NOT by locking
-    //       the root.
+    //       business data. The owner's laptop and the owner's phone sync
+    //       here. Access requires the OWNER's Firebase uid, recorded in
+    //       tenantOwners/master — NOT merely "signed in": anonymous
+    //       sign-in needs only the web config baked into every build,
+    //       so `auth != null` alone lets any script with the config read
+    //       and rewrite the whole shop database. (An earlier comment in
+    //       this file claimed otherwise; it was wrong.)
     //   tenants/<tenantId>/...   per-Google-account shop data (each Gmail =
     //       its own isolated database for sold copies).
-    //   tenantOwners/<tenant>    uid that owns a tenant path.
+    //   tenantOwners/<tenant>    uid that owns a tenant path; `master` is
+    //       claimed by the owner's phone app on sign-in (first write wins;
+    //       the rule below only lets the recorded uid overwrite it).
     //   tenant_map/<fingerprint> device → tenant routing (desktop + mobile
     //       reseller flow).
     //   licenses/<fingerprint>   legacy per-device license record (reseller
     //       flow + the owner's self-provisioned master record).
     //   bindings/<keyId>         device binding for a product key (server lock).
     //   config/...               public config (trial days etc.).
+    //
+    // DEPLOY ORDER (do not deploy before these are done):
+    //   1. Install v2.7.0 on the phone AND the laptop.
+    //   2. Sign in on the phone (claims tenantOwners/master).
+    //   3. Sign in with the SAME Gmail on the laptop (Drive backup
+    //      sign-in), restart the laptop app, confirm the header says
+    //      Online and a test entry syncs both ways.
+    //   4. Deploy these rules. Until step 2, nobody can read the root
+    //      nodes — by design. If the wrong account ever claims
+    //      `master`, delete tenantOwners/master in the console and
+    //      sign in on the phone again.
     // ------------------------------------------------------------------
 
-    // ---- Master (root) business data — SERVER-SIDE PROTECTED ----
-    // ---- Every sync device (desktop POS + mobile admin) signs in with a
-    // ---- silent ANONYMOUS Firebase Auth identity (see src/syncEngine.ts
-    // ---- ensureSyncAuth). Requiring `auth != null` here means a random
-    // ---- script that only knows the web config can no longer touch your
-    // ---- shop data. Requires the "Anonymous" provider to be ENABLED in
-    // ---- Firebase Console → Authentication → Sign-in method.
-    // ---- List every collection used by src/syncEngine.ts and
-    // ---- flutter_admin_app/lib/services/firebase_service.dart.
-    "sales":           { ".read": "auth != null", ".write": "auth != null" },
-    "products":        { ".read": "auth != null", ".write": "auth != null" },
-    "customers":       { ".read": "auth != null", ".write": "auth != null" },
-    "customer_khata":  { ".read": "auth != null", ".write": "auth != null" },
-    "deleted_khata_entries": { ".read": "auth != null", ".write": "auth != null" },
-    "deleted_customers": { ".read": "auth != null", ".write": "auth != null" },
-    "expenses":        { ".read": "auth != null", ".write": "auth != null" },
-    "vendors":         { ".read": "auth != null", ".write": "auth != null" },
-    "purchase_orders": { ".read": "auth != null", ".write": "auth != null" },
-    "daily_closings":  { ".read": "auth != null", ".write": "auth != null" },
-    "daily_cash_adjustments": { ".read": "auth != null", ".write": "auth != null" },
-    "cashier_sessions": { ".read": "auth != null", ".write": "auth != null" },
-    "items_to_bring":  { ".read": "auth != null", ".write": "auth != null" },
-    "users":           { ".read": "auth != null", ".write": "auth != null" },
+    // ---- Master (root) business data — OWNER-UID PROTECTED ----
+    // Every sync device signs in with the owner's Google identity (the
+    // laptop via the main-process Google session, the phone via its
+    // Google sign-in). Anonymous identities are denied here; the
+    // laptop falls back to anonymous only so the shop keeps running
+    // locally until the Google sign-in happens.
+    "sales":           { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "products":        { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "customers":       { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "customer_khata":  { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "deleted_khata_entries": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "deleted_customers": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "expenses":        { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "vendors":         { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "purchase_orders": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "daily_closings":  { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "daily_cash_adjustments": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "cashier_sessions": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "items_to_bring":  { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "users":           { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
 
     // Ephemeral command queue: mobile POS asks the desktop printer to print.
     // Lives at the ROOT regardless of tenant (see startSyncWorker()).
-    "print_requests":  { ".read": "auth != null", ".write": "auth != null" },
+    // Same owner-UID lock: the phone writes it, the laptop reads it.
+    "print_requests":  { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
 
     // Test-mode sandbox (v2.6.12): the phone app's test mode reads/writes
     // ONLY under demo/ (demo/sales, demo/customers, demo/customer_khata,
-    // ...). Authenticated apps only; the desktop never syncs this subtree.
-    // Takes effect on the same rules deploy as deleted_customers /
-    // daily_cash_adjustments — until then test mode shows empty demo data.
-    "demo": { ".read": "auth != null", ".write": "auth != null" },
+    // ...). Same owner-UID lock; the desktop never syncs this subtree.
+    "demo": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
 
     "bindings": {
       "$keyId": {

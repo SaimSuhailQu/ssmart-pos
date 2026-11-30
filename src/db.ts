@@ -773,6 +773,18 @@ export function updateCustomer(id: number, customer: { name: string, phone?: str
   return info.changes > 0;
 }
 
+/**
+ * Adopt a server-resolved `updated_at` stamp for a customer row, changing
+ * nothing else. Called after a cloud push: the row's local stamp is
+ * device-clock time, and a fast clock would otherwise keep re-asserting
+ * stale content over genuinely newer cloud edits (the push guard and
+ * the ingest guard both read this stamp). Adopting the server stamp
+ * bounds a skewed clock's damage to a single cycle.
+ */
+export function setCustomerUpdatedAt(id: number, updatedAt: number): void {
+  db.prepare('UPDATE customers SET updated_at = ? WHERE id = ?').run(updatedAt, id);
+}
+
 export function upsertCustomer(c: { id?: number, name: string, phone?: string, email?: string, points?: number, balance?: number, updatedAt?: number }) {
   const cleanPhone = c.phone && c.phone.trim().length > 0 ? c.phone.trim() : null;
   const points = Number(c.points) || 0;

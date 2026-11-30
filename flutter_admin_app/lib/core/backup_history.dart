@@ -18,6 +18,20 @@ import 'dart:io';
 
 import 'package:path_provider/path_provider.dart';
 
+/// Error from a Drive backup or restore step, with a message written
+/// in plain words: callers show [message] as-is. Lives here (rather
+/// than in drive_backup.dart) so the snapshot parser below can throw
+/// it without a circular import — drive_backup.dart imports this file.
+class DriveBackupException implements Exception {
+  final String message;
+  final String code;
+
+  const DriveBackupException(this.message, {required this.code});
+
+  @override
+  String toString() => message;
+}
+
 /// FNV-1a 64-bit hash, hex-encoded. Deterministic across runs and
 /// platforms for the same input.
 String stableHash(String input) {
@@ -124,15 +138,101 @@ List<BackupChange> diffManifests(
   return changes;
 }
 
+/// A downloaded snapshot file, parsed and validated. [data] is the
+/// whole-dataset map exactly as stored — nodes outside the backup
+/// allowlist are preserved here; the restore screen filters them out
+/// before writing anything.
+class ParsedBackupSnapshot {
+  final Map<String, dynamic> data;
+  final DateTime? exportedAt;
+  final String? trigger;
+  final int recordCount;
+
+  const ParsedBackupSnapshot({
+    required this.data,
+    required this.exportedAt,
+    required this.trigger,
+    required this.recordCount,
+  });
+}
+
+/// Counts records the same way the backup uploader does: each entry
+/// of a map node is one record, each non-null item of a list node is
+/// one record, anything else counts as nothing.
+int countBackupRecords(Map<String, dynamic> data) {
+  var total = 0;
+  for (final v in data.values) {
+    if (v is Map) {
+      total += v.length;
+    } else if (v is List) {
+      total += v.where((x) => x != null).length;
+    }
+  }
+  return total;
+}
+
+/// Parses and validates a downloaded snapshot file. [jsonText] is the
+/// raw file content. Throws [DriveBackupException] with a plain-words
+/// message on any invalid shape — malformed JSON, the wrong app
+/// marker, an unsupported format, or a missing/non-map `data` node.
+/// Never throws a raw FormatException or TypeError.
+ParsedBackupSnapshot parseBackupSnapshot(String jsonText) {
+  final Object? decoded;
+  try {
+    decoded = jsonDecode(jsonText);
+  } catch (_) {
+    throw const DriveBackupException(
+      'That file is not an SSmart POS backup. The download may have '
+      'been interrupted — try again.',
+      code: 'invalid-snapshot',
+    );
+  }
+  if (decoded is! Map<String, dynamic>) {
+    throw const DriveBackupException(
+      'That file is not an SSmart POS backup.',
+      code: 'invalid-snapshot',
+    );
+  }
+  if (decoded['app'] != 'SSmart POS') {
+    throw const DriveBackupException(
+      'That file is not an SSmart POS backup.',
+      code: 'invalid-snapshot',
+    );
+  }
+  if (decoded['format'] != 1) {
+    throw const DriveBackupException(
+      'That backup is from a format this version cannot restore. '
+      'Update the app and try again.',
+      code: 'unsupported-format',
+    );
+  }
+  final data = decoded['data'];
+  if (data is! Map<String, dynamic>) {
+    throw const DriveBackupException(
+      'That backup file is damaged: it has no shop data in it.',
+      code: 'invalid-snapshot',
+    );
+  }
+  DateTime? exportedAt;
+  final rawExported = decoded['exported_at'];
+  if (rawExported is String) exportedAt = DateTime.tryParse(rawExported);
+  final rawTrigger = decoded['trigger'];
+  final trigger = rawTrigger is String ? rawTrigger : null;
+  return ParsedBackupSnapshot(
+    data: data,
+    exportedAt: exportedAt,
+    trigger: trigger,
+    recordCount: countBackupRecords(data),
+  );
+}
+
 class BackupHistoryEntry {
   final DateTime occurredAt;
   final String trigger; // 'manual', 'sale', or 'nightly'
   final String fileName;
   final int recordCount;
   final bool isFirst;
-  final List<BackupChange> changes;
-
-  const BackupHistoryEntry({
+  final List<BackupChange> changes;  const BackupHistoryEntry({
     required this.occurredAt,
     required this.trigger,
     required this.fileName,

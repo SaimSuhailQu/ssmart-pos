@@ -34,6 +34,7 @@ import {
   setActiveSession,
 } from './googleAuth';
 import { createLogger } from '../../core/logger';
+import { refreshSyncIdentity } from '../../syncEngine';
 
 const log = createLogger('licensing:ipc');
 
@@ -101,6 +102,13 @@ export function registerLicensingIpc(
     const res = await googleSignIn();
     if (!res.ok) throw res.error;
     setActiveSession(res.value);
+    // The sync engine may already hold an anonymous identity from
+    // launch; re-establish it as the owner identity now, mid-session.
+    try {
+      refreshSyncIdentity();
+    } catch (e) {
+      log.warn('sync identity refresh failed', { error: String(e) });
+    }
     // Bind any already-activated (offline) key to this Google account.
     let boundState: TieredLicenseState | null = null;
     try {

@@ -1,6 +1,7 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, signInAnonymously } from 'firebase/auth';
-import { getDatabase, ref, set, update, get, remove, onValue, onChildAdded, onChildChanged, onChildRemoved, Database } from 'firebase/database';
+import { getAuth, signInAnonymously, signInWithCredential, GoogleAuthProvider } from 'firebase/auth';
+import { getDatabase, ref, set, update, get, remove, onValue, onChildAdded, onChildChanged, onChildRemoved, serverTimestamp, Database } from 'firebase/database';
+import { getUsableSession } from './main/licensing/googleAuth';
 import {
   getUnsyncedSales,
   markSaleAsSynced,
@@ -20,6 +21,7 @@ import {
   addProduct,
   updateProduct,
   upsertCustomer,
+  setCustomerUpdatedAt,
   upsertExpense,
   addVendor,
   upsertCloudPurchaseOrder,
@@ -34,7 +36,7 @@ import {
 import { Product, Expense, Customer, Vendor, PurchaseOrder, CustomerKhataEntry } from './types';
 import { createBatchQueue } from './core/batchQueue';
 import { createSyncHealth, SyncHealthSnapshot } from './core/syncHealth';
-import { parseCloudUpdatedAt, shouldApplyCloudCustomer, shouldPushCustomerRow } from './core/customerSync';
+import { parseCloudUpdatedAt, shouldApplyCloudCustomer, shouldPushCustomerRow, withoutUpdatedAt } from './core/customerSync';
 
 // Firebase configuration injected at build-time by Vite
 const firebaseConfig = {
@@ -69,13 +71,27 @@ try {
 }
 
 // ============================================================================
-// Server-side access: every sync device identifies itself to Firebase Auth
-// with a silent ANONYMOUS sign-in (one identity per install). The RTDB rules
-// then require `auth != null` for all business paths (root + tenants), so a
-// random script that only knows the web config can no longer read or write
-// shop data. See docs/SECURITY_AND_ACCESS.md § "Server-side access".
-// NOTE: requires the "Anonymous" provider to be enabled in the Firebase
-// console (Authentication → Sign-in method).
+// Server-side access (v2.7.0): the sync engine identifies itself with the
+// OWNER's Google identity whenever one is available, and falls back to a
+// silent ANONYMOUS identity only when no Google session exists.
+//
+// Why: `auth != null` in the rules does NOT stop anyone — anonymous
+// sign-in needs only the Firebase web config baked into every build,
+// so any script with the config could read and rewrite the whole shop
+// database. The tightened rules (see database.rules.json) require the
+// uid recorded in tenantOwners/master, which only the owner's Google
+// account has. Anonymous sync keeps working until those rules deploy,
+// and keeps the shop running offline-first if Google sign-in is ever
+// unavailable — but under the tightened rules anonymous operations are
+// denied, which surfaces as failed writes in the sync-health pill.
+//
+// The Google session comes from the main process (silent refresh via
+// the stored refresh token; never an interactive prompt from sync).
+// Interactive sign-in happens only through the existing license /
+// Drive-backup Google sign-in UI, which sets the active session that
+// getUsableSession() returns here. Firebase Auth keeps the resulting
+// session for the life of the process; every launch re-establishes it
+// silently through the same path.
 // ============================================================================
 
 let authReadyPromise: Promise<void> | null = null;
@@ -120,10 +136,39 @@ async function ensureSyncAuth(attempt = 1): Promise<void> {
   if (!dbInstance) return;
   try {
     const auth = getAuth(dbInstance.app);
-    if (auth.currentUser) return; // Already signed in (persists across launches).
+    const current = auth.currentUser;
+    if (current && !current.isAnonymous) return; // Owner identity already established.
+
+    // Owner identity first: trade the main-process Google session's
+    // id_token for a Firebase session. Silent only — no prompt ever
+    // comes from the sync path. A failure here is not fatal: the
+    // anonymous fallback below keeps today's rules working.
+    try {
+      const session = await getUsableSession();
+      if (session) {
+        const cred = GoogleAuthProvider.credential(session.idToken);
+        const res = await signInWithCredential(auth, cred);
+        authBlocked = false;
+        console.log(
+          `[Sync] Owner Google identity established (uid ${res.user.uid}, ${res.user.email}).`,
+        );
+        return;
+      }
+    } catch (ownerErr) {
+      console.warn(
+        '[Sync] Owner Google sign-in failed, falling back to anonymous identity:',
+        ownerErr,
+      );
+    }
+
+    if (current) return; // Anonymous identity from an earlier attempt still stands.
     await signInAnonymously(auth);
     authBlocked = false;
-    console.log("[Sync] Anonymous device identity established (rules: auth required).");
+    console.log(
+      '[Sync] Anonymous device identity established (no Google session; ' +
+        'sync works under the current rules, but the UID-locked rules ' +
+        'require a Google sign-in — see the Drive backup sign-in).',
+    );
   } catch (err) {
     const code = (err as { code?: string })?.code ?? '';
     if (code === 'auth/operation-not-allowed') {
@@ -137,13 +182,24 @@ async function ensureSyncAuth(attempt = 1): Promise<void> {
     }
     if (attempt <= 4) {
       const delayMs = attempt * 15000;
-      console.warn(`[Sync] Anonymous sign-in failed (attempt ${attempt}/4), retrying in ${delayMs / 1000}s:`, err);
+      console.warn(`[Sync] Sign-in failed (attempt ${attempt}/4), retrying in ${delayMs / 1000}s:`, err);
       await new Promise((r) => setTimeout(r, delayMs));
       return ensureSyncAuth(attempt + 1);
     }
-    console.error('[Sync] Anonymous sign-in failed after retries — sync will stay blocked by rules until the next launch.', err);
+    console.error('[Sync] Sign-in failed after retries — sync will stay blocked by rules until the next launch.', err);
     reportSyncBlocked();
   }
+}
+
+/**
+ * Re-run identity establishment, e.g. right after the user signs in
+ * with Google through the license / Drive-backup UI mid-session.
+ * In-flight writes already awaited the previous identity promise;
+ * new writes await the fresh one.
+ */
+export function refreshSyncIdentity(): void {
+  authReadyPromise = null;
+  void authReady();
 }
 
 /** Resolves once (and only once) the device identity is established. */
@@ -568,7 +624,7 @@ export async function syncCustomersToCloud(silent = false) {
       for (const [k, v] of Object.entries(cloudSnap.val() as Record<string, unknown>)) {
         if (v !== null && typeof v === 'object') {
           cloudRows.set(k, {
-            hash: hashValue(v),
+            hash: hashValue(withoutUpdatedAt(v as Record<string, unknown>)),
             updatedAt: parseCloudUpdatedAt((v as Record<string, unknown>).updated_at),
           });
         }
@@ -593,9 +649,13 @@ export async function syncCustomersToCloud(silent = false) {
         email: c.email || '',
         points: c.points || 0,
         balance: c.balance || 0,
-        updated_at: localUpdatedAt
+        // Server time, not the device clock: a wrong laptop clock must
+        // never stamp a newer-looking edit over a genuinely newer one.
+        // The content hash below ignores this stamp (it is a sentinel
+        // while in flight and a resolved number on the cloud side).
+        updated_at: serverTimestamp(),
       };
-      if (!cloud || cloud.hash !== hashValue(payload)) {
+      if (!cloud || cloud.hash !== hashValue(withoutUpdatedAt(payload))) {
         updates[`${cp('customers')}/${key}`] = payload;
       }
     }
@@ -608,6 +668,27 @@ export async function syncCustomersToCloud(silent = false) {
         await update(ref(dbInstance), chunk);
       }
       console.log(`[customers] Cloud-first sync pushed ${keys.length} change(s).`);
+      // Adopt the server stamps just written: the local rows still carry
+      // device-clock stamps, and a fast clock would otherwise keep
+      // re-asserting this content over genuinely newer cloud edits.
+      // Best-effort — a failed read leaves the old stamps, and the
+      // next cycle retries; nothing is lost either way.
+      try {
+        const fresh = await get(ref(dbInstance, cp('customers')));
+        if (fresh.exists() && fresh.val() && typeof fresh.val() === 'object') {
+          const rows = fresh.val() as Record<string, Record<string, unknown>>;
+          for (const path of keys) {
+            const key = path.split('/').pop() ?? '';
+            const stamp = parseCloudUpdatedAt(rows[key]?.updated_at);
+            const localId = Number(key);
+            if (stamp > 0 && Number.isFinite(localId) && localId > 0) {
+              setCustomerUpdatedAt(localId, stamp);
+            }
+          }
+        }
+      } catch (adoptErr) {
+        console.warn('[customers] Could not adopt server stamps after push:', adoptErr);
+      }
     }
     recordSyncSuccess('customers');
     return { success: true, status: "ONLINE" };

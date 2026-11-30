@@ -4,6 +4,46 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.0] — 2026-11-30
+
+### Critique fixes: owner-UID database lock, server-time sync, phone restore
+
+- **Owner-UID database lock (the open door, closed).** `auth != null`
+  alone never protected the shop: anonymous sign-in needs only the
+  web config baked into every build. The rules in
+  `database.rules.json` now admit only the uid in
+  `tenantOwners/master` to the master nodes, `print_requests`, and
+  `demo/`. The laptop sync engine signs in with the owner's Google
+  identity (silent refresh via the main-process session; anonymous
+  only as a degraded fallback), and the phone claims
+  `tenantOwners/master` on sign-in. DEPLOY ORDER: install v2.7.0
+  on phone + laptop, sign in on the phone, sign in with the same
+  Gmail on the laptop, verify sync — THEN deploy the rules.
+- **Server-time sync stamps.** Customer pushes stamp `updated_at`
+  with the Firebase server time on both platforms (desktop
+  `serverTimestamp()`, phone `ServerValue.timestamp`); the content
+  hash ignores the stamp, and the desktop adopts the server stamp
+  after each push — a fast device clock can no longer re-assert
+  stale content forever. The two-device simulation
+  (`tests/syncSimulation.test.ts`) proves convergence, stale-writer
+  loss, clock-skew safety, and tombstone deletes (39 desktop tests
+  green).
+- **Phone restore from Drive.** Drive Backup screen → Restore from
+  Drive: pick a snapshot, confirm, a safety backup runs first, then
+  the snapshot's nodes are written to the real namespace
+  (allowlist-filtered, delete markers included). A backup you cannot
+  restore from is not a backup.
+- **Shared rules + recovery docs.** `docs/business-rules.md` is now
+  the normative spec both platforms implement (money, sync, khata,
+  Daily Cash, backup, licensing, cross-platform rule);
+  `docs/disaster-recovery.md` covers Firebase outages, laptop loss,
+  phone loss, bad data, and the $99 Apple Developer decision.
+- **Money floats: readiness verdict.** The integer-paisa migration
+  passes its scratch-DB test, but no app code reads `_minor`
+  columns and there is no in-app trigger — running it alone would
+  fix nothing. The code switch is a separate gated project (verified
+  backup + quiet window + go-ahead); floats remain until then.
+
 ## [2.6.14] — 2026-11-30
 
 ### Automatic Drive backup, backup history, dashboard status, Settings screen
