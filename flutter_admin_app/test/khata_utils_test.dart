@@ -43,5 +43,51 @@ void main() {
       expect(khataBalanceFromEntries({'k1': 'not-a-map'}), 0.0);
       expect(khataBalanceFromEntries({'k1': {'type': 'LOAN'}}), 0.0);
     });
+
+    test('tombstoned entries are excluded (map keys, sync_id and id)', () {
+      final entries = {
+        'k1': {'type': 'LOAN', 'amount': 1000},
+        'k2': {'type': 'LOAN', 'amount': 500, 'sync_id': 'gone-1'},
+        'k3': {'type': 'PAYMENT', 'amount': 200, 'id': 'gone-2'},
+      };
+      expect(
+        khataBalanceFromEntries(entries, deletedKeys: {'k2', 'gone-2'}),
+        1000.0,
+      );
+    });
+
+    test('tombstoned entries are excluded (list shape via sync_id/id)', () {
+      final entries = [
+        {'type': 'LOAN', 'amount': 1000},
+        {'type': 'LOAN', 'amount': 500, 'sync_id': 'gone-1'},
+      ];
+      expect(
+        khataBalanceFromEntries(entries, deletedKeys: {'gone-1'}),
+        1000.0,
+      );
+      expect(khataBalanceFromEntries(entries), 1500.0);
+    });
+  });
+
+  group('isRealCustomerPhone', () {
+    test('placeholders are not real', () {
+      expect(isRealCustomerPhone('0'), isFalse);
+      expect(isRealCustomerPhone('00'), isFalse);
+      expect(isRealCustomerPhone('0300'), isFalse);
+      expect(isRealCustomerPhone('0300000000'), isFalse);
+      expect(isRealCustomerPhone(''), isFalse);
+      expect(isRealCustomerPhone(null), isFalse);
+    });
+
+    test('real Pakistani numbers are real', () {
+      expect(isRealCustomerPhone('03108868690'), isTrue);
+      expect(isRealCustomerPhone('0301-2345678'), isTrue);
+      expect(isRealCustomerPhone('+92 310 8868690'), isTrue);
+    });
+
+    test('too few non-zero digits is a placeholder', () {
+      // 7+ significant digits but fewer than 3 non-zero ones.
+      expect(isRealCustomerPhone('0300000001'), isFalse);
+    });
   });
 }

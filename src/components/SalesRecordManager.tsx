@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { Sale, SaleItemDetails } from '../types';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { toast } from '../state/toast';
@@ -30,19 +30,62 @@ export const SalesRecordManager: React.FC = () => {
   const [closingNotes, setClosingNotes] = useState('');
   const [isSubmittingClosing, setIsSubmittingClosing] = useState(false);
 
-  const loadSales = async () => {
+  // Server-side paging (v2.7.5): this view used to load the whole
+  // sales history on every open. Pages + header stats now come from
+  // SQL; search/status filter server-side with a short debounce.
+  const [totalCount, setTotalCount] = useState(0);
+  const [stats, setStats] = useState({
+    totalSalesCount: 0,
+    totalGrossRevenue: 0,
+    totalRefunds: 0,
+    netRevenue: 0,
+    todayGross: 0,
+    todayRefunds: 0,
+    todayNet: 0,
+    todayOrders: 0,
+    todayCash: 0,
+    todayOnline: 0,
+    todayKhata: 0,
+  });
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 50;
+
+  const loadPage = useCallback(async (page: number, query: string, status: string) => {
     try {
-      const data = await window.api.getAllSales();
-      setSales(data);
+      const [res, st] = await Promise.all([
+        window.api.getSalesPage({ search: query, status }, pageSize, (page - 1) * pageSize),
+        window.api.getSalesStats(),
+      ]);
+      setSales(res.sales);
+      setTotalCount(res.total);
+      setStats(st);
+      // A delete/return can empty the page we're on — step back.
+      if (res.sales.length === 0 && page > 1 && res.total > 0) {
+        setCurrentPage(page - 1);
+      }
     } catch (err: unknown) {
       const errMessage = err instanceof Error ? err.message : String(err);
       setError(errMessage || 'Failed to load sales.');
     }
-  };
+  }, [pageSize]);
+
+  // Debounce typing: one server round-trip per pause, not per keystroke.
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(searchQuery), 300);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
 
   useEffect(() => {
-    loadSales();
-  }, []);
+    setCurrentPage(1);
+  }, [debouncedQuery, statusFilter]);
+
+  useEffect(() => {
+    loadPage(currentPage, debouncedQuery, statusFilter);
+  }, [currentPage, debouncedQuery, statusFilter, loadPage]);
+
+  /** Reload the current page + stats after a mutation. */
+  const reloadPage = useCallback(() => loadPage(currentPage, debouncedQuery, statusFilter), [loadPage, currentPage, debouncedQuery, statusFilter]);
 
   const handleOpenSaleDetails = (sale: Sale) => {
     setSelectedSale(sale);
@@ -80,7 +123,7 @@ export const SalesRecordManager: React.FC = () => {
       const res = await window.api.returnSaleItems(selectedSale.id, returnsList);
       if (res) {
         setSuccess(`Successfully returned ${qty} unit(s) of product.`);
-        await loadSales();
+        await reloadPage();
       }
     } catch (err: unknown) {
       const errMessage = err instanceof Error ? err.message : String(err);
@@ -110,7 +153,7 @@ export const SalesRecordManager: React.FC = () => {
       const res = await window.api.returnSaleItems(selectedSale.id, returnsList);
       if (res) {
         setSuccess('Full order returned and inventory restocked successfully.');
-        await loadSales();
+        await reloadPage();
       }
     } catch (err: unknown) {
       const errMessage = err instanceof Error ? err.message : String(err);
@@ -126,7 +169,7 @@ export const SalesRecordManager: React.FC = () => {
       if (selectedSale && selectedSale.id === saleId) {
         setSelectedSale(null);
       }
-      await loadSales();
+      await reloadPage();
     } catch (err: unknown) {
       const errMessage = err instanceof Error ? err.message : String(err);
       setError(errMessage || 'Failed to delete sale.');
@@ -135,75 +178,13 @@ export const SalesRecordManager: React.FC = () => {
     }
   };
 
-  // Filter sales with memoization
-  const filteredSales = useMemo(() => {
-    return sales.filter(s => {
-      const idMatch = s.id.toString().includes(searchQuery);
-      const cashierMatch = s.cashier_name?.toLowerCase().includes(searchQuery.toLowerCase());
-      const itemMatch = s.items?.some(i => 
-        i.product_name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        i.product_barcode.includes(searchQuery)
-      );
-      const matchesSearch = idMatch || cashierMatch || itemMatch;
+  // Filtering + paging happen server-side (v2.7.5); `sales` holds
+  // only the current page, already filtered.
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+  const paginatedSales = sales;
 
-      const matchesStatus = statusFilter === 'All' 
-        ? true 
-        : statusFilter === 'Returned' 
-        ? (s.status === 'Returned' || s.status === 'Partially Returned')
-        : s.status === statusFilter;
-
-      return matchesSearch && matchesStatus;
-    });
-  }, [sales, searchQuery, statusFilter]);
-
-  // Pagination states for high-density rendering performance
-  const [currentPage, setCurrentPage] = useState(1);
-  const pageSize = 50;
-  const totalPages = Math.max(1, Math.ceil(filteredSales.length / pageSize));
-
-  useEffect(() => {
-    setCurrentPage(1);
-  }, [searchQuery, statusFilter]);
-
-  const paginatedSales = useMemo(() => {
-    const start = (currentPage - 1) * pageSize;
-    return filteredSales.slice(start, start + pageSize);
-  }, [filteredSales, currentPage, pageSize]);
-
-  // Export the currently filtered orders to CSV (respects search + status filters)
-  const handleExportCsv = () => {
-    if (filteredSales.length === 0) {
-      setError('No transactions match the current filters to export.');
-      return;
-    }
-    const rows: (string | number | null | undefined)[][] = [
-      ['Sale ID', 'Date', 'Time', 'Cashier', 'Payment Method', 'Status', 'Items', 'Subtotal', 'Discount', 'Tax', 'Total', 'Refunded', 'Net'],
-    ];
-    for (const s of filteredSales) {
-      const dt = new Date(s.timestamp);
-      const datePart = isNaN(dt.getTime()) ? s.timestamp : dt.toLocaleDateString();
-      const timePart = isNaN(dt.getTime()) ? '' : dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      rows.push([
-        s.id,
-        datePart,
-        timePart,
-        s.cashier_name || '',
-        s.payment_method,
-        s.status,
-        s.items?.length ?? 0,
-        s.subtotal.toFixed(2),
-        s.discount.toFixed(2),
-        s.tax.toFixed(2),
-        s.total.toFixed(2),
-        s.refund_amount.toFixed(2),
-        (s.total - s.refund_amount).toFixed(2),
-      ]);
-    }
-    downloadCsv(`ssmart-sales-${exportTimestamp()}.csv`, rowsToCsv(rows));
-    setSuccess(`Exported ${filteredSales.length} transactions to CSV.`);
-  };
-
-  // Memoize statistics
+  // Header stats come from SQL aggregates (getSalesStats), not from
+  // reducing over the loaded rows.
   const {
     totalSalesCount,
     totalGrossRevenue,
@@ -215,47 +196,49 @@ export const SalesRecordManager: React.FC = () => {
     todayOrders,
     todayCash,
     todayOnline,
-    todayKhata
-  } = useMemo(() => {
-    const totalSalesCount = sales.length;
-    const totalGrossRevenue = sales.reduce((sum, s) => sum + s.total, 0);
-    const totalRefunds = sales.reduce((sum, s) => sum + (s.refund_amount || 0), 0);
-    const netRevenue = totalGrossRevenue - totalRefunds;
+    todayKhata,
+  } = stats;
 
-    const now = new Date();
-    const todayDateString = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-    const todaySales = sales.filter(s => (s.timestamp ? s.timestamp.substring(0, 10) : '') === todayDateString);
-    const gross = todaySales.reduce((sum, s) => sum + s.total, 0);
-    const refunds = todaySales.reduce((sum, s) => sum + (s.refund_amount || 0), 0);
-    const net = gross - refunds;
-    const orders = todaySales.length;
-    const cash = todaySales
-      .filter(s => s.payment_method?.toLowerCase().includes('cash'))
-      .reduce((sum, s) => sum + (s.total - (s.refund_amount || 0)), 0);
-    const online = todaySales
-      .filter(s => {
-        const pm = (s.payment_method || '').toLowerCase();
-        return pm.includes('online') || pm.includes('bank') || pm.includes('card') || pm.includes('easypaisa') || pm.includes('jazzcash');
-      })
-      .reduce((sum, s) => sum + (s.total - (s.refund_amount || 0)), 0);
-    const khata = todaySales
-      .filter(s => (s.payment_method || '').toLowerCase().includes('khata') || (s.payment_method || '').toLowerCase().includes('credit'))
-      .reduce((sum, s) => sum + (s.total - (s.refund_amount || 0)), 0);
-
-    return {
-      totalSalesCount,
-      totalGrossRevenue,
-      totalRefunds,
-      netRevenue,
-      todayGross: gross,
-      todayRefunds: refunds,
-      todayNet: net,
-      todayOrders: orders,
-      todayCash: cash,
-      todayOnline: online,
-      todayKhata: khata
-    };
-  }, [sales]);
+  // Export the currently filtered orders to CSV (respects search +
+  // status filters). Export rows are lightweight: headers + item
+  // counts, fetched on demand instead of materialising all history.
+  const handleExportCsv = async () => {
+    try {
+      const rows = await window.api.getSalesExport({ search: searchQuery, status: statusFilter });
+      if (rows.length === 0) {
+        setError('No transactions match the current filters to export.');
+        return;
+      }
+      const csvRows: (string | number | null | undefined)[][] = [
+        ['Sale ID', 'Date', 'Time', 'Cashier', 'Payment Method', 'Status', 'Items', 'Subtotal', 'Discount', 'Tax', 'Total', 'Refunded', 'Net'],
+      ];
+      for (const s of rows) {
+        const dt = new Date(s.timestamp);
+        const datePart = isNaN(dt.getTime()) ? s.timestamp : dt.toLocaleDateString();
+        const timePart = isNaN(dt.getTime()) ? '' : dt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        csvRows.push([
+          s.id,
+          datePart,
+          timePart,
+          s.cashier_name || '',
+          s.payment_method,
+          s.status,
+          s.itemCount ?? s.items?.length ?? 0,
+          s.subtotal.toFixed(2),
+          s.discount.toFixed(2),
+          s.tax.toFixed(2),
+          s.total.toFixed(2),
+          s.refund_amount.toFixed(2),
+          (s.total - s.refund_amount).toFixed(2),
+        ]);
+      }
+      downloadCsv(`ssmart-sales-${exportTimestamp()}.csv`, rowsToCsv(csvRows));
+      setSuccess(`Exported ${rows.length} transactions to CSV.`);
+    } catch (err: unknown) {
+      const errMessage = err instanceof Error ? err.message : String(err);
+      setError(errMessage || 'Failed to export sales.');
+    }
+  };
 
   const handleCopyDailyNote = () => {
     const dateFormatted = new Date().toLocaleDateString('en-PK', { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric' });
@@ -407,7 +390,7 @@ export const SalesRecordManager: React.FC = () => {
             </div>
             <div>
               <h1 className="text-base font-bold tracking-tight text-white">SALES AUDIT & TRANSACTIONS</h1>
-              <p className="text-[10px] text-content-secondary font-mono mt-0.5">{filteredSales.length} Transactions Recorded</p>
+              <p className="text-[10px] text-content-secondary font-mono mt-0.5">{totalCount} Transactions Recorded</p>
             </div>
           </div>
           
@@ -531,7 +514,7 @@ export const SalesRecordManager: React.FC = () => {
                   </td>
                 </tr>
               ))}
-              {filteredSales.length === 0 && (
+              {totalCount === 0 && (
                 <tr>
                   <td colSpan={8} className="py-12 text-center text-content-muted font-medium">
                     No transactions found matching the filter criteria.
@@ -545,7 +528,7 @@ export const SalesRecordManager: React.FC = () => {
           {totalPages > 1 && (
             <div className="p-3 border-t border-canvas-card/80 bg-canvas/60 flex items-center justify-between text-xs text-content-secondary">
               <div>
-                Showing {(currentPage - 1) * pageSize + 1} to {Math.min(currentPage * pageSize, filteredSales.length)} of {filteredSales.length} orders
+                Showing {totalCount === 0 ? 0 : (currentPage - 1) * pageSize + 1} to {Math.min(currentPage * pageSize, totalCount)} of {totalCount} orders
               </div>
               <div className="flex items-center gap-2">
                 <button
@@ -611,8 +594,13 @@ export const SalesRecordManager: React.FC = () => {
                           discount: selectedSale.discount,
                           tax: selectedSale.tax,
                           total: selectedSale.total,
-                          change: 0,
-                          payments: [{ method: selectedSale.payment_method, amount: selectedSale.total }]
+                          // Real tender lines + recorded change (v2.7.5):
+                          // the old code fabricated one full-total
+                          // payment, losing splits and change.
+                          change: selectedSale.change_given ?? 0,
+                          payments: selectedSale.payments && selectedSale.payments.length > 0
+                            ? selectedSale.payments.map((p) => ({ method: p.method, amount: p.amount }))
+                            : [{ method: selectedSale.payment_method, amount: selectedSale.total }],
                         },
                         saleId: selectedSale.id,
                         cashierName: selectedSale.cashier_name
@@ -827,6 +815,18 @@ export const SalesRecordManager: React.FC = () => {
                   toast.warning('Please enter a valid closing sales amount greater than 0');
                   return;
                 }
+                // v2.7.5: when a total AND split amounts are both
+                // entered, the split must add up to the total. The
+                // old form saved a sale whose payment rows did not
+                // sum to its total (or silently ignored the split).
+                const splitEntered = closingCash.trim() !== '' || closingOnline.trim() !== '';
+                if (closingTotal.trim() !== '' && splitEntered) {
+                  const splitSum = (parseFloat(closingCash) || 0) + (parseFloat(closingOnline) || 0);
+                  if (Math.abs(splitSum - totalNum) > 0.005) {
+                    toast.warning(`Cash + Online (Rs. ${splitSum.toFixed(2)}) does not match the total (Rs. ${totalNum.toFixed(2)}). Fix the split before saving.`);
+                    return;
+                  }
+                }
 
                 setIsSubmittingClosing(true);
                 try {
@@ -843,7 +843,7 @@ export const SalesRecordManager: React.FC = () => {
                   setClosingCash('');
                   setClosingOnline('');
                   setClosingNotes('');
-                  await loadSales();
+                  await reloadPage();
                 } catch (err: unknown) {
                   const errMessage = err instanceof Error ? err.message : String(err);
                   toast.error(`Failed to add closing sale: ${errMessage}`);

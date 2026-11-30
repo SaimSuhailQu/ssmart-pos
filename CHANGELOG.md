@@ -4,6 +4,137 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.5] — 2026-12-01
+
+### Whole-app sweep: faster laptop, missing essentials filled in
+
+Whole-app audit (phone + laptop, every main flow) for missing
+essentials and laptop speed. No money/sync semantics changed, no
+data deleted or migrated, no licensing changes.
+
+**Laptop speed**
+
+- **Sales Records now pages server-side.** The view loaded the
+  whole sales history (headers + items + payments) on every open;
+  it now loads 50 rows per page with SQL search/status filters and
+  SQL aggregates for the header stats. At 20k sales the page query
+  runs in ~3 ms and the count in ~40 ms (measured on a scratch
+  database), versus ~160 ms of SQL plus ~500 ms of JS/JSON plus a
+  full-history DOM render before.
+- **Analytics rewritten to ranged SQL.** Financials and trends now
+  run as single range queries over the timestamp index (EXPLAIN
+  confirms `SEARCH ... USING INDEX idx_sales_timestamp`) instead
+  of loading all sales and filtering in JS. Bucketing is now
+  timestamp-prefix days, exactly like Daily Cash (a desktop-stamped
+  sale counts on its stamped date, not also on the next PKT day).
+- **Daily Cash loads a month window.** The view fetched all history
+  and rebuilt the event list twice per render; it now fetches the
+  previous month through the end of the selected month and builds
+  the event list once.
+- **New indexes** (created idempotently at startup, no data
+  touched): `sale_items(sale_id)` and `payments(sale_id)` — the
+  records search needs the first; without it the search query took
+  32 s at 20k sales in measurement. Plus the fresh-install schema
+  fixes from the audit: the opening schema block no longer aborts
+  on a fresh database (indexes on not-yet-migrated columns moved
+  after the migrations), and `sale_items.returned_qty` is created
+  by a probe migration. New `tests/dbInit.test.ts` replays the
+  schema in order and asserts idempotence.
+- **Startup:** the device fingerprint (registry/ioreg child
+  process) and the scrypt cache keys are computed once per process
+  instead of on every licensing/cache call; the daily backup
+  scheduler starts after the window shows; per-scan console logging
+  removed.
+- **Lists capped:** customer and expense tables render 50 rows
+  with Show more; barcode-queue membership is a Set lookup; the
+  bulk editor memoizes its filter and category list; header sync
+  labels are memoized.
+- **Delta-only download evaluated and NOT built.** The
+  incremental-sync idea (authorized 2026-10-24) was costed: it
+  needs tombstones for every collection, the sales-`ts` backfill
+  gate confirmed, a persisted-cursor design, and new simulation
+  tests. Reported as a plan, not shipped.
+
+**Missing essentials — phone**
+
+- **Khata ledger fix (P0).** The khata details sheet streamed the
+  ledger under the legacy numeric `customer.id`; desktop-created
+  customers use push keys, so their ledger showed empty while
+  writes landed elsewhere. It now streams under `dbKey`, and all
+  khata-balance computations go through one shared helper that
+  excludes tombstoned entries.
+- **Checkout guards.** Underpayment is refused (with the exact
+  shortfall); split tender stays single-method (plumbing for true
+  splits does not exist — reported, not faked). Quantity cannot be
+  raised above stock on hand, at add time and from the cart sheet.
+  Discount and quantity are validated (no negative discount, no
+  zero quantity). Customer picker is searchable.
+- **Khata entries** now carry a payment-method picker (default
+  Cash; non-cash flows through Daily Cash correctly), and the
+  balance shown after saving is recalculated from the ledger
+  instead of trusting the write.
+- **Vendor payments:** overpayment shows a warning (warning only,
+  no cap). The PO sheet can edit a payment inside the 30-minute
+  window via the existing `updateVendorPayment` (now wired to UI).
+  PO edit uses the correct node key.
+- **Expenses:** save failures are caught and shown; expenses carry
+  their database node key so delete/update hit the right row.
+- **Daily Cash:** a stalled stream no longer hangs on "Counting
+  the drawer…" forever — 20 s timeout with retry. Dashboard
+  revenue splits by actual payment legs instead of attributing a
+  split sale's whole total to one method.
+- **Corrections** (Daily Cash adjustments) are now listable from
+  the Daily Cash screen. Manual closing validates the cash/online
+  split. Customer form warns on placeholder phones and duplicate
+  name+phone. WhatsApp statements ask for confirmation, never send
+  to a placeholder number, and use the recalculated balance.
+- **Catalog** validates price > 0 and stock ≥ 0. Print relay now
+  polls the real outcome (desktop deletes the request on success,
+  writes FAILED on failure) instead of reporting success on send.
+  Statement PDFs carry the opening balance. Forgot-password entry
+  added to the login screen.
+
+**Missing essentials — laptop**
+
+- **Print preview fix.** The tender screen's Print Bill button
+  printed the *predicted* next sale number on paper before the
+  sale was saved. It is now a Print Preview with no sale number
+  (WALK-IN), and a failed preview shows its error. The numbered
+  receipt still prints only after the sale is saved — and if that
+  print fails, the cashier is now told (sale stays saved, reprint
+  path named).
+- **Reprint uses real data.** Reprinting a sale now uses its
+  recorded split payments and change instead of fabricating one
+  full-total payment.
+- **Hold/resume guard.** Resuming a held order no longer silently
+  discards the current cart (refused while the cart has items),
+  and F2 does nothing while the tender modal is open.
+- **Manual closing validation:** total + splits must agree to the
+  paisa when both are entered.
+- **Custom discount amount** input beside the presets (clamped by
+  the existing rule: 0 … subtotal).
+- **Validation + warnings:** customer/vendor names required;
+  duplicate name+phone and all-zero phones refused; vendor payment
+  over the remaining due shows a live warning; analytics load
+  failure shows a retry instead of a permanent spinner.
+- **Sync now button** in the header: one on-demand full pass,
+  reporting honestly when sync is not running.
+- **Drive "Back up now"** takes a fresh snapshot first instead of
+  uploading a hours-old daily file.
+
+**Held (decision items, not implemented):** `countedDifference`
+unification (incl. the previous-month short/over label inversion);
+sale-delete reversal; clear-all-khata tombstones; `saveCustomer`
+cloud-first rewrite; PO totals-rewrite design; customer-delete
+debt handling; restore atomicity; sale edit; licensing recheck;
+expense date/method fields; khata-delete age limits; vendor
+overpayment cap; desktop Daily Cash writes; delete-vendor
+orphans; delete-product history; one-PO-per-vendor merge;
+deletes-resurrect tombstones; product-ingest stock guard;
+startup destructive DELETE blocks; custom-items catalog
+pollution; Settings view; users/shifts UI; PIN gaps;
+integer-paisa migration; delta-only download (see above).
+
 ## [2.7.4] — 2026-11-30
 
 ### Daily Cash restarts at Rs. 0 on the 1st of every month — automatically

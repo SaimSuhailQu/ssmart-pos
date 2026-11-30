@@ -164,7 +164,17 @@ class VendorPODetailsSheet extends StatelessWidget {
                       fillColor: AppTheme.cardBackground,
                       border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                     ),
+                    onChanged: (_) => setSheetState(() {}),
                   ),
+                  // Overpayment is a WARNING only: the payment is still
+                  // recorded in full when Save is tapped. No cap, no block.
+                  if ((double.tryParse(amountCtrl.text.trim()) ?? 0) > po.balanceDue && po.balanceDue > 0) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Warning: this payment is more than the balance due (${AppDateUtils.formatCurrency(po.balanceDue)}). The extra amount will be recorded as an overpayment.',
+                      style: const TextStyle(color: AppTheme.errorRed, fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                  ],
                   const SizedBox(height: 16),
                   const Text('Payment Method:', style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
                   const SizedBox(height: 6),
@@ -359,6 +369,183 @@ class VendorPODetailsSheet extends StatelessWidget {
                           if (!context.mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(content: Text('Payment failed: $e'), backgroundColor: AppTheme.errorRed),
+                          );
+                        }
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  /// Edit a recorded vendor payment within the same 30-minute grace
+  /// window as the Undo delete: the button only appears while the
+  /// payment is editable, the service re-validates the window inside
+  /// its transaction, and saving asks for confirmation first — the
+  /// same pattern as the Undo flow. Paid totals are re-summed by the
+  /// service, so the PO balance can never drift from its payments.
+  void _showEditVendorPaymentDialog(
+    BuildContext context, {
+    required dynamic paymentId,
+    required double currentAmount,
+    required String currentMethod,
+    required String currentNotes,
+    required int remainingMins,
+  }) {
+    final amountCtrl = TextEditingController(
+      text: currentAmount > 0 ? currentAmount.toStringAsFixed(0) : '',
+    );
+    final noteCtrl = TextEditingController(text: currentNotes);
+    const methods = [
+      'Cash',
+      'Cash (Tomorrow)',
+      'Bank Transfer',
+      'JazzCash',
+      'EasyPaisa',
+      'Cheque',
+    ];
+    String selectedMethod = methods.contains(currentMethod) ? currentMethod : methods.first;
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surfaceDark,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+              top: 20,
+              left: 20,
+              right: 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text('Edit Vendor Payment', style: TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.bold, fontSize: 16)),
+                      IconButton(
+                        icon: const Icon(CupertinoIcons.xmark_circle, color: AppTheme.textSecondary),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    'Payments can only be edited within 30 minutes ($remainingMins min left).',
+                    style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: amountCtrl,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                    style: const TextStyle(color: GraphiteTheme.ink, fontSize: 16, fontWeight: FontWeight.bold),
+                    decoration: const InputDecoration(
+                      labelText: 'Payment Amount (PKR)',
+                      prefixIcon: Icon(CupertinoIcons.money_dollar),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('Payment Method:', style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: methods.map((method) {
+                      final isSelected = selectedMethod == method;
+                      return ChoiceChip(
+                        label: Text(method),
+                        selected: isSelected,
+                        selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.3),
+                        backgroundColor: AppTheme.cardBackground,
+                        labelStyle: TextStyle(
+                          color: isSelected ? AppTheme.primaryTeal : GraphiteTheme.slate,
+                          fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                        ),
+                        onSelected: (val) {
+                          if (val) setSheetState(() => selectedMethod = method);
+                        },
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: noteCtrl,
+                    style: const TextStyle(color: GraphiteTheme.ink),
+                    decoration: const InputDecoration(
+                      labelText: 'Notes (Optional)',
+                      prefixIcon: Icon(CupertinoIcons.doc_text),
+                    ),
+                  ),
+                  const SizedBox(height: 24),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: AppTheme.primaryTeal,
+                        foregroundColor: Colors.black,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      icon: const Icon(CupertinoIcons.checkmark_seal_fill),
+                      label: const Text('Save Payment', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                      onPressed: () async {
+                        final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
+                        if (amount <= 0) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Please enter a valid payment amount')),
+                          );
+                          return;
+                        }
+                        final confirm = await showDialog<bool>(
+                          context: context,
+                          builder: (c) => AlertDialog(
+                            backgroundColor: AppTheme.surfaceDark,
+                            title: const Text('Update Payment?'),
+                            content: Text('Change this payment to ${AppDateUtils.formatCurrency(amount)} via $selectedMethod? ($remainingMins min left in grace window)'),
+                            actions: [
+                              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+                              ElevatedButton(
+                                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryTeal),
+                                onPressed: () => Navigator.pop(c, true),
+                                child: const Text('Update'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (confirm != true) return;
+                        Navigator.pop(ctx);
+                        Navigator.pop(context); // Close details sheet
+                        try {
+                          await context.read<FirebaseService>().updateVendorPayment(
+                                poId: po.key.isNotEmpty ? po.key : po.id.toString(),
+                                paymentId: paymentId,
+                                newAmount: amount,
+                                newMethod: selectedMethod,
+                                newNotes: noteCtrl.text.trim(),
+                              );
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Payment updated to ${AppDateUtils.formatCurrency(amount)}!'),
+                              backgroundColor: AppTheme.successGreen,
+                            ),
+                          );
+                        } catch (e) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Payment update failed: $e'), backgroundColor: AppTheme.errorRed),
                           );
                         }
                       },
@@ -881,6 +1068,28 @@ class VendorPODetailsSheet extends StatelessWidget {
                                     'total': '${AppDateUtils.formatCurrency((qty * cost))}',
                                   };
                                 }).toList();
+                                // Bills live in order_entries (each Add Bill
+                                // appends one with an amount + notes), not
+                                // in items — a PO built from bills alone
+                                // printed an empty items table. Include
+                                // each bill as one line; the totals above
+                                // the table still come from the PO itself,
+                                // so this never changes the billed figure.
+                                for (final entry in po.orderEntries) {
+                                  try {
+                                    final m = Map<String, dynamic>.from(entry as Map);
+                                    final double amt = (m['amount'] is num)
+                                        ? (m['amount'] as num).toDouble()
+                                        : (double.tryParse(m['amount']?.toString() ?? '') ?? 0.0);
+                                    final notes = m['notes']?.toString().trim() ?? '';
+                                    itemRows.add(<String, String>{
+                                      'name': notes.isNotEmpty ? notes : 'Bill / delivery',
+                                      'qty': '1',
+                                      'unitCost': '${AppDateUtils.formatCurrency(amt)}',
+                                      'total': '${AppDateUtils.formatCurrency(amt)}',
+                                    });
+                                  } catch (_) {}
+                                }
 
                                 await StatementPdfHelper.shareVendorStatement(
                                   vendorName: po.vendorName,
@@ -969,7 +1178,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                     ),
                     onPressed: () async {
                       final newStatus = po.isReceived ? 'Pending' : 'Received';
-                      await context.read<FirebaseService>().updatePurchaseOrderStatus(po.id.toString(), newStatus);
+                      await context.read<FirebaseService>().updatePurchaseOrderStatus(po.key.isNotEmpty ? po.key : po.id.toString(), newStatus);
                       if (!context.mounted) return;
                       Navigator.pop(context);
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -1343,6 +1552,30 @@ class VendorPODetailsSheet extends StatelessWidget {
                             children: [
                               Text('-${AppDateUtils.formatCurrency(amount)}', style: const TextStyle(color: AppTheme.successGreen, fontWeight: FontWeight.bold)),
                               const SizedBox(width: 8),
+                              if (isEditable)
+                                InkWell(
+                                  onTap: () => _showEditVendorPaymentDialog(
+                                    context,
+                                    paymentId: paymentId,
+                                    currentAmount: amount,
+                                    currentMethod: method,
+                                    currentNotes: notes,
+                                    remainingMins: remainingMins,
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.primaryTeal.withValues(alpha: 0.15),
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(color: AppTheme.primaryTeal.withValues(alpha: 0.3)),
+                                    ),
+                                    child: Text(
+                                      'Edit (${remainingMins}m)',
+                                      style: const TextStyle(color: AppTheme.primaryTeal, fontSize: 10, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                ),
+                              if (isEditable) const SizedBox(width: 6),
                               if (isEditable)
                                 InkWell(
                                   onTap: () async {

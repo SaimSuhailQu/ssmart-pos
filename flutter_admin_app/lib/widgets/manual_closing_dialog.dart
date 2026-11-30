@@ -135,6 +135,30 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
     final online = double.tryParse(_onlineController.text.trim()) ?? 0.0;
     final notes = _notesController.text.trim();
 
+    // Split validation: neither part can be negative, and the parts
+    // cannot add up to more than the day's total — the split is a
+    // breakdown of the total, not extra money.
+    if (cash < 0 || online < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Cash and online amounts cannot be negative.'),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+      return;
+    }
+    if (cash + online > total) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Cash (${AppDateUtils.formatCurrency(cash)}) + online (${AppDateUtils.formatCurrency(online)}) is more than the total (${AppDateUtils.formatCurrency(total)}).',
+          ),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+      return;
+    }
+
     setState(() => _isLoading = true);
 
     try {
@@ -384,6 +408,15 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                       controller: _cashController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       style: const TextStyle(color: AppTheme.textPrimary, fontSize: 14),
+                      validator: (value) {
+                        if (value != null && value.trim().isNotEmpty) {
+                          final parsed = double.tryParse(value.trim());
+                          if (parsed == null || parsed < 0) {
+                            return 'Cannot be negative';
+                          }
+                        }
+                        return null;
+                      },
                       decoration: InputDecoration(
                         labelText: 'Cash in Drawer',
                         hintText: 'Optional',
@@ -403,6 +436,15 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                       controller: _onlineController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       style: const TextStyle(color: AppTheme.textPrimary, fontSize: 14),
+                      validator: (value) {
+                        if (value != null && value.trim().isNotEmpty) {
+                          final parsed = double.tryParse(value.trim());
+                          if (parsed == null || parsed < 0) {
+                            return 'Cannot be negative';
+                          }
+                        }
+                        return null;
+                      },
                       decoration: InputDecoration(
                         labelText: 'Online / Card / Bank',
                         hintText: 'Optional',

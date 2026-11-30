@@ -360,6 +360,25 @@ class FirebaseService {
     return bal > 0 ? bal : 0.0;
   }
 
+  /// Tombstone keys for one customer's deleted khata entries, best-effort:
+  /// an unreadable tombstone node degrades to "no tombstones" (the
+  /// recompute still runs) instead of failing the whole write.
+  Future<Set<String>> _deletedKhataKeys(String customerId) async {
+    try {
+      final delSnap = await _database
+          .ref(FirebasePaths.deletedKhataEntriesByCustomer(customerId))
+          .get();
+      if (!delSnap.exists || delSnap.value is! Map) return <String>{};
+      final keys = <String>{};
+      (delSnap.value as Map).forEach((k, v) {
+        if (v == true || v != null) keys.add(k.toString());
+      });
+      return keys;
+    } catch (_) {
+      return <String>{};
+    }
+  }
+
   // [demo] is the namespace these bindings address, NOT necessarily
   // the current flag: rebind turns the OLD namespace off before the
   // epoch flips, so the paths must be built explicitly via
@@ -942,15 +961,34 @@ class FirebaseService {
   }) async {
     final String itemId = id ?? DateTime.now().millisecondsSinceEpoch.toString();
     final ref = _database.ref('${FirebasePaths.itemsToBring}/$itemId');
-    
-    final payload = {
+
+    // Editing an existing item must preserve its brought state and
+    // original creation time: always writing is_brought:false + a fresh
+    // created_at un-brought a ticked item and re-dated it on every edit.
+    // Only new items get the fresh defaults.
+    final Map<String, dynamic> payload = {
       'id': itemId,
       'name': name.trim(),
       'quantity': quantity.trim(),
       'note': note.trim(),
-      'is_brought': false,
-      'created_at': DateTime.now().millisecondsSinceEpoch,
     };
+    if (id == null) {
+      payload['is_brought'] = false;
+      payload['created_at'] = DateTime.now().millisecondsSinceEpoch;
+    } else {
+      try {
+        final snap = await ref.get();
+        if (!snap.exists || snap.value is! Map) {
+          payload['is_brought'] = false;
+          payload['created_at'] = DateTime.now().millisecondsSinceEpoch;
+        }
+        // Existing node: leave is_brought / created_at untouched by
+        // simply not including them in the update.
+      } catch (_) {
+        // Unreadable node: fall back to a plain field update rather
+        // than failing the edit or resetting its state blindly.
+      }
+    }
     await ref.update(payload);
   }
 
@@ -1064,32 +1102,14 @@ class FirebaseService {
             'timestamp': timestamp,
           });
 
-          // Compute exact balance from all entries
+          // Compute exact balance from all entries (shared helper,
+          // tombstoned entries excluded).
           final snap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
           if (snap.exists && snap.value != null) {
-            double calcBal = 0.0;
-            final data = snap.value;
-            if (data is Map) {
-              data.forEach((_, v) {
-                if (v is Map) {
-                  final eType = v['type']?.toString().toUpperCase() ?? 'LOAN';
-                  final double eAmt = (v['amount'] is num)
-                      ? (v['amount'] as num).toDouble()
-                      : (double.tryParse(v['amount']?.toString() ?? '0') ?? 0.0);
-                  calcBal += (eType == 'LOAN' ? eAmt : -eAmt);
-                }
-              });
-            } else if (data is List) {
-              for (final v in data) {
-                if (v is Map) {
-                  final eType = v['type']?.toString().toUpperCase() ?? 'LOAN';
-                  final double eAmt = (v['amount'] is num)
-                      ? (v['amount'] as num).toDouble()
-                      : (double.tryParse(v['amount']?.toString() ?? '0') ?? 0.0);
-                  calcBal += (eType == 'LOAN' ? eAmt : -eAmt);
-                }
-              }
-            }
+            final double calcBal = khataBalanceFromEntries(
+              snap.value,
+              deletedKeys: await _deletedKhataKeys(customerId),
+            );
             await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
           }
         } catch (e) {
@@ -1263,42 +1283,84 @@ class FirebaseService {
             sales = v;
             emitIfReady();
           },
-          onError: (e) => print('Daily cash sales stream error: $e'),
+          onError: (e) {
+            print('Daily cash sales stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            sales = <Sale>[];
+            emitIfReady();
+          },
         ),
         getExpensesStream().listen(
           (v) {
             expenses = v;
             emitIfReady();
           },
-          onError: (e) => print('Daily cash expenses stream error: $e'),
+          onError: (e) {
+            print('Daily cash expenses stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            expenses = <ExpenseModel>[];
+            emitIfReady();
+          },
         ),
         getPurchaseOrdersStream().listen(
           (v) {
             orders = v;
             emitIfReady();
           },
-          onError: (e) => print('Daily cash orders stream error: $e'),
+          onError: (e) {
+            print('Daily cash orders stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            orders = <PurchaseOrderModel>[];
+            emitIfReady();
+          },
         ),
         getAllKhataEntriesStream().listen(
           (v) {
             khata = v;
             emitIfReady();
           },
-          onError: (e) => print('Daily cash khata stream error: $e'),
+          onError: (e) {
+            print('Daily cash khata stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            khata = <KhataCashEntry>[];
+            emitIfReady();
+          },
         ),
         getCustomersStream().listen(
           (v) {
             customers = v;
             emitIfReady();
           },
-          onError: (e) => print('Daily cash customers stream error: $e'),
+          onError: (e) {
+            print('Daily cash customers stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            customers = <CustomerModel>[];
+            emitIfReady();
+          },
         ),
         getDailyClosingsStream().listen(
           (v) {
             closings = v;
             emitIfReady();
           },
-          onError: (e) => print('Daily cash closings stream error: $e'),
+          onError: (e) {
+            print('Daily cash closings stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            closings = <DailyClosingModel>[];
+            emitIfReady();
+          },
         ),
         getDailyCashAdjustmentsStream().listen(
           (v) {
@@ -1414,42 +1476,84 @@ class FirebaseService {
             sales = v;
             emitIfReady();
           },
-          onError: (e) => print('Latest closing sales stream error: $e'),
+          onError: (e) {
+            print('Latest closing sales stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            sales = <Sale>[];
+            emitIfReady();
+          },
         ),
         getExpensesStream().listen(
           (v) {
             expenses = v;
             emitIfReady();
           },
-          onError: (e) => print('Latest closing expenses stream error: $e'),
+          onError: (e) {
+            print('Latest closing expenses stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            expenses = <ExpenseModel>[];
+            emitIfReady();
+          },
         ),
         getPurchaseOrdersStream().listen(
           (v) {
             orders = v;
             emitIfReady();
           },
-          onError: (e) => print('Latest closing orders stream error: $e'),
+          onError: (e) {
+            print('Latest closing orders stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            orders = <PurchaseOrderModel>[];
+            emitIfReady();
+          },
         ),
         getAllKhataEntriesStream().listen(
           (v) {
             khata = v;
             emitIfReady();
           },
-          onError: (e) => print('Latest closing khata stream error: $e'),
+          onError: (e) {
+            print('Latest closing khata stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            khata = <KhataCashEntry>[];
+            emitIfReady();
+          },
         ),
         getCustomersStream().listen(
           (v) {
             customers = v;
             emitIfReady();
           },
-          onError: (e) => print('Latest closing customers stream error: $e'),
+          onError: (e) {
+            print('Latest closing customers stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            customers = <CustomerModel>[];
+            emitIfReady();
+          },
         ),
         getDailyClosingsStream().listen(
           (v) {
             closings = v;
             emitIfReady();
           },
-          onError: (e) => print('Latest closing closings stream error: $e'),
+          onError: (e) {
+            print('Latest closing closings stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            closings = <DailyClosingModel>[];
+            emitIfReady();
+          },
         ),
         getDailyCashAdjustmentsStream().listen(
           (v) {
@@ -1529,42 +1633,84 @@ class FirebaseService {
             sales = v;
             emitIfReady();
           },
-          onError: (e) => print('Month cash sales stream error: $e'),
+          onError: (e) {
+            print('Month cash sales stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            sales = <Sale>[];
+            emitIfReady();
+          },
         ),
         getExpensesStream().listen(
           (v) {
             expenses = v;
             emitIfReady();
           },
-          onError: (e) => print('Month cash expenses stream error: $e'),
+          onError: (e) {
+            print('Month cash expenses stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            expenses = <ExpenseModel>[];
+            emitIfReady();
+          },
         ),
         getPurchaseOrdersStream().listen(
           (v) {
             orders = v;
             emitIfReady();
           },
-          onError: (e) => print('Month cash orders stream error: $e'),
+          onError: (e) {
+            print('Month cash orders stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            orders = <PurchaseOrderModel>[];
+            emitIfReady();
+          },
         ),
         getAllKhataEntriesStream().listen(
           (v) {
             khata = v;
             emitIfReady();
           },
-          onError: (e) => print('Month cash khata stream error: $e'),
+          onError: (e) {
+            print('Month cash khata stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            khata = <KhataCashEntry>[];
+            emitIfReady();
+          },
         ),
         getCustomersStream().listen(
           (v) {
             customers = v;
             emitIfReady();
           },
-          onError: (e) => print('Month cash customers stream error: $e'),
+          onError: (e) {
+            print('Month cash customers stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            customers = <CustomerModel>[];
+            emitIfReady();
+          },
         ),
         getDailyClosingsStream().listen(
           (v) {
             closings = v;
             emitIfReady();
           },
-          onError: (e) => print('Month cash closings stream error: $e'),
+          onError: (e) {
+            print('Month cash closings stream error: $e');
+            // Degrade like the adjustments source: a refused or
+            // failed source means "no records from it", never a
+            // page hung forever waiting for emitIfReady().
+            closings = <DailyClosingModel>[];
+            emitIfReady();
+          },
         ),
         getDailyCashAdjustmentsStream().listen(
           (v) {
@@ -1784,11 +1930,15 @@ class FirebaseService {
     await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': optimisticBalance, 'updated_at': ServerValue.timestamp});
 
     // 3. Fetch all khata entries to calculate the exact, authoritative balance
-    // (single shared helper — see khata_utils.dart).
+    // (single shared helper — see khata_utils.dart; tombstoned entries
+    // excluded so a deleted entry can never creep back into the balance).
     try {
       final snap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
       if (snap.exists && snap.value != null) {
-        final double calcBal = khataBalanceFromEntries(snap.value);
+        final double calcBal = khataBalanceFromEntries(
+          snap.value,
+          deletedKeys: await _deletedKhataKeys(customerId),
+        );
         await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
       } else {
         final double newBalance = type == 'LOAN' ? currentBalance + amount : currentBalance - amount;
@@ -1853,29 +2003,15 @@ class FirebaseService {
 
     await entryRef.update(updates);
 
-    // Recalculate customer balance from all entries
+    // Recalculate customer balance from all entries (shared helper,
+    // tombstoned entries excluded).
     try {
       final khataSnap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
       if (khataSnap.exists && khataSnap.value != null) {
-        double calcBal = 0.0;
-        final data = khataSnap.value;
-        void processEntry(Map map) {
-          final eType = map['type']?.toString().toUpperCase() ?? 'LOAN';
-          final double eAmt = (map['amount'] is num)
-              ? (map['amount'] as num).toDouble()
-              : (double.tryParse(map['amount']?.toString() ?? '0') ?? 0.0);
-          calcBal += (eType == 'LOAN' ? eAmt : -eAmt);
-        }
-
-        if (data is Map) {
-          data.forEach((_, v) {
-            if (v is Map) processEntry(v);
-          });
-        } else if (data is List) {
-          for (final v in data) {
-            if (v is Map) processEntry(v);
-          }
-        }
+        final double calcBal = khataBalanceFromEntries(
+          khataSnap.value,
+          deletedKeys: await _deletedKhataKeys(customerId),
+        );
         await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
       }
     } catch (e) {
@@ -1916,32 +2052,13 @@ class FirebaseService {
         });
       }
 
-      double calcBal = 0.0;
-      if (khataSnap.exists && khataSnap.value != null) {
-        final data = khataSnap.value;
-        void processEntry(String k, Map map) {
-          final syncId = map['sync_id']?.toString() ?? '';
-          final id = map['id']?.toString() ?? '';
-          if (deletedKeys.contains(k) || (syncId.isNotEmpty && deletedKeys.contains(syncId)) || (id.isNotEmpty && deletedKeys.contains(id))) {
-            return;
-          }
-          final eType = map['type']?.toString().toUpperCase() ?? 'LOAN';
-          final double eAmt = (map['amount'] is num)
-              ? (map['amount'] as num).toDouble()
-              : (double.tryParse(map['amount']?.toString() ?? '0') ?? 0.0);
-          calcBal += (eType == 'LOAN' ? eAmt : -eAmt);
-        }
-
-        if (data is Map) {
-          data.forEach((k, v) {
-            if (v is Map) processEntry(k.toString(), v);
-          });
-        } else if (data is List) {
-          for (int i = 0; i < data.length; i++) {
-            if (data[i] is Map) processEntry(i.toString(), data[i]);
-          }
-        }
-      }
+      // Shared helper with the tombstones just written, so the deleted
+      // entry is excluded from the recomputed balance even if the
+      // remove above has not propagated yet.
+      final double calcBal = khataBalanceFromEntries(
+        khataSnap.exists ? khataSnap.value : null,
+        deletedKeys: deletedKeys,
+      );
       await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
     } catch (e) {
       print('Recalculate balance on delete warning: $e');
@@ -2696,6 +2813,49 @@ class FirebaseService {
 
   /// Request printing a receipt from the computer printer connected via USB
   Future<void> requestRemotePrint({required Sale sale}) async {
+    await _writePrintRequest(sale);
+  }
+
+  /// Same as [requestRemotePrint], but then polls the request node for the
+  /// real outcome. The desktop's contract in `src/syncEngine.ts`: on a
+  /// successful print it DELETES the node; on failure it writes
+  /// `status: 'FAILED'` and leaves the node. So a vanished node means
+  /// printed, FAILED means the desktop could not print, and a node still
+  /// PENDING when the timeout expires means "sent, status unknown"
+  /// (desktop offline, or still working) — never a claimed success.
+  Future<PrintRequestOutcome> requestRemotePrintWithStatus({
+    required Sale sale,
+    Duration timeout = const Duration(seconds: 30),
+  }) async {
+    final printReqId = await _writePrintRequest(sale);
+    final ref = _database.ref('${FirebasePaths.printRequests}/$printReqId');
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      await Future.delayed(const Duration(seconds: 1));
+      try {
+        final snap = await ref.get();
+        if (!snap.exists || snap.value == null) {
+          return PrintRequestOutcome.printed;
+        }
+        if (snap.value is Map) {
+          final status =
+              (snap.value as Map)['status']?.toString().toUpperCase();
+          if (status == 'FAILED' || status == 'ERROR') {
+            return PrintRequestOutcome.failed;
+          }
+          if (status == 'COMPLETED' || status == 'DONE') {
+            return PrintRequestOutcome.printed;
+          }
+        }
+      } catch (_) {
+        // A failed poll read is not a failed print: keep waiting until
+        // the timeout, which reports "sent, status unknown".
+      }
+    }
+    return PrintRequestOutcome.unknown;
+  }
+
+  Future<String> _writePrintRequest(Sale sale) async {
     final String printReqId = 'print_${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(9999)}';
     final printRef = _database.ref('${FirebasePaths.printRequests}/$printReqId');
 
@@ -2728,6 +2888,7 @@ class FirebaseService {
         ],
       },
     });
+    return printReqId;
   }
 
   /// Safely extracts a Purchase Order Map whether Firebase RTDB returns a Map, List, or nested structure
@@ -2780,6 +2941,17 @@ class FirebaseService {
     _cancelKhataCacheListeners();
     _connectionStatusController.close();
   }
+}
+
+/// Outcome of a remote (desktop) print request, as polled by
+/// [FirebaseService.requestRemotePrintWithStatus]. [unknown] means the
+/// request was sent but the desktop had not confirmed either way when
+/// the poll timed out — report it as "sent, status unknown", never as
+/// printed.
+enum PrintRequestOutcome {
+  printed,
+  failed,
+  unknown,
 }
 
 /// Connection status enum

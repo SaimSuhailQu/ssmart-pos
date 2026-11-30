@@ -103,8 +103,16 @@ export function machineIdentityMaterial(): string {
 }
 
 /** Stable one-way device fingerprint, hex SHA-256. */
+let cachedFingerprint: string | null = null;
 export function computeFingerprint(): string {
-  return createHash('sha256').update(`ssmart-pos:v2:${machineIdentityMaterial()}`).digest('hex');
+  // v2.7.5: the material reads the Windows registry / ioreg on every
+  // call (a child process, up to 5 s). It is stable for the life of
+  // the process, so compute once and reuse — licensing checks and
+  // the IPC handler all hit this.
+  if (cachedFingerprint === null) {
+    cachedFingerprint = createHash('sha256').update(`ssmart-pos:v2:${machineIdentityMaterial()}`).digest('hex');
+  }
+  return cachedFingerprint;
 }
 
 /**

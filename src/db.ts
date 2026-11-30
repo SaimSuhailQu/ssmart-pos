@@ -2,10 +2,28 @@ import Database from 'better-sqlite3';
 import path from 'path';
 import fs from 'fs';
 import { app } from 'electron';
-import { Product, CartItem, PaymentEntry, Payment, Sale, SaleItem, Customer, CustomerKhataEntry, PurchaseOrder, PurchaseOrderItem, VendorPayment, VendorOrderEntry } from './types';
+import { Product, CartItem, PaymentEntry, Payment, Sale, SaleItem, SaleItemDetails, Customer, CustomerKhataEntry, PurchaseOrder, PurchaseOrderItem, VendorPayment, VendorOrderEntry } from './types';
 import { hashPin, authenticatePin, toSafeUser, isHashed } from './main/security/pinAuth';
 import { validatePin } from './core/validation';
 import { isRealCustomerPhone } from './core/customerSync';
+import {
+  FINANCIALS_SQL,
+  EXPENSES_TOTAL_SQL,
+  trendQuery,
+  dayRange,
+  monthRange,
+  yearRange,
+  shiftMonthKey,
+  localTodayKey,
+  addDays,
+} from './utils/analyticsQueries';
+import {
+  saleHeaderQuery,
+  salesFilterClause,
+  SALES_TOTALS_SQL,
+  SALES_TODAY_SQL,
+  type SalesPageFilter,
+} from './utils/salesQueries';
 
 // Setup database in user data directory.
 //
@@ -228,8 +246,11 @@ export function initDb() {
     CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
     CREATE INDEX IF NOT EXISTS idx_sales_timestamp ON sales(timestamp);
     CREATE INDEX IF NOT EXISTS idx_sales_synced ON sales(synced);
-    CREATE INDEX IF NOT EXISTS idx_sales_user ON sales(user_id);
-    CREATE INDEX IF NOT EXISTS idx_sales_status ON sales(status);
+    -- NOTE: idx_sales_user / idx_sales_status are created AFTER the
+    -- column migrations below: the base CREATE TABLE has neither
+    -- column, so creating them here aborted the whole exec block on
+    -- fresh databases (v2.7.4 fresh-install break: settings table
+    -- and most indexes never created, initDb threw).
     CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id);
     CREATE INDEX IF NOT EXISTS idx_sale_items_product_id ON sale_items(product_id);
     CREATE INDEX IF NOT EXISTS idx_payments_sale_id ON payments(sale_id);
@@ -268,6 +289,16 @@ export function initDb() {
   const saleItemCols = db.prepare(`PRAGMA table_info(sale_items)`).all() as Array<{ name: string }>;
   if (!saleItemCols.some((c) => c.name === 'product_name')) {
     db.exec('ALTER TABLE sale_items ADD COLUMN product_name TEXT');
+  }
+
+  // Migration: returned_qty on sale lines (v2.7.5). Returns
+  // (returnSaleItems) and every analytics cost query read
+  // si.returned_qty, but no schema statement ever created the column,
+  // so both threw `no such column` on databases built by this schema.
+  // Probe-pattern like the migrations around it: a no-op when the
+  // column already exists (e.g. added out-of-band).
+  if (!saleItemCols.some((c) => c.name === 'returned_qty')) {
+    db.exec('ALTER TABLE sale_items ADD COLUMN returned_qty INTEGER NOT NULL DEFAULT 0');
   }
 
   // Migration: last-edit stamp on customers (v2.6.11). Cloud-first sync
@@ -557,6 +588,41 @@ export function initDb() {
     }
   } catch (err) {
     console.warn("CSV auto-sync warning:", err);
+  }
+
+  // Late index creation (v2.7.5). These indexes reference columns or
+  // tables that only exist after the migrations above (sales.user_id /
+  // sales.status, vendor_payments / vendor_order_entries tables), so
+  // they live here, not in the opening exec block — creating them
+  // there aborted fresh-database init entirely. Each runs separately
+  // so one failure (e.g. an expression index on an old SQLite) can
+  // never skip the rest. All are IF NOT EXISTS: a no-op on databases
+  // that already have them. Composite indexes replace full scans +
+  // temp B-trees on the vendor-history, khata-by-customer, PO-list
+  // and shift lookups; the vendors(lower(name)) index serves the
+  // ingest vendor lookup.
+  const lateIndexes = [
+    'CREATE INDEX IF NOT EXISTS idx_sales_user ON sales(user_id)',
+    'CREATE INDEX IF NOT EXISTS idx_sales_status ON sales(status)',
+    'CREATE INDEX IF NOT EXISTS idx_cke_customer_ts ON customer_khata_entries(customer_id, timestamp DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_payments_vendor_ts ON vendor_payments(vendor_id, timestamp DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendor_order_entries_vendor_ts ON vendor_order_entries(vendor_id, timestamp DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_purchase_orders_ts ON purchase_orders(timestamp DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_vendors_name_lower ON vendors(lower(name))',
+    'CREATE INDEX IF NOT EXISTS idx_shifts_user_clockout ON shifts(user_id, clock_out, id DESC)',
+    // v2.7.5: the records-view search matches item names/barcodes via
+    // a correlated EXISTS over sale_items. Without this index that
+    // subquery scans the whole items table per sale (32 s at 20k
+    // sales in measurement) — the index makes it a seek per sale.
+    'CREATE INDEX IF NOT EXISTS idx_sale_items_sale_id ON sale_items(sale_id)',
+    'CREATE INDEX IF NOT EXISTS idx_payments_sale_id ON payments(sale_id)',
+  ];
+  for (const stmt of lateIndexes) {
+    try {
+      db.exec(stmt);
+    } catch (err) {
+      console.error('Late index creation failed:', stmt, err);
+    }
   }
 }
 
@@ -1300,53 +1366,127 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
 }
 
 // --- Sales History & Returns Data Access ---
-export function getAllSales() {
-  const sales = db.prepare(`
-    SELECT s.*, u.name as cashier_name 
-    FROM sales s
-    LEFT JOIN users u ON s.user_id = u.id
-    ORDER BY s.timestamp DESC
-  `).all() as (Sale & { cashier_name?: string })[];
 
+/** Attach items + payments to sale header rows, scoped to those ids
+ * only. Every sales read goes through here so no path pays for the
+ * whole sale_items / payments tables (v2.7.5: getAllSales used to
+ * SELECT * both tables on every open). */
+function attachSaleDetails(
+  sales: (Sale & { cashier_name?: string })[],
+): (Sale & { cashier_name?: string })[] {
   if (sales.length === 0) return [];
-
-  // Batch query all sale items and payments with LEFT JOIN so no items are dropped
-  const allItems = db.prepare(`
-    SELECT si.*, 
-           COALESCE(NULLIF(si.product_name, ''), p.name, 'Product #' || si.product_id) as product_name, 
-           COALESCE(p.barcode, '') as product_barcode, 
+  const ids = sales.map((s) => s.id);
+  const placeholders = ids.map(() => '?').join(',');
+  const items = db
+    .prepare(
+      `
+    SELECT si.*,
+           COALESCE(NULLIF(si.product_name, ''), p.name, 'Product #' || si.product_id) as product_name,
+           COALESCE(p.barcode, '') as product_barcode,
            COALESCE(p.category, 'General') as product_category
     FROM sale_items si
     LEFT JOIN products p ON si.product_id = p.id
-  `).all() as (SaleItem & { product_name: string; product_barcode: string; product_category: string })[];
+    WHERE si.sale_id IN (${placeholders})
+  `,
+    )
+    .all(...ids) as SaleItemDetails[];
+  const payments = db
+    .prepare(`SELECT * FROM payments WHERE sale_id IN (${placeholders})`)
+    .all(...ids) as Payment[];
 
-  const allPayments = db.prepare('SELECT * FROM payments').all() as Payment[];
-
-  const itemsMap = new Map<number, (SaleItem & { product_name: string; product_barcode: string; product_category: string })[]>();
-  for (const item of allItems) {
-    let list = itemsMap.get(item.sale_id);
-    if (!list) {
-      list = [];
-      itemsMap.set(item.sale_id, list);
-    }
+  const itemsMap = new Map<number, SaleItemDetails[]>();
+  for (const item of items) {
+    const list = itemsMap.get(item.sale_id) ?? [];
     list.push(item);
+    itemsMap.set(item.sale_id, list);
   }
-
   const paymentsMap = new Map<number, Payment[]>();
-  for (const payment of allPayments) {
-    let list = paymentsMap.get(payment.sale_id);
-    if (!list) {
-      list = [];
-      paymentsMap.set(payment.sale_id, list);
-    }
+  for (const payment of payments) {
+    const list = paymentsMap.get(payment.sale_id) ?? [];
     list.push(payment);
+    paymentsMap.set(payment.sale_id, list);
   }
-
-  return sales.map(sale => ({
+  return sales.map((sale) => ({
     ...sale,
     items: itemsMap.get(sale.id) || [],
-    payments: paymentsMap.get(sale.id) || []
+    payments: paymentsMap.get(sale.id) || [],
   }));
+}
+
+export function getAllSales() {
+  const sales = db.prepare(saleHeaderQuery('')).all() as (Sale & { cashier_name?: string })[];
+  return attachSaleDetails(sales);
+}
+
+/** One page of sales (newest first) with items + payments attached.
+ * Total order is (timestamp DESC, id DESC): timestamps alone are not
+ * unique (same-second sales), so OFFSET paging without the id
+ * tiebreak could skip or duplicate rows. */
+export function getSalesPage(
+  filter: SalesPageFilter,
+  limit: number,
+  offset: number,
+): { sales: (Sale & { cashier_name?: string })[]; total: number } {
+  const { clause, params } = salesFilterClause(filter);
+  const total = (db.prepare(`SELECT COUNT(*) as count FROM sales s LEFT JOIN users u ON s.user_id = u.id ${clause}`).get(...params) as { count: number }).count;
+  const sales = db
+    .prepare(`${saleHeaderQuery(clause)} LIMIT ? OFFSET ?`)
+    .all(...params, limit, offset) as (Sale & { cashier_name?: string })[];
+  return { sales: attachSaleDetails(sales), total };
+}
+
+/** Whole-history + today aggregates for the records view header, in
+ * SQL — the view used to reduce over every sale in JS. Method
+ * grouping mirrors the view's own string matching exactly. */
+export function getSalesStats(): {
+  totalSalesCount: number;
+  totalGrossRevenue: number;
+  totalRefunds: number;
+  netRevenue: number;
+  todayGross: number;
+  todayRefunds: number;
+  todayNet: number;
+  todayOrders: number;
+  todayCash: number;
+  todayOnline: number;
+  todayKhata: number;
+} {
+  const today = localTodayKey();
+  const [todayStart, todayEnd] = dayRange(today);
+  const totals = db.prepare(SALES_TOTALS_SQL).get() as { count: number; gross: number; refunds: number };
+  const todayRow = db.prepare(SALES_TODAY_SQL).get(todayStart, todayEnd) as { orders: number; gross: number; refunds: number; cash: number; online: number; khata: number };
+  return {
+    totalSalesCount: totals.count,
+    totalGrossRevenue: totals.gross,
+    totalRefunds: totals.refunds,
+    netRevenue: totals.gross - totals.refunds,
+    todayGross: todayRow.gross,
+    todayRefunds: todayRow.refunds,
+    todayNet: todayRow.gross - todayRow.refunds,
+    todayOrders: todayRow.orders,
+    todayCash: todayRow.cash,
+    todayOnline: todayRow.online,
+    todayKhata: todayRow.khata,
+  };
+}
+
+/** Lightweight rows for CSV export: headers + item counts, no item or
+ * payment detail. Respects the same search/status filter as paging. */
+export function getSalesExport(filter: SalesPageFilter): (Sale & { cashier_name?: string; itemCount: number })[] {
+  const { clause, params } = salesFilterClause(filter);
+  return db
+    .prepare(
+      `
+    SELECT s.*, u.name as cashier_name, COUNT(si.id) as itemCount
+    FROM sales s
+    LEFT JOIN users u ON s.user_id = u.id
+    LEFT JOIN sale_items si ON si.sale_id = s.id
+    ${clause}
+    GROUP BY s.id
+    ORDER BY s.timestamp DESC, s.id DESC
+  `,
+    )
+    .all(...params) as (Sale & { cashier_name?: string; itemCount: number })[];
 }
 
 export function deleteSale(saleId: number) {
@@ -1845,197 +1985,56 @@ export function getSalesAnalytics() {
     LIMIT 5
   `).all();
 
-  // 30 Days Daily Trend
-  const dailyTrend = db.prepare(`
-    SELECT 
-      date,
-      SUM(revenue) as revenue,
-      SUM(refunds) as refunds,
-      SUM(cost) as cost,
-      COALESCE((
-        SELECT SUM(amount)
-        FROM expenses
-        WHERE strftime('%Y-%m-%d', timestamp) = date
-      ), 0) as expenses
-    FROM (
-      SELECT 
-        strftime('%Y-%m-%d', s.timestamp) as date,
-        s.total as revenue,
-        COALESCE(s.refund_amount, 0) as refunds,
-        COALESCE((
-          SELECT SUM((si.qty - si.returned_qty) * p.cost_price) 
-          FROM sale_items si 
-          JOIN products p ON si.product_id = p.id 
-          WHERE si.sale_id = s.id
-        ), 0) as cost
-      FROM sales s
-      WHERE s.timestamp >= date('now', '-30 days')
-    )
-    GROUP BY date
-    ORDER BY date ASC
-  `).all();
+  // Trend windows use the same bare-date ranges as the financials
+  // below (see analyticsQueries.ts): one range predicate per scope, so
+  // idx_sales_timestamp serves them, and cost is one JOIN aggregate
+  // instead of a correlated subquery per sale. Bucket labels come
+  // from the timestamp prefix, exactly like Daily Cash day bucketing.
+  const todayKey = localTodayKey();
+  const thisMonthKey = todayKey.slice(0, 7);
+  const thisYear = new Date().getFullYear();
 
-  // 12 Months Monthly Trend
-  const monthlyTrend = db.prepare(`
-    SELECT 
-      month,
-      SUM(revenue) as revenue,
-      SUM(refunds) as refunds,
-      SUM(cost) as cost,
-      COALESCE((
-        SELECT SUM(amount)
-        FROM expenses
-        WHERE strftime('%Y-%m', timestamp) = month
-      ), 0) as expenses
-    FROM (
-      SELECT 
-        strftime('%Y-%m', s.timestamp) as month,
-        s.total as revenue,
-        COALESCE(s.refund_amount, 0) as refunds,
-        COALESCE((
-          SELECT SUM((si.qty - si.returned_qty) * p.cost_price) 
-          FROM sale_items si 
-          JOIN products p ON si.product_id = p.id 
-          WHERE si.sale_id = s.id
-        ), 0) as cost
-      FROM sales s
-      WHERE s.timestamp >= date('now', '-1 year')
-    )
-    GROUP BY month
-    ORDER BY month ASC
-  `).all();
+  // 30 Days Daily Trend (local today and the 30 days before it).
+  const dailyTrend = db.prepare(trendQuery(10, 'date')).all(addDays(todayKey, -30), addDays(todayKey, -30));
 
-  // 5 Years Yearly Trend
-  const yearlyTrend = db.prepare(`
-    SELECT 
-      year,
-      SUM(revenue) as revenue,
-      SUM(refunds) as refunds,
-      SUM(cost) as cost,
-      COALESCE((
-        SELECT SUM(amount)
-        FROM expenses
-        WHERE strftime('%Y', timestamp) = year
-      ), 0) as expenses
-    FROM (
-      SELECT 
-        strftime('%Y', s.timestamp) as year,
-        s.total as revenue,
-        COALESCE(s.refund_amount, 0) as refunds,
-        COALESCE((
-          SELECT SUM((si.qty - si.returned_qty) * p.cost_price) 
-          FROM sale_items si 
-          JOIN products p ON si.product_id = p.id 
-          WHERE si.sale_id = s.id
-        ), 0) as cost
-      FROM sales s
-      WHERE s.timestamp >= date('now', '-5 years')
-    )
-    GROUP BY year
-    ORDER BY year ASC
-  `).all();
+  // 12 Months Monthly Trend (this month and the 11 before it).
+  const monthlyTrend = db.prepare(trendQuery(7, 'month')).all(monthRange(shiftMonthKey(thisMonthKey, -11))[0], monthRange(shiftMonthKey(thisMonthKey, -11))[0]);
+
+  // 5 Years Yearly Trend (this year and the 4 before it).
+  const yearlyTrend = db.prepare(trendQuery(4, 'year')).all(`${thisYear - 4}-01-01`, `${thisYear - 4}-01-01`);
+
+
+  // Financials: one bare-date range per scope (see
+  // analyticsQueries.ts). The old OR-of-three-predicates form scanned
+  // the whole sales table and mixed UTC/local days; the range form
+  // uses idx_sales_timestamp and buckets exactly like Daily Cash.
+  const financialsFor = (start: string, end: string) => {
+    const row = db.prepare(FINANCIALS_SQL).get(start, end) as {
+      revenue: number; refunds: number; orders: number; cost: number;
+    };
+    const expenses = (db.prepare(EXPENSES_TOTAL_SQL).get(start, end) as { total: number }).total;
+    return {
+      revenue: row.revenue,
+      refunds: row.refunds,
+      orders: row.orders,
+      cost: row.cost,
+      expenses,
+      profit: row.revenue - row.refunds - row.cost - expenses,
+    };
+  };
 
   // Today's financials
-  const todayRow = db.prepare(`
-    SELECT 
-      COALESCE(SUM(s.total), 0) as revenue,
-      COALESCE(SUM(s.refund_amount), 0) as refunds,
-      COUNT(s.id) as orders,
-      COALESCE((
-        SELECT SUM((si.qty - si.returned_qty) * COALESCE(p.cost_price, 0))
-        FROM sale_items si
-        JOIN sales s2 ON si.sale_id = s2.id
-        LEFT JOIN products p ON si.product_id = p.id
-        WHERE substr(s2.timestamp, 1, 10) = strftime('%Y-%m-%d', 'now', 'localtime') 
-           OR date(s2.timestamp) = date('now') 
-           OR date(s2.timestamp, 'localtime') = date('now', 'localtime')
-      ), 0) as cost
-    FROM sales s
-    WHERE substr(s.timestamp, 1, 10) = strftime('%Y-%m-%d', 'now', 'localtime') 
-       OR date(s.timestamp) = date('now') 
-       OR date(s.timestamp, 'localtime') = date('now', 'localtime')
-  `).get() as { revenue: number, refunds: number, orders: number, cost: number };
-
-  const todayExpenses = (db.prepare(`
-    SELECT COALESCE(SUM(amount), 0) as total 
-    FROM expenses 
-    WHERE substr(timestamp, 1, 10) = strftime('%Y-%m-%d', 'now', 'localtime') 
-       OR date(timestamp) = date('now') 
-       OR date(timestamp, 'localtime') = date('now', 'localtime')
-  `).get() as { total: number }).total;
-
-  const todayFinancials = {
-    revenue: todayRow.revenue,
-    refunds: todayRow.refunds,
-    orders: todayRow.orders,
-    cost: todayRow.cost,
-    expenses: todayExpenses,
-    profit: todayRow.revenue - todayRow.refunds - todayRow.cost - todayExpenses
-  };
+  const [todayStart, todayEnd] = dayRange(todayKey);
+  const todayFinancials = financialsFor(todayStart, todayEnd);
 
   // Monthly financials
-  const monthRow = db.prepare(`
-    SELECT 
-      COALESCE(SUM(s.total), 0) as revenue,
-      COALESCE(SUM(s.refund_amount), 0) as refunds,
-      COUNT(s.id) as orders,
-      COALESCE((
-        SELECT SUM((si.qty - si.returned_qty) * p.cost_price)
-        FROM sale_items si
-        JOIN sales s2 ON si.sale_id = s2.id
-        JOIN products p ON si.product_id = p.id
-        WHERE strftime('%Y-%m', s2.timestamp) = strftime('%Y-%m', 'now')
-      ), 0) as cost
-    FROM sales s
-    WHERE strftime('%Y-%m', s.timestamp) = strftime('%Y-%m', 'now')
-  `).get() as { revenue: number, refunds: number, orders: number, cost: number };
-
-  const monthExpenses = (db.prepare(`
-    SELECT COALESCE(SUM(amount), 0) as total 
-    FROM expenses 
-    WHERE strftime('%Y-%m', timestamp) = strftime('%Y-%m', 'now')
-  `).get() as { total: number }).total;
-
-  const monthFinancials = {
-    revenue: monthRow.revenue,
-    refunds: monthRow.refunds,
-    orders: monthRow.orders,
-    cost: monthRow.cost,
-    expenses: monthExpenses,
-    profit: monthRow.revenue - monthRow.refunds - monthRow.cost - monthExpenses
-  };
+  const [monthStart, monthEnd] = monthRange(thisMonthKey);
+  const monthFinancials = financialsFor(monthStart, monthEnd);
 
   // Yearly financials
-  const yearRow = db.prepare(`
-    SELECT 
-      COALESCE(SUM(s.total), 0) as revenue,
-      COALESCE(SUM(s.refund_amount), 0) as refunds,
-      COUNT(s.id) as orders,
-      COALESCE((
-        SELECT SUM((si.qty - si.returned_qty) * p.cost_price)
-        FROM sale_items si
-        JOIN sales s2 ON si.sale_id = s2.id
-        JOIN products p ON si.product_id = p.id
-        WHERE strftime('%Y', s2.timestamp) = strftime('%Y', 'now')
-      ), 0) as cost
-    FROM sales s
-    WHERE strftime('%Y', s.timestamp) = strftime('%Y', 'now')
-  `).get() as { revenue: number, refunds: number, orders: number, cost: number };
+  const [yearStart, yearEnd] = yearRange(thisYear);
+  const yearFinancials = financialsFor(yearStart, yearEnd);
 
-  const yearExpenses = (db.prepare(`
-    SELECT COALESCE(SUM(amount), 0) as total 
-    FROM expenses 
-    WHERE strftime('%Y', timestamp) = strftime('%Y', 'now')
-  `).get() as { total: number }).total;
-
-  const yearFinancials = {
-    revenue: yearRow.revenue,
-    refunds: yearRow.refunds,
-    orders: yearRow.orders,
-    cost: yearRow.cost,
-    expenses: yearExpenses,
-    profit: yearRow.revenue - yearRow.refunds - yearRow.cost - yearExpenses
-  };
 
   return {
     summary: {
@@ -2309,28 +2308,59 @@ export function deleteCloudDailyCashAdjustment(cloudId: string): boolean {
 }
 
 /** All rows the Daily Cash view computes from, in one round trip.
- * Sales carry their split-payment rows (getAllSales attaches them);
- * khata and vendor payments carry joined names for the detail list. */
-export function getDailyCashRows() {
-  const sales = getAllSales().map((s) => ({
+ * Sales carry their split-payment rows (attachSaleDetails attaches
+ * them); khata and vendor payments carry joined names for the detail
+ * list.
+ *
+ * With `fromDayKey`/`toDayKey` (bare 'YYYY-MM-DD' bounds, end
+ * exclusive) only that window is loaded: the monthly-reset rule
+ * means a day's opening counts events from its own month only, and
+ * the view shows one month plus the previous month's summary, so
+ * loading all history on every focus was pure waste (v2.7.5). The
+ * non-sales rows are filtered by timestamp prefix in JS — same
+ * first-10-characters day rule, same result as a SQL range, and
+ * those tables are small. Without a range the full history loads,
+ * as before. */
+export function getDailyCashRows(fromDayKey?: string, toDayKey?: string) {
+  const inRange = (dayKey: string, ts: string) =>
+    fromDayKey === undefined || toDayKey === undefined
+      ? true
+      : (ts ? ts.substring(0, 10) : '') >= fromDayKey && (ts ? ts.substring(0, 10) : '') < toDayKey;
+  const allSales =
+    fromDayKey !== undefined && toDayKey !== undefined
+      ? attachSaleDetails(
+          db.prepare(saleHeaderQuery('WHERE s.timestamp >= ? AND s.timestamp < ?')).all(fromDayKey, toDayKey) as (Sale & { cashier_name?: string })[],
+        )
+      : getAllSales();
+  const sales = allSales.map((s) => ({
     id: s.id,
     total: s.total,
     payment_method: s.payment_method,
     timestamp: s.timestamp,
     payments: (s.payments ?? []).map((p) => ({ method: p.method, amount: p.amount })),
   }));
-  const khata = db.prepare(`
+  const khata = (
+    db.prepare(`
     SELECT k.type, k.amount, k.payment_method, k.timestamp, k.sale_id,
            k.notes,
            COALESCE(c.name, 'Customer #' || k.customer_id) as customer_name
     FROM customer_khata_entries k
     LEFT JOIN customers c ON k.customer_id = c.id
     ORDER BY k.timestamp ASC
-  `).all() as { type: 'LOAN' | 'PAYMENT'; amount: number; payment_method?: string; timestamp: string; sale_id?: number | string | null; notes?: string | null; customer_name: string }[];
-  const vendorPayments = getVendorPayments() as { vendor_name?: string; po_id: number | null; amount: number; payment_method: string; timestamp: string }[];
-  const expenses = getAllExpenses() as { amount: number; description: string; category: string; timestamp: string }[];
-  const closings = db.prepare('SELECT date, total, cash_amount, timestamp FROM daily_closings').all() as { date: string; total: number; cash_amount: number; timestamp: string }[];
-  const adjustments = db.prepare('SELECT amount, reason, timestamp FROM daily_cash_adjustments').all() as { amount: number; reason: string; timestamp: string }[];
+  `).all() as { type: 'LOAN' | 'PAYMENT'; amount: number; payment_method?: string; timestamp: string; sale_id?: number | string | null; notes?: string | null; customer_name: string }[]
+  ).filter((k) => inRange(fromDayKey ?? '', k.timestamp));
+  const vendorPayments = (
+    getVendorPayments() as { vendor_name?: string; po_id: number | null; amount: number; payment_method: string; timestamp: string }[]
+  ).filter((p) => inRange(fromDayKey ?? '', p.timestamp));
+  const expenses = (
+    getAllExpenses() as { amount: number; description: string; category: string; timestamp: string }[]
+  ).filter((e) => inRange(fromDayKey ?? '', e.timestamp));
+  const closings = (
+    db.prepare('SELECT date, total, cash_amount, timestamp FROM daily_closings').all() as { date: string; total: number; cash_amount: number; timestamp: string }[]
+  ).filter((c) => fromDayKey === undefined || toDayKey === undefined || (c.date >= fromDayKey && c.date < toDayKey));
+  const adjustments = (
+    db.prepare('SELECT amount, reason, timestamp FROM daily_cash_adjustments').all() as { amount: number; reason: string; timestamp: string }[]
+  ).filter((a) => inRange(fromDayKey ?? '', a.timestamp));
   return { sales, khata, vendorPayments, expenses, closings, adjustments };
 }
 

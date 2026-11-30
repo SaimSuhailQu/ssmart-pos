@@ -72,6 +72,7 @@ contextBridge.exposeInMainWorld('api', {
       ipcRenderer.removeListener('sync-status-changed', handler);
     };
   },
+  syncNow: () => ipcRenderer.invoke('sync-now') as Promise<{ started: boolean }>,
   onCloudDataIngested: (callback: (collection: string) => void) => {
     const handler = (_event: Electron.IpcRendererEvent, collection: string) => callback(collection);
     ipcRenderer.on('cloud-data-ingested', handler);
@@ -88,12 +89,15 @@ contextBridge.exposeInMainWorld('api', {
   },
   getSalesAnalytics: () => ipcRenderer.invoke('get-sales-analytics'),
   getAllSales: () => ipcRenderer.invoke('get-all-sales'),
+  getSalesPage: (filter: { search?: string; status?: string }, limit: number, offset: number) => ipcRenderer.invoke('get-sales-page', filter, limit, offset),
+  getSalesStats: () => ipcRenderer.invoke('get-sales-stats'),
+  getSalesExport: (filter: { search?: string; status?: string }) => ipcRenderer.invoke('get-sales-export', filter),
   returnSaleItems: (saleId: number, returnsList: { productId: number; qtyToReturn: number }[]) => ipcRenderer.invoke('return-sale-items', saleId, returnsList),
   deleteSale: (saleId: number) => ipcRenderer.invoke('delete-sale', saleId),
   
   // Expenses tracking
   getAllExpenses: () => ipcRenderer.invoke('get-all-expenses'),
-  getDailyCashData: () => ipcRenderer.invoke('get-daily-cash-data'),
+  getDailyCashData: (range?: { from: string; to: string }) => ipcRenderer.invoke('get-daily-cash-data', range),
   getDailyClosings: () => ipcRenderer.invoke('get-daily-closings'),
   getItemsToBring: () => ipcRenderer.invoke('get-items-to-bring'),
   addExpense: (expense: { amount: number; description: string; category: string; loggedBy: string }) => ipcRenderer.invoke('add-expense', expense),

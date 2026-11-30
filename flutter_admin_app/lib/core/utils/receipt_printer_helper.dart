@@ -159,12 +159,32 @@ class ReceiptPrinterHelper {
                       label: const Text('Print POS', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                       onPressed: () async {
                         try {
-                          await ctx.read<FirebaseService>().requestRemotePrint(sale: sale);
+                          // Poll the request node for the real outcome:
+                          // the desktop deletes it on a successful print
+                          // and writes FAILED when it cannot print. A
+                          // timeout is reported honestly as unknown.
+                          final outcome = await ctx
+                              .read<FirebaseService>()
+                              .requestRemotePrintWithStatus(sale: sale);
                           if (!ctx.mounted) return;
+                          String message;
+                          Color color;
+                          if (outcome == PrintRequestOutcome.printed) {
+                            message = 'Printed on the computer printer.';
+                            color = AppTheme.successGreen;
+                          } else if (outcome == PrintRequestOutcome.failed) {
+                            message =
+                                'The computer printer could not print this bill. Check the computer printer and try again.';
+                            color = AppTheme.errorRed;
+                          } else {
+                            message =
+                                'Print request sent to the computer — status unknown (computer may be offline). Check the printer before reprinting.';
+                            color = AppTheme.warningOrange;
+                          }
                           ScaffoldMessenger.of(ctx).showSnackBar(
-                            const SnackBar(
-                              content: Text('🖨️ Sent print command to computer printer!'),
-                              backgroundColor: AppTheme.successGreen,
+                            SnackBar(
+                              content: Text(message),
+                              backgroundColor: color,
                             ),
                           );
                         } catch (e) {

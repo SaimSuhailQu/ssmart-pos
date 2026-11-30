@@ -40,6 +40,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
 }) => {
   const [lines, setLines] = useState<TenderLine[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   // Customer loan / Khata selection
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -354,32 +355,44 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
             <button
               onClick={() => {
                 if (window.api && window.api.printReceipt) {
-                  window.api.printReceipt({
-                    items: items.map((l) => ({
-                      id: l.productId,
-                      name: l.name,
-                      qty: l.qty,
-                      price: l.unitPrice.minor / 100,
-                    })),
-                    paymentData: {
-                      subtotal: subtotalMajor,
-                      tax: tax.minor / 100,
-                      discount: discountMajor,
-                      total: totalMajor,
-                      payments: lines.map((l) => ({ method: l.method, amount: l.amount.minor / 100 })),
-                      change: change.minor / 100,
-                    },
-                    saleId: nextSaleId,
-                  });
+                  // Preview only (v2.7.5): do NOT pass the predicted
+                  // nextSaleId. The old code printed the predicted
+                  // number on paper before the sale was saved — a
+                  // bill for a sale that might never happen, carrying
+                  // a number a later real sale would reuse. Without
+                  // a saleId the receipt prints as WALK-IN: a draft.
+                  window.api
+                    .printReceipt({
+                      items: items.map((l) => ({
+                        id: l.productId,
+                        name: l.name,
+                        qty: l.qty,
+                        price: l.unitPrice.minor / 100,
+                      })),
+                      paymentData: {
+                        subtotal: subtotalMajor,
+                        tax: tax.minor / 100,
+                        discount: discountMajor,
+                        total: totalMajor,
+                        payments: lines.map((l) => ({ method: l.method, amount: l.amount.minor / 100 })),
+                        change: change.minor / 100,
+                      },
+                    })
+                    .catch((err: unknown) => {
+                      setPreviewError(err instanceof Error ? err.message : 'Preview print failed.');
+                    });
                 } else {
                   window.print();
                 }
               }}
               className="px-3 py-1.5 rounded-lg text-xs font-semibold text-white bg-canvas-card hover:bg-canvas-hover border border-canvas-hover shadow-sm transition-all flex items-center gap-1.5 active:scale-95 cursor-pointer uppercase tracking-wider"
             >
-              <Printer size={13} /> Print Bill
+              <Printer size={13} /> Print Preview
             </button>
           </div>
+          {previewError && (
+            <p className="w-full text-center text-[11px] text-status-coral mt-1">{previewError}</p>
+          )}
         </div>
       </div>
     </div>

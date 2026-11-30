@@ -350,12 +350,18 @@ export const VendorManager: React.FC = () => {
 
   const handleSaveVendor = async (e: React.FormEvent) => {
     e.preventDefault();
+    // v2.7.5: a vendor with no name used to save silently.
+    const cleanName = vendorName.trim();
+    if (!cleanName) {
+      setError('Vendor name is required.');
+      return;
+    }
     try {
       if (editingVendor) {
-        await window.api.updateVendor(editingVendor.id, { name: vendorName, contact: vendorContact, category: vendorCategory });
+        await window.api.updateVendor(editingVendor.id, { name: cleanName, contact: vendorContact, category: vendorCategory });
         setSuccess('Vendor updated successfully.');
       } else {
-        await window.api.addVendor({ name: vendorName, contact: vendorContact, category: vendorCategory });
+        await window.api.addVendor({ name: cleanName, contact: vendorContact, category: vendorCategory });
         setSuccess('Vendor added successfully.');
       }
       setIsVendorModalOpen(false);
@@ -1505,6 +1511,24 @@ export const VendorManager: React.FC = () => {
                   placeholder="Enter amount to pay..."
                   autoFocus
                 />
+                {/* Overpayment warning (v2.7.5, warning only — the
+                    cap itself is a held decision): when editing, the
+                    payment being edited is already inside
+                    paid_amount, so it is added back to the due. */}
+                {(() => {
+                  const entered = parseFloat(payAmount);
+                  if (Number.isNaN(entered) || entered <= 0) return null;
+                  const due =
+                    selectedPOForPayment.total_cost -
+                    (selectedPOForPayment.paid_amount || 0) +
+                    (editingPayment ? editingPayment.amount : 0);
+                  if (entered <= due) return null;
+                  return (
+                    <p className="text-[11px] text-status-coral font-semibold mt-1.5">
+                      This is Rs. {(entered - due).toLocaleString()} more than the remaining due (Rs. {Math.max(0, due).toLocaleString()}). Check the amount before saving.
+                    </p>
+                  );
+                })()}
               </div>
 
               <div>

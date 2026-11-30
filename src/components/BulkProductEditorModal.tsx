@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Product } from '../types';
 import { X, Save, Download, Upload, Filter, CheckCircle, AlertTriangle } from 'lucide-react';
 
@@ -25,7 +25,10 @@ export const BulkProductEditorModal: React.FC<BulkProductEditorModalProps> = ({ 
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
-  const categories = Array.from(new Set(products.map(p => p.category))).sort();
+  const categories = useMemo(
+    () => Array.from(new Set(products.map((p) => p.category))).sort(),
+    [products],
+  );
 
   const handleFieldChange = (id: number, field: keyof Product, value: string | number) => {
     setEditedProducts(prev => ({
@@ -37,20 +40,27 @@ export const BulkProductEditorModal: React.FC<BulkProductEditorModalProps> = ({ 
     }));
   };
 
-  const displayedProducts = products.filter(p => {
-    const edited = editedProducts[p.id] || p;
-    if (filterMode === 'UNPRICED' && edited.price > 0 && edited.cost_price > 0) return false;
-    if (selectedCategory !== 'ALL' && edited.category !== selectedCategory) return false;
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      return (
-        edited.name.toLowerCase().includes(q) ||
-        edited.barcode.includes(q) ||
-        edited.category.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+  // Filtered rows, recomputed only when an input changes (v2.7.5):
+  // every keystroke in an edited cell re-renders this modal, and the
+  // filter ran over the whole catalog on each one.
+  const displayedProducts = useMemo(
+    () =>
+      products.filter((p) => {
+        const edited = editedProducts[p.id] || p;
+        if (filterMode === 'UNPRICED' && edited.price > 0 && edited.cost_price > 0) return false;
+        if (selectedCategory !== 'ALL' && edited.category !== selectedCategory) return false;
+        if (searchQuery) {
+          const q = searchQuery.toLowerCase();
+          return (
+            edited.name.toLowerCase().includes(q) ||
+            edited.barcode.includes(q) ||
+            edited.category.toLowerCase().includes(q)
+          );
+        }
+        return true;
+      }),
+    [products, editedProducts, filterMode, selectedCategory, searchQuery],
+  );
 
   const handleSaveAll = async () => {
     setSaving(true);

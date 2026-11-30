@@ -53,6 +53,10 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
   ParsedCommand? _parsed;
   List<NameEntry> _customers = [];
   List<NameEntry> _vendors = [];
+  /// Payment method for khata loan/wasool commands (default Cash, as
+  /// before). Non-cash methods flow through khataEntryMovesCash in
+  /// Daily Cash, so a bank/wallet Wasool adds no drawer cash.
+  String _paymentMethod = 'Cash';
   bool _loadingNames = true;
   bool _executing = false;
   bool _aiThinking = false;
@@ -201,7 +205,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
             currentBalance: cust.balance,
             amount: p.amount!,
             type: p.action == CommandAction.khataLoan ? 'LOAN' : 'PAYMENT',
-            paymentMethod: 'Cash',
+            paymentMethod: _paymentMethod,
             notes: 'Quick entry: ${_ctrl.text.trim()}',
           );
           break;
@@ -232,6 +236,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
       setState(() {
         _parsed = null;
         _chosenCandidate = null;
+        _paymentMethod = 'Cash';
       });
     } catch (e) {
       if (!mounted) return;
@@ -383,6 +388,36 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
             ok ? '→ ${p.preview}' : p.preview,
             style: const TextStyle(color: Colors.white, fontSize: 15),
           ),
+          if (p.action == CommandAction.khataLoan ||
+              p.action == CommandAction.khataWasool) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                const Text('Payment method: ',
+                    style: TextStyle(color: Colors.white54, fontSize: 13)),
+                const SizedBox(width: 6),
+                DropdownButton<String>(
+                  value: _paymentMethod,
+                  dropdownColor: GraphiteTheme.graphiteCard,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  underline: const SizedBox.shrink(),
+                  items: const [
+                    DropdownMenuItem(value: 'Cash', child: Text('Cash')),
+                    DropdownMenuItem(
+                        value: 'Bank Transfer',
+                        child: Text('Bank Transfer / Online')),
+                    DropdownMenuItem(
+                        value: 'JazzCash / EasyPaisa',
+                        child: Text('JazzCash / EasyPaisa')),
+                    DropdownMenuItem(value: 'Card', child: Text('Card')),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) setState(() => _paymentMethod = val);
+                  },
+                ),
+              ],
+            ),
+          ],
           if (_aiUsed)
             const Padding(
               padding: EdgeInsets.only(top: 6),

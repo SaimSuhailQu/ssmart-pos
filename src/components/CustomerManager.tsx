@@ -89,15 +89,39 @@ export const CustomerManager: React.FC = () => {
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
+    // v2.7.5: a customer with no name (or a duplicate name+phone)
+    // used to save silently — and a phone of only zeroes is the
+    // placeholder that once merged two customers' records.
+    const cleanName = name.trim();
+    if (!cleanName) {
+      toast.error('Customer name is required.');
+      return;
+    }
+    const cleanPhone = phone.trim();
+    if (cleanPhone !== '' && /^0+$/.test(cleanPhone.replace(/[\s+-]/g, ''))) {
+      toast.error('Phone number cannot be only zeroes — enter the real number or leave it blank.');
+      return;
+    }
+    const duplicate = customers.find(
+      (c) =>
+        c.name.trim().toLowerCase() === cleanName.toLowerCase() &&
+        (c.phone || '').trim() === cleanPhone &&
+        c.id !== editingCustomer?.id,
+    );
+    if (duplicate) {
+      toast.error('A customer with this name and phone already exists.');
+      return;
+    }
     try {
       if (editingCustomer) {
-        await window.api.updateCustomer(editingCustomer.id, { name, phone, email, points });
+        await window.api.updateCustomer(editingCustomer.id, { name: cleanName, phone: cleanPhone, email, points });
       } else {
-        await window.api.addCustomer({ name, phone, email, points, balance: 0 });
+        await window.api.addCustomer({ name: cleanName, phone: cleanPhone, email, points, balance: 0 });
       }
       setIsModalOpen(false);
       loadCustomers();
     } catch (err) {
+      toast.error('Failed to save customer.');
       console.error('Failed to save customer:', err);
     }
   };
@@ -293,6 +317,13 @@ export const CustomerManager: React.FC = () => {
     );
   }, [customers, searchQuery]);
 
+  // Render cap (v2.7.5): the list renders every filtered row; at
+  // hundreds of customers that is hundreds of DOM rows on every
+  // keystroke. Show 50, reveal more on demand.
+  const [visibleCount, setVisibleCount] = useState(50);
+  useEffect(() => { setVisibleCount(50); }, [searchQuery]);
+  const visibleCustomers = useMemo(() => filtered.slice(0, visibleCount), [filtered, visibleCount]);
+
   return (
     <div className="glass-panel p-5 rounded-3xl border border-white/10 shadow-[0_0_50px_rgba(255, 255, 255, 0.05)] h-full flex flex-col relative overflow-hidden animate-in fade-in duration-300">
       
@@ -359,7 +390,7 @@ export const CustomerManager: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-white/5">
-              {filtered.map(c => (
+              {visibleCustomers.map(c => (
                 <tr key={c.id} className="hover:bg-white/5 transition-colors group">
                   <td className="py-4 px-4">
                     <div className="font-extrabold text-white text-base truncate max-w-[260px]" title={c.name}>{c.name}</div>
@@ -436,6 +467,18 @@ export const CustomerManager: React.FC = () => {
                         {searchQuery ? `No customer records matched "${searchQuery}".` : 'Add your first customer using the "+ New Customer" button above.'}
                       </p>
                     </div>
+                  </td>
+                </tr>
+              )}
+              {visibleCustomers.length < filtered.length && (
+                <tr>
+                  <td colSpan={5} className="py-4 text-center">
+                    <button
+                      onClick={() => setVisibleCount((n) => n + 50)}
+                      className="px-4 py-2 rounded-lg text-xs font-semibold text-content-secondary hover:bg-white/5 border border-white/10 cursor-pointer"
+                    >
+                      Show more ({visibleCustomers.length} of {filtered.length})
+                    </button>
                   </td>
                 </tr>
               )}

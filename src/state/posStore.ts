@@ -124,9 +124,16 @@ export const posActions = {
   },
 
   resumeHeldCart(): void {
-    const { heldCart } = posStore.getState();
+    const { heldCart, cart } = posStore.getState();
     if (!heldCart) {
       toast.warning('No held order to resume.');
+      return;
+    }
+    // v2.7.5: resuming used to overwrite whatever was in the cart,
+    // silently discarding the current sale. Refuse while the cart
+    // has items — hold or clear it first.
+    if (cart.length > 0) {
+      toast.warning('Cart has items — hold or clear it before resuming the held order.');
       return;
     }
     update(() => ({ cart: heldCart, heldCart: null, discountMinor: 0 }));

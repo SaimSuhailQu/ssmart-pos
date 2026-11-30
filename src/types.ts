@@ -209,6 +209,8 @@ export interface Sale {
   status: 'Completed' | 'Returned' | 'Partially Returned';
   refund_amount: number;
   items?: SaleItemDetails[];
+  /** Split-tender lines, attached by getAllSales/getSalesPage. */
+  payments?: Payment[];
 }
 
 export interface AnalyticsFinancials {
@@ -305,7 +307,7 @@ declare global {
       getAllProducts: () => Promise<Product[]>;
       getProduct: (barcode: string) => Promise<Product | undefined>;
       getNextSaleId: () => Promise<number>;
-      checkout: (data: { items: CheckoutItem[]; paymentData: PaymentData; userId?: number; cashierName?: string }) => Promise<{ success: boolean; saleId: number }>;
+      checkout: (data: { items: CheckoutItem[]; paymentData: PaymentData; userId?: number; cashierName?: string }) => Promise<{ success: boolean; saleId: number; printFailed?: boolean }>;
       addManualDailyClosingSale: (data: { total: number; cashAmount?: number; onlineAmount?: number; notes?: string; date?: string; cashierName?: string }) => Promise<{ success: boolean; saleId: number }>;
       addProduct: (product: Omit<Product, 'id'>) => Promise<number>;
       bulkAddProducts: (productsList: Array<Omit<Product, 'id'>>) => Promise<number>;
@@ -318,6 +320,13 @@ declare global {
       
       // Sales History & Returns
       getAllSales: () => Promise<Sale[]>;
+      getSalesPage: (filter: { search?: string; status?: string }, limit: number, offset: number) => Promise<{ sales: Sale[]; total: number }>;
+      getSalesStats: () => Promise<{
+        totalSalesCount: number; totalGrossRevenue: number; totalRefunds: number; netRevenue: number;
+        todayGross: number; todayRefunds: number; todayNet: number; todayOrders: number;
+        todayCash: number; todayOnline: number; todayKhata: number;
+      }>;
+      getSalesExport: (filter: { search?: string; status?: string }) => Promise<(Sale & { cashier_name?: string; itemCount: number })[]>;
       returnSaleItems: (saleId: number, returnsList: { productId: number; qtyToReturn: number }[]) => Promise<boolean>;
       deleteSale: (saleId: number) => Promise<boolean>;
       
@@ -344,13 +353,15 @@ declare global {
       onSyncStatusChanged: (callback: (status: string) => void) => () => void;
       onSyncHealthChanged: (callback: (health: SyncHealthSnapshot) => void) => () => void;
       onCloudDataIngested: (callback: (collection: string) => void) => () => void;
+      syncNow: () => Promise<{ started: boolean }>;
       getSalesAnalytics: () => Promise<AnalyticsData>;
 
       // Expense Tracking
       getAllExpenses: () => Promise<Expense[]>;
       // Daily Cash: one round trip returning every row the drawer
       // computation needs (see src/utils/dailyCash.ts DailyCashRows).
-      getDailyCashData: () => Promise<import('./utils/dailyCash').DailyCashRows>;
+      // Optional range loads only the viewed month + previous month.
+      getDailyCashData: (range?: { from: string; to: string }) => Promise<import('./utils/dailyCash').DailyCashRows>;
       // Daily Records (view-only): phone-mirrored closings + items to bring.
       getDailyClosings: () => Promise<import('./db').DailyClosingRow[]>;
       getItemsToBring: () => Promise<import('./db').ItemToBringRow[]>;

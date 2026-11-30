@@ -27,6 +27,7 @@ type TrendMode = 'DAILY' | 'MONTHLY' | 'YEARLY';
 export const AnalyticsDashboard: React.FC = () => {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   
   // Interactive navigation states
   const [activeScope, setActiveScope] = useState<ScopeMode>('TODAY');
@@ -73,15 +74,35 @@ export const AnalyticsDashboard: React.FC = () => {
 
   const loadAnalytics = async () => {
     setIsLoading(true);
+    setLoadError(null);
     try {
       const res = await window.api.getSalesAnalytics();
       setData(res);
     } catch (err) {
+      // v2.7.5: a failed load used to leave the spinner up forever
+      // (data stays null). Show the failure with a retry instead.
       console.error('Failed to load analytics:', err);
+      setLoadError('Could not load the financial trends. Check the database and try again.');
     } finally {
       setIsLoading(false);
     }
   };
+
+  if (loadError) {
+    return (
+      <div className="glass-panel p-8 rounded-3xl border border-white/10 flex items-center justify-center h-full">
+        <div className="text-center">
+          <p className="text-status-coral font-bold mb-3">{loadError}</p>
+          <button
+            onClick={loadAnalytics}
+            className="px-4 py-2 rounded-lg text-xs font-semibold text-content-primary border border-white/10 hover:bg-white/5 cursor-pointer"
+          >
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (isLoading || !data) {
     return (

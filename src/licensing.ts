@@ -100,9 +100,15 @@ function getOrCreateInstallUuid(): string {
   }
 }
 
+let cachedFingerprint: string | null = null;
 export function computeFingerprint(): string {
-  const material = `ssmart-pos:${stableMachineId()}`;
-  return createHash('sha256').update(material).digest('hex');
+  // v2.7.5: stableMachineId reads disk on every call; the material is
+  // stable for the life of the process, so compute once and reuse.
+  if (cachedFingerprint === null) {
+    const material = `ssmart-pos:${stableMachineId()}`;
+    cachedFingerprint = createHash('sha256').update(material).digest('hex');
+  }
+  return cachedFingerprint;
 }
 
 function platformLabel(): string {
@@ -145,8 +151,16 @@ function legacyCachePath(): string {
 }
 
 /** Derive the cache encryption key from this device's fingerprint. */
+const cacheKeyCache = new Map<string, Buffer>();
 function cacheKey(fingerprint: string): Buffer {
-  return scryptSync(fingerprint, CACHE_SALT, 32);
+  // v2.7.5: scrypt is ~50 ms per call and every cache read/write
+  // re-derives it. Pure derivation — keep one key per fingerprint.
+  let key = cacheKeyCache.get(fingerprint);
+  if (!key) {
+    key = scryptSync(fingerprint, CACHE_SALT, 32);
+    cacheKeyCache.set(fingerprint, key);
+  }
+  return key;
 }
 
 function readCache(fingerprint: string): StoredLicenseCache | null {

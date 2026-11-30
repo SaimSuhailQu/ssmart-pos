@@ -150,6 +150,12 @@ export const ExpenseManager: React.FC<ExpenseManagerProps> = ({ currentUser }) =
     });
   }, [expenses, searchQuery, filterCategory]);
 
+  // Render cap (v2.7.5): same 50-row "Show more" pattern as the
+  // customer list — the table renders every filtered row otherwise.
+  const [visibleCount, setVisibleCount] = useState(50);
+  useEffect(() => { setVisibleCount(50); }, [searchQuery, filterCategory]);
+  const visibleExpenses = useMemo(() => filteredExpenses.slice(0, visibleCount), [filteredExpenses, visibleCount]);
+
   // Calculate Metrics
   const { todayExpensesSum, monthExpensesSum, totalExpensesSum } = useMemo(() => {
     const todayStr = new Date().toISOString().split('T')[0];
@@ -397,7 +403,7 @@ export const ExpenseManager: React.FC<ExpenseManagerProps> = ({ currentUser }) =
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/5">
-                {filteredExpenses.map(exp => (
+                {visibleExpenses.map(exp => (
                   <tr key={exp.id} className="hover:bg-white/[0.02] transition-colors text-xs group">
                     <td className="p-4 pl-6 whitespace-nowrap">
                       <span className={`inline-block px-2.5 py-1 rounded-full text-[9px] font-black uppercase tracking-wider border ${getCategoryColor(exp.category)}`}>
@@ -462,6 +468,18 @@ export const ExpenseManager: React.FC<ExpenseManagerProps> = ({ currentUser }) =
                             : 'Log your first register expense using the form on the left.'}
                         </p>
                       </div>
+                    </td>
+                  </tr>
+                )}
+                {visibleExpenses.length < filteredExpenses.length && (
+                  <tr>
+                    <td colSpan={6} className="p-4 text-center">
+                      <button
+                        onClick={() => setVisibleCount((n) => n + 50)}
+                        className="px-4 py-2 rounded-lg text-xs font-semibold text-content-secondary hover:bg-white/5 border border-white/10 cursor-pointer"
+                      >
+                        Show more ({visibleExpenses.length} of {filteredExpenses.length})
+                      </button>
                     </td>
                   </tr>
                 )}

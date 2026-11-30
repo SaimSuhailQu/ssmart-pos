@@ -10,10 +10,28 @@
 /// This returns the RAW sum (negative = customer overpaid / shop owes them).
 /// Display clamping (negative shown as 0 for the shop-wide udhaar total) is
 /// a presentation rule applied by callers, not part of the math.
-double khataBalanceFromEntries(dynamic entries) {
+///
+/// [deletedKeys] are the `deleted_khata_entries` tombstone keys for this
+/// customer (raw node keys, `sync_id`s and `id`s). Entries matching any of
+/// them are skipped here, so a tombstoned entry resurrected by a stale
+/// device push never re-enters a recomputed balance. Callers that read
+/// the ledger through [FirebaseService.getCustomerKhataStream] already
+/// get tombstone-filtered entries and pass nothing.
+double khataBalanceFromEntries(dynamic entries, {Set<String>? deletedKeys}) {
   double balance = 0.0;
 
-  void processEntry(Map e) {
+  bool isDeleted(String? rawKey, Map e) {
+    if (deletedKeys == null || deletedKeys.isEmpty) return false;
+    if (rawKey != null && deletedKeys.contains(rawKey)) return true;
+    for (final field in const ['sync_id', 'id', 'key', 'raw_key']) {
+      final v = e[field]?.toString();
+      if (v != null && v.isNotEmpty && deletedKeys.contains(v)) return true;
+    }
+    return false;
+  }
+
+  void processEntry(Map e, {String? rawKey}) {
+    if (isDeleted(rawKey, e)) return;
     final eType = e['type']?.toString().toUpperCase() ?? 'LOAN';
     final double eAmt = (e['amount'] is num)
         ? (e['amount'] as num).toDouble()
@@ -22,8 +40,8 @@ double khataBalanceFromEntries(dynamic entries) {
   }
 
   if (entries is Map) {
-    entries.forEach((_, e) {
-      if (e is Map) processEntry(e);
+    entries.forEach((k, e) {
+      if (e is Map) processEntry(e, rawKey: k.toString());
     });
   } else if (entries is List) {
     for (final e in entries) {
@@ -31,6 +49,23 @@ double khataBalanceFromEntries(dynamic entries) {
     }
   }
   return balance;
+}
+
+/// True when [phone] looks like a real dialable number, not a placeholder.
+/// Mirrors the desktop guard in `src/core/customerSync.ts`
+/// (`isRealCustomerPhone`) exactly, so both platforms agree on what
+/// counts as a placeholder: strip non-digits, strip leading zeros, then
+/// require at least 7 significant digits of which at least 3 are non-zero.
+/// Placeholders are a short code ("0", "0300") or a trunk prefix followed
+/// by zeros ("0300000000"). Use this for WARNINGS and send-gates only —
+/// never to block creating a customer.
+bool isRealCustomerPhone(String? phone) {
+  if (phone == null || phone.isEmpty) return false;
+  final digits = phone.replaceAll(RegExp(r'\D'), '');
+  final significant = digits.replaceFirst(RegExp(r'^0+'), '');
+  if (significant.length < 7) return false;
+  final nonZero = significant.replaceAll('0', '').length;
+  return nonZero >= 3;
 }
 
 /// True when [method] is a khata-credit method: the sale must land in a

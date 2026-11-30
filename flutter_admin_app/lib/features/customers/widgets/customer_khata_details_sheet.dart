@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
@@ -37,9 +38,13 @@ class _CustomerKhataDetailsSheetState
   @override
   void initState() {
     super.initState();
+    // The ledger lives under the customer's DB node key (dbKey), not the
+    // legacy numeric id: desktop-created customers use push keys, and
+    // streaming under .id showed an empty ledger for them while writes
+    // (which already use dbKey) landed elsewhere.
     _khataStream = context
         .read<FirebaseService>()
-        .getCustomerKhataStream(widget.customer.id.toString());
+        .getCustomerKhataStream(widget.customer.dbKey);
   }
 
   @override
@@ -131,19 +136,10 @@ class _CustomerKhataDetailsSheetState
 
                 final entries = snapshot.data ?? [];
 
-                // Authoritative live balance from entries
-                double computedBalance = 0.0;
-                for (final e in entries) {
-                  final eType = e['type']?.toString().toUpperCase() ?? 'LOAN';
-                  final double eAmt = (e['amount'] is num)
-                      ? (e['amount'] as num).toDouble()
-                      : (double.tryParse(e['amount']?.toString() ?? '0') ?? 0.0);
-                  if (eType == 'LOAN') {
-                    computedBalance += eAmt;
-                  } else {
-                    computedBalance -= eAmt;
-                  }
-                }
+                // Authoritative live balance from entries (single shared
+                // helper; the stream already filters tombstoned entries).
+                final double computedBalance =
+                    khataBalanceFromEntries(entries);
 
                 final displayBalance = entries.isNotEmpty ? computedBalance : customer.balance;
                 final bool hasCurrentDebt = displayBalance > 0;

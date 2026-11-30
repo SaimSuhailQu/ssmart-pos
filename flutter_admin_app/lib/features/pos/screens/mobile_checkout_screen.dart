@@ -29,12 +29,19 @@ class CartItemModel {
   final double price;
   int quantity;
 
+  /// Catalog stock seen when the item was added (0 = unknown / custom
+  /// item with no stock limit). Used by the cart sheet's + button so a
+  /// quantity can never be raised above the stock on hand from the
+  /// cart alone; the service transaction still clamps at 0 as backstop.
+  final int availableStock;
+
   CartItemModel({
     this.productId,
     required this.name,
     required this.barcode,
     required this.price,
     this.quantity = 1,
+    this.availableStock = 0,
   });
 
   double get total => price * quantity;
@@ -84,8 +91,27 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
   int get _totalItemCount => _cart.fold(0, (sum, item) => sum + item.quantity);
 
   void _addToCart(Product product) {
+    // Refuse quantity above the stock on hand: selling stock the shop
+    // does not have would drive the catalog negative (the service only
+    // clamps at 0, which silently oversells). The message names the
+    // limit so the cashier knows how many are actually available.
+    final existingIndex = _cart.indexWhere((item) => item.productId == product.id || item.barcode == product.barcode);
+    final inCart = existingIndex >= 0 ? _cart[existingIndex].quantity : 0;
+    if (inCart >= product.stock) {
+      ScaffoldMessenger.of(context).hideCurrentSnackBar();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            product.stock <= 0
+                ? '"${product.name}" is out of stock.'
+                : 'Only ${product.stock} of "${product.name}" in stock — already in the bill.',
+          ),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+      return;
+    }
     setState(() {
-      final existingIndex = _cart.indexWhere((item) => item.productId == product.id || item.barcode == product.barcode);
       if (existingIndex >= 0) {
         _cart[existingIndex].quantity += 1;
       } else {
@@ -95,6 +121,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
           barcode: product.barcode,
           price: product.price,
           quantity: 1,
+          availableStock: product.stock,
         ),);
       }
     });
@@ -159,6 +186,15 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
               final qty = int.tryParse(qtyCtrl.text.trim()) ?? 1;
 
               if (name.isEmpty || price <= 0) return;
+              if (qty <= 0) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Quantity must be more than 0.'),
+                    backgroundColor: AppTheme.errorRed,
+                  ),
+                );
+                return;
+              }
 
               setState(() {
                 _cart.add(CartItemModel(
@@ -273,6 +309,23 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                                     IconButton(
                                       icon: const Icon(CupertinoIcons.plus_circle, color: AppTheme.successGreen, size: 22),
                                       onPressed: () {
+                                        // Same stock gate as _addToCart: the
+                                        // cart sheet has no product list, so
+                                        // it uses the stock seen at add time.
+                                        // Custom items (no product) are
+                                        // exempt. The service clamp at 0
+                                        // remains the backstop.
+                                        if (item.productId != null &&
+                                            item.availableStock > 0 &&
+                                            item.quantity >= item.availableStock) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(
+                                              content: Text('Only ${item.availableStock} of "${item.name}" in stock.'),
+                                              backgroundColor: AppTheme.errorRed,
+                                            ),
+                                          );
+                                          return;
+                                        }
                                         setSheetState(() {
                                           item.quantity++;
                                         });
@@ -560,6 +613,9 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
   }
 
   void _pickCustomerDialog(StateSetter setPayState) {
+    // Search text lives in the dialog's own state so typing never
+    // rebuilds the payment modal underneath.
+    String query = '';
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -567,11 +623,18 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(20))),
       builder: (ctx) {
         final fService = context.read<FirebaseService>();
-        return StreamBuilder<List<CustomerModel>>(
+        return StatefulBuilder(
+          builder: (dialogCtx, setDialogState) => StreamBuilder<List<CustomerModel>>(
           initialData: fService.cachedCustomers,
           stream: _customersStream,
           builder: (context, snap) {
-            final customers = snap.data ?? [];
+            final allCustomers = snap.data ?? [];
+            final q = query.trim().toLowerCase();
+            final customers = q.isEmpty
+                ? allCustomers
+                : allCustomers.where((c) =>
+                    c.name.toLowerCase().contains(q) ||
+                    c.phone.toLowerCase().contains(q)).toList();
           return Container(
             height: MediaQuery.of(ctx).size.height * 0.7,
             padding: const EdgeInsets.all(16),
@@ -586,6 +649,21 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                   ],
                 ),
                 const Divider(),
+                TextField(
+                  style: const TextStyle(color: AppTheme.textPrimary),
+                  decoration: InputDecoration(
+                    hintText: 'Search by name or phone…',
+                    prefixIcon: const Icon(CupertinoIcons.search, color: AppTheme.textSecondary),
+                    suffixIcon: query.isNotEmpty
+                        ? IconButton(
+                            icon: const Icon(CupertinoIcons.xmark_circle_fill, color: AppTheme.textSecondary),
+                            onPressed: () => setDialogState(() => query = ''),
+                          )
+                        : null,
+                  ),
+                  onChanged: (val) => setDialogState(() => query = val),
+                ),
+                const SizedBox(height: 8),
                 ListTile(
                   leading: const Icon(CupertinoIcons.person_crop_circle_badge_xmark, color: AppTheme.textTertiary),
                   title: const Text('Walk-in Cash Customer', style: TextStyle(color: AppTheme.textPrimary)),
@@ -596,7 +674,16 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                   },
                 ),
                 Expanded(
-                  child: ListView.builder(
+                  child: customers.isEmpty
+                      ? Center(
+                          child: Text(
+                            q.isEmpty
+                                ? 'No customers yet.'
+                                : 'No customer matches "$query".',
+                            style: const TextStyle(color: AppTheme.textSecondary),
+                          ),
+                        )
+                      : ListView.builder(
                     itemCount: customers.length,
                     itemBuilder: (context, i) {
                       final c = customers[i];
@@ -617,7 +704,8 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
             ),
           );
         },
-      );
+        ),
+        );
     },
   );
 }
@@ -632,6 +720,48 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
     required double changeGiven,
   }) async {
     if (_cart.isEmpty) return;
+
+    // Discount must stay inside [0, subtotal]: a negative discount
+    // inflates the bill and a discount above the subtotal would make
+    // the total meaningless (the total getter clamps at 0, hiding it).
+    // Checked here — before the modal is closed — so the cashier can
+    // fix the figure and retry.
+    if (discount < 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Discount cannot be negative.'),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+      return;
+    }
+    if (discount > _subtotal) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Discount cannot be more than the bill subtotal.'),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+      return;
+    }
+
+    // Underpayment: never complete a cash/card/online sale for less
+    // than the total. No partial-payment recording exists, so the
+    // sale is refused and the modal stays open for the cashier to
+    // correct the tendered amount. Khata sales are exempt: nothing is
+    // tendered, the whole total is owed on the ledger.
+    if (!isKhataPaymentMethod(paymentMethod) && amountTendered < total) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Amount tendered (${AppDateUtils.formatCurrency(amountTendered)}) is less than the total (${AppDateUtils.formatCurrency(total)}). Collect the full amount before completing the sale.',
+          ),
+          backgroundColor: AppTheme.errorRed,
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      return;
+    }
 
     // A Khata sale with no picked customer would record the sale and
     // move stock with no ledger trace — refuse it while the modal is

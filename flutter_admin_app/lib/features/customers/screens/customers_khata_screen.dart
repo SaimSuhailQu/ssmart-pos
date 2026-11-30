@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/widgets/demo_mode_banner.dart';
@@ -603,6 +604,65 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                     return;
                   }
 
+                  // Warnings, never blocks: a duplicate name/phone may be
+                  // a genuine second record, and a placeholder phone may
+                  // be all the shop knows. The cashier can save anyway.
+                  final warnings = <String>[];
+                  final existing = context
+                          .read<FirebaseService>()
+                          .cachedCustomers ??
+                      <CustomerModel>[];
+                  final phoneDigits = _digitsOnly(phone);
+                  for (final c in existing) {
+                    if (isEditing && c.dbKey == customer!.dbKey) continue;
+                    if (c.name.trim().toLowerCase() ==
+                        name.toLowerCase()) {
+                      warnings.add(
+                          'A customer named "$name" already exists.');
+                      break;
+                    }
+                  }
+                  if (phoneDigits.isNotEmpty) {
+                    for (final c in existing) {
+                      if (isEditing && c.dbKey == customer!.dbKey) continue;
+                      final otherDigits = _digitsOnly(c.phone);
+                      if (otherDigits.isNotEmpty &&
+                          otherDigits == phoneDigits) {
+                        warnings.add(
+                            'Phone $phone is already used by ${c.name}.');
+                        break;
+                      }
+                    }
+                  }
+                  if (!isRealCustomerPhone(phone)) {
+                    warnings.add(
+                        'Phone "$phone" looks like a placeholder — WhatsApp receipts and phone matching will not work for this customer.');
+                  }
+                  if (warnings.isNotEmpty) {
+                    final proceed = await showDialog<bool>(
+                      context: context,
+                      builder: (dialogCtx) => AlertDialog(
+                        backgroundColor: AppTheme.surfaceDark,
+                        title: const Text('Check before saving'),
+                        content: Text(warnings.join('\n\n')),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(dialogCtx, false),
+                            child: const Text('Go back'),
+                          ),
+                          ElevatedButton(
+                            style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.primaryTeal),
+                            onPressed: () => Navigator.pop(dialogCtx, true),
+                            child: const Text('Save anyway'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (proceed != true) return;
+                    if (!context.mounted) return;
+                  }
+
                   Navigator.pop(ctx);
                   await _runCrud(
                     () => context.read<FirebaseService>().saveCustomer(
@@ -630,6 +690,11 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
     final noteCtrl = TextEditingController();
     final shakeCtrl = ShakeController();
     String type = 'LOAN'; // LOAN (Udhaar Diya) or PAYMENT (Wasool)
+    // Payment method for the entry (default Cash, as before). Non-cash
+    // methods flow through khataEntryMovesCash in Daily Cash: a Wasool
+    // by bank/wallet adds no drawer cash, and a non-cash Udhaar is not
+    // a cash loan out of the drawer.
+    String paymentMethod = 'Cash';
 
     showModalBottomSheet(
       context: context,
@@ -708,6 +773,31 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                   style: const TextStyle(color: GraphiteTheme.ink),
                   decoration: const InputDecoration(labelText: 'Description / Notes (Optional)', prefixIcon: Icon(CupertinoIcons.doc_text)),
                 ),
+                const SizedBox(height: AppTheme.spacingM),
+                DropdownButtonFormField<String>(
+                  initialValue: paymentMethod,
+                  dropdownColor: AppTheme.surfaceDark,
+                  style: const TextStyle(color: GraphiteTheme.ink),
+                  decoration: InputDecoration(
+                    labelText: 'Payment Method',
+                    prefixIcon: const Icon(CupertinoIcons.creditcard),
+                    filled: true,
+                    fillColor: AppTheme.cardBackground,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                      borderSide: const BorderSide(color: GraphiteTheme.cardBorder),
+                    ),
+                  ),
+                  items: const [
+                    DropdownMenuItem(value: 'Cash', child: Text('Cash')),
+                    DropdownMenuItem(value: 'Bank Transfer', child: Text('Bank Transfer / Online')),
+                    DropdownMenuItem(value: 'JazzCash / EasyPaisa', child: Text('JazzCash / EasyPaisa')),
+                    DropdownMenuItem(value: 'Card', child: Text('Card')),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) setModalState(() => paymentMethod = val);
+                  },
+                ),
                 const SizedBox(height: AppTheme.spacingL),
                 SizedBox(
                   height: 48,
@@ -736,7 +826,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           currentBalance: customer.balance,
                           amount: amount,
                           type: type,
-                          paymentMethod: 'Cash',
+                          paymentMethod: paymentMethod,
                           notes: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
                         );
                       } catch (e) {
@@ -751,21 +841,90 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                       }
 
                       if (!context.mounted) return;
-                      showSuccessOverlay(context, message: 'Khata entry saved');
 
-                      final updatedBalance = type == 'LOAN'
+                      // Recalculated balance from the ledger itself (the
+                      // same computation the details sheet shows), not the
+                      // stale snapshot arithmetic: concurrent entries from
+                      // another device would make the snapshot wrong.
+                      double updatedBalance = type == 'LOAN'
                           ? customer.balance + amount
                           : customer.balance - amount;
+                      try {
+                        final entries = await context
+                            .read<FirebaseService>()
+                            .getCustomerKhataStream(customer.dbKey)
+                            .first
+                            .timeout(const Duration(seconds: 5));
+                        updatedBalance = khataBalanceFromEntries(entries);
+                      } catch (_) {
+                        // Keep the snapshot arithmetic fallback: the entry
+                        // is saved either way, only the receipt figure
+                        // falls back.
+                      }
 
-                      if (!context.mounted) return;
-                      if (customer.phone.isNotEmpty) {
-                        WhatsAppHelper.sendKhataReceipt(
-                          customerName: customer.name,
-                          phone: customer.phone,
-                          amount: amount,
-                          type: type,
-                          newBalance: updatedBalance,
-                        );
+                      // Never auto-send to a placeholder phone ("0",
+                      // all-zero, too short): WhatsApp would open with a
+                      // nonsense number. The entry itself is still saved.
+                      final canWhatsApp =
+                          isRealCustomerPhone(customer.phone);
+
+                      if (type == 'PAYMENT') {
+                        // Wasool: ask before auto-sending. Awaiting the
+                        // overlay first matters: it auto-pops after ~1s
+                        // and would otherwise pop the confirm dialog
+                        // stacked on top of it.
+                        await showSuccessOverlay(
+                            context, message: 'Khata entry saved');
+                        if (!context.mounted) return;
+                        if (canWhatsApp) {
+                          final send = await showDialog<bool>(
+                            context: context,
+                            builder: (dialogCtx) => AlertDialog(
+                              backgroundColor: AppTheme.surfaceDark,
+                              title: const Text('Send WhatsApp receipt?'),
+                              content: Text(
+                                'Send ${customer.name} a WhatsApp receipt for this Wasool of ${AppDateUtils.formatCurrency(amount)}? New balance: ${AppDateUtils.formatCurrency(updatedBalance)}.',
+                              ),
+                              actions: [
+                                TextButton(
+                                  onPressed: () =>
+                                      Navigator.pop(dialogCtx, false),
+                                  child: const Text('Don\'t send'),
+                                ),
+                                ElevatedButton(
+                                  style: ElevatedButton.styleFrom(
+                                      backgroundColor:
+                                          AppTheme.successGreen),
+                                  onPressed: () =>
+                                      Navigator.pop(dialogCtx, true),
+                                  child: const Text('Send receipt'),
+                                ),
+                              ],
+                            ),
+                          );
+                          if (send == true && context.mounted) {
+                            WhatsAppHelper.sendKhataReceipt(
+                              customerName: customer.name,
+                              phone: customer.phone,
+                              amount: amount,
+                              type: type,
+                              newBalance: updatedBalance,
+                            );
+                          }
+                        }
+                      } else {
+                        showSuccessOverlay(
+                            context, message: 'Khata entry saved');
+                        if (!context.mounted) return;
+                        if (canWhatsApp) {
+                          WhatsAppHelper.sendKhataReceipt(
+                            customerName: customer.name,
+                            phone: customer.phone,
+                            amount: amount,
+                            type: type,
+                            newBalance: updatedBalance,
+                          );
+                        }
                       }
                     },
                   ),

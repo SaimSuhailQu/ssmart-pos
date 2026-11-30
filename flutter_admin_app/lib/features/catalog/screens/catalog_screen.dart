@@ -660,6 +660,65 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       return;
                     }
 
+                    // Price must be > 0 and stock >= 0: a zero-priced
+                    // item bills for free and negative stock corrupts
+                    // the stock gate at checkout.
+                    if (price <= 0) {
+                      Haptics.error();
+                      shakeCtrl.shake();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Retail price must be more than 0.')),
+                      );
+                      return;
+                    }
+                    if (stock < 0) {
+                      Haptics.error();
+                      shakeCtrl.shake();
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Stock cannot be negative.')),
+                      );
+                      return;
+                    }
+
+                    // Duplicate barcode is a WARNING only: the same
+                    // barcode on two products is usually a mistake, but
+                    // the cashier may genuinely mean it (shared barcode).
+                    final others = context
+                            .read<FirebaseService>()
+                            .cachedProducts ??
+                        <Product>[];
+                    final duplicate = others.where((p) =>
+                        p.barcode.trim().isNotEmpty &&
+                        p.barcode.trim().toLowerCase() ==
+                            barcode.toLowerCase() &&
+                        p.syncKey != product?.syncKey).toList();
+                    if (duplicate.isNotEmpty) {
+                      final proceed = await showDialog<bool>(
+                        context: context,
+                        builder: (dialogCtx) => AlertDialog(
+                          backgroundColor: AppTheme.surfaceDark,
+                          title: const Text('Barcode already used'),
+                          content: Text(
+                            'Barcode "$barcode" is already used by "${duplicate.first.name}". Save anyway?',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(dialogCtx, false),
+                              child: const Text('Go back'),
+                            ),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                  backgroundColor: AppTheme.primaryTeal),
+                              onPressed: () => Navigator.pop(dialogCtx, true),
+                              child: const Text('Save anyway'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (proceed != true) return;
+                      if (!context.mounted) return;
+                    }
+
                     Navigator.pop(ctx);
                     await context.read<FirebaseService>().saveProduct(
                       id: product?.syncKey,

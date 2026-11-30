@@ -43,7 +43,18 @@ class StatementPdfHelper {
     // Newest-first presentation, chronological running balance.
     final chrono = _normalizeEntries(entries);
 
-    double running = 0;
+    // The running column starts at the OPENING balance implied by the
+    // stored balance: stored balance minus the net of the listed
+    // entries. Starting at 0 double-counted nothing when the list was
+    // complete, but disagreed with the banner (which shows the stored
+    // balance) whenever older entries predate the listed ones. With
+    // the opening derived this way the last row always reconciles
+    // exactly to the stored balance shown in the banner.
+    final listedNet = chrono.fold<double>(
+      0.0,
+      (sum, e) => sum + (e.type == 'LOAN' ? e.amount : -e.amount),
+    );
+    double running = balance - listedNet;
     final rows = <List<String>>[];
     for (final e in chrono) {
       final isLoan = e.type == 'LOAN';

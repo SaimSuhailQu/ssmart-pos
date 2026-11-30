@@ -41,6 +41,13 @@ const AppContent: React.FC = () => {
   const totals = usePos((s) => s.totals);
   const discountMinor = usePos((s) => s.discountMinor);
   const discount = discountMinor / 100;
+  const [customDiscount, setCustomDiscount] = useState('');
+  const applyCustomDiscount = useCallback(() => {
+    const value = parseFloat(customDiscount);
+    if (customDiscount.trim() === '' || Number.isNaN(value)) return;
+    posActions.setDiscountMajor(value);
+    setCustomDiscount('');
+  }, [customDiscount]);
 
   const [products, setProducts] = useState<Product[]>([]);
 
@@ -150,7 +157,9 @@ const AppContent: React.FC = () => {
                 ? 'Drive backup is not set up in this build yet.'
                 : res.error === 'no-local-backup'
                   ? 'No local backup exists yet to upload.'
-                  : 'Drive backup upload failed. The local backup is safe; it retries automatically.';
+                  : res.error === 'local-backup-failed'
+                    ? 'Could not take a fresh local backup first — nothing was uploaded. Try again.'
+                    : 'Drive backup upload failed. The local backup is safe; it retries automatically.';
         toast.error(msg);
       }
     } catch (err: unknown) {
@@ -223,15 +232,40 @@ const AppContent: React.FC = () => {
   }, []);
 
   const isOnline = isNetworkOnline && syncStatus === 'ONLINE';
-  const lastSyncLabel = syncHealth.lastSuccessfulSyncAt
-    ? new Date(syncHealth.lastSuccessfulSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    : 'never';
+  // Memoized (v2.7.5): these formatted labels re-render with the
+  // whole POS screen on every keystroke otherwise.
+  const lastSyncLabel = useMemo(
+    () =>
+      syncHealth.lastSuccessfulSyncAt
+        ? new Date(syncHealth.lastSuccessfulSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : 'never',
+    [syncHealth.lastSuccessfulSyncAt],
+  );
   // Per-section freshness, newest first; sections that never synced are
   // absent by design (never shown as a guessed time).
-  const sectionSyncLabel = Object.entries(syncHealth.sections || {})
-    .sort((a, b) => b[1] - a[1])
-    .map(([name, at]) => `${name} ${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)
-    .join(' • ');
+  const sectionSyncLabel = useMemo(
+    () =>
+      Object.entries(syncHealth.sections || {})
+        .sort((a, b) => b[1] - a[1])
+        .map(([name, at]) => `${name} ${new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`)
+        .join(' • '),
+    [syncHealth.sections],
+  );
+  const [isSyncingNow, setIsSyncingNow] = useState(false);
+  const handleSyncNow = useCallback(async () => {
+    if (isSyncingNow) return;
+    setIsSyncingNow(true);
+    try {
+      const res = await window.api.syncNow();
+      if (res.started) toast.success('Sync complete.');
+      else toast.warning('Sync is not running on this device (test mode or sign-in blocked).');
+    } catch (err) {
+      toast.error('Sync failed — see the console log.');
+      console.error('Manual sync failed:', err);
+    } finally {
+      setIsSyncingNow(false);
+    }
+  }, [isSyncingNow]);
 
   // Initial load
   const loadProducts = async () => {
@@ -270,8 +304,6 @@ const AppContent: React.FC = () => {
     const clean = barcode.trim();
     if (!clean) return;
 
-    console.log('[POS Scanner] Scanned raw barcode:', barcode, 'Cleaned:', clean);
-    
     // Instant 0ms memory lookup (exact barcode, without leading zeroes, or product ID)
     const cleanNoZeros = clean.replace(/^0+/, '');
     const cachedProduct = productMap.get(clean) || 
@@ -279,7 +311,6 @@ const AppContent: React.FC = () => {
       products.find(p => p.barcode?.trim() === clean || p.barcode?.trim() === cleanNoZeros || String(p.id) === clean);
 
     if (cachedProduct) {
-      console.log('[POS Scanner] Found in memory cache:', cachedProduct.name);
       if (addToCart(cachedProduct)) toast.success(`Added "${cachedProduct.name}" to cart`);
       return;
     }
@@ -287,7 +318,6 @@ const AppContent: React.FC = () => {
     try {
       const product = await window.api.getProduct(clean);
       if (product) {
-        console.log('[POS Scanner] Found via SQLite getProduct:', product.name);
         if (addToCart(product)) toast.success(`Added "${product.name}" to cart`);
       } else {
         console.warn('[POS Scanner] Barcode not found, opening quick-add modal:', clean);
@@ -502,6 +532,9 @@ const AppContent: React.FC = () => {
       });
       if (res.success) {
         toast.success(`Sale #${res.saleId} completed!`);
+        if (res.printFailed) {
+          toast.error(`Sale #${res.saleId} is saved, but the receipt did not print. Reprint it from Sales Records.`);
+        }
         posActions.clearCart();
         setIsPaymentOpen(false);
         loadProducts();
@@ -539,6 +572,8 @@ const AppContent: React.FC = () => {
       onHoldResume: () => {
         const s = posStore.getState();
         if (s.view !== 'POS') return;
+        // Never yank the cart while the tender modal is open (v2.7.5).
+        if (isPaymentOpen) return;
         if (s.heldCart) posActions.resumeHeldCart();
         else posActions.holdCart();
       },
@@ -1081,6 +1116,17 @@ const AppContent: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-3">
+              {/* Manual sync (v2.7.5): one on-demand full pass. The
+                  header label refreshes from the sync-health events. */}
+              <button
+                onClick={handleSyncNow}
+                disabled={isSyncingNow}
+                title="Sync now with the cloud"
+                className="px-3 py-1.5 rounded-lg text-xs font-semibold text-content-secondary hover:bg-canvas-card/60 border border-canvas-hover cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+              >
+                <RefreshCw size={13} className={isSyncingNow ? 'animate-spin' : ''} />
+                {isSyncingNow ? 'Syncing…' : 'Sync now'}
+              </button>
               {/* Custom Item Button (Mobile Parity) */}
               <button
                 onClick={() => setIsCustomItemOpen(true)}
@@ -1240,6 +1286,25 @@ const AppContent: React.FC = () => {
                     {t('Clear')}
                   </button>
                 )}
+                {/* Custom amount (v2.7.5): presets alone could not
+                    express e.g. Rs. 37. Clamped by setDiscountMajor. */}
+                <input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={customDiscount}
+                  onChange={(e) => setCustomDiscount(e.target.value)}
+                  onBlur={applyCustomDiscount}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      applyCustomDiscount();
+                    }
+                  }}
+                  placeholder="Custom Rs."
+                  aria-label="Custom discount amount in rupees"
+                  className="w-24 px-2 py-1 rounded text-[11px] font-mono bg-canvas-card/80 border border-canvas-hover text-content-primary placeholder:text-content-muted outline-none focus:border-brand-300"
+                />
               </div>
             </div>
           )}

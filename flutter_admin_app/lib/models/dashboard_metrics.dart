@@ -43,12 +43,27 @@ class DashboardMetrics {
     // Calculate average transaction value
     final averageTransactionValue = transactionCount > 0 ? totalRevenue / transactionCount : 0.0;
 
-    // Calculate revenue by payment method
+    // Revenue by payment method: split payments contribute each leg
+    // to its own method (mirroring cashFromSale in daily_cash.dart,
+    // which counts only the cash leg). Only sales with no payment
+    // lines fall back to attributing the whole total to
+    // sale.paymentMethod.
     final revenueByPaymentMethod = <String, double>{};
     for (final sale in sales) {
-      final method = sale.paymentMethod.isNotEmpty ? sale.paymentMethod : 'Cash';
-      revenueByPaymentMethod[method] =
-          (revenueByPaymentMethod[method] ?? 0.0) + sale.total;
+      final payments = sale.payments;
+      if (payments != null && payments.isNotEmpty) {
+        for (final payment in payments) {
+          final method =
+              payment.method.isNotEmpty ? payment.method : 'Cash';
+          revenueByPaymentMethod[method] =
+              (revenueByPaymentMethod[method] ?? 0.0) + payment.amount;
+        }
+      } else {
+        final method =
+            sale.paymentMethod.isNotEmpty ? sale.paymentMethod : 'Cash';
+        revenueByPaymentMethod[method] =
+            (revenueByPaymentMethod[method] ?? 0.0) + sale.total;
+      }
     }
 
     // Calculate daily revenue for last N days

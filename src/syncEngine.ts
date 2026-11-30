@@ -1350,6 +1350,19 @@ async function runFullSyncPass() {
 // ============================================================================
 
 // Start periodic background sync worker & bidirectional realtime sync
+
+/**
+ * Manual "Sync now" (v2.7.5): run one full pass on demand. Returns
+ * false when sync was never started (test profile / auth blocked) so
+ * the UI can say so instead of spinning forever. A pass already in
+ * flight makes this a no-op via runFullSyncPass's own guard.
+ */
+export async function requestFullSync(): Promise<boolean> {
+  if (!dbInstance) return false;
+  await runFullSyncPass();
+  return true;
+}
+
 export function startSyncWorker(
   onStatusChange?: (status: string) => void,
   onDataIngested?: (collection: string) => void,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
@@ -29,6 +31,29 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
   DateTime _selectedDate = DateTime.now();
   late Stream<DailyCashSummary> _stream;
 
+  /// Fires when the combined stream has produced nothing for a while:
+  /// a source that never emits (and never errors) used to leave the
+  /// page on "Counting the drawer…" forever. The service now degrades
+  /// failed sources to empty, but a stalled listener still needs this
+  /// escape hatch with a retry.
+  Timer? _loadTimer;
+  bool _loadTimedOut = false;
+
+  void _startLoadTimer() {
+    _loadTimer?.cancel();
+    _loadTimedOut = false;
+    _loadTimer = Timer(const Duration(seconds: 20), () {
+      if (mounted) setState(() => _loadTimedOut = true);
+    });
+  }
+
+  void _retryLoad() {
+    setState(() {
+      _stream = _cashStream();
+    });
+    _startLoadTimer();
+  }
+
   /// Previous-month totals for the summary card. Built once: the
   /// previous month only changes at a month rollover.
   late Stream<MonthCashSummary?> _prevMonthStream;
@@ -37,9 +62,16 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
   void initState() {
     super.initState();
     _stream = _cashStream();
+    _startLoadTimer();
     _prevMonthStream = context
         .read<FirebaseService>()
         .getMonthCashStream(previousMonthOf(DateTime.now()));
+  }
+
+  @override
+  void dispose() {
+    _loadTimer?.cancel();
+    super.dispose();
   }
 
   Stream<DailyCashSummary> _cashStream() =>
@@ -57,6 +89,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
       _selectedDate = DateTime(date.year, date.month, date.day);
       _stream = _cashStream();
     });
+    _startLoadTimer();
   }
 
   Future<void> _pickDate() async {
@@ -109,8 +142,44 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
       body: StreamBuilder<DailyCashSummary>(
         stream: _stream,
         builder: (context, snap) {
+          if (snap.hasData || snap.hasError) {
+            _loadTimer?.cancel();
+            _loadTimer = null;
+          }
           if (snap.connectionState == ConnectionState.waiting &&
               !snap.hasData) {
+            if (_loadTimedOut) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppTheme.spacingL),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        CupertinoIcons.exclamationmark_triangle,
+                        color: GraphiteTheme.errorRed,
+                        size: 36,
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'Daily Cash is taking too long to load. One of the record sources may be unavailable — check your connection and try again.',
+                        style: TextStyle(color: GraphiteTheme.slate),
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 16),
+                      ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppTheme.primaryCyan,
+                          foregroundColor: Colors.black,
+                        ),
+                        onPressed: _retryLoad,
+                        child: const Text('Retry'),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
             return const AppLoadingIndicator(message: 'Counting the drawer…');
           }
           if (snap.hasError) {
@@ -319,6 +388,15 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
             const SizedBox(height: AppTheme.spacingM),
             _buildCountedCard(s),
           ],
+          // Drawer corrections, listed individually and read-only: each
+          // correction's reason, time and signed amount. No edit or
+          // delete here — a wrong correction is fixed by adding a
+          // counter-correction, so the audit trail stays intact.
+          if (s.todaysEvents
+              .any((e) => e.kind == CashFlowKind.adjustment)) ...[
+            const SizedBox(height: AppTheme.spacingM),
+            _buildAdjustmentsCard(s),
+          ],
           const SizedBox(height: AppTheme.spacingM),
           _buildDetailList(s),
           const SizedBox(height: AppTheme.spacingM),
@@ -426,6 +504,77 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
             signed: true,
             goodWhenZero: true,
           ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAdjustmentsCard(DailyCashSummary s) {
+    final adjustments = s.todaysEvents
+        .where((e) => e.kind == CashFlowKind.adjustment)
+        .toList();
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'DRAWER CORRECTIONS · THIS DAY',
+            style: GraphiteTheme.metricLabel,
+          ),
+          const SizedBox(height: 8),
+          ...adjustments.map((e) {
+            final added = e.amount >= 0;
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Row(
+                children: [
+                  Icon(
+                    added
+                        ? CupertinoIcons.plus_circle_fill
+                        : CupertinoIcons.minus_circle_fill,
+                    color: added
+                        ? AppTheme.successGreen
+                        : GraphiteTheme.redAccent,
+                    size: 16,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          e.label,
+                          style: const TextStyle(
+                            color: GraphiteTheme.platinumLight,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        if ((e.detail ?? '').isNotEmpty)
+                          Text(
+                            e.detail!,
+                            style: const TextStyle(
+                              color: GraphiteTheme.slate,
+                              fontSize: 11,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    '${added ? '+' : '−'}${_money(e.amount.abs())}',
+                    style: TextStyle(
+                      color: added
+                          ? AppTheme.successGreen
+                          : GraphiteTheme.redAccent,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          }),
         ],
       ),
     );
@@ -740,6 +889,39 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                       final reason = reasonCtrl.text.trim().isEmpty
                           ? 'Drawer correction'
                           : reasonCtrl.text.trim();
+                      // Corrections carry forward into every later day,
+                      // so confirm before writing one.
+                      final confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (dialogCtx) => AlertDialog(
+                          backgroundColor: AppTheme.surfaceDark,
+                          title: const Text('Save this correction?'),
+                          content: Text(
+                            '${added ? 'Add' : 'Remove'} ${_money(amount)} '
+                            '${added ? 'to' : 'from'} the drawer on '
+                            '${_dateLabel(_selectedDate)}.\n\n'
+                            'Reason: $reason\n\n'
+                            'The correction applies to this day and carries forward into every later day.',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () =>
+                                  Navigator.pop(dialogCtx, false),
+                              child: const Text('Go back'),
+                            ),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.primaryCyan,
+                                foregroundColor: Colors.black,
+                              ),
+                              onPressed: () =>
+                                  Navigator.pop(dialogCtx, true),
+                              child: const Text('Save correction'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirmed != true) return;
                       try {
                         await context
                             .read<FirebaseService>()

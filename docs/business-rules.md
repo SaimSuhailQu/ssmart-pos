@@ -124,9 +124,31 @@ both test suites with identical vectors (see §7).
   first, allowlist-filtered writes to the real namespace). The
   desktop restores a SQLite file from the in-app Backups dialog
   (pre-restore safety backup + atomic swap + relaunch).
+- Desktop "Back up now" (v2.7.5): takes a fresh local snapshot
+  first, then uploads it — it never uploads a hours-old daily file
+  and calls it the current backup.
 - A backup you cannot restore from is not a backup: every backup
   feature ships with its restore path tested (see
   `docs/RESTORE_DRILL.md`).
+
+## 8. Checkout, holds & manual closings (v2.7.5)
+
+- A receipt printed from the tender screen before the sale is saved
+  is a PREVIEW: it carries no sale number (prints as WALK-IN). No
+  bill number is ever claimed before the sale exists. The numbered
+  receipt prints only after the sale is saved.
+- A failed receipt print never fails the sale. The sale stays saved
+  and the cashier is told the bill did not print, with the reprint
+  path (Sales Records → Reprint) named.
+- Resuming a held order never discards the current cart: resume is
+  refused while the cart has items (hold or clear it first).
+- Manual daily-closing sale: when a total AND cash/online splits are
+  both entered, the splits must sum to the total (to the paisa) or
+  the entry is refused. A total alone books as one Cash payment;
+  splits alone define the total.
+- Manual "Sync now" runs exactly one full bidirectional pass and
+  reports whether sync is even running; it never starts a second
+  sync worker.
 
 ## 6. Licensing & identity
 

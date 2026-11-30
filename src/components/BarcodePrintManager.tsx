@@ -79,8 +79,10 @@ export const BarcodePrintManager: React.FC = () => {
   const totalLabels = printQueue.reduce((sum, item) => sum + item.count, 0);
   const totalPages = Math.ceil(totalLabels / 100);
 
-  // Check if product is already in queue
-  const isInQueue = (productId: number) => printQueue.some(item => item.product.id === productId);
+  // Check if product is already in queue — O(1) Set lookup (v2.7.5),
+  // not a linear scan per rendered row.
+  const queuedIds = useMemo(() => new Set(printQueue.map((item) => item.product.id)), [printQueue]);
+  const isInQueue = (productId: number) => queuedIds.has(productId);
 
   // Execute batch print
   const handlePrint = async () => {

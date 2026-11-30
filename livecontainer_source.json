@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.4",
-      "versionDate": "2026-11-30T18:18:00Z",
-      "versionDescription": "SSmart POS v2.7.4 — Daily Cash restarts at Rs. 0 on the 1st of every month, automatically, with a previous-month summary card; same rule on phone and laptop.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.4/ssmartpos.ipa",
+      "version": "2.7.5",
+      "versionDate": "2026-11-30T21:15:00Z",
+      "versionDescription": "SSmart POS v2.7.5 — whole-app sweep: faster laptop (paged sales, ranged analytics, new indexes), khata ledger fix, checkout guards, print-preview fix, Sync now button; same rules on phone and laptop.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.5/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.5 Released!",
+      "identifier": "release-v2.7.5",
+      "caption": "SSmart POS v2.7.5 Update — faster laptop, khata ledger fix, checkout guards, print-preview fix, Sync now button",
+      "date": "2026-12-01",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.4 Released!",
       "identifier": "release-v2.7.4",

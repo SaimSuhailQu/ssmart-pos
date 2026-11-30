@@ -1197,7 +1197,10 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
 
                         Navigator.pop(ctx);
                         await context.read<FirebaseService>().saveVendorPurchaseOrder(
-                          id: po?.id.toString(),
+                          // The PO node key, not the legacy numeric id:
+                          // push-key POs parse to id 0, so saving under
+                          // "0" created a duplicate instead of editing.
+                          id: po?.key,
                           vendorId: po?.vendorId ?? prefillVendor?.id,
                           vendorName: name,
                           contactPerson: contactCtrl.text.trim().isNotEmpty ? contactCtrl.text.trim() : name,

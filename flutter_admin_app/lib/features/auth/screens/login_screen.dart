@@ -25,6 +25,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool _isLoading = false;
   bool _googleLoading = false;
+  bool _resetSending = false;
   bool _obscurePassword = true;
   String? _errorMessage;
 
@@ -70,6 +71,43 @@ class _LoginScreenState extends State<LoginScreen> {
         _errorMessage = 'An unexpected error occurred. Please try again.';
         _isLoading = false;
       });
+    }
+  }
+
+  /// Forgot password: send a reset email to the address typed above,
+  /// using the existing AuthService method. No account state changes
+  /// here — Firebase sends the reset link.
+  Future<void> _handleForgotPassword() async {
+    final email = _emailController.text.trim();
+    if (email.isEmpty || !email.contains('@')) {
+      setState(() {
+        _errorMessage = 'Enter your email address above first, then tap Forgot password.';
+      });
+      return;
+    }
+    setState(() {
+      _errorMessage = null;
+      _resetSending = true;
+    });
+    try {
+      await context.read<AuthService>().sendPasswordResetEmail(email);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Password reset email sent to $email. Check your inbox.'),
+          backgroundColor: AppTheme.successGreen,
+        ),
+      );
+    } on AuthException catch (e) {
+      if (!mounted) return;
+      setState(() => _errorMessage = e.message);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = 'Could not send the reset email. Please try again.';
+      });
+    } finally {
+      if (mounted) setState(() => _resetSending = false);
     }
   }
 
@@ -290,6 +328,21 @@ class _LoginScreenState extends State<LoginScreen> {
                         }
                         return null;
                       },
+                    ),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton(
+                        onPressed: (_isLoading || _googleLoading || _resetSending)
+                            ? null
+                            : _handleForgotPassword,
+                        child: Text(
+                          _resetSending ? 'Sending…' : 'Forgot password?',
+                          style: AppTheme.bodyMedium.copyWith(
+                            color: AppTheme.primaryCyan,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
                     ),
                     const SizedBox(height: AppTheme.spacingXL),
 

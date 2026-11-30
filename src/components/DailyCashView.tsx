@@ -37,54 +37,82 @@ export const DailyCashView: React.FC = () => {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedDay, setSelectedDay] = useState(() => localDayKey(new Date()));
 
-  const load = useCallback(async () => {
+  // Windowed load (v2.7.5): the monthly-reset rule means a day's
+  // opening counts events from its own month only, and the view also
+  // shows the previous month's summary — so only [previous month ..
+  // end of selected month] is fetched instead of all history. The
+  // window follows the selected month as the user navigates.
+  const rangeForDay = useCallback((day: string): { from: string; to: string } => {
+    const monthKey = day.slice(0, 7);
+    const [y, m] = monthKey.split('-').map(Number);
+    const prev = m === 1 ? `${y - 1}-12-01` : `${y}-${String(m - 1).padStart(2, '0')}-01`;
+    const next = m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+    return { from: prev, to: next };
+  }, []);
+
+  const load = useCallback(async (day: string) => {
     try {
-      setRows(await window.api.getDailyCashData());
+      setRows(await window.api.getDailyCashData(rangeForDay(day)));
       setLoadError(null);
     } catch (err) {
       console.error('Failed to load daily cash data:', err);
       setLoadError('Could not load the drawer data. Try Refresh.');
     }
-  }, []);
+  }, [rangeForDay]);
 
   useEffect(() => {
-    load();
-  }, [load]);
+    load(selectedDay);
+    // Mount only: month navigation has its own effect below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Reload when the selected month changes (the window moves); day
+  // moves inside a month reuse the loaded rows.
+  const selectedMonth = selectedDay.slice(0, 7);
+  useEffect(() => {
+    load(selectedDay);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedMonth]);
 
   // A khata entry or vendor payment added on this laptop (or synced in
   // while the app was in the background) must show the moment the
   // shopkeeper looks at the drawer again — reload on window focus too,
   // not only when the tab is first opened.
   useEffect(() => {
-    const onFocus = () => load();
+    const onFocus = () => load(selectedDay);
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
     return () => {
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onFocus);
     };
-  }, [load]);
+  }, [load, selectedDay]);
+
+  // The full event list is built once per load and shared by both
+  // summaries (v2.7.5: it was rebuilt from all history twice per
+  // render, once per summary).
+  const events = useMemo(() => (rows ? buildCashFlowEvents(rows) : null), [rows]);
 
   const summary = useMemo(() => {
-    if (!rows) return null;
-    return summarizeDailyCash(selectedDay, buildCashFlowEvents(rows), rows.closings);
-  }, [rows, selectedDay]);
+    if (!rows || !events) return null;
+    return summarizeDailyCash(selectedDay, events, rows.closings);
+  }, [rows, events, selectedDay]);
 
   // Previous-month totals, shown only while viewing the current
   // month: the running balance restarts on the 1st, so last month
   // gets its own summary card. Tapping it jumps to that month's
   // last day, so the day arrows walk back through it.
   const prevMonthSummary = useMemo(() => {
-    if (!rows) return null;
+    if (!rows || !events) return null;
     const todayKey = localDayKey(new Date());
     if (selectedDay.slice(0, 7) !== todayKey.slice(0, 7)) return null;
     const s = summarizeMonthCash(
       previousMonthKey(selectedDay),
-      buildCashFlowEvents(rows),
+      events,
       rows.closings,
     );
     return s.hasActivity ? s : null;
-  }, [rows, selectedDay]);
+  }, [rows, events, selectedDay]);
 
   const dayLabel = useMemo(() => {
     const d = new Date(`${selectedDay}T12:00:00`);
@@ -138,7 +166,7 @@ export const DailyCashView: React.FC = () => {
             <ChevronRight size={18} />
           </button>
           <button
-            onClick={load}
+            onClick={() => load(selectedDay)}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold text-content-secondary hover:bg-canvas-card/60 cursor-pointer"
             title="Reload from the local database"
           >

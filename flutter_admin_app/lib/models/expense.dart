@@ -1,5 +1,12 @@
 class ExpenseModel {
   final int id;
+
+  /// Realtime Database node key under `expenses/` — the authoritative path
+  /// segment for delete/update. It is the map key the record was read
+  /// under, which for desktop-written rows is NOT the numeric [id]
+  /// (desktop rows are keyed by SQLite id while the stored `id` field
+  /// can be a different value, so delete/update under [id] missed).
+  final String key;
   final double amount;
   final String description;
   final String category;
@@ -8,18 +15,23 @@ class ExpenseModel {
 
   String get date => timestamp;
 
+  /// The DB path segment to use for mutations.
+  String get dbKey => key;
+
   ExpenseModel({
     required this.id,
+    String? key,
     required this.amount,
     required this.description,
     required this.category,
     required this.loggedBy,
     required this.timestamp,
-  });
+  }) : key = (key != null && key.isNotEmpty) ? key : id.toString();
 
   factory ExpenseModel.fromJson(String id, Map<dynamic, dynamic> json) {
     return ExpenseModel(
       id: int.tryParse(id) ?? (json['id'] is int ? json['id'] : 0),
+      key: id,
       amount: (json['amount'] is num) ? (json['amount'] as num).toDouble() : 0.0,
       description: json['description']?.toString() ?? '',
       category: json['category']?.toString() ?? 'Others',

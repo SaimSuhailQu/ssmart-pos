@@ -15,10 +15,19 @@ const SALT = 'ssmart-pos/secure-cache/v1';
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
+const keyCache = new Map<string, Buffer>();
 function cacheKey(fingerprint: string): Buffer {
-  // Double-hash the fingerprint so the KDF input is never the raw fp.
-  const material = createHash('sha256').update(`cache:${fingerprint}`).digest('hex');
-  return scryptSync(material, SALT, 32);
+  // v2.7.5: scrypt is ~50 ms per call and every cache read/write
+  // re-derives it. The derivation is pure, so keep one key per
+  // fingerprint for the life of the process (at most two exist).
+  let key = keyCache.get(fingerprint);
+  if (!key) {
+    // Double-hash the fingerprint so the KDF input is never the raw fp.
+    const material = createHash('sha256').update(`cache:${fingerprint}`).digest('hex');
+    key = scryptSync(material, SALT, 32);
+    keyCache.set(fingerprint, key);
+  }
+  return key;
 }
 
 function pathFor(name: string): string {

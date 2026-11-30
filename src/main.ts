@@ -6,18 +6,18 @@ import { initDb, isTestProfile, getAllProducts, getProductByBarcode, saveSale, g
   getAllCustomers, getCustomerByPhone, addCustomer, updateCustomer, deleteCustomer,
   getCustomerKhataEntries, addCustomerLoanPayment, addCustomerLoanEntry, updateCustomerKhataEntry, deleteCustomerKhataEntry,
   verifyUserPin, clockIn, clockOut, getActiveShift, getSalesAnalytics,
-  getAllUsers, addUser, updateUser, deleteUser, changeUserPin, getAllSales, deleteSale, returnSaleItems,
+  getAllUsers, addUser, updateUser, deleteUser, changeUserPin, getAllSales, getSalesPage, getSalesStats, getSalesExport, deleteSale, returnSaleItems,
   getAllExpenses, addExpense, updateExpense, deleteExpense,
   getAllVendors, addVendor, updateVendor, deleteVendor,  getAllPurchaseOrders, createPurchaseOrder, receivePurchaseOrder, deletePurchaseOrder,
   addVendorPayment, deleteVendorPayment, updateVendorPayment, deleteVendorOrderEntry, updateVendorOrderEntry,
   getVendorPayments, getVendorOrderEntries, getDailyCashRows, getAllDailyClosings, getAllItemsToBring, addManualDailyClosingSale, getSetting, setSetting } from './db';
 import { printReceipt, printBarcode, printBarcodesBatchA4 } from './printer';
-import { startSyncWorker, setTenant, syncProductsToCloud, deleteProductFromCloud, syncCustomersToCloud, syncCustomerKhataToCloud, deleteCustomerKhataEntryFromCloud, deleteCustomerFromCloud, clearAllKhataFromCloudAndLocal, syncVendorsToCloud, syncExpensesToCloud, syncSalesToCloud, deleteSaleFromCloud } from './syncEngine';
+import { startSyncWorker, setTenant, syncProductsToCloud, deleteProductFromCloud, syncCustomersToCloud, syncCustomerKhataToCloud, deleteCustomerKhataEntryFromCloud, deleteCustomerFromCloud, clearAllKhataFromCloudAndLocal, syncVendorsToCloud, syncExpensesToCloud, syncSalesToCloud, deleteSaleFromCloud, requestFullSync } from './syncEngine';
 import { sendWhatsAppMessage } from './whatsappService';
 import { setupAutoUpdater, checkForUpdatesManual, quitAndInstallUpdate } from './updater';
 import { checkLicense, computeFingerprint, scheduleRevalidation, shutdownLicensing, LicenseState } from './licensing';
 import { registerLicensingIpc } from './main/licensing/ipc';
-import { startBackupScheduler, listLocalBackups, restoreBackup } from './main/db/backup';
+import { startBackupScheduler, listLocalBackups, restoreBackup, createBackup } from './main/db/backup';
 import { getCloudBackupStatus, uploadLatestLocalBackup } from './main/db/driveBackup';
 import { evaluateLicense } from './main/licensing/licenseManager';
 import {
@@ -176,10 +176,6 @@ app.on('ready', () => {
   // Initialize SQLite
   initDb();
 
-  // Daily automatic backups (live-safe, retained 30 days). Must run after
-  // initDb so the database handle exists.
-  startBackupScheduler();
-
   // Fail-safe print spooler: SQLite-persisted queue with retry/backoff.
   initPrintSpooler();
   configurePrinterTransports();
@@ -238,6 +234,12 @@ app.on('ready', () => {
   }
 
   createWindow();
+
+  // Daily automatic backups (live-safe, retained 30 days). Started
+  // after the window exists (v2.7.5): the first due-check copies the
+  // whole database file and does not belong on the startup path.
+  // Deferring it by seconds changes nothing — the check is daily.
+  setTimeout(() => startBackupScheduler(), 10_000).unref();
 
   // Focus the existing window when a second launch is attempted
   app.on('second-instance', () => {
@@ -299,12 +301,21 @@ ipcMain.handle('checkout', async (_event, data: unknown) => {
 
     // Receipt: ESC/POS spooler when a network printer is configured,
     // otherwise the legacy OS-driver HTML path (unchanged behavior).
+    // A failed print must never fail the sale — but the cashier must
+    // be told, or the customer leaves without a bill (v2.7.5).
+    let printFailed = false;
     if (!paymentData.skipReceipt) {
       const jobId = enqueueReceiptJob(items, paymentData, saleId, cashierName);
       if (jobId === null) {
-        printReceipt(items, paymentData, saleId, cashierName).catch(printErr => {
+        try {
+          // printReceipt resolves false (not a throw) when the driver
+          // dispatch fails — the boolean is the failure signal.
+          const printed = await printReceipt(items, paymentData, saleId, cashierName);
+          if (!printed) printFailed = true;
+        } catch (printErr) {
+          printFailed = true;
           console.warn('Background receipt print warning:', printErr);
-        });
+        }
       }
     }
 
@@ -313,7 +324,7 @@ ipcMain.handle('checkout', async (_event, data: unknown) => {
       syncCustomersToCloud(true).catch(e => console.warn('Customer sync err on checkout:', e));
     }
 
-    return { success: true, saleId };
+    return { success: true, saleId, printFailed };
   } catch (err: unknown) {
     console.error('Checkout error:', err);
     const errMessage = err instanceof Error ? err.message : String(err);
@@ -571,8 +582,42 @@ ipcMain.handle('get-sales-analytics', () => {
   return getSalesAnalytics();
 });
 
+// Manual "Sync now" (v2.7.5): one on-demand full pass. Safe to call
+// when sync never started — requestFullSync returns false then.
+ipcMain.handle('sync-now', async () => {
+  return { started: await requestFullSync() };
+});
+
 ipcMain.handle('get-all-sales', () => {
   return getAllSales();
+});
+
+// Paged sales for the records view (v2.7.5): the view used to load
+// the whole history on every open. Filter + validation mirror the
+// other handlers; limit is capped so a bad renderer call cannot ask
+// for the full history through this path.
+ipcMain.handle('get-sales-page', (_event, filter: unknown, limit: unknown, offset: unknown) => {
+  const f = (filter ?? {}) as { search?: unknown; status?: unknown };
+  return getSalesPage(
+    {
+      search: typeof f.search === 'string' ? f.search : undefined,
+      status: typeof f.status === 'string' ? f.status : undefined,
+    },
+    vInt(limit, 'limit', { min: 1, max: 200 }),
+    vInt(offset, 'offset', { min: 0 }),
+  );
+});
+
+ipcMain.handle('get-sales-stats', () => {
+  return getSalesStats();
+});
+
+ipcMain.handle('get-sales-export', (_event, filter: unknown) => {
+  const f = (filter ?? {}) as { search?: unknown; status?: unknown };
+  return getSalesExport({
+    search: typeof f.search === 'string' ? f.search : undefined,
+    status: typeof f.status === 'string' ? f.status : undefined,
+  });
 });
 
 ipcMain.handle('return-sale-items', (_event, saleId: unknown, returnsList: unknown) => {
@@ -608,8 +653,14 @@ ipcMain.handle('get-all-expenses', () => {
   return getAllExpenses();
 });
 
-ipcMain.handle('get-daily-cash-data', () => {
-  return getDailyCashRows();
+ipcMain.handle('get-daily-cash-data', (_event, range: unknown) => {
+  // Optional { from, to } bare-date bounds (v2.7.5): the view loads
+  // only the viewed month plus the previous month instead of all
+  // history. Without a range the full history loads, as before.
+  const r = (range ?? {}) as { from?: unknown; to?: unknown };
+  const from = typeof r.from === 'string' && r.from ? vStr(r.from, 'from', 10) : undefined;
+  const to = typeof r.to === 'string' && r.to ? vStr(r.to, 'to', 10) : undefined;
+  return getDailyCashRows(from, to);
 });
 
 ipcMain.handle('get-daily-closings', () => {
@@ -832,7 +883,15 @@ ipcMain.handle('restore-backup', async (_event, name: unknown) => {
 
 ipcMain.handle('get-cloud-backup-status', () => getCloudBackupStatus());
 
-ipcMain.handle('upload-cloud-backup-now', async () => uploadLatestLocalBackup());
+ipcMain.handle('upload-cloud-backup-now', async () => {
+  // "Back up now" must upload THIS moment's data (v2.7.5): the old
+  // handler uploaded the newest local backup file, which the daily
+  // scheduler may have written hours ago. Take a fresh snapshot
+  // first; the upload dedupes by file name, so the fresh file wins.
+  const fresh = await createBackup('manual');
+  if (!fresh) return { ok: false, error: 'local-backup-failed' };
+  return uploadLatestLocalBackup();
+});
 
 app.on('will-quit', (): void => {
   void shutdownLicensing().catch(() => undefined);

@@ -489,20 +489,37 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
 
                       Navigator.pop(ctx);
                       final fb = context.read<FirebaseService>();
-                      if (isEdit) {
-                        await fb.updateExpense(
-                          id: expense.id.toString(),
-                          amount: amount,
-                          description: desc,
-                          category: cat,
+                      try {
+                        if (isEdit) {
+                          // Node key, not the numeric id: desktop-written
+                          // rows live under a different key than their
+                          // stored id, and updating under the id missed.
+                          await fb.updateExpense(
+                            id: expense.dbKey,
+                            amount: amount,
+                            description: desc,
+                            category: cat,
+                          );
+                        } else {
+                          await fb.addExpense(
+                            amount: amount,
+                            description: desc,
+                            category: cat,
+                            loggedBy: 'Mobile Admin',
+                          );
+                        }
+                      } catch (e) {
+                        // Never show a false success: a failed write used
+                        // to fall through to the success overlay below.
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                                'Could not save the expense: $e'),
+                            backgroundColor: AppTheme.errorRed,
+                          ),
                         );
-                      } else {
-                        await fb.addExpense(
-                          amount: amount,
-                          description: desc,
-                          category: cat,
-                          loggedBy: 'Mobile Admin',
-                        );
+                        return;
                       }
 
                       if (!context.mounted) return;
@@ -550,7 +567,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     );
     if (confirmed != true) return false;
     try {
-      await context.read<FirebaseService>().deleteExpense(expense.id.toString());
+      await context.read<FirebaseService>().deleteExpense(expense.dbKey);
     } catch (e) {
       if (!context.mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
