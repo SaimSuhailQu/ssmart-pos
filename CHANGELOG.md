@@ -4,6 +4,15 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.3] — 2026-11-30
+
+### Fix: v2.7.2 would not compile
+
+- `dailyCashResetDay` was declared `const`, but `DateTime` has no
+  const constructor — the Flutter test job failed to compile and no
+  v2.7.2 phone/laptop app was built. One-line fix: `final` instead
+  of `const`. Everything else is identical to v2.7.2.
+
 ## [2.7.2] — 2026-11-30
 
 ### Daily Cash fresh start: restart the running total from 1 Dec 2026

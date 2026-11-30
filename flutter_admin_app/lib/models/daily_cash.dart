@@ -149,8 +149,9 @@ class DailyCashReset {
 
 /// The effective day of the shop's fresh start: 1 December 2026.
 /// Days before it keep their history; the running total restarts at 0
-/// from this day.
-const DateTime dailyCashResetDay = DateTime(2026, 12, 1);
+/// from this day. (DateTime has no const constructor, so this is a
+/// final, not a const.)
+final DateTime dailyCashResetDay = DateTime(2026, 12, 1);
 
 /// 'YYYY-MM-DD' key for a local calendar day. Built by hand, like
 /// [closingDateKeyDay] in reverse: no Date parse, no UTC shift.
