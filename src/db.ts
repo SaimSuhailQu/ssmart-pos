@@ -5,6 +5,7 @@ import { app } from 'electron';
 import { Product, CartItem, PaymentEntry, Payment, Sale, SaleItem, Customer, CustomerKhataEntry, PurchaseOrder, PurchaseOrderItem, VendorPayment, VendorOrderEntry } from './types';
 import { hashPin, authenticatePin, toSafeUser, isHashed } from './main/security/pinAuth';
 import { validatePin } from './core/validation';
+import { isRealCustomerPhone } from './core/customerSync';
 
 // Setup database in user data directory
 const userDataPath = app.getPath('userData');
@@ -70,7 +71,8 @@ export function initDb() {
       phone TEXT UNIQUE,
       email TEXT,
       points INTEGER DEFAULT 0,
-      balance REAL DEFAULT 0
+      balance REAL DEFAULT 0,
+      updated_at INTEGER NOT NULL DEFAULT 0
     );
 
     CREATE TABLE IF NOT EXISTS customer_khata_entries (
@@ -253,6 +255,15 @@ export function initDb() {
   const saleItemCols = db.prepare(`PRAGMA table_info(sale_items)`).all() as Array<{ name: string }>;
   if (!saleItemCols.some((c) => c.name === 'product_name')) {
     db.exec('ALTER TABLE sale_items ADD COLUMN product_name TEXT');
+  }
+
+  // Migration: last-edit stamp on customers (v2.6.11). Cloud-first sync
+  // compares updated_at so a stale device can never overwrite a newer
+  // edit from another device; existing rows start at 0 (unknown age)
+  // and are stamped by the next real edit or ingest.
+  const customerCols = db.prepare(`PRAGMA table_info(customers)`).all() as Array<{ name: string }>;
+  if (!customerCols.some((c) => c.name === 'updated_at')) {
+    db.exec('ALTER TABLE customers ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0');
   }
 
   // Seed default admin and cashier if users table is empty.
@@ -737,58 +748,68 @@ export function getCustomerByPhone(phone: string) {
 
 export function addCustomer(customer: { name: string, phone?: string, email?: string, points?: number, balance?: number }) {
   const cleanPhone = customer.phone && customer.phone.trim().length > 0 ? customer.phone.trim() : null;
-  const insert = db.prepare('INSERT INTO customers (name, phone, email, points, balance) VALUES (?, ?, ?, ?, ?)');
-  const info = insert.run(customer.name, cleanPhone, customer.email || '', customer.points || 0, customer.balance || 0);
+  const insert = db.prepare('INSERT INTO customers (name, phone, email, points, balance, updated_at) VALUES (?, ?, ?, ?, ?, ?)');
+  const info = insert.run(customer.name, cleanPhone, customer.email || '', customer.points || 0, customer.balance || 0, Date.now());
   return info.lastInsertRowid;
 }
 
 export function updateCustomer(id: number, customer: { name: string, phone?: string, email?: string, points: number }) {
   const cleanPhone = customer.phone && customer.phone.trim().length > 0 ? customer.phone.trim() : null;
-  const update = db.prepare('UPDATE customers SET name = ?, phone = ?, email = ?, points = ? WHERE id = ?');
-  const info = update.run(customer.name, cleanPhone, customer.email || '', customer.points, id);
+  const update = db.prepare('UPDATE customers SET name = ?, phone = ?, email = ?, points = ?, updated_at = ? WHERE id = ?');
+  const info = update.run(customer.name, cleanPhone, customer.email || '', customer.points, Date.now(), id);
   return info.changes > 0;
 }
 
-export function upsertCustomer(c: { id?: number, name: string, phone?: string, email?: string, points?: number, balance?: number }) {
+export function upsertCustomer(c: { id?: number, name: string, phone?: string, email?: string, points?: number, balance?: number, updatedAt?: number }) {
   const cleanPhone = c.phone && c.phone.trim().length > 0 ? c.phone.trim() : null;
   const points = Number(c.points) || 0;
   const balance = Number(c.balance) || 0;
+  // Ingest passes the cloud stamp so the guard in syncEngine can compare
+  // ages; an explicit 0 means "unknown age" (legacy row) and is kept as 0
+  // rather than stamped "now", or a legacy row would look newer than the
+  // cloud and overwrite the next phone edit. Local callers omit the
+  // stamp and the edit is stamped "now".
+  const stamp = c.updatedAt === undefined ? Date.now() : Math.max(0, Math.floor(c.updatedAt));
 
   let existing: Customer | undefined = undefined;
   if (c.id && c.id > 0) {
     existing = db.prepare('SELECT * FROM customers WHERE id = ?').get(c.id) as Customer | undefined;
   }
-  if (!existing && cleanPhone) {
+  // Phone matching is identity matching: only a real number may merge
+  // rows. Placeholders ("0", "00", all-zero numbers) are stored when no
+  // number is known, and matching on them merged unrelated customers
+  // into one row (v2.6.11: Nayar / Babu Papr Wala, both phone "0").
+  if (!existing && isRealCustomerPhone(cleanPhone)) {
     existing = db.prepare('SELECT * FROM customers WHERE phone = ?').get(cleanPhone) as Customer | undefined;
   }
 
   if (existing) {
     db.prepare(`
-      UPDATE customers 
-      SET name = ?, phone = COALESCE(?, phone), email = ?, points = ?
+      UPDATE customers
+      SET name = ?, phone = COALESCE(?, phone), email = ?, points = ?, updated_at = ?
       WHERE id = ?
-    `).run(c.name || existing.name, cleanPhone, c.email ?? existing.email ?? '', points, existing.id);
+    `).run(c.name || existing.name, cleanPhone, c.email ?? existing.email ?? '', points, stamp, existing.id);
     return existing.id;
   } else {
     if (c.id && c.id > 0) {
       try {
         db.prepare(`
-          INSERT INTO customers (id, name, phone, email, points, balance)
-          VALUES (?, ?, ?, ?, ?, ?)
-        `).run(c.id, c.name, cleanPhone, c.email || '', points, balance);
+          INSERT INTO customers (id, name, phone, email, points, balance, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?)
+        `).run(c.id, c.name, cleanPhone, c.email || '', points, balance, stamp);
         return c.id;
       } catch {
         const res = db.prepare(`
-          INSERT INTO customers (name, phone, email, points, balance)
-          VALUES (?, ?, ?, ?, ?)
-        `).run(c.name, cleanPhone, c.email || '', points, balance);
+          INSERT INTO customers (name, phone, email, points, balance, updated_at)
+          VALUES (?, ?, ?, ?, ?, ?)
+        `).run(c.name, cleanPhone, c.email || '', points, balance, stamp);
         return res.lastInsertRowid as number;
       }
     } else {
       const res = db.prepare(`
-        INSERT INTO customers (name, phone, email, points, balance)
-        VALUES (?, ?, ?, ?, ?)
-      `).run(c.name, cleanPhone, c.email || '', points, balance);
+        INSERT INTO customers (name, phone, email, points, balance, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(c.name, cleanPhone, c.email || '', points, balance, stamp);
       return res.lastInsertRowid as number;
     }
   }

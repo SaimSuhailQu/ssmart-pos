@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.6.10",
-      "versionDate": "2026-11-30T02:30:00Z",
-      "versionDescription": "SSmart POS v2.6.10 — Robust cards with no overflowing text; Transactions pages at 50; phone sync-health strip; laptop per-section sync times and view-only Daily Records.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.6.10/ssmartpos.ipa",
+      "version": "2.6.11",
+      "versionDate": "2026-11-30T09:04:00Z",
+      "versionDescription": "SSmart POS v2.6.11 — Cloud-first customer sync: stale devices can't overwrite phone edits, deletes stay deleted, placeholder phones no longer merge customers.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.6.11/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.6.11 Released!",
+      "identifier": "release-v2.6.11",
+      "caption": "SSmart POS v2.6.11 Update — cloud-first customer sync: stale devices can't overwrite phone edits; deletes stay deleted",
+      "date": "2026-11-30",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.6.10 Released!",
       "identifier": "release-v2.6.10",

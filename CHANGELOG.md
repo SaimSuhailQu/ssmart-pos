@@ -4,6 +4,37 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.6.11] — 2026-11-30
+
+### Cloud-first customer sync: a stale device can no longer overwrite the phone, and deletes stay deleted
+
+- **Cloud first, on both platforms.** Every customer sync cycle now pulls
+  the newest cloud state before pushing anything, and the push compares
+  against a fresh cloud read instead of a baseline learned at startup.
+  A rename or edit made on the phone can no longer be reverted to an old
+  desktop copy (the Nayar record, renamed back to an old desktop name
+  after a desktop sync, is the incident this fixes).
+- **Last-edit wins, by timestamp.** Every customer row now carries
+  `updated_at`, stamped by whichever device last edited it (profile edits
+  and balance writes on the phone; add/edit on the desktop). A device only
+  overwrites a cloud row when its copy is at least as new, and only applies
+  a cloud row when the cloud copy is at least as new. Legacy rows start at
+  0 and are stamped by their next real edit.
+- **Deletes propagate both ways.** Deleting a customer now writes a
+  `deleted_customers` tombstone (phone and desktop) before removing the
+  cloud rows, and the desktop honors tombstones before pushing — so
+  customers deleted on the phone no longer come back from a stale desktop
+  copy (Jane Smith), and desktop deletes now reach the phone too (they
+  were local-only before). The tombstone node needs its line in
+  `database.rules.json`, included here; it takes effect once the rules
+  deploy lands.
+- **Placeholder phones are no longer identity.** Matching rows by phone
+  now requires a real-looking number. Placeholder numbers ("0", "00",
+  all-zero numbers) stored when no number is known used to merge unrelated
+  customers into one row.
+- New pure-function tests for the sync decisions
+  (`tests/customerSync.test.ts`); desktop suite 29/29, typecheck clean.
+
 ## [2.6.10] — 2026-11-30
 
 ### Robust cards, no overflowing text, and the remaining requested features

@@ -39,6 +39,7 @@
     "customers":       { ".read": "auth != null", ".write": "auth != null" },
     "customer_khata":  { ".read": "auth != null", ".write": "auth != null" },
     "deleted_khata_entries": { ".read": "auth != null", ".write": "auth != null" },
+    "deleted_customers": { ".read": "auth != null", ".write": "auth != null" },
     "expenses":        { ".read": "auth != null", ".write": "auth != null" },
     "vendors":         { ".read": "auth != null", ".write": "auth != null" },
     "purchase_orders": { ".read": "auth != null", ".write": "auth != null" },

@@ -21,6 +21,9 @@ class FirebasePaths {
   static const String dailyClosings = 'daily_closings';
   static const String dailyCashAdjustments = 'daily_cash_adjustments';
   static const String itemsToBring = 'items_to_bring';
+  // Delete markers: a device deleting a customer writes here first so
+  // other devices honor the delete instead of re-uploading a stale copy.
+  static const String deletedCustomers = 'deleted_customers';
 
   /// Get sales path by ID
   static String saleById(String saleId) => '$sales/$saleId';

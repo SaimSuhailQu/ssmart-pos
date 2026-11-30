@@ -12,7 +12,7 @@ import { initDb, getAllProducts, getProductByBarcode, saveSale, getNextSaleId, a
   addVendorPayment, deleteVendorPayment, updateVendorPayment, deleteVendorOrderEntry, updateVendorOrderEntry,
   getVendorPayments, getVendorOrderEntries, getDailyCashRows, getAllDailyClosings, getAllItemsToBring, addManualDailyClosingSale, getSetting, setSetting } from './db';
 import { printReceipt, printBarcode, printBarcodesBatchA4 } from './printer';
-import { startSyncWorker, setTenant, syncProductsToCloud, deleteProductFromCloud, syncCustomersToCloud, syncCustomerKhataToCloud, deleteCustomerKhataEntryFromCloud, clearAllKhataFromCloudAndLocal, syncVendorsToCloud, syncExpensesToCloud, syncSalesToCloud, deleteSaleFromCloud } from './syncEngine';
+import { startSyncWorker, setTenant, syncProductsToCloud, deleteProductFromCloud, syncCustomersToCloud, syncCustomerKhataToCloud, deleteCustomerKhataEntryFromCloud, deleteCustomerFromCloud, clearAllKhataFromCloudAndLocal, syncVendorsToCloud, syncExpensesToCloud, syncSalesToCloud, deleteSaleFromCloud } from './syncEngine';
 import { sendWhatsAppMessage } from './whatsappService';
 import { setupAutoUpdater, checkForUpdatesManual, quitAndInstallUpdate } from './updater';
 import { checkLicense, computeFingerprint, scheduleRevalidation, shutdownLicensing, LicenseState } from './licensing';
@@ -462,7 +462,12 @@ ipcMain.handle('update-customer', async (_event, id: unknown, customer: unknown)
 });
 
 ipcMain.handle('delete-customer', async (_event, id: unknown) => {
-  const res = deleteCustomer(vInt(id, 'id', { min: 1 }));
+  const cid = vInt(id, 'id', { min: 1 });
+  // Cloud first: tombstone + cloud rows, so the phone and other devices
+  // drop the record too. The old handler deleted locally only, so the
+  // phone kept showing desktop-deleted customers forever.
+  deleteCustomerFromCloud(cid).catch(err => console.warn('Delete customer from cloud failed:', err));
+  const res = deleteCustomer(cid);
   syncCustomersToCloud(true).catch(err => console.warn('Sync customer failed:', err));
   return res;
 });

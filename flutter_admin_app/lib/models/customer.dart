@@ -11,6 +11,11 @@ class CustomerModel {
   final int points;
   final double balance;
 
+  /// Millisecond epoch of the last edit on any device; the desktop's
+  /// cloud-first sync compares it so a stale copy never overwrites a
+  /// newer edit. 0 means "unknown age" (rows written before v2.6.11).
+  final int updatedAt;
+
   CustomerModel({
     required this.id,
     String? key,
@@ -19,6 +24,7 @@ class CustomerModel {
     required this.email,
     required this.points,
     required this.balance,
+    this.updatedAt = 0,
   }) : key = (key != null && key.isNotEmpty) ? key : id;
 
   /// Convenience: the DB path segment to use for mutations.
@@ -32,6 +38,7 @@ class CustomerModel {
     String? email,
     int? points,
     double? balance,
+    int? updatedAt,
   }) {
     return CustomerModel(
       id: id ?? this.id,
@@ -41,6 +48,7 @@ class CustomerModel {
       email: email ?? this.email,
       points: points ?? this.points,
       balance: balance ?? this.balance,
+      updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
@@ -59,6 +67,9 @@ class CustomerModel {
       balance: (json['balance'] is num)
           ? (json['balance'] as num).toDouble()
           : (double.tryParse(json['balance']?.toString() ?? '0') ?? 0.0),
+      updatedAt: (json['updated_at'] is num)
+          ? (json['updated_at'] as num).toInt()
+          : (int.tryParse(json['updated_at']?.toString() ?? '0') ?? 0),
     );
   }
 }

@@ -107,6 +107,8 @@ export interface Customer {
   email?: string;
   points: number;
   balance?: number;
+  /** Millisecond epoch of the last edit on any device; cloud-first sync guard (v2.6.11). */
+  updated_at?: number;
 }
 
 export interface Vendor {

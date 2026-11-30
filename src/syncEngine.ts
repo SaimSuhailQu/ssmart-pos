@@ -1,6 +1,6 @@
 import { initializeApp, getApps } from 'firebase/app';
 import { getAuth, signInAnonymously } from 'firebase/auth';
-import { getDatabase, ref, set, update, get, onValue, onChildAdded, onChildChanged, onChildRemoved, Database } from 'firebase/database';
+import { getDatabase, ref, set, update, get, remove, onValue, onChildAdded, onChildChanged, onChildRemoved, Database } from 'firebase/database';
 import {
   getUnsyncedSales,
   markSaleAsSynced,
@@ -13,6 +13,7 @@ import {
   getAllCustomerKhataEntries,
   upsertCloudKhataEntry,
   deleteCustomerKhataBySyncId,
+  deleteCustomer,
   recalculateAllCustomerBalances,
   clearAllKhataRecords,
   getProductByBarcode,
@@ -33,6 +34,7 @@ import {
 import { Product, Expense, Customer, Vendor, PurchaseOrder, CustomerKhataEntry } from './types';
 import { createBatchQueue } from './core/batchQueue';
 import { createSyncHealth, SyncHealthSnapshot } from './core/syncHealth';
+import { parseCloudUpdatedAt, shouldApplyCloudCustomer, shouldPushCustomerRow } from './core/customerSync';
 
 // Firebase configuration injected at build-time by Vite
 const firebaseConfig = {
@@ -542,24 +544,72 @@ export async function syncCustomersToCloud(silent = false) {
     return { success: false, status: "OFFLINE" };
   }
   try {
+    // Cloud first, always: pull the newest cloud state (and honor delete
+    // tombstones) BEFORE pushing anything, so a stale local row can never
+    // overwrite a newer edit from the phone. This runs on every cycle,
+    // including IPC-triggered pushes that used to push without ingesting.
+    await ingestNode('customers', cp('customers'), ingestCustomers);
+    await processDeletedCustomerTombstones();
     recalculateAllCustomerBalances();
+
+    // Fresh cloud read for the push comparison — never the cached
+    // pushDelta baseline: a baseline learned at startup goes stale the
+    // moment the phone edits a customer, and pushing against it is what
+    // reverted phone renames to old desktop names.
+    let cloudSnap;
+    try {
+      cloudSnap = await get(ref(dbInstance, cp('customers')));
+    } catch (readErr) {
+      console.warn("Sync customers: could not read cloud state, skipping cycle:", readErr);
+      return { success: false, status: "OFFLINE" };
+    }
+    const cloudRows = new Map<string, { hash: number; updatedAt: number }>();
+    if (cloudSnap.exists() && cloudSnap.val() && typeof cloudSnap.val() === 'object') {
+      for (const [k, v] of Object.entries(cloudSnap.val() as Record<string, unknown>)) {
+        if (v !== null && typeof v === 'object') {
+          cloudRows.set(k, {
+            hash: hashValue(v),
+            updatedAt: parseCloudUpdatedAt((v as Record<string, unknown>).updated_at),
+          });
+        }
+      }
+    }
+
     const customers = getAllCustomers() as Customer[];
-    const pushed = await pushDelta(
-      'customers',
-      cp('customers'),
-      customers,
-      (c) => String(c.id),
-      (c) => ({
+    const updates: Record<string, unknown> = {};
+    for (const c of customers) {
+      const key = String(c.id);
+      if (deletedCustomerKeys.has(key)) continue;
+      const localUpdatedAt = Number(c.updated_at) || 0;
+      const cloud = cloudRows.get(key);
+      // Cloud newer: the phone edited this row after the desktop's copy
+      // was taken. Never overwrite it; ingest above already refreshed
+      // the local row, so the next cycle converges.
+      if (cloud && !shouldPushCustomerRow(localUpdatedAt, cloud.updatedAt)) continue;
+      const payload = {
         id: c.id,
         name: c.name,
         phone: c.phone || '',
         email: c.email || '',
         points: c.points || 0,
-        balance: c.balance || 0
-      }),
-      { deleteMissing: false }
-    );
-    if (pushed >= 0) recordSyncSuccess('customers');
+        balance: c.balance || 0,
+        updated_at: localUpdatedAt
+      };
+      if (!cloud || cloud.hash !== hashValue(payload)) {
+        updates[`${cp('customers')}/${key}`] = payload;
+      }
+    }
+
+    if (Object.keys(updates).length > 0) {
+      const keys = Object.keys(updates);
+      for (let i = 0; i < keys.length; i += CHUNK_SIZE) {
+        const chunk: Record<string, unknown> = {};
+        for (const k of keys.slice(i, i + CHUNK_SIZE)) chunk[k] = updates[k];
+        await update(ref(dbInstance), chunk);
+      }
+      console.log(`[customers] Cloud-first sync pushed ${keys.length} change(s).`);
+    }
+    recordSyncSuccess('customers');
     return { success: true, status: "ONLINE" };
   } catch (err) {
     console.error("Sync customers failed:", err);
@@ -709,6 +759,85 @@ export async function deleteCustomerKhataEntryFromCloud(customerId: number, sync
     }
   } catch (err) {
     console.warn("Delete khata entry from cloud warning:", err);
+    recordFailedWrite('khata');
+  }
+}
+
+// --- Customer tombstones (v2.6.11) ---------------------------------------
+// Deletes used to propagate in one direction only: the phone removed the
+// cloud row, the desktop never learned, and its next push re-uploaded its
+// stale local copy — deleted customers (Jane Smith, …) kept coming back,
+// and a stale desktop row could overwrite a newer phone edit. The fix
+// mirrors the khata tombstone pattern: whoever deletes a customer writes
+// `deleted_customers/<key>`, and every device honors it before pushing.
+// Tombstone writes are best-effort until the rules deploy lands (the node
+// needs its line in database.rules.json); the cloud-key removals below
+// work under the existing `customers` rules regardless.
+
+/** Customer keys currently tombstoned in the cloud, refreshed by processDeletedCustomerTombstones(). */
+const deletedCustomerKeys = new Set<string>();
+
+/** Delete every locally-stored customer the cloud has tombstoned. */
+async function processDeletedCustomerTombstones() {
+  if (!dbInstance) return;
+  await authReady(); // Rules require a device identity before any read.
+  try {
+    const snap = await get(ref(dbInstance, cp('deleted_customers')));
+    if (snap.exists() && snap.val()) {
+      const val = snap.val();
+      if (typeof val === 'object' && val !== null) {
+        for (const [key, v] of Object.entries(val as Record<string, unknown>)) {
+          // Flat shape: deleted_customers/<customerKey> = { deleted_at }.
+          // Liberal shape: deleted_customers/<group>/<customerKey> = true.
+          const subKeys =
+            v !== null && typeof v === 'object' && !('deleted_at' in (v as Record<string, unknown>))
+              ? Object.keys(v as Record<string, unknown>)
+              : [key];
+          for (const k of subKeys) {
+            deletedCustomerKeys.add(k);
+            const numericKey = Number(k);
+            if (!Number.isNaN(numericKey) && numericKey > 0) {
+              try {
+                deleteCustomer(numericKey);
+              } catch (err) {
+                console.warn(`Failed to delete tombstoned customer #${k}:`, err);
+              }
+            }
+          }
+        }
+      }
+    }
+  } catch (err) {
+    console.warn("Failed to process cloud deleted customers:", err);
+  }
+}
+
+/**
+ * Delete a customer everywhere: tombstone + cloud customer/khata rows.
+ * The local row is deleted by the caller (deleteCustomer); this only
+ * touches the cloud so the phone and other devices drop the record too.
+ * Previously the desktop delete was local-only, so the phone kept
+ * showing customers deleted on the desktop forever.
+ */
+export async function deleteCustomerFromCloud(customerId: number | string) {
+  if (!dbInstance) return;
+  await authReady(); // Rules require a device identity before any write.
+  const key = String(customerId);
+  try {
+    await set(ref(dbInstance, cp(`deleted_customers/${key}`)), { deleted_at: Date.now() });
+  } catch (err) {
+    console.warn("Delete customer tombstone warning:", err);
+  }
+  try {
+    await remove(ref(dbInstance, cp(`customers/${key}`)));
+  } catch (err) {
+    console.warn("Delete customer from cloud warning:", err);
+    recordFailedWrite('customers');
+  }
+  try {
+    await remove(ref(dbInstance, cp(`customer_khata/${key}`)));
+  } catch (err) {
+    console.warn("Delete customer khata from cloud warning:", err);
     recordFailedWrite('khata');
   }
 }
@@ -872,11 +1001,24 @@ function ingestCustomers(raw: unknown) {
     ? raw.filter(Boolean)
     : Object.entries(raw as Record<string, unknown>).map(([k, v]) => ({ id: k, ...(typeof v === 'object' && v !== null ? v : {}) }));
 
+  // Cloud-first guard: never let a cloud row overwrite a newer local edit.
+  // Local ages come from the rows themselves; a row the desktop edited
+  // (rename, phone, email) carries a newer updated_at than the cloud row
+  // it has not pushed yet, and the push below carries it up instead.
+  const localAges = new Map<string, number>();
+  for (const row of getAllCustomers() as Customer[]) {
+    localAges.set(String(row.id), Number(row.updated_at) || 0);
+  }
+
   for (const c of cloudCustomers) {
     if (!c || (!c.phone && !c.name)) continue;
+    const key = String(c.id);
+    if (deletedCustomerKeys.has(key)) continue;
     const custId = Number(c.id);
     const validId = !isNaN(custId) && custId > 0 ? custId : undefined;
     const cleanPhone = c.phone && String(c.phone).trim().length > 0 ? String(c.phone).trim() : undefined;
+    const cloudUpdatedAt = parseCloudUpdatedAt(c.updated_at);
+    if (validId !== undefined && !shouldApplyCloudCustomer(localAges.get(key), cloudUpdatedAt)) continue;
 
     try {
       upsertCustomer({
@@ -885,7 +1027,8 @@ function ingestCustomers(raw: unknown) {
         phone: cleanPhone,
         email: typeof c.email === 'string' ? c.email : '',
         points: Number(c.points) || 0,
-        balance: Number(c.balance) || 0
+        balance: Number(c.balance) || 0,
+        updatedAt: cloudUpdatedAt
       });
     } catch (err) {
       console.warn(`Failed to upsert cloud customer #${c.id}:`, err);
@@ -1088,6 +1231,7 @@ async function runFullSyncPass() {
   isSyncing = true;
   try {
     await ingestNode('products', cp('products'), ingestProducts);
+    await processDeletedCustomerTombstones();
     await ingestNode('customers', cp('customers'), ingestCustomers);
     await ingestNode('expenses', cp('expenses'), ingestExpenses);
     await ingestNode('vendors', cp('vendors'), ingestVendors);
@@ -1167,7 +1311,8 @@ export function startSyncWorker(
       ['daily_closings', cp('daily_closings')],
       ['daily_cash_adjustments', cp('daily_cash_adjustments')],
       ['items_to_bring', cp('items_to_bring')],
-      ['deleted_khata_entries', cp('deleted_khata_entries')]
+      ['deleted_khata_entries', cp('deleted_khata_entries')],
+      ['deleted_customers', cp('deleted_customers')]
     ];
 
     const ingestHandlers: Record<string, (raw: unknown) => void | Promise<void>> = {
@@ -1186,6 +1331,9 @@ export function startSyncWorker(
       },
       deleted_khata_entries: async () => {
         await processDeletedKhataTombstones();
+      },
+      deleted_customers: async () => {
+        await processDeletedCustomerTombstones();
       }
     };
 
