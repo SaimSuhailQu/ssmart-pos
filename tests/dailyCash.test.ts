@@ -11,8 +11,9 @@ import {
   dayKey,
   buildCashFlowEvents,
   summarizeDailyCash,
-  isValidReset,
-  type DailyCashReset,
+  summarizeMonthCash,
+  previousMonthKey,
+  monthLastDayKey,
   type DailyCashRows,
 } from '../src/utils/dailyCash.ts';
 
@@ -154,94 +155,101 @@ test('manual khata loan (no linked sale) deducts; sale-linked credit loan does n
   assert.equal(khataEntryMovesCash({ type: 'PAYMENT', payment_method: 'Bank Transfer' }), false);
 });
 
-// --- Fresh-start reset (v2.7.2): mirrors
-// flutter_admin_app/test/daily_cash_test.dart group "daily cash reset". ---
+// --- Monthly reset (v2.7.4): the running balance restarts at Rs. 0
+// on the 1st of every month. Mirrors
+// flutter_admin_app/test/daily_cash_test.dart groups "monthly reset"
+// and "previous month summary". ---
 // The Nov 28 fixture nets +5700 (cash sales 6000, Wasool 1000,
 // Udhaar 500, vendor 2000, expenses 300, corrections +2000/-500).
-const resetDay = '2026-12-01';
-const reset: DailyCashReset = {
-  effectiveDate: resetDay,
-  createdAt: '2026-11-30T23:00:00',
-  createdBy: 'owner-uid',
-  previousBalance: -650261,
-};
-
-function resetRows(): DailyCashRows {
+function monthlyRows(): DailyCashRows {
   const r = rows();
-  // A manual cash Udhaar on Nov 30, after the fixture days.
+  // An October cash sale: must never enter a November opening.
+  r.sales.push({ id: 0, total: 9999, payment_method: 'Cash', timestamp: '2026-10-31T10:00:00', payments: [{ method: 'Cash', amount: 9999 }] });
+  // A manual cash Udhaar on Nov 30.
   r.khata.push({ customer_name: 'Jamshad', type: 'LOAN', amount: 13103, payment_method: 'Cash', timestamp: '2026-11-30T10:00:00' });
-  // First post-reset trading: a cash sale on Dec 1.
+  // First December trading: a cash sale on Dec 1.
   r.sales.push({ id: 4, total: 5000, payment_method: 'Cash', timestamp: '2026-12-01T10:00:00', payments: [{ method: 'Cash', amount: 5000 }] });
   return r;
 }
 
-test('fresh-start reset: pre-reset days are unchanged', () => {
-  const events = buildCashFlowEvents(rows());
-  const s28 = summarizeDailyCash(day1, events, [], reset);
-  assert.equal(s28.openingCash, 0);
-  assert.equal(s28.closingCash, 5700);
-  assert.equal(s28.resetApplied, false);
-  const s29 = summarizeDailyCash(day2, events, [], reset);
-  assert.equal(s29.openingCash, 5700);
-  assert.equal(s29.hasHistory, true);
-  assert.equal(s29.resetApplied, false);
-});
-
-test('fresh-start reset: the reset day opens at zero', () => {
-  const s = summarizeDailyCash(resetDay, buildCashFlowEvents(resetRows()), [], reset);
-  assert.equal(s.openingCash, 0);
-  assert.equal(s.hasHistory, false);
-  assert.equal(s.resetApplied, true);
-  assert.equal(s.cashSales, 5000);
-  assert.equal(s.closingCash, 5000);
-});
-
-test('fresh-start reset: post-reset opening chains only from the reset date', () => {
-  const s = summarizeDailyCash('2026-12-02', buildCashFlowEvents(resetRows()), [], reset);
-  // Only the Dec 1 net (+5000) counts. The Nov 28 net (+5700) and the
-  // Nov 30 Udhaar (-13103) are excluded.
-  assert.equal(s.openingCash, 5000);
-  assert.equal(s.hasHistory, true);
-  assert.equal(s.resetApplied, true);
-  assert.equal(s.closingCash, 5000);
-  const noReset = summarizeDailyCash('2026-12-02', buildCashFlowEvents(resetRows()), []);
-  assert.equal(noReset.openingCash, 5700 - 13103 + 5000);
-});
-
-test('fresh-start reset: a late pre-reset entry never enters a post-reset opening', () => {
-  const r = resetRows();
-  // A Nov 30 cash sale recorded after the marker was written.
-  r.sales.push({ id: 5, total: 9999, payment_method: 'Cash', timestamp: '2026-11-30T23:30:00', payments: [{ method: 'Cash', amount: 9999 }] });
-  const s = summarizeDailyCash('2026-12-02', buildCashFlowEvents(r), [], reset);
-  assert.equal(s.openingCash, 5000);
-  // Nov 30 itself is untouched by the reset.
-  const nov30 = summarizeDailyCash('2026-11-30', buildCashFlowEvents(r), [], reset);
+test('monthly reset: the 1st opens at zero despite a negative November', () => {
+  const events = buildCashFlowEvents(monthlyRows());
+  const nov30 = summarizeDailyCash('2026-11-30', events, []);
   assert.equal(nov30.openingCash, 5700);
-  assert.equal(nov30.resetApplied, false);
+  assert.equal(nov30.closingCash, 5700 - 13103);
+  const dec1 = summarizeDailyCash('2026-12-01', events, []);
+  assert.equal(dec1.openingCash, 0);
+  assert.equal(dec1.hasHistory, false);
+  assert.equal(dec1.cashSales, 5000);
+  assert.equal(dec1.closingCash, 5000);
 });
 
-test('fresh-start reset: adjustments respect the boundary', () => {
-  const r = resetRows();
-  // Pre-boundary correction: excluded from post-reset openings.
-  r.adjustments.push({ amount: 10000, reason: 'Old float', timestamp: '2026-11-28T12:00:00' });
-  // Post-boundary correction: included.
+test('monthly reset: a day opening counts its own month only', () => {
+  const events = buildCashFlowEvents(monthlyRows());
+  // The Oct 31 sale (+9999) is excluded from every November opening.
+  const nov29 = summarizeDailyCash('2026-11-29', events, []);
+  assert.equal(nov29.openingCash, 5700);
+  const dec2 = summarizeDailyCash('2026-12-02', events, []);
+  assert.equal(dec2.openingCash, 5000);
+  assert.equal(dec2.hasHistory, true);
+  // October itself is untouched.
+  const oct31 = summarizeDailyCash('2026-10-31', events, []);
+  assert.equal(oct31.openingCash, 0);
+  assert.equal(oct31.closingCash, 9999);
+});
+
+test('monthly reset: a late prior-month entry counts to the prior month only', () => {
+  const r = monthlyRows();
+  // An October entry recorded after December began.
+  r.sales.push({ id: 5, total: 777, payment_method: 'Cash', timestamp: '2026-10-15T09:00:00', payments: [{ method: 'Cash', amount: 777 }] });
+  const events = buildCashFlowEvents(r);
+  assert.equal(summarizeDailyCash('2026-12-02', events, []).openingCash, 5000);
+  assert.equal(summarizeDailyCash('2026-11-29', events, []).openingCash, 5700);
+  assert.equal(summarizeDailyCash('2026-10-31', events, []).closingCash, 9999 + 777);
+});
+
+test('monthly reset: adjustments respect the month boundary', () => {
+  const r = monthlyRows();
+  // Pre-month correction: excluded from November and December.
+  r.adjustments.push({ amount: 10000, reason: 'Old float', timestamp: '2026-10-31T12:00:00' });
+  // December correction: included from Dec 2 onward.
   r.adjustments.push({ amount: -500, reason: 'Cash taken home', timestamp: '2026-12-01T12:00:00' });
-  const s = summarizeDailyCash('2026-12-02', buildCashFlowEvents(r), [], reset);
-  assert.equal(s.openingCash, 4500);
-  assert.equal(s.adjustmentsOut, 0);
-  const dec1 = summarizeDailyCash(resetDay, buildCashFlowEvents(r), [], reset);
-  assert.equal(dec1.adjustmentsOut, 500);
+  const events = buildCashFlowEvents(r);
+  assert.equal(summarizeDailyCash('2026-11-29', events, []).openingCash, 5700);
+  assert.equal(summarizeDailyCash('2026-12-02', events, []).openingCash, 4500);
+  assert.equal(summarizeDailyCash('2026-12-01', events, []).adjustmentsOut, 500);
 });
 
-test('fresh-start reset: malformed or missing reset behaves as no reset', () => {
-  const events = buildCashFlowEvents(resetRows());
-  const bogus = summarizeDailyCash('2026-12-02', events, [], { effectiveDate: 'bogus' });
-  assert.equal(bogus.openingCash, 5700 - 13103 + 5000);
-  assert.equal(bogus.resetApplied, false);
-  const empty = summarizeDailyCash('2026-12-02', events, [], { effectiveDate: '' });
-  assert.equal(empty.openingCash, 5700 - 13103 + 5000);
-  assert.equal(isValidReset(reset), true);
-  assert.equal(isValidReset({ effectiveDate: 'bogus' }), false);
-  assert.equal(isValidReset(null), false);
-  assert.equal(isValidReset(undefined), false);
+test('previous-month summary: totals, closing, counted, difference', () => {
+  const r = monthlyRows();
+  const closings: DailyCashRows['closings'] = [
+    { date: '2026-11-28', total: 6000, cash_amount: 0, timestamp: '2026-11-28T20:00:00' },
+    { date: '2026-11-30', total: 6000, cash_amount: 5000, timestamp: '2026-11-30T21:00:00' },
+  ];
+  const s = summarizeMonthCash('2026-11-01', buildCashFlowEvents(r), closings);
+  assert.equal(s.month, '2026-11-01');
+  assert.equal(s.cashIn, 9000);
+  assert.equal(s.cashOut, 3300 + 13103);
+  assert.equal(s.net, 9000 - 16403);
+  assert.equal(s.expectedClosing, 9000 - 16403);
+  assert.equal(s.countedClosing, 5000);
+  assert.equal(s.countedDifference, 9000 - 16403 - 5000);
+  assert.equal(s.hasActivity, true);
+  // Any day in the month selects the same month.
+  assert.equal(summarizeMonthCash('2026-11-15', buildCashFlowEvents(r), closings).month, '2026-11-01');
+  // A month with nothing: zeros, no activity.
+  const empty = summarizeMonthCash('2026-09-01', buildCashFlowEvents(r), closings);
+  assert.equal(empty.hasActivity, false);
+  assert.equal(empty.net, 0);
+  assert.equal(empty.countedClosing, null);
+  assert.equal(empty.countedDifference, null);
+});
+
+test('previousMonthKey and monthLastDayKey handle year boundaries', () => {
+  assert.equal(previousMonthKey('2026-01-15'), '2025-12-01');
+  assert.equal(previousMonthKey('2026-12-15'), '2026-11-01');
+  assert.equal(monthLastDayKey('2026-02-01'), '2026-02-28');
+  assert.equal(monthLastDayKey('2026-11-01'), '2026-11-30');
+  assert.equal(monthLastDayKey('2025-12-01'), '2025-12-31');
+  assert.equal(monthLastDayKey('2024-02-01'), '2024-02-29');
 });

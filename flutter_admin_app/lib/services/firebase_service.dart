@@ -1153,42 +1153,6 @@ class FirebaseService {
     });
   }
 
-  /// Live stream of the fresh-start (reset) marker: one object under
-  /// `daily_cash_reset`, or null when none exists. A refused read
-  /// (rules not deployed yet) surfaces as a stream error — callers
-  /// degrade to "no reset", never a hang.
-  Stream<DailyCashReset?> getDailyCashResetStream() {
-    return _database.ref(FirebasePaths.dailyCashReset).onValue.map((event) {
-      final data = event.snapshot.value;
-      if (data is Map) return DailyCashReset.fromMap(Map<dynamic, dynamic>.from(data));
-      return null;
-    });
-  }
-
-  /// Save the fresh-start marker. The write is a single object `set`,
-  /// never a push: there is ever at most one reset. [previousBalance]
-  /// is the accumulated running balance at write time, audit-only.
-  /// Throws when the write is refused (e.g. the database rules for
-  /// the new node have not been deployed yet) — the caller surfaces it.
-  Future<void> setDailyCashReset({
-    required DateTime effectiveDate,
-    required double previousBalance,
-    required String? createdBy,
-  }) async {
-    await _database.ref(FirebasePaths.dailyCashReset).set({
-      'effectiveDate': dayKeyOf(effectiveDate),
-      'createdAt': DateTime.now().toIso8601String(),
-      'createdBy': createdBy ?? '',
-      'previousBalance': previousBalance,
-    });
-  }
-
-  /// Remove the fresh-start marker, restoring the old computation
-  /// exactly. Throws when the write is refused — the caller surfaces it.
-  Future<void> removeDailyCashReset() async {
-    await _database.ref(FirebasePaths.dailyCashReset).remove();
-  }
-
   /// Save a manual drawer correction for [day]. [amount] is signed:
   /// positive adds cash to the drawer, negative removes it. The
   /// timestamp is noon local on [day], so the correction buckets to
@@ -1253,8 +1217,6 @@ class FirebaseService {
     List<CustomerModel>? customers;
     List<DailyClosingModel>? closings;
     List<DailyCashAdjustment>? adjustments;
-    DailyCashReset? reset;
-    var resetDelivered = false;
     var started = false;
     final subscriptions = <StreamSubscription>[];
 
@@ -1266,7 +1228,6 @@ class FirebaseService {
           customers == null ||
           closings == null ||
           adjustments == null ||
-          !resetDelivered ||
           controller.isClosed) {
         return;
       }
@@ -1289,12 +1250,7 @@ class FirebaseService {
       final counted = countedClosingForDay(closings!, dayStart);
 
       controller.add(
-        summarizeDailyCash(
-          dayStart,
-          events,
-          countedClosing: counted,
-          reset: reset,
-        ),
+        summarizeDailyCash(dayStart, events, countedClosing: counted),
       );
     }
 
@@ -1358,21 +1314,6 @@ class FirebaseService {
             emitIfReady();
           },
         ),
-        getDailyCashResetStream().listen(
-          (v) {
-            reset = v;
-            resetDelivered = true;
-            emitIfReady();
-          },
-          // Same degrade as the corrections node: a refused reset
-          // read means "no reset", never a hung stream.
-          onError: (e) {
-            print('Daily cash reset stream error: $e');
-            reset = null;
-            resetDelivered = true;
-            emitIfReady();
-          },
-        ),
       ]);
     };
     controller.onCancel = () async {
@@ -1385,11 +1326,12 @@ class FirebaseService {
   }
 
   /// Dashboard latest-closing stream: the same sources as
-  /// [getDailyCashStream] (sales, expenses, orders, khata, customers,
-  /// closings, corrections, plus the fresh-start marker), summarized for the latest day with any
-  /// drawer activity. Emits null once all sources have delivered and
-  /// there is nothing at all (fresh shop, no records yet) — the
-  /// dashboard card shows its "no closing recorded yet" state then.
+  /// [getDailyCashStream], summarized for the day [dashboardClosingDay]
+  /// picks: the latest day with drawer activity, or the month-start
+  /// baseline day in a new month with no activity yet. Emits null
+  /// once all sources have delivered and there is nothing at all
+  /// (fresh shop, no records yet) — the dashboard card shows its
+  /// "no closing recorded yet" state then.
   /// The drawer math is shared ([buildCashFlowEvents] /
   /// [summarizeDailyCash]), so the dashboard card and the Daily Cash
   /// page can never disagree.
@@ -1402,8 +1344,6 @@ class FirebaseService {
     List<CustomerModel>? customers;
     List<DailyClosingModel>? closings;
     List<DailyCashAdjustment>? adjustments;
-    DailyCashReset? reset;
-    var resetDelivered = false;
     var started = false;
     final subscriptions = <StreamSubscription>[];
 
@@ -1415,7 +1355,6 @@ class FirebaseService {
           customers == null ||
           closings == null ||
           adjustments == null ||
-          !resetDelivered ||
           controller.isClosed) {
         return;
       }
@@ -1432,12 +1371,11 @@ class FirebaseService {
         customerNames: names,
         adjustments: adjustments!,
       );
-      // Once the fresh start has taken effect, the card shows the
-      // reset baseline day instead of a pre-reset negative closing.
+      // In a new month with no activity yet, the card shows the
+      // month-start baseline instead of last month's closing.
       final latestDay = dashboardClosingDay(
         events,
         closings!,
-        reset,
         DateTime.now(),
       );
       if (latestDay == null) {
@@ -1461,7 +1399,6 @@ class FirebaseService {
             latestDay,
             events,
             countedClosing: countedClosingForDay(closings!, latestDay),
-            reset: reset,
           ),
           netSales: netSales,
         ),
@@ -1527,17 +1464,118 @@ class FirebaseService {
             emitIfReady();
           },
         ),
-        getDailyCashResetStream().listen(
+      ]);
+    };
+    controller.onCancel = () async {
+      for (final s in subscriptions) {
+        await s.cancel();
+      }
+      subscriptions.clear();
+    };
+    return controller.stream;
+  }
+
+  /// Previous-month totals for the Daily Cash screen's summary card:
+  /// the same seven sources as [getDailyCashStream], aggregated by
+  /// [summarizeMonthCash]. Emits null once all sources have delivered
+  /// and the month has no drawer activity — the card hides then.
+  Stream<MonthCashSummary?> getMonthCashStream(DateTime month) {
+    final monthStart = DateTime(month.year, month.month, 1);
+    final controller = StreamController<MonthCashSummary?>();
+    List<Sale>? sales;
+    List<ExpenseModel>? expenses;
+    List<PurchaseOrderModel>? orders;
+    List<KhataCashEntry>? khata;
+    List<CustomerModel>? customers;
+    List<DailyClosingModel>? closings;
+    List<DailyCashAdjustment>? adjustments;
+    var started = false;
+    final subscriptions = <StreamSubscription>[];
+
+    void emitIfReady() {
+      if (sales == null ||
+          expenses == null ||
+          orders == null ||
+          khata == null ||
+          customers == null ||
+          closings == null ||
+          adjustments == null ||
+          controller.isClosed) {
+        return;
+      }
+      final names = <String, String>{};
+      for (final c in customers!) {
+        names[c.id.toString()] = c.name;
+        names[c.dbKey] = c.name;
+      }
+      final events = buildCashFlowEvents(
+        sales: sales!,
+        expenses: expenses!,
+        orders: orders!,
+        khata: khata!,
+        customerNames: names,
+        adjustments: adjustments!,
+      );
+      final summary = summarizeMonthCash(monthStart, events, closings!);
+      controller.add(summary.hasActivity ? summary : null);
+    }
+
+    controller.onListen = () {
+      if (started) return;
+      started = true;
+      subscriptions.addAll([
+        getSalesStream().listen(
           (v) {
-            reset = v;
-            resetDelivered = true;
+            sales = v;
             emitIfReady();
           },
-          // Same degrade: a refused reset read means "no reset".
+          onError: (e) => print('Month cash sales stream error: $e'),
+        ),
+        getExpensesStream().listen(
+          (v) {
+            expenses = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Month cash expenses stream error: $e'),
+        ),
+        getPurchaseOrdersStream().listen(
+          (v) {
+            orders = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Month cash orders stream error: $e'),
+        ),
+        getAllKhataEntriesStream().listen(
+          (v) {
+            khata = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Month cash khata stream error: $e'),
+        ),
+        getCustomersStream().listen(
+          (v) {
+            customers = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Month cash customers stream error: $e'),
+        ),
+        getDailyClosingsStream().listen(
+          (v) {
+            closings = v;
+            emitIfReady();
+          },
+          onError: (e) => print('Month cash closings stream error: $e'),
+        ),
+        getDailyCashAdjustmentsStream().listen(
+          (v) {
+            adjustments = v;
+            emitIfReady();
+          },
+          // Same degrade as getDailyCashStream: a refused corrections
+          // node means "no corrections", never a hung stream.
           onError: (e) {
-            print('Latest closing reset stream error: $e');
-            reset = null;
-            resetDelivered = true;
+            print('Month cash adjustments stream error: $e');
+            adjustments = [];
             emitIfReady();
           },
         ),

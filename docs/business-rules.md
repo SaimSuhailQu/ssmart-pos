@@ -83,25 +83,27 @@ both test suites with identical vectors (see §7).
   `daily_cash_adjustments` (requires the Firebase rules that include
   that node). The counted Daily Closing figure is shown for
   comparison only — it never overrides the computed figure.
-- Fresh start (reset, v2.7.2): ONE object at `daily_cash_reset`
-  (`effectiveDate` 'YYYY-MM-DD', `createdAt`, `createdBy`,
-  `previousBalance` audit-only). Days BEFORE the reset date compute
-  exactly as before (history preserved, original numbers); days
-  ON/AFTER it build their opening ONLY from events dated on/after
-  the reset date, so the reset day opens at 0. Late entries for
-  pre-reset days never enter a post-reset opening. Removing the
-  node restores the old computation exactly. Nothing is ever
-  deleted. The dashboard closing card shows the reset baseline day
-  once the reset date arrives and no post-reset activity exists
-  yet — never a pre-reset negative closing as "today". Requires
-  the Firebase rules line for `daily_cash_reset` (same owner-UID
-  pattern as the corrections node) before a reset can be SAVED;
-  reading degrades to "no reset".
+- Monthly reset (v2.7.4): the running balance restarts at Rs. 0 on
+  the 1st of every month, automatically — pure computation, nothing
+  is written and nothing is deleted. The opening for any day counts
+  ONLY events dated from the 1st of that calendar month through the
+  previous day; the chain never crosses a month boundary. Per-day
+  cash in/out figures are unchanged. History views apply the same
+  rule retroactively. A late entry dated in a prior month counts to
+  that month only, never to the new month. The dashboard closing
+  card shows the month-start baseline day (opening 0, zeros) in a
+  new month with no activity yet — never the previous month's
+  closing as "today". The Daily Cash screen shows a "Previous
+  month" summary card (cash in/out, net, final expected closing,
+  last counted closing, difference) while viewing the current
+  month; tapping it jumps to that month's last day.
 - Implementations: `lib/models/daily_cash.dart` (phone) and
   `src/utils/dailyCash.ts` (desktop). Their test suites carry the
-  same vectors; keep them in lockstep. Reset vectors:
-  `flutter_admin_app/test/daily_cash_test.dart` ("daily cash
-  reset") ↔ `tests/dailyCash.test.ts` ("fresh-start reset").
+  same vectors; keep them in lockstep. Monthly-reset vectors:
+  `flutter_admin_app/test/daily_cash_test.dart` ("monthly reset",
+  "previous month summary", "dashboardClosingDay") ↔
+  `tests/dailyCash.test.ts` ("monthly reset",
+  "previous-month summary").
 
 ## 5. Backup & restore
 

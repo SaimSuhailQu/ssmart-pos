@@ -1,15 +1,11 @@
-import 'dart:async';
-
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
-import 'package:ssmart_pos_admin/core/drive_backup.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
-import 'package:ssmart_pos_admin/services/auth_service.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/widgets/loading_indicator.dart';
 
@@ -19,7 +15,9 @@ import 'package:ssmart_pos_admin/widgets/loading_indicator.dart';
 /// cash sales, khata Wasool (in) and Udhaar (out), vendor cash payments
 /// and expenses. Card / online / Khata-credit sales never touch the drawer.
 /// Opening cash is yesterday's closing cash, so a vendor payment made
-/// today automatically reduces tomorrow's cash.
+/// today automatically reduces tomorrow's cash. The running balance
+/// restarts at Rs. 0 on the 1st of every month: the opening for any day
+/// counts only events from the 1st of that month onward.
 class DailyCashScreen extends StatefulWidget {
   const DailyCashScreen({super.key});
 
@@ -31,30 +29,17 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
   DateTime _selectedDate = DateTime.now();
   late Stream<DailyCashSummary> _stream;
 
-  /// The fresh-start marker, if one exists. Tracked separately from the
-  /// summary stream so the Start fresh / Remove buttons stay correct
-  /// whatever day is selected.
-  DailyCashReset? _reset;
-  StreamSubscription<DailyCashReset?>? _resetSub;
+  /// Previous-month totals for the summary card. Built once: the
+  /// previous month only changes at a month rollover.
+  late Stream<MonthCashSummary?> _prevMonthStream;
 
   @override
   void initState() {
     super.initState();
     _stream = _cashStream();
-    _resetSub = context.read<FirebaseService>().getDailyCashResetStream().listen(
-      (r) {
-        if (mounted) setState(() => _reset = r);
-      },
-      onError: (_) {
-        if (mounted) setState(() => _reset = null);
-      },
-    );
-  }
-
-  @override
-  void dispose() {
-    _resetSub?.cancel();
-    super.dispose();
+    _prevMonthStream = context
+        .read<FirebaseService>()
+        .getMonthCashStream(previousMonthOf(DateTime.now()));
   }
 
   Stream<DailyCashSummary> _cashStream() =>
@@ -162,43 +147,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
         children: [
           _buildDateRow(),
           const SizedBox(height: AppTheme.spacingM),
-          // Fresh-start banner: the running total was restarted from
-          // 1 Dec 2026. History is kept — only the chain restarts.
-          if (_reset != null && s.resetApplied) ...[
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppTheme.spacingM,
-                vertical: 12,
-              ),
-              decoration: BoxDecoration(
-                color: AppTheme.successGreen.withValues(alpha: 0.12),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: AppTheme.successGreen.withValues(alpha: 0.45),
-                ),
-              ),
-              child: Row(
-                children: [
-                  const Icon(
-                    CupertinoIcons.arrow_counterclockwise,
-                    color: AppTheme.successGreen,
-                    size: 20,
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Fresh start from ${DateFormat('d MMM yyyy').format(dailyCashResetDay)} — earlier history is kept, the running total restarted at Rs. 0. Balance zeroed at reset time: ${_money(_reset!.previousBalance)}.',
-                      style: const TextStyle(
-                        color: GraphiteTheme.platinumLight,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppTheme.spacingM),
-          ],
+          _buildPreviousMonthCard(),
           // Closing hero.
           _card(
             child: Column(
@@ -282,11 +231,9 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
             child: _flowRow(
               'Opening cash',
               s.openingCash,
-              subtitle: s.resetApplied
-                  ? 'Fresh start — total restarted ${DateFormat('d MMM yyyy').format(dailyCashResetDay)}'
-                  : s.hasHistory
-                      ? "Yesterday's closing cash"
-                      : 'Start of recorded history',
+              subtitle: s.hasHistory
+                  ? "Yesterday's closing cash"
+                  : 'Start of this month',
               neutral: true,
             ),
           ),
@@ -374,8 +321,6 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
           ],
           const SizedBox(height: AppTheme.spacingM),
           _buildDetailList(s),
-          const SizedBox(height: AppTheme.spacingM),
-          _buildResetButton(),
           const SizedBox(height: AppTheme.spacingM),
           const Text(
             'Picked up automatically: cash sales, khata Wasool and Udhaar, '
@@ -591,447 +536,93 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
     }
   }
 
-  /// Fresh-start entry: creates the reset marker while none exists,
-  /// offers to remove it while one does. Nothing here deletes data.
-  Widget _buildResetButton() {
-    if (_reset == null) {
-      return SizedBox(
-        width: double.infinity,
-        height: 48,
-        child: OutlinedButton.icon(
-          icon: const Icon(CupertinoIcons.arrow_counterclockwise, size: 18),
-          label: Text(
-            'Start fresh from ${DateFormat('d MMM yyyy').format(dailyCashResetDay)}',
-          ),
-          style: OutlinedButton.styleFrom(
-            foregroundColor: GraphiteTheme.platinumLight,
-            side: BorderSide(
-              color: GraphiteTheme.platinum.withValues(alpha: 0.5),
-            ),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
-          ),
-          onPressed: _showFreshStartSheet,
-        ),
-      );
-    }
-    return SizedBox(
-      width: double.infinity,
-      height: 48,
-      child: OutlinedButton.icon(
-        icon: const Icon(CupertinoIcons.trash, size: 18),
-        label: const Text('Remove fresh start — restore old balance'),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: GraphiteTheme.redAccent,
-          side: BorderSide(
-            color: GraphiteTheme.redAccent.withValues(alpha: 0.5),
-          ),
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-        onPressed: _showRemoveResetSheet,
-      ),
-    );
-  }
-
-  String _resetWriteError(Object e) {
-    final msg = e.toString();
-    if (msg.toLowerCase().contains('permission')) {
-      return '$msg Deploy database.rules.json (with the daily_cash_reset line) and try again.';
-    }
-    return msg;
-  }
-
-  /// Fresh-start confirm sheet: shows the live balance being zeroed,
-  /// the last Drive backup with a one-tap backup action, and a
-  /// two-tap confirm. The marker write is the only write; all
-  /// history stays in the database.
-  Future<void> _showFreshStartSheet() async {
-    final firebaseService = context.read<FirebaseService>();
-    final uid = context.read<AuthService>().currentUser?.uid;
-    // One stable stream: while no reset exists, the 1 Dec opening IS
-    // the accumulated running balance.
-    final balanceStream =
-        firebaseService.getDailyCashStream(dailyCashResetDay);
-    var armed = false;
-    var saving = false;
-    var backingUp = false;
-    var backupDone = false;
-    String? error;
-    String? backupError;
-    var backupFuture = DriveBackupStatus.load();
-    double? balance;
-
-    final done = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppTheme.surfaceDark,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
-            top: 20,
-            left: 20,
-            right: 20,
-          ),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+  /// Previous-month summary card, shown above the current month's
+  /// view while the selected day is in the current month. Tapping it
+  /// jumps to the previous month's last day, so the day arrows walk
+  /// back through that month's daily breakdown. Hidden when the
+  /// previous month has no drawer activity.
+  Widget _buildPreviousMonthCard() {
+    final now = DateTime.now();
+    final inCurrentMonth =
+        _selectedDate.year == now.year && _selectedDate.month == now.month;
+    if (!inCurrentMonth) return const SizedBox.shrink();
+    return StreamBuilder<MonthCashSummary?>(
+      stream: _prevMonthStream,
+      builder: (context, snap) {
+        if (snap.hasError || !snap.hasData || snap.data == null) {
+          return const SizedBox.shrink();
+        }
+        final m = snap.data!;
+        final label = DateFormat('MMMM yyyy').format(m.month);
+        return Column(
+          children: [
+            GestureDetector(
+              onTap: () => _setDate(DateTime(now.year, now.month, 0)),
+              child: _card(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Start fresh from ${DateFormat('d MMM yyyy').format(dailyCashResetDay)}',
-                      style: GraphiteTheme.bodyStrong.copyWith(fontSize: 16),
-                    ),
-                    IconButton(
-                      icon: const Icon(CupertinoIcons.xmark_circle,
-                          color: GraphiteTheme.slate),
-                      onPressed: () => Navigator.pop(ctx, false),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'The running total restarts at Rs. 0 from 1 Dec 2026. '
-                  'Earlier days keep their original numbers and every '
-                  'record stays in the database — only the chain '
-                  'restarts. Removing the fresh start later restores '
-                  'the old total exactly.',
-                  style: TextStyle(color: GraphiteTheme.slate, fontSize: 12.5),
-                ),
-                const SizedBox(height: 16),
-                StreamBuilder<DailyCashSummary>(
-                  stream: balanceStream,
-                  builder: (ctx, snap) {
-                    if (snap.hasError) {
-                      balance = null;
-                      return const Text(
-                        'Could not count the running balance. Check the connection and try again.',
-                        style: TextStyle(
-                          color: GraphiteTheme.errorRed,
-                          fontSize: 14,
-                        ),
-                      );
-                    }
-                    if (!snap.hasData) {
-                      balance = null;
-                      return const Text(
-                        'Counting the running balance…',
-                        style: TextStyle(
-                          color: GraphiteTheme.slate,
-                          fontSize: 14,
-                        ),
-                      );
-                    }
-                    balance = snap.data!.openingCash;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'RUNNING BALANCE TO BE ZEROED',
-                          style: GraphiteTheme.metricLabel,
-                        ),
-                        const SizedBox(height: 4),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            _money(balance!),
-                            style: GraphiteTheme.metricValue.copyWith(
-                              fontSize: 30,
-                              color: balance! < 0
-                                  ? GraphiteTheme.redAccent
-                                  : GraphiteTheme.platinumLight,
-                            ),
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-                const SizedBox(height: 16),
-                FutureBuilder<DriveBackupStatus>(
-                  future: backupFuture,
-                  builder: (ctx, snap) {
-                    final status = snap.data;
-                    final last = status?.lastSuccess;
-                    final label = last == null
-                        ? 'No Drive backup recorded yet'
-                        : 'Last Drive backup: ${DateFormat('EEE, d MMM · HH:mm').format(last)}';
-                    return Row(
+                    Row(
                       children: [
                         Expanded(
                           child: Text(
-                            backupDone
-                                ? 'Backup done just now.'
-                                : label,
-                            style: const TextStyle(
-                              color: GraphiteTheme.slate,
-                              fontSize: 12.5,
-                            ),
+                            'PREVIOUS MONTH · ${label.toUpperCase()}',
+                            style: GraphiteTheme.metricLabel,
                           ),
                         ),
-                        TextButton(
-                          onPressed: backingUp
-                              ? null
-                              : () async {
-                                  setSheetState(() {
-                                    backingUp = true;
-                                    backupError = null;
-                                  });
-                                  try {
-                                    await DriveBackupService.backupNow(
-                                      firebaseService,
-                                    );
-                                    if (!ctx.mounted) return;
-                                    setSheetState(() {
-                                      backingUp = false;
-                                      backupDone = true;
-                                      backupFuture =
-                                          DriveBackupStatus.load();
-                                    });
-                                  } catch (e) {
-                                    if (!ctx.mounted) return;
-                                    setSheetState(() {
-                                      backingUp = false;
-                                      backupError = e.toString();
-                                    });
-                                  }
-                                },
-                          child: Text(
-                            backingUp ? 'Backing up…' : 'Back up now',
-                          ),
+                        const Icon(
+                          CupertinoIcons.chevron_right,
+                          size: 14,
+                          color: GraphiteTheme.slate,
                         ),
                       ],
-                    );
-                  },
-                ),
-                if (backupError != null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    backupError!,
-                    style: const TextStyle(
-                      color: GraphiteTheme.errorRed,
-                      fontSize: 12.5,
                     ),
-                  ),
-                ],
-                if (error != null) ...[
-                  const SizedBox(height: 8),
-                  Text(
-                    error!,
-                    style: const TextStyle(
-                      color: GraphiteTheme.errorRed,
-                      fontSize: 12.5,
+                    const SizedBox(height: 8),
+                    _flowRow('Cash in', m.cashIn),
+                    _flowRow('Cash out', m.cashOut, out: true),
+                    _flowRow('Net', m.net, bold: true, signed: true),
+                    const Divider(color: GraphiteTheme.cardBorder),
+                    _flowRow(
+                      'Final expected closing',
+                      m.expectedClosing,
+                      bold: true,
+                      neutral: true,
                     ),
-                  ),
-                ],
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  height: 48,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: armed
-                          ? GraphiteTheme.errorRed
-                          : AppTheme.primaryCyan,
-                      foregroundColor:
-                          armed ? Colors.white : Colors.black,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                    if (m.countedClosing != null) ...[
+                      _flowRow(
+                        'Last counted closing',
+                        m.countedClosing!,
+                        neutral: true,
+                      ),
+                      _flowRow(
+                        'Difference',
+                        m.countedDifference!,
+                        subtitle: m.countedDifference!.abs() < 0.5
+                            ? 'Drawer matches the count'
+                            : 'Final closing differs from the count',
+                        signed: true,
+                        goodWhenZero: true,
+                      ),
+                    ],
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Tap to view its days.',
+                      style: TextStyle(
+                        color: GraphiteTheme.slate,
+                        fontSize: 12,
                       ),
                     ),
-                    onPressed: (saving || balance == null)
-                        ? null
-                        : () async {
-                            if (!armed) {
-                              setSheetState(() => armed = true);
-                              return;
-                            }
-                            setSheetState(() {
-                              saving = true;
-                              error = null;
-                            });
-                            try {
-                              await firebaseService.setDailyCashReset(
-                                effectiveDate: dailyCashResetDay,
-                                previousBalance: balance!,
-                                createdBy: uid,
-                              );
-                              if (ctx.mounted) Navigator.pop(ctx, true);
-                            } catch (e) {
-                              if (!ctx.mounted) return;
-                              setSheetState(() {
-                                saving = false;
-                                armed = false;
-                                error = _resetWriteError(e);
-                              });
-                            }
-                          },
-                    child: Text(
-                      saving
-                          ? 'Saving…'
-                          : armed
-                              ? 'Tap again to confirm — zero the running total'
-                              : 'Start fresh',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15,
-                      ),
-                    ),
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
-          ),
-        ),
-      ),
+            const SizedBox(height: AppTheme.spacingM),
+          ],
+        );
+      },
     );
-
-    if (done == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Fresh start set from ${DateFormat('d MMM yyyy').format(dailyCashResetDay)}. The running total restarts at Rs. 0.',
-          ),
-          backgroundColor: AppTheme.successGreen,
-        ),
-      );
-    }
   }
 
-  /// Remove-reset confirm sheet: restores the old computation. The
-  /// marker is deleted; no record is touched.
-  Future<void> _showRemoveResetSheet() async {
-    final reset = _reset;
-    if (reset == null) return;
-    final firebaseService = context.read<FirebaseService>();
-    var armed = false;
-    var saving = false;
-    String? error;
-
-    final done = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: AppTheme.surfaceDark,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) => Padding(
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Text(
-                    'Remove fresh start',
-                    style: GraphiteTheme.bodyStrong.copyWith(fontSize: 16),
-                  ),
-                  IconButton(
-                    icon: const Icon(CupertinoIcons.xmark_circle,
-                        color: GraphiteTheme.slate),
-                    onPressed: () => Navigator.pop(ctx, false),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'The running total returns to its pre-December value '
-                '(balance zeroed at reset time: ${_money(reset.previousBalance)}, '
-                'plus any late November entries). Nothing is deleted — '
-                'removing the marker restores the old computation.',
-                style: const TextStyle(
-                  color: GraphiteTheme.slate,
-                  fontSize: 12.5,
-                ),
-              ),
-              if (error != null) ...[
-                const SizedBox(height: 8),
-                Text(
-                  error!,
-                  style: const TextStyle(
-                    color: GraphiteTheme.errorRed,
-                    fontSize: 12.5,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                height: 48,
-                child: ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: GraphiteTheme.errorRed,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                  ),
-                  onPressed: saving
-                      ? null
-                      : () async {
-                          if (!armed) {
-                            setSheetState(() => armed = true);
-                            return;
-                          }
-                          setSheetState(() {
-                            saving = true;
-                            error = null;
-                          });
-                          try {
-                            await firebaseService.removeDailyCashReset();
-                            if (ctx.mounted) Navigator.pop(ctx, true);
-                          } catch (e) {
-                            if (!ctx.mounted) return;
-                            setSheetState(() {
-                              saving = false;
-                              armed = false;
-                              error = _resetWriteError(e);
-                            });
-                          }
-                        },
-                  child: Text(
-                    saving
-                        ? 'Removing…'
-                        : armed
-                            ? 'Tap again to confirm removal'
-                            : 'Remove fresh start',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 15,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-
-    if (done == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Fresh start removed. The old running total is back.',
-          ),
-          backgroundColor: AppTheme.successGreen,
-        ),
-      );
-    }
-  }
 
   /// Manual drawer correction: trues the computed cash up when the
   /// drawer held float before records began, or cash was taken home

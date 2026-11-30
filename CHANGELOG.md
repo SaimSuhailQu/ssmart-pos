@@ -4,6 +4,34 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.4] — 2026-11-30
+
+### Daily Cash restarts at Rs. 0 on the 1st of every month — automatically
+
+- **Monthly reset, no button, no marker, nothing written.** The
+  running Daily Cash balance now restarts at Rs. 0 on the 1st of
+  every month, on phone and laptop identically: a day's opening
+  counts only cash-flow events and corrections dated from the 1st of
+  that month onward, never crossing a month boundary. Per-day cash
+  in/out figures are unchanged, and no record is deleted or moved —
+  the change is pure computation, so it applies retroactively to
+  history views too (a November day's opening now counts from Nov 1,
+  not from all recorded history). A late entry dated in the prior
+  month still counts to the prior month only. This supersedes the
+  one-off `daily_cash_reset` marker design of v2.7.2/v2.7.3, which
+  was replaced before it was ever presented to the user; the marker
+  node, its confirm UI and its rules line are removed, and no
+  database-rules change ships with this release.
+- **Previous-month summary card.** The Daily Cash screen shows last
+  month's totals (cash in, cash out, net, final expected closing,
+  last counted closing, difference) while viewing the current
+  month; tapping it jumps to that month's last day so its daily
+  breakdown can be walked through with the day arrows.
+- **Dashboard closing card** respects the month boundary: on a new
+  month's morning with no activity yet it shows the month-start
+  baseline (opening 0, zeros), never the previous month's closing
+  as "today".
+
 ## [2.7.3] — 2026-11-30
 
 ### Fix: v2.7.2 would not compile

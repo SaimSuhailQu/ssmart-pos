@@ -3,6 +3,9 @@ import { ChevronLeft, ChevronRight, Calendar, RefreshCw, Wallet, ArrowDownLeft, 
 import {
   buildCashFlowEvents,
   summarizeDailyCash,
+  summarizeMonthCash,
+  previousMonthKey,
+  monthLastDayKey,
   localDayKey,
   type CashFlowKind,
   type DailyCashRows,
@@ -64,20 +67,29 @@ export const DailyCashView: React.FC = () => {
 
   const summary = useMemo(() => {
     if (!rows) return null;
-    return summarizeDailyCash(selectedDay, buildCashFlowEvents(rows), rows.closings, rows.reset ?? null);
+    return summarizeDailyCash(selectedDay, buildCashFlowEvents(rows), rows.closings);
+  }, [rows, selectedDay]);
+
+  // Previous-month totals, shown only while viewing the current
+  // month: the running balance restarts on the 1st, so last month
+  // gets its own summary card. Tapping it jumps to that month's
+  // last day, so the day arrows walk back through it.
+  const prevMonthSummary = useMemo(() => {
+    if (!rows) return null;
+    const todayKey = localDayKey(new Date());
+    if (selectedDay.slice(0, 7) !== todayKey.slice(0, 7)) return null;
+    const s = summarizeMonthCash(
+      previousMonthKey(selectedDay),
+      buildCashFlowEvents(rows),
+      rows.closings,
+    );
+    return s.hasActivity ? s : null;
   }, [rows, selectedDay]);
 
   const dayLabel = useMemo(() => {
     const d = new Date(`${selectedDay}T12:00:00`);
     return d.toLocaleDateString('en-PK', { weekday: 'long', year: 'numeric', month: 'short', day: 'numeric' });
   }, [selectedDay]);
-
-  const resetDateLabel = useMemo(() => {
-    if (!rows?.reset) return null;
-    const d = new Date(`${rows.reset.effectiveDate}T12:00:00`);
-    if (Number.isNaN(d.getTime())) return rows.reset.effectiveDate;
-    return d.toLocaleDateString('en-PK', { day: 'numeric', month: 'short', year: 'numeric' });
-  }, [rows]);
 
   const flowRow = (label: string, amount: number, count?: number, countLabel?: string, out = false) => (
     <div className="flex items-center justify-between py-1.5">
@@ -145,19 +157,42 @@ export const DailyCashView: React.FC = () => {
         <div className="enterprise-card p-6 text-sm text-content-secondary">Loading drawer data…</div>
       ) : (
         <>
-          {summary.resetApplied && rows.reset && (
-            <div className="enterprise-card p-4 text-sm text-content-primary">
-              Fresh start from {resetDateLabel} — earlier history is kept, the running total restarted at Rs. 0.
-              {rows.reset.previousBalance !== undefined && (
-                <> Balance zeroed at reset time: {money(rows.reset.previousBalance)}.</>
+          {prevMonthSummary && (
+            <button
+              onClick={() => setSelectedDay(monthLastDayKey(prevMonthSummary.month))}
+              className="enterprise-card p-4 text-left w-full cursor-pointer"
+              title="View that month's days"
+            >
+              <p className="text-xs font-semibold tracking-wide text-content-tertiary">
+                PREVIOUS MONTH · {new Date(`${prevMonthSummary.month}T12:00:00`).toLocaleDateString('en-PK', { month: 'long', year: 'numeric' }).toUpperCase()}
+              </p>
+              <div className="mt-2">
+                {flowRow('Cash in', prevMonthSummary.cashIn)}
+                {flowRow('Cash out', prevMonthSummary.cashOut, undefined, undefined, true)}
+                {flowRow('Net', prevMonthSummary.net, undefined, undefined, prevMonthSummary.net < 0)}
+              </div>
+              <div className="border-t border-canvas-card mt-2 pt-2 flex items-center justify-between">
+                <span className="text-sm font-bold text-content-primary">Final expected closing</span>
+                <span className="text-sm font-black text-content-primary">{money(prevMonthSummary.expectedClosing)}</span>
+              </div>
+              {prevMonthSummary.countedClosing !== null && (
+                <div className="mt-1 flex items-center justify-between">
+                  <span className="text-sm text-content-secondary">Last counted closing: <b className="text-content-primary">{money(prevMonthSummary.countedClosing)}</b></span>
+                  <span className={`text-sm font-bold ${Math.abs(prevMonthSummary.countedDifference ?? 0) < 0.5 ? 'text-status-emerald' : 'text-status-coral'}`}>
+                    {Math.abs(prevMonthSummary.countedDifference ?? 0) < 0.5
+                      ? 'Matches the computed cash'
+                      : `Difference ${money(Math.abs(prevMonthSummary.countedDifference ?? 0))} ${prevMonthSummary.countedDifference! < 0 ? 'short' : 'over'}`}
+                  </span>
+                </div>
               )}
-            </div>
+              <p className="mt-2 text-xs text-content-tertiary">Click to view its days.</p>
+            </button>
           )}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="enterprise-card p-4">
               <p className="text-xs font-semibold tracking-wide text-content-tertiary">OPENING CASH</p>
               <p className="mt-1 text-xl font-black text-content-primary">{money(summary.openingCash)}</p>
-              <p className="text-xs text-content-tertiary">{summary.resetApplied ? `Fresh start — total restarted ${resetDateLabel ?? ''}` : summary.hasHistory ? "Yesterday's closing cash" : 'Start of recorded history'}</p>
+              <p className="text-xs text-content-tertiary">{summary.hasHistory ? "Yesterday's closing cash" : 'Start of this month'}</p>
             </div>
             <div className="enterprise-card p-4">
               <p className="text-xs font-semibold tracking-wide text-content-tertiary">CLOSING CASH</p>

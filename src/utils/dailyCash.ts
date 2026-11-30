@@ -39,9 +39,6 @@ export interface DailyCashSummary {
   day: string;
   openingCash: number;
   hasHistory: boolean;
-  /** True when a fresh-start reset covers this day: the opening was
-   * built only from events on/after the reset date. */
-  resetApplied: boolean;
   cashSales: number;
   cashSaleCount: number;
   khataReceived: number;
@@ -162,29 +159,6 @@ export function timeLabel(timestamp: string): string {
   return `${m[1] ?? m[3]}:${m[2] ?? m[4]}`;
 }
 
-/** The fresh-start (reset) marker: ONE object at `daily_cash_reset`.
- * Days before `effectiveDate` keep their original numbers; days
- * on/after it build their opening only from events dated on/after it.
- * `previousBalance` is the accumulated balance at write time,
- * audit-only — the semantics are date-based. Removing the node
- * restores the old computation. Mirrors the phone's `DailyCashReset`
- * in `lib/models/daily_cash.dart`. */
-export interface DailyCashReset {
-  /** Local day key, YYYY-MM-DD. */
-  effectiveDate: string;
-  createdAt?: string;
-  createdBy?: string;
-  previousBalance?: number;
-}
-
-/** Whether a reset marker is well-formed: a malformed marker behaves
- * as no marker at all. */
-export function isValidReset(
-  reset: DailyCashReset | null | undefined,
-): reset is DailyCashReset {
-  return !!reset && /^\d{4}-\d{2}-\d{2}$/.test(reset.effectiveDate);
-}
-
 /** Raw rows the computation needs, as returned by `getDailyCashData`. */
 export interface DailyCashRows {
   sales: {
@@ -223,7 +197,6 @@ export interface DailyCashRows {
     timestamp: string;
   }[];
   adjustments: { amount: number; reason: string; timestamp: string }[];
-  reset?: DailyCashReset | null;
 }
 
 /** Build the flat event list from the raw rows, applying the phone's
@@ -322,22 +295,18 @@ function signed(e: CashFlowEvent): number {
 }
 
 /** Summarize one day from the full event history. Events from earlier
- * days build the opening chain; events from later days are ignored.
+ * days in the SAME calendar month build the opening chain; events
+ * from later days are ignored, and events from earlier MONTHS never
+ * count: the running balance restarts at 0 on the 1st of every month.
  * The counted figure is the latest Daily Closing record for the day:
- * its cash amount when positive, else its total, only when positive.
- *
- * With a fresh-start [reset]: days before the reset date are
- * untouched, and days on/after it build their opening ONLY from
- * events dated on/after the reset date (pre-reset events are
- * excluded, even late ones). The reset day itself opens at 0. */
+ * its cash amount when positive, else its total, only when positive. */
 export function summarizeDailyCash(
   day: string,
   allEvents: CashFlowEvent[],
   closings: DailyCashRows['closings'],
-  reset?: DailyCashReset | null,
 ): DailyCashSummary {
-  const resetDay = isValidReset(reset) ? reset.effectiveDate : null;
-  const resetApplies = resetDay !== null && day >= resetDay;
+  // Day keys are YYYY-MM-DD, so string comparison is chronological.
+  const monthStart = `${day.slice(0, 8)}01`;
   let opening = 0;
   let hasHistory = false;
 
@@ -359,10 +328,10 @@ export function summarizeDailyCash(
 
   for (const e of allEvents) {
     if (e.day < day) {
-      // Before the reset date, an event never enters a post-reset
-      // opening — not even one recorded late, after the marker.
-      // Day keys are YYYY-MM-DD, so string comparison is chronological.
-      if (resetApplies && e.day < resetDay!) continue;
+      // The chain never crosses a month boundary: an event from an
+      // earlier month never enters this month's opening — not even
+      // one recorded late, after the new month began.
+      if (e.day < monthStart) continue;
       opening += signed(e);
       hasHistory = true;
     } else if (e.day === day) {
@@ -429,7 +398,6 @@ export function summarizeDailyCash(
     day,
     openingCash: opening,
     hasHistory,
-    resetApplied: resetApplies,
     cashSales,
     cashSaleCount,
     khataReceived,
@@ -460,4 +428,95 @@ export function summarizeDailyCash(
 export function localDayKey(d: Date): string {
   const p = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+
+/** The totals for one calendar month, for the "Previous month" card.
+ * Mirrors the phone's `MonthCashSummary` in `lib/models/daily_cash.dart`. */
+export interface MonthCashSummary {
+  /** First day of the month, YYYY-MM-DD. */
+  month: string;
+  cashIn: number;
+  cashOut: number;
+  net: number;
+  /** The month opens at 0 (monthly reset), so this is the month's net. */
+  expectedClosing: number;
+  /** The last counted figure from a Daily Closing record in the
+   * month, when one exists. Comparison-only, never part of the math. */
+  countedClosing: number | null;
+  /** Final expected closing minus the last counted closing, when a
+   * count exists. Negative means the count is short. */
+  countedDifference: number | null;
+  /** True when the month has any drawer movement or closing record. */
+  hasActivity: boolean;
+}
+
+/** First day key of the calendar month before `day`'s month. */
+export function previousMonthKey(day: string): string {
+  const y = Number(day.slice(0, 4));
+  const m = Number(day.slice(5, 7));
+  return m === 1
+    ? `${y - 1}-12-01`
+    : `${y}-${String(m - 1).padStart(2, '0')}-01`;
+}
+
+/** Last day key of the month starting at `monthStart` (YYYY-MM-01). */
+export function monthLastDayKey(monthStart: string): string {
+  const y = Number(monthStart.slice(0, 4));
+  const m = Number(monthStart.slice(5, 7));
+  return localDayKey(new Date(y, m, 0));
+}
+
+/** Aggregates one calendar month from the full event history. [month]
+ * is any day in the month (a 'YYYY-MM-DD' key); the result's [month]
+ * is the month's first day. Events from other months never count —
+ * including late entries dated in another month. The counted figure
+ * is the latest Daily Closing record in the month (its cash amount
+ * when positive, else its total, only when positive), mirroring the
+ * phone's `summarizeMonthCash`. */
+export function summarizeMonthCash(
+  month: string,
+  allEvents: CashFlowEvent[],
+  closings: DailyCashRows['closings'],
+): MonthCashSummary {
+  const monthStart = `${month.slice(0, 8)}01`;
+  const y = Number(monthStart.slice(0, 4));
+  const m = Number(monthStart.slice(5, 7));
+  const nextMonth =
+    m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`;
+  let cashIn = 0;
+  let cashOut = 0;
+  let hasActivity = false;
+
+  for (const e of allEvents) {
+    if (e.day < monthStart || e.day >= nextMonth) continue;
+    hasActivity = true;
+    const s = signed(e);
+    if (s >= 0) cashIn += s;
+    else cashOut += -s;
+  }
+
+  let latest: DailyCashRows['closings'][number] | null = null;
+  for (const c of closings) {
+    if (c.date < monthStart || c.date >= nextMonth) continue;
+    hasActivity = true;
+    if (latest === null || c.timestamp > latest.timestamp) latest = c;
+  }
+  let countedClosing: number | null = null;
+  if (latest !== null) {
+    const v = latest.cash_amount > 0 ? latest.cash_amount : latest.total;
+    if (v > 0) countedClosing = v;
+  }
+
+  const net = cashIn - cashOut;
+  return {
+    month: monthStart,
+    cashIn,
+    cashOut,
+    net,
+    expectedClosing: net,
+    countedClosing,
+    countedDifference:
+      countedClosing === null ? null : net - countedClosing,
+    hasActivity,
+  };
 }
