@@ -4,6 +4,44 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.6.12] — 2026-11-30
+
+### Daily cloud backup to Google Drive, test mode on both platforms, and in-app restore
+
+- **Daily cloud backup (desktop).** After the local daily backup is
+  assured, the newest snapshot is uploaded to the owner's Google Drive
+  appDataFolder (a hidden folder only this app can see — never the
+  user's visible Drive), newest 30 kept, older pruned. Firebase sync is
+  a mirror, not a backup: a bad sync overwrote a good record on
+  2026-11-30 and the cloud copy went wrong too. A Drive snapshot
+  survives that. Uploads are best-effort and never break the app; the
+  header shows the last Drive backup time and a "Back up now" action.
+  Setup still needed on the owner's side: a Desktop OAuth client ID as
+  the `VITE_GOOGLE_OAUTH_CLIENT_ID` repo secret, the Drive API enabled
+  in the same Google Cloud project, and one fresh Google sign-in on the
+  laptop (the Drive scope cannot be added to an old session silently).
+  Until then the header says plainly what is missing, and local
+  backups keep running.
+- **Test mode (phone).** A "Test mode — demo data" button on the login
+  screen signs in with the same owner Google account but runs the app
+  against a sandboxed `demo/` namespace in the same database, so the
+  real shop data is never read or written. A red banner stays pinned on
+  the dashboard and Customer Khata screens with an "Exit test mode"
+  action. Licensing always stays real. Needs the `demo` rules line in
+  `database.rules.json` (included here) to take effect on deploy.
+- **Test mode (desktop).** A "test mode" link on the PIN screen
+  restarts the app against a separate local database under
+  `test-profile/`, with licensing bypassed and cloud sync OFF, plus a
+  red banner on every view, a "Load demo data" action, and an exit
+  action that restarts back into the real database. Test data never
+  reaches the cloud or the owner's Drive.
+- **In-app restore (desktop).** A "Backups" button in the bottom bar
+  lists the local daily snapshots; restoring one takes a safety backup
+  of the current database first, swaps the snapshot in atomically, and
+  relaunches the app — so a restore can itself be undone.
+- Drive retention rules unit-tested (`tests/cloudBackup.test.ts`);
+  desktop suite 33/33, typecheck clean.
+
 ## [2.6.11] — 2026-11-30
 
 ### Cloud-first customer sync: a stale device can no longer overwrite the phone, and deletes stay deleted

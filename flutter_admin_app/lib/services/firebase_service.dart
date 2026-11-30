@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
+import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_utils.dart' as vendor_utils;
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
@@ -67,72 +68,175 @@ class FirebaseService {
     }
   }
 
-  late final _salesCollection = IncrementalCollection<Sale>(
-    ref: _database.ref(FirebasePaths.sales),
-    parse: (key, value) => Sale.fromJson(key, value),
-    compare: _compareSalesByTimestampDesc,
-  );
+  // Namespace epoch: the demo flag can flip while this service lives
+  // (entering/exiting test mode does not restart the app, and this
+  // Provider-created service lives for the whole session). Collections,
+  // the khata listeners and the keepSynced bindings are all bound to
+  // the namespace that was current when they were created, so every
+  // collection access first checks the epoch and rebinds everything
+  // when it moved. One-shot ref() calls need no check: they resolve
+  // their path through FirebasePaths at call time. There is never a
+  // second live collection instance: rebind disposes the old one
+  // before any getter creates its replacement.
+  bool _boundDemo = DemoMode.isDemo;
 
-  late final _productsCollection = IncrementalCollection<Product>(
-    ref: _database.ref(FirebasePaths.products),
-    parse: (key, value) => Product.fromJson(key, value),
-    compare: (a, b) => a.name.compareTo(b.name),
-  );
+  IncrementalCollection<Sale>? _salesCollectionInstance;
+  IncrementalCollection<Sale> get _salesCollection {
+    _ensureNamespaceBindings();
+    return _salesCollectionInstance ??= IncrementalCollection<Sale>(
+      ref: _database.ref(FirebasePaths.sales),
+      parse: (key, value) => Sale.fromJson(key, value),
+      compare: _compareSalesByTimestampDesc,
+    );
+  }
 
-  late final _expensesCollection = IncrementalCollection<ExpenseModel>(
-    ref: _database.ref(FirebasePaths.expenses),
-    parse: (key, value) => ExpenseModel.fromJson(key, value),
-    compare: (a, b) => b.timestamp.compareTo(a.timestamp),
-  );
+  IncrementalCollection<Product>? _productsCollectionInstance;
+  IncrementalCollection<Product> get _productsCollection {
+    _ensureNamespaceBindings();
+    return _productsCollectionInstance ??= IncrementalCollection<Product>(
+      ref: _database.ref(FirebasePaths.products),
+      parse: (key, value) => Product.fromJson(key, value),
+      compare: (a, b) => a.name.compareTo(b.name),
+    );
+  }
 
-  late final _customersCollection = IncrementalCollection<CustomerModel>(
-    ref: _database.ref(FirebasePaths.customers),
-    parse: (key, value) => CustomerModel.fromJson(key, value),
-    compare: (a, b) => b.balance.compareTo(a.balance),
-    // Balances come from the always-fresh in-memory khata cache (zero extra
-    // reads), applied at emit time exactly like the old stream did.
-    decorate: (key, model) {
-      final liveBalances = _khataBalanceCache;
-      if (liveBalances.containsKey(key)) {
-        return model.copyWith(balance: liveBalances[key]!);
-      }
-      if (liveBalances.containsKey(model.id)) {
-        return model.copyWith(balance: liveBalances[model.id]!);
-      }
-      return model;
-    },
-  );
+  IncrementalCollection<ExpenseModel>? _expensesCollectionInstance;
+  IncrementalCollection<ExpenseModel> get _expensesCollection {
+    _ensureNamespaceBindings();
+    return _expensesCollectionInstance ??=
+        IncrementalCollection<ExpenseModel>(
+      ref: _database.ref(FirebasePaths.expenses),
+      parse: (key, value) => ExpenseModel.fromJson(key, value),
+      compare: (a, b) => b.timestamp.compareTo(a.timestamp),
+    );
+  }
 
-  late final _vendorsCollection = IncrementalCollection<VendorModel>(
-    ref: _database.ref(FirebasePaths.vendors),
-    parse: (key, value) => VendorModel.fromJson(key, value),
-    compare: (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
-  );
+  IncrementalCollection<CustomerModel>? _customersCollectionInstance;
+  IncrementalCollection<CustomerModel> get _customersCollection {
+    _ensureNamespaceBindings();
+    return _customersCollectionInstance ??=
+        IncrementalCollection<CustomerModel>(
+      ref: _database.ref(FirebasePaths.customers),
+      parse: (key, value) => CustomerModel.fromJson(key, value),
+      compare: (a, b) => b.balance.compareTo(a.balance),
+      // Balances come from the always-fresh in-memory khata cache (zero extra
+      // reads), applied at emit time exactly like the old stream did.
+      decorate: (key, model) {
+        final liveBalances = _khataBalanceCache;
+        if (liveBalances.containsKey(key)) {
+          return model.copyWith(balance: liveBalances[key]!);
+        }
+        if (liveBalances.containsKey(model.id)) {
+          return model.copyWith(balance: liveBalances[model.id]!);
+        }
+        return model;
+      },
+    );
+  }
 
-  late final _purchaseOrdersCollection =
-      IncrementalCollection<PurchaseOrderModel>(
-    ref: _database.ref(FirebasePaths.purchaseOrders),
-    parse: (key, value) => PurchaseOrderModel.fromJson(key, value),
-    compare: (a, b) => b.timestamp.compareTo(a.timestamp),
-  );
+  IncrementalCollection<VendorModel>? _vendorsCollectionInstance;
+  IncrementalCollection<VendorModel> get _vendorsCollection {
+    _ensureNamespaceBindings();
+    return _vendorsCollectionInstance ??= IncrementalCollection<VendorModel>(
+      ref: _database.ref(FirebasePaths.vendors),
+      parse: (key, value) => VendorModel.fromJson(key, value),
+      compare: (a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()),
+    );
+  }
 
-  late final _itemsToBringCollection = IncrementalCollection<ItemToBring>(
-    ref: _database.ref(FirebasePaths.itemsToBring),
-    parse: (key, value) => ItemToBring.fromJson(key, value),
-    compare: (a, b) {
-      if (a.isBrought != b.isBrought) {
-        return a.isBrought ? 1 : -1;
-      }
-      return b.createdAt.compareTo(a.createdAt);
-    },
-  );
+  IncrementalCollection<PurchaseOrderModel>? _purchaseOrdersCollectionInstance;
+  IncrementalCollection<PurchaseOrderModel> get _purchaseOrdersCollection {
+    _ensureNamespaceBindings();
+    return _purchaseOrdersCollectionInstance ??=
+        IncrementalCollection<PurchaseOrderModel>(
+      ref: _database.ref(FirebasePaths.purchaseOrders),
+      parse: (key, value) => PurchaseOrderModel.fromJson(key, value),
+      compare: (a, b) => b.timestamp.compareTo(a.timestamp),
+    );
+  }
 
-  late final _dailyClosingsCollection =
-      IncrementalCollection<DailyClosingModel>(
-    ref: _database.ref(FirebasePaths.dailyClosings),
-    parse: (key, value) => DailyClosingModel.fromJson(key, value),
-    compare: (a, b) => b.date.compareTo(a.date),
-  );
+  IncrementalCollection<ItemToBring>? _itemsToBringCollectionInstance;
+  IncrementalCollection<ItemToBring> get _itemsToBringCollection {
+    _ensureNamespaceBindings();
+    return _itemsToBringCollectionInstance ??=
+        IncrementalCollection<ItemToBring>(
+      ref: _database.ref(FirebasePaths.itemsToBring),
+      parse: (key, value) => ItemToBring.fromJson(key, value),
+      compare: (a, b) {
+        if (a.isBrought != b.isBrought) {
+          return a.isBrought ? 1 : -1;
+        }
+        return b.createdAt.compareTo(a.createdAt);
+      },
+    );
+  }
+
+  IncrementalCollection<DailyClosingModel>? _dailyClosingsCollectionInstance;
+  IncrementalCollection<DailyClosingModel> get _dailyClosingsCollection {
+    _ensureNamespaceBindings();
+    return _dailyClosingsCollectionInstance ??=
+        IncrementalCollection<DailyClosingModel>(
+      ref: _database.ref(FirebasePaths.dailyClosings),
+      parse: (key, value) => DailyClosingModel.fromJson(key, value),
+      compare: (a, b) => b.date.compareTo(a.date),
+    );
+  }
+
+  /// Rebind lazily when the demo flag moved since these bindings were
+  /// created. Called from every collection getter, so a flag flip can
+  /// never leave a stale-namespace subscription serving the UI — the
+  /// first collection access after the flip rebinds everything first.
+  void _ensureNamespaceBindings() {
+    if (_boundDemo == DemoMode.isDemo) return;
+    _rebindNamespace();
+  }
+
+  /// Rebind every namespace-bound subscription to the namespace that is
+  /// current NOW. A no-op when already current. Called explicitly when
+  /// leaving test mode (the exit banner) and lazily from the collection
+  /// getters, so exiting test mode takes effect on next use even if the
+  /// explicit call is ever skipped.
+  void rebindToCurrentNamespace() {
+    if (_boundDemo == DemoMode.isDemo) return;
+    _rebindNamespace();
+  }
+
+  void _rebindNamespace() {
+    // 1. Stop background-syncing the namespace being left.
+    _applyOfflineSyncing(_boundDemo, false);
+    // 2. Drop the collections bound to it (their Firebase subscriptions
+    // detach and their state clears, so no stale child can resurface).
+    _disposeCollections();
+    // 3. Drop the khata listeners and cached balances bound to it: the
+    // customers decorator reads this cache, so a stale-namespace cache
+    // would decorate real customers with demo balances (or vice versa).
+    _cancelKhataCacheListeners();
+    _khataBalanceCache.clear();
+    clearCache();
+    // 4. Flip the epoch, then bind the new namespace.
+    _boundDemo = DemoMode.isDemo;
+    _applyOfflineSyncing(_boundDemo, true);
+    _initializeKhataBalanceCache();
+  }
+
+  void _disposeCollections() {
+    _salesCollectionInstance?.dispose();
+    _salesCollectionInstance = null;
+    _productsCollectionInstance?.dispose();
+    _productsCollectionInstance = null;
+    _expensesCollectionInstance?.dispose();
+    _expensesCollectionInstance = null;
+    _customersCollectionInstance?.dispose();
+    _customersCollectionInstance = null;
+    _vendorsCollectionInstance?.dispose();
+    _vendorsCollectionInstance = null;
+    _purchaseOrdersCollectionInstance?.dispose();
+    _purchaseOrdersCollectionInstance = null;
+    _itemsToBringCollectionInstance?.dispose();
+    _itemsToBringCollectionInstance = null;
+    _dailyClosingsCollectionInstance?.dispose();
+    _dailyClosingsCollectionInstance = null;
+  }
 
   // Live Khata balance cache (customer_id -> balance). Maintained
   // INCREMENTALLY: per-customer child events recompute only the customer
@@ -153,7 +257,7 @@ class FirebaseService {
 
   FirebaseService(this._database) {
     _initializeConnectionListener();
-    _enableOfflineSyncing();
+    _applyOfflineSyncing(DemoMode.isDemo, true);
     _initializeKhataBalanceCache();
   }
 
@@ -165,8 +269,12 @@ class FirebaseService {
   /// (onChildAdded also fires once per existing child on attach, so the
   /// initial load is a second, consistent pass, not the only one.)
   void _initializeKhataBalanceCache() {
+    // Cancel-first: rebind calls this again for the new namespace, and
+    // a second attach without cancelling would double-count listeners
+    // against the old namespace.
+    _cancelKhataCacheListeners();
     try {
-      final khataRef = _database.ref('customer_khata');
+      final khataRef = _database.ref(FirebasePaths.khata);
       _khataChildAdded = khataRef.onChildAdded.listen((event) {
         _updateKhataCacheForCustomer(
             event.snapshot.key, event.snapshot.value);
@@ -200,6 +308,19 @@ class FirebaseService {
     }
   }
 
+  /// Cancel the khata child listeners (if any) without touching the
+  /// cached balances. The cache itself is cleared by the caller when
+  /// the namespace changes; plain dispose keeps it simple and drops
+  /// everything with the service.
+  void _cancelKhataCacheListeners() {
+    _khataChildAdded?.cancel();
+    _khataChildAdded = null;
+    _khataChildChanged?.cancel();
+    _khataChildChanged = null;
+    _khataChildRemoved?.cancel();
+    _khataChildRemoved = null;
+  }
+
   /// Recompute one customer's cached balance from that customer's entries.
   void _updateKhataCacheForCustomer(String? key, Object? entries) {
     if (key == null) return;
@@ -213,6 +334,22 @@ class FirebaseService {
     final bal = khataBalanceFromEntries(entries);
     return bal > 0 ? bal : 0.0;
   }
+
+  // [demo] is the namespace these bindings address, NOT necessarily
+  // the current flag: rebind turns the OLD namespace off before the
+  // epoch flips, so the paths must be built explicitly via
+  // FirebasePaths.inNamespace. The node names below intentionally
+  // mirror the FirebasePaths getters (same literals); the getters are
+  // the source of truth for call sites, this list only for sync setup.
+  static const _offlineSyncedNodes = <String>[
+    'products',
+    'expenses',
+    'customers',
+    'vendors',
+    'purchase_orders',
+    'daily_closings',
+    'daily_cash_adjustments',
+  ];
 
   /// Automatically caches all records to local disk so app works 100% offline
   ///
@@ -237,27 +374,26 @@ class FirebaseService {
   /// node on first attach while any screen listens to it — that goes
   /// away only when the last full-stream consumer moves to a scoped
   /// stream.
-  void _enableOfflineSyncing() {
+  void _applyOfflineSyncing(bool demo, bool enabled) {
     try {
+      final path = (String node) => FirebasePaths.inNamespace(node, demo);
       if (SalesTsConfig.backfillComplete) {
         // Full-ref sync OFF first so the two do not overlap.
-        _database.ref(FirebasePaths.sales).keepSynced(false);
+        _database.ref(path('sales')).keepSynced(false);
+        // The scoped query is its own keepSynced binding: disabling must
+        // switch it off too, or the old namespace keeps syncing.
         _database
-            .ref(FirebasePaths.sales)
+            .ref(path('sales'))
             .orderByChild('ts')
             .startAt(recentWindowStartMs(days: SalesTsConfig.recentWindowDays))
-            .keepSynced(true);
+            .keepSynced(enabled);
       } else {
-        _database.ref(FirebasePaths.sales).keepSynced(true);
+        _database.ref(path('sales')).keepSynced(enabled);
       }
-      _database.ref(FirebasePaths.products).keepSynced(true);
-      _database.ref(FirebasePaths.expenses).keepSynced(true);
-      _database.ref(FirebasePaths.customers).keepSynced(true);
-      _database.ref(FirebasePaths.vendors).keepSynced(true);
-      _database.ref(FirebasePaths.purchaseOrders).keepSynced(true);
-      _database.ref(FirebasePaths.dailyClosings).keepSynced(true);
-      _database.ref(FirebasePaths.dailyCashAdjustments).keepSynced(true);
-      _database.ref('customer_khata').keepSynced(true);
+      for (final node in _offlineSyncedNodes) {
+        _database.ref(path(node)).keepSynced(enabled);
+      }
+      _database.ref(path('customer_khata')).keepSynced(enabled);
     } catch (e) {
       print('keepSynced error: $e');
     }
@@ -374,6 +510,10 @@ class FirebaseService {
   /// sales without `ts` are invisible to orderByChild('ts'). The
   /// flag-gated wrappers above are the only callers views should use.
   Stream<List<Sale>> getSalesInTsRangeStream(DateTime start, DateTime end) {
+    // The only stream that bypasses the shared collections: make sure
+    // the namespace bindings (khata listeners, keepSynced) match the
+    // current flag before serving a scoped query from it.
+    _ensureNamespaceBindings();
     final range = tsRangeForLocalRange(start, end);
     final query = _database
         .ref(FirebasePaths.sales)
@@ -557,8 +697,8 @@ class FirebaseService {
 
   /// Get real-time stream of audit entries for a specific customer's khata
   Stream<List<Map<String, dynamic>>> getCustomerKhataStream(String customerId) {
-    final khataRef = _database.ref('customer_khata/$customerId');
-    final deletedRef = _database.ref('deleted_khata_entries/$customerId');
+    final khataRef = _database.ref(FirebasePaths.khataByCustomer(customerId));
+    final deletedRef = _database.ref(FirebasePaths.deletedKhataEntriesByCustomer(customerId));
 
     // Combine stream with deleted keys check to prevent resurrection
     return khataRef.onValue.asyncMap((event) async {
@@ -627,8 +767,8 @@ class FirebaseService {
   /// entries (deleted_khata_entries) are excluded and entries dedupe by
   /// sync_id/id/raw key within each customer.
   Stream<List<KhataCashEntry>> getAllKhataEntriesStream() {
-    final khataRef = _database.ref('customer_khata');
-    final deletedRef = _database.ref('deleted_khata_entries');
+    final khataRef = _database.ref(FirebasePaths.khata);
+    final deletedRef = _database.ref(FirebasePaths.deletedKhataEntries);
 
     return khataRef.onValue.asyncMap((event) async {
       final data = event.snapshot.value;
@@ -887,7 +1027,7 @@ class FirebaseService {
       } else {
         try {
           final String entryKey = 'khata_sale_${saleId}_${DateTime.now().millisecondsSinceEpoch}';
-          final khataRef = _database.ref('customer_khata/$customerId/$entryKey');
+          final khataRef = _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
           await khataRef.set({
             'id': entryKey,
             'sync_id': entryKey,
@@ -900,7 +1040,7 @@ class FirebaseService {
           });
 
           // Compute exact balance from all entries
-          final snap = await _database.ref('customer_khata/$customerId').get();
+          final snap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
           if (snap.exists && snap.value != null) {
             double calcBal = 0.0;
             final data = snap.value;
@@ -1010,11 +1150,11 @@ class FirebaseService {
   /// denied node (e.g. daily_cash_adjustments before its rules deploy)
   /// degrades to an _error entry instead of failing the whole export.
   Future<Map<String, dynamic>> fetchBusinessDataForExport() async {
-    const nodes = <String, String>{
+    final nodes = <String, String>{
       'sales': FirebasePaths.sales,
       'products': FirebasePaths.products,
       'customers': FirebasePaths.customers,
-      'customer_khata': 'customer_khata',
+      'customer_khata': FirebasePaths.khata,
       'expenses': FirebasePaths.expenses,
       'vendors': FirebasePaths.vendors,
       'purchase_orders': FirebasePaths.purchaseOrders,
@@ -1409,7 +1549,7 @@ class FirebaseService {
     }
     for (final p in paths) {
       await _database.ref('${FirebasePaths.customers}/$p').remove();
-      await _database.ref('customer_khata/$p').remove();
+      await _database.ref(FirebasePaths.khataByCustomer(p)).remove();
     }
   }
 
@@ -1425,7 +1565,7 @@ class FirebaseService {
   }) async {
     // 1. Save khata entry audit record with unique key
     final String entryKey = 'khata_${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(9999)}';
-    final entryRef = _database.ref('customer_khata/$customerId/$entryKey');
+    final entryRef = _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
     await entryRef.set({
       'id': entryKey,
       'sync_id': entryKey,
@@ -1453,7 +1593,7 @@ class FirebaseService {
     // 3. Fetch all khata entries to calculate the exact, authoritative balance
     // (single shared helper — see khata_utils.dart).
     try {
-      final snap = await _database.ref('customer_khata/$customerId').get();
+      final snap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
       if (snap.exists && snap.value != null) {
         final double calcBal = khataBalanceFromEntries(snap.value);
         await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': DateTime.now().millisecondsSinceEpoch});
@@ -1495,7 +1635,7 @@ class FirebaseService {
     String? notes,
     String? paymentMethod,
   }) async {
-    final entryRef = _database.ref('customer_khata/$customerId/$entryKey');
+    final entryRef = _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
     final snap = await entryRef.get();
     if (!snap.exists || snap.value == null) {
       throw Exception('Khata transaction record not found.');
@@ -1522,7 +1662,7 @@ class FirebaseService {
 
     // Recalculate customer balance from all entries
     try {
-      final khataSnap = await _database.ref('customer_khata/$customerId').get();
+      final khataSnap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
       if (khataSnap.exists && khataSnap.value != null) {
         double calcBal = 0.0;
         final data = khataSnap.value;
@@ -1557,16 +1697,16 @@ class FirebaseService {
     String? rawKey,
   }) async {
     // 1. Remove from customer_khata
-    await _database.ref('customer_khata/$customerId/$entryKey').remove();
+    await _database.ref(FirebasePaths.khataEntry(customerId, entryKey)).remove();
     if (rawKey != null && rawKey != entryKey) {
-      await _database.ref('customer_khata/$customerId/$rawKey').remove();
+      await _database.ref(FirebasePaths.khataEntry(customerId, rawKey)).remove();
     }
 
     // 2. Mark immutable tombstone so Desktop Sync Engine never re-uploads it
     try {
-      await _database.ref('deleted_khata_entries/$customerId/$entryKey').set(true);
+      await _database.ref(FirebasePaths.deletedKhataEntry(customerId, entryKey)).set(true);
       if (rawKey != null && rawKey != entryKey) {
-        await _database.ref('deleted_khata_entries/$customerId/$rawKey').set(true);
+        await _database.ref(FirebasePaths.deletedKhataEntry(customerId, rawKey)).set(true);
       }
     } catch (e) {
       print('Warning writing deleted_khata_entries tombstone: $e');
@@ -1574,8 +1714,8 @@ class FirebaseService {
 
     // Recalculate customer balance from all remaining entries
     try {
-      final khataSnap = await _database.ref('customer_khata/$customerId').get();
-      final delSnap = await _database.ref('deleted_khata_entries/$customerId').get();
+      final khataSnap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
+      final delSnap = await _database.ref(FirebasePaths.deletedKhataEntriesByCustomer(customerId)).get();
       final Set<String> deletedKeys = {};
       if (delSnap.exists && delSnap.value is Map) {
         (delSnap.value as Map).forEach((k, v) {
@@ -1617,7 +1757,7 @@ class FirebaseService {
 
   Future<void> clearAllKhataRecords() async {
     // 1. Remove all audit entries
-    await _database.ref('customer_khata').remove();
+    await _database.ref(FirebasePaths.khata).remove();
 
     // 2. Reset all customer balances to 0
     final custSnap = await _database.ref(FirebasePaths.customers).get();
@@ -2443,9 +2583,8 @@ class FirebaseService {
 
   /// Dispose resources
   void dispose() {
-    _khataChildAdded?.cancel();
-    _khataChildChanged?.cancel();
-    _khataChildRemoved?.cancel();
+    _disposeCollections();
+    _cancelKhataCacheListeners();
     _connectionStatusController.close();
   }
 }

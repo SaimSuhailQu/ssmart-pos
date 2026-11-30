@@ -156,6 +156,19 @@ export const PinLogin: React.FC<PinLoginProps> = ({ onLoginSuccess }) => {
             DEL
           </button>
         </div>
+
+        {/* Test mode (v2.6.12): restarts the app against a separate local
+            test database with cloud sync off, so the shop can be checked
+            without touching real data. The test database has its own
+            users/PINs; the app restarts to switch. */}
+        <button
+          onClick={() => {
+            window.api.enterTestMode().catch(() => undefined);
+          }}
+          className="mt-6 text-xs font-semibold text-amber-300/80 hover:text-amber-200 underline underline-offset-2 cursor-pointer"
+        >
+          Open test mode (separate test data, no cloud sync)
+        </button>
       </div>
     </div>
   );

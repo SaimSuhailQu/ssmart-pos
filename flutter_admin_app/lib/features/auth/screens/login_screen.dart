@@ -3,10 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/widgets/glass_card.dart';
 import 'package:ssmart_pos_admin/core/widgets/liquid_scaffold.dart';
 import 'package:ssmart_pos_admin/services/auth_service.dart';
+import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 /// Login screen with email/password and Google (owner master) authentication
 class LoginScreen extends StatefulWidget {
@@ -90,6 +92,53 @@ class _LoginScreenState extends State<LoginScreen> {
         _googleLoading = false;
       });
     } catch (e) {
+      setState(() {
+        _errorMessage = 'Google sign-in failed. Please try again.';
+        _googleLoading = false;
+      });
+    }
+  }
+
+  /// Test-mode sign-in: the SAME Google sign-in flow (owner account
+  /// only — a second test account is rejected by the owner check by
+  /// design; there is no credential or bypass), but the app then runs
+  /// against the sandboxed `demo/` data namespace instead of the real
+  /// shop data.
+  ///
+  /// The flag is set BEFORE authenticate() returns: the auth-state
+  /// listener in main.dart may build the dashboard before this handler
+  /// resumes, and FirebaseService binds its listeners to the namespace
+  /// that is current at construction. If sign-in fails or is cancelled,
+  /// the flag is turned back off so a later normal sign-in is real.
+  Future<void> _handleTestModeSignIn() async {
+    if (_isLoading || _googleLoading) return;
+    setState(() {
+      _errorMessage = null;
+      _googleLoading = true;
+    });
+
+    await DemoMode.setDemo(true);
+    try {
+      final authService = context.read<AuthService>();
+      await authService.signInWithGoogle();
+
+      // Force the service to exist NOW, under the demo namespace, so
+      // its constructor-time bindings (offline sync, khata listeners)
+      // are demo-bound even if the dashboard builds a frame later.
+      // The collection getters rebind lazily as a second safety net.
+      if (mounted) context.read<FirebaseService>();
+
+      // Navigation is handled by auth state listener in main.dart
+    } on AuthException catch (e) {
+      await DemoMode.setDemo(false);
+      if (!mounted) return;
+      setState(() {
+        _errorMessage = e.message;
+        _googleLoading = false;
+      });
+    } catch (e) {
+      await DemoMode.setDemo(false);
+      if (!mounted) return;
       setState(() {
         _errorMessage = 'Google sign-in failed. Please try again.';
         _googleLoading = false;
@@ -348,6 +397,95 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ),
                         ),
                       ),
+                    ),
+                    const SizedBox(height: AppTheme.spacingM),
+
+                    // Test mode is still ON from an earlier session:
+                    // signing in (either button) lands in the demo
+                    // namespace until "Exit test mode" turns it off.
+                    if (DemoMode.isDemo) ...[
+                      Container(
+                        padding: const EdgeInsets.all(AppTheme.spacingM),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFDC2626).withValues(alpha: 0.1),
+                          borderRadius:
+                              BorderRadius.circular(AppTheme.radiusM),
+                          border: Border.all(
+                            color: const Color(0xFFDC2626).withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(
+                              Icons.science_outlined,
+                              color: Color(0xFFDC2626),
+                              size: 20,
+                            ),
+                            SizedBox(width: AppTheme.spacingS),
+                            Expanded(
+                              child: Text(
+                                'Test mode is ON — signing in shows demo '
+                                'data only. Real shop data is untouched.',
+                                style: TextStyle(
+                                  color: Color(0xFFDC2626),
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: AppTheme.spacingM),
+                    ],
+
+                    // Test mode: same Google sign-in (owner account only),
+                    // sandboxed demo data instead of the real shop data.
+                    GestureDetector(
+                      onTap: _googleLoading ? null : _handleTestModeSignIn,
+                      child: Container(
+                        height: 50,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(AppTheme.radiusM),
+                          border: Border.all(
+                            color: const Color(0xFFD97706),
+                          ),
+                        ),
+                        child: Center(
+                          child: _googleLoading
+                              ? const SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child:
+                                      CircularProgressIndicator(strokeWidth: 2),
+                                )
+                              : Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    const Icon(
+                                      Icons.science_outlined,
+                                      size: 20,
+                                      color: Color(0xFF92400E),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      'Test mode — demo data',
+                                      style: AppTheme.labelLarge.copyWith(
+                                        color: const Color(0xFF92400E),
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: AppTheme.spacingS),
+                    Text(
+                      'Same Google sign-in · sandboxed demo data, real data untouched',
+                      style: AppTheme.bodySmall,
+                      textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: AppTheme.spacingL),
 

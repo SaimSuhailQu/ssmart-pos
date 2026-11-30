@@ -6,6 +6,7 @@ import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
+import 'package:ssmart_pos_admin/core/widgets/demo_mode_banner.dart';
 import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/shakable.dart';
@@ -93,6 +94,9 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
         // Short title: with the back button + two actions, the longer
         // "Customer Khata & CRM" ellipsized at larger text scales.
         title: const Text('Customer Khata'),
+        // Test-mode banner: pinned under the title bar while the list
+        // scrolls (zero height when test mode is off).
+        bottom: const DemoModeBanner(),
         actions: [
           IconButton(
             icon: const Icon(CupertinoIcons.person_add_solid, color: GraphiteTheme.platinum),

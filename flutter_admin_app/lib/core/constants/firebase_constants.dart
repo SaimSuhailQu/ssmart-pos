@@ -1,32 +1,76 @@
-/// Firebase Realtime Database path constants
-/// These paths must match the Electron POS app's sync structure
-class FirebasePaths {
-  // Sales data path - synced from Electron POS
-  static const String sales = 'sales';
+import 'package:ssmart_pos_admin/core/demo_mode.dart';
 
-  // Connection status path
+/// Firebase Realtime Database path constants
+/// These paths must match the Electron POS app's sync structure.
+///
+/// Every value is a getter that prepends [DemoMode.prefix]: while test
+/// mode is on, all data paths resolve under `demo/` and the root nodes
+/// are never read or written. In real mode the prefix is empty, so the
+/// paths are byte-identical to the old constants.
+///
+/// These were `static const` before; they are getters now because the
+/// prefix depends on runtime state. Audit (v2.6.12 work): no call site
+/// used them in a const context — no switch/case, no const constructor
+/// argument, no const collection literal — except one `const` map in
+/// FirebaseService.fetchBusinessDataForExport, which became `final`.
+class FirebasePaths {
+  static String _p(String node) => '${DemoMode.prefix}$node';
+
+  // Sales data path - synced from Electron POS
+  static String get sales => _p('sales');
+
+  // Connection status path. The SDK's special `.info` path: it is NOT
+  // a data node and must NEVER be prefixed.
   static const String connectionInfo = '.info/connected';
 
   // Products/Catalog data path
-  static const String products = 'products';
+  static String get products => _p('products');
 
   // Active sync paths matching POS
-  static const String expenses = 'expenses';
-  static const String customers = 'customers';
-  static const String vendors = 'vendors';
-  static const String purchaseOrders = 'purchase_orders';
-  static const String cashierSessions = 'cashier_sessions';
-  static const String users = 'users';
-  static const String printRequests = 'print_requests';
-  static const String dailyClosings = 'daily_closings';
-  static const String dailyCashAdjustments = 'daily_cash_adjustments';
-  static const String itemsToBring = 'items_to_bring';
+  static String get expenses => _p('expenses');
+  static String get customers => _p('customers');
+  static String get vendors => _p('vendors');
+  static String get purchaseOrders => _p('purchase_orders');
+  static String get cashierSessions => _p('cashier_sessions');
+  static String get users => _p('users');
+  static String get printRequests => _p('print_requests');
+  static String get dailyClosings => _p('daily_closings');
+  static String get dailyCashAdjustments => _p('daily_cash_adjustments');
+  static String get itemsToBring => _p('items_to_bring');
   // Delete markers: a device deleting a customer writes here first so
   // other devices honor the delete instead of re-uploading a stale copy.
-  static const String deletedCustomers = 'deleted_customers';
+  static String get deletedCustomers => _p('deleted_customers');
+
+  /// Per-customer khata ledger entries.
+  static String get khata => _p('customer_khata');
+
+  /// Tombstones for deleted khata entries.
+  static String get deletedKhataEntries => _p('deleted_khata_entries');
+
+  /// [node] under an explicit namespace. Teardown of the namespace being
+  /// left behind (keepSynced off, listener cancel) must address the OLD
+  /// paths, which the getters above — reflecting the CURRENT flag —
+  /// no longer describe.
+  static String inNamespace(String node, bool demo) =>
+      demo ? 'demo/$node' : node;
 
   /// Get sales path by ID
   static String saleById(String saleId) => '$sales/$saleId';
+
+  /// Get khata path for one customer
+  static String khataByCustomer(String customerId) => '$khata/$customerId';
+
+  /// Get khata path for one ledger entry
+  static String khataEntry(String customerId, String entryKey) =>
+      '$khata/$customerId/$entryKey';
+
+  /// Get deleted-entries path for one customer
+  static String deletedKhataEntriesByCustomer(String customerId) =>
+      '$deletedKhataEntries/$customerId';
+
+  /// Get tombstone path for one deleted ledger entry
+  static String deletedKhataEntry(String customerId, String entryKey) =>
+      '$deletedKhataEntries/$customerId/$entryKey';
 }
 
 /// Firebase configuration keys from environment

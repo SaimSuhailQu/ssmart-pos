@@ -53,6 +53,13 @@
     // Lives at the ROOT regardless of tenant (see startSyncWorker()).
     "print_requests":  { ".read": "auth != null", ".write": "auth != null" },
 
+    // Test-mode sandbox (v2.6.12): the phone app's test mode reads/writes
+    // ONLY under demo/ (demo/sales, demo/customers, demo/customer_khata,
+    // ...). Authenticated apps only; the desktop never syncs this subtree.
+    // Takes effect on the same rules deploy as deleted_customers /
+    // daily_cash_adjustments — until then test mode shows empty demo data.
+    "demo": { ".read": "auth != null", ".write": "auth != null" },
+
     "bindings": {
       "$keyId": {
         ".read": "auth != null",

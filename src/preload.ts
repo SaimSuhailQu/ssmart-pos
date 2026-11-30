@@ -25,6 +25,16 @@ contextBridge.exposeInMainWorld('api', {
   googleSignOut: () => ipcRenderer.invoke('license:google-signout'),
   getGoogleUser: () => ipcRenderer.invoke('license:google-user') as Promise<string | null>,
 
+  // Test profile, cloud backup & restore (v2.6.12)
+  getAppMode: () => ipcRenderer.invoke('get-app-mode'),
+  enterTestMode: () => ipcRenderer.invoke('enter-test-mode'),
+  exitTestMode: () => ipcRenderer.invoke('exit-test-mode'),
+  seedTestData: () => ipcRenderer.invoke('seed-test-data'),
+  getLocalBackups: () => ipcRenderer.invoke('get-local-backups'),
+  restoreBackup: (name: string) => ipcRenderer.invoke('restore-backup', name),
+  getCloudBackupStatus: () => ipcRenderer.invoke('get-cloud-backup-status'),
+  uploadCloudBackupNow: () => ipcRenderer.invoke('upload-cloud-backup-now'),
+
   getAllProducts: () => ipcRenderer.invoke('get-all-products'),
   getProduct: (barcode: string) => ipcRenderer.invoke('get-product', barcode),
   getNextSaleId: () => ipcRenderer.invoke('get-next-sale-id'),

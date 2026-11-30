@@ -5,7 +5,7 @@ import { Product, PaymentData } from './types';
 import { usePos, posActions, posStore } from './state/posStore';
 import { toast } from './state/toast';
 import { fromMinor } from './core/money';
-import { ShoppingCart, PackageSearch, Printer, LayoutGrid, PackageOpen, Users, Shield, BarChart3, History, DollarSign, Truck, RefreshCw, Sparkles, PlusCircle, Wallet, ClipboardList } from 'lucide-react';
+import { ShoppingCart, PackageSearch, Printer, LayoutGrid, PackageOpen, Users, Shield, BarChart3, History, DollarSign, Truck, RefreshCw, Sparkles, PlusCircle, Wallet, ClipboardList, Cloud } from 'lucide-react';
 import { ProductGrid } from './components/ProductGrid';
 import { Cart } from './components/Cart';
 import { OrderControls } from './components/OrderControls';
@@ -14,6 +14,7 @@ import { InventoryManager } from './components/InventoryManager';
 import { ProductFormModal } from './components/ProductFormModal';
 import { CustomItemModal } from './components/CustomItemModal';
 import { PinLogin } from './components/PinLogin';
+import { Modal } from './components/ui/Modal';
 import { CustomerManager } from './components/CustomerManager';
 import { VendorManager } from './components/VendorManager';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard';
@@ -77,6 +78,88 @@ const AppContent: React.FC = () => {
       loadProducts();
     }
   }, [viewMode]);
+
+  // Test profile + cloud backup status (v2.6.12): loaded once on mount.
+  // Test mode means a separate local database with sync off; the banner
+  // in the navbar makes that unmissable on every view.
+  const [appMode, setAppMode] = useState<{ testMode: boolean }>({ testMode: false });
+  const [cloudBackup, setCloudBackup] = useState<{
+    configured: boolean;
+    signedIn: boolean;
+    driveScope: boolean | null;
+    lastUploadAt: number | null;
+    lastError: string | null;
+  } | null>(null);
+  const [cloudBackupBusy, setCloudBackupBusy] = useState(false);
+
+  // Local backups dialog (v2.6.12): list + restore with a safety backup
+  // taken first by the main process. Restore relaunches the app.
+  const [backupsOpen, setBackupsOpen] = useState(false);
+  const [localBackups, setLocalBackups] = useState<Array<{ name: string; size: number; mtimeMs: number }>>([]);
+  const [pendingRestore, setPendingRestore] = useState<string | null>(null);
+
+  const openBackupsDialog = async () => {
+    const list = await window.api.getLocalBackups().catch(() => []);
+    setLocalBackups(list);
+    setBackupsOpen(true);
+  };
+
+  useEffect(() => {
+    window.api
+      .getAppMode()
+      .then(setAppMode)
+      .catch(() => undefined);
+    window.api
+      .getCloudBackupStatus()
+      .then(setCloudBackup)
+      .catch(() => undefined);
+  }, []);
+
+  const handleCloudBackupNow = async () => {
+    if (cloudBackupBusy) return;
+    setCloudBackupBusy(true);
+    try {
+      if (!cloudBackup?.configured) {
+        toast.error(
+          'Drive backup is not set up yet: the laptop build needs the Google OAuth client ID and the Drive API enabled, then sign in with Google once.',
+        );
+        return;
+      }
+      if (!cloudBackup.signedIn || cloudBackup.driveScope === false) {
+        // One fresh consent grants the Drive scope old sessions lack.
+        if (window.api.googleSignIn) {
+          try {
+            await window.api.googleSignIn();
+          } catch {
+            /* cancelled — the upload below reports the real state */
+          }
+        }
+      }
+      const res = await window.api.uploadCloudBackupNow();
+      const fresh = await window.api.getCloudBackupStatus().catch(() => null);
+      if (fresh) setCloudBackup(fresh);
+      if (res.ok) {
+        toast.success(`Database backed up to Google Drive (${res.name}).`);
+      } else {
+        const msg =
+          res.error === 'needs-resignin'
+            ? 'Sign in with Google again to allow Drive backup (the Drive permission was added after your last sign-in).'
+            : res.error === 'not-signed-in'
+              ? 'Sign in with Google first, then back up again.'
+              : res.error === 'not-configured'
+                ? 'Drive backup is not set up in this build yet.'
+                : res.error === 'no-local-backup'
+                  ? 'No local backup exists yet to upload.'
+                  : 'Drive backup upload failed. The local backup is safe; it retries automatically.';
+        toast.error(msg);
+      }
+    } catch (err: unknown) {
+      const errMessage = err instanceof Error ? err.message : String(err);
+      toast.error(errMessage || 'Drive backup failed.');
+    } finally {
+      setCloudBackupBusy(false);
+    }
+  };
 
   // Listen to network connectivity, background sync engine, and auto-updater updates
   useEffect(() => {
@@ -490,6 +573,40 @@ const AppContent: React.FC = () => {
 
   // Navigation Panel JSX helper
   const renderNavbar = () => (
+    <>
+      {/* Test-mode banner (v2.6.12): visible on every view, since the
+          navbar is shared. In test mode the database is a separate local
+          file and cloud sync is off — this must never look like the
+          real shop. */}
+      {appMode.testMode && (
+        <div className="rounded-xl bg-status-coral/15 border border-status-coral/40 px-4 py-2 flex flex-wrap items-center gap-3 text-xs font-semibold text-status-coral flex-shrink-0">
+          <span>TEST MODE — separate test database. Cloud sync is OFF. Real shop data is untouched.</span>
+          <button
+            onClick={async () => {
+              const res = await window.api.seedTestData().catch(() => ({ ok: false, error: 'seed-failed' }));
+              if (res.ok) {
+                toast.success('Demo products and customers added (test database only).');
+                loadProducts();
+              } else if (res.error === 'already-seeded') {
+                toast.info('Demo data is already in the test database.');
+              } else {
+                toast.error('Could not add demo data.');
+              }
+            }}
+            className="px-2.5 py-1 rounded-lg text-xs font-bold bg-status-coral/20 hover:bg-status-coral/30 border border-status-coral/40 cursor-pointer"
+          >
+            Load demo data
+          </button>
+          <button
+            onClick={() => {
+              window.api.exitTestMode().catch(() => undefined);
+            }}
+            className="px-2.5 py-1 rounded-lg text-xs font-bold bg-canvas-card hover:bg-canvas-hover border border-canvas-hover text-content-primary cursor-pointer"
+          >
+            Exit test mode
+          </button>
+        </div>
+      )}
     <nav className="enterprise-card py-2 px-4 rounded-xl flex flex-wrap items-center justify-between gap-3 relative z-30 text-content-primary shadow-lg flex-shrink-0 border-canvas-card">
       {/* Left: Operational Modes */}
       <div className="flex items-center gap-1.5">
@@ -639,6 +756,52 @@ const AppContent: React.FC = () => {
           </button>
         )}
 
+        {/* Cloud backup to Google Drive (v2.6.12). Hidden in test mode:
+            test data must never reach the owner's Drive. */}
+        {!appMode.testMode && cloudBackup && (
+          <button
+            onClick={handleCloudBackupNow}
+            disabled={cloudBackupBusy}
+            className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-content-secondary hover:text-white hover:bg-canvas-card/60 border border-transparent hover:border-canvas-hover transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            title={
+              !cloudBackup.configured
+                ? 'Drive backup is not set up in this build yet (needs the Google OAuth client ID + Drive API, then one Google sign-in). Local daily backups still run.'
+                : !cloudBackup.signedIn
+                  ? 'Click to sign in with Google and back up the database to Drive.'
+                  : cloudBackup.driveScope === false
+                    ? 'Click to sign in with Google again — the Drive permission was added after your last sign-in.'
+                    : cloudBackup.lastUploadAt
+                      ? `Last Drive backup: ${new Date(cloudBackup.lastUploadAt).toLocaleString()}. Click to back up now.`
+                      : 'No Drive backup yet. Click to back up now.'
+            }
+          >
+            <Cloud size={13} className={cloudBackup.lastUploadAt ? 'text-status-emerald' : 'text-content-secondary'} />
+            <span>
+              {cloudBackupBusy
+                ? 'Backing up…'
+                : !cloudBackup.configured
+                  ? 'Drive backup: setup needed'
+                  : !cloudBackup.signedIn
+                    ? 'Drive backup: sign-in needed'
+                    : cloudBackup.driveScope === false
+                      ? 'Drive backup: re-sign-in needed'
+                      : cloudBackup.lastUploadAt
+                        ? `Drive backup: ${new Date(cloudBackup.lastUploadAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+                        : 'Drive backup: never'}
+            </span>
+          </button>
+        )}
+
+        {/* Local backups: list + restore (v2.6.12). */}
+        <button
+          onClick={openBackupsDialog}
+          className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-content-secondary hover:text-white hover:bg-canvas-card/60 border border-transparent hover:border-canvas-hover transition flex items-center gap-1.5 cursor-pointer"
+          title="Local database backups (one per day, 30 kept). Restoring takes a safety backup of the current database first, then relaunches."
+        >
+          <History size={13} />
+          <span>Backups</span>
+        </button>
+
         {/* Manual Check For Updates */}
         <button
           onClick={async () => {
@@ -692,6 +855,60 @@ const AppContent: React.FC = () => {
         </div>
       </div>
     </nav>
+      {/* Backups dialog + restore confirmation (mounted with the navbar,
+          so they are available on every view). */}
+      <Modal
+        open={backupsOpen}
+        onClose={() => setBackupsOpen(false)}
+        title="Database backups"
+        subtitle="One local backup per day (30 kept). The newest is also uploaded to Google Drive when Drive backup is set up. Restoring takes a safety backup of the current database first, then relaunches the app."
+        size="md"
+      >
+        {localBackups.length === 0 ? (
+          <p className="text-sm text-content-secondary">No local backups yet. The first one is created automatically on launch.</p>
+        ) : (
+          <div className="flex flex-col gap-2">
+            {localBackups.map((b) => (
+              <div key={b.name} className="flex items-center gap-3 px-3 py-2 rounded-lg border border-canvas-card">
+                <div className="flex-1 min-w-0">
+                  <p className="text-xs font-semibold text-content-primary truncate">{b.name}</p>
+                  <p className="text-[11px] text-content-secondary">
+                    {new Date(b.mtimeMs).toLocaleString()} • {(b.size / 1048576).toFixed(1)} MB
+                  </p>
+                </div>
+                <button
+                  onClick={() => setPendingRestore(b.name)}
+                  className="px-2.5 py-1 rounded-lg text-xs font-bold bg-status-coral/15 hover:bg-status-coral/25 text-status-coral border border-status-coral/30 cursor-pointer"
+                >
+                  Restore
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </Modal>
+      <ConfirmDialog
+        open={pendingRestore !== null}
+        onClose={() => setPendingRestore(null)}
+        onConfirm={async () => {
+          const name = pendingRestore;
+          setPendingRestore(null);
+          if (!name) return;
+          const res = await window.api.restoreBackup(name).catch(() => ({ ok: false, error: 'restore-failed' }));
+          if (!res.ok) {
+            toast.error(
+              res.error === 'safety-backup-failed'
+                ? 'Restore cancelled: the safety backup of the current database could not be taken.'
+                : 'Restore failed. The current database was not changed.',
+            );
+          }
+          // On success the main process relaunches the app; no toast needed.
+        }}
+        title="Restore this backup?"
+        message="The current database will be backed up first (so this restore can itself be undone), then replaced with the chosen snapshot and the app will restart. Unsaved work in this window will be lost."
+        confirmLabel="Restore backup"
+      />
+    </>
   );
 
   // Render Barcode Print Manager View

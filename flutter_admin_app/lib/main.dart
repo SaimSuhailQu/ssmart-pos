@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
+import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/deep_link/deep_link_handler.dart';
@@ -20,6 +21,13 @@ import 'package:ssmart_pos_admin/widgets/license_gate.dart';
 void main() async {
   // Ensure Flutter bindings are initialized
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Test/demo mode must settle BEFORE runApp: FirebaseService (created
+  // by Provider on first use) binds its listeners and offline sync to
+  // the namespace that is current at construction, and every
+  // FirebasePaths value reads this flag. load() never throws — an
+  // empty, missing or corrupt stored value settles to OFF (real mode).
+  await DemoMode.load();
 
   // Bulletproof custom ErrorWidget builder so uncaught widget errors never produce a blank grey screen
   ErrorWidget.builder = (FlutterErrorDetails details) {

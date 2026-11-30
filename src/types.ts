@@ -411,6 +411,25 @@ declare global {
       /** Cached Google email for this device, if ever signed in. */
       getGoogleUser?: () => Promise<string | null>;
 
+      // Test profile, cloud backup & restore (v2.6.12)
+      getAppMode: () => Promise<{ testMode: boolean }>;
+      enterTestMode: () => Promise<void>;
+      exitTestMode: () => Promise<void>;
+      seedTestData: () => Promise<{ ok: boolean; error?: string }>;
+      getLocalBackups: () => Promise<Array<{ name: string; size: number; mtimeMs: number }>>;
+      restoreBackup: (name: string) => Promise<{ ok: boolean; error?: string }>;
+      getCloudBackupStatus: () => Promise<{
+        configured: boolean;
+        signedIn: boolean;
+        driveScope: boolean | null;
+        testMode: boolean;
+        lastUploadAt: number | null;
+        lastUploadName: string | null;
+        lastAttemptAt: number | null;
+        lastError: string | null;
+      }>;
+      uploadCloudBackupNow: () => Promise<{ ok: boolean; name?: string; error?: string }>;
+
       // Print spooler (fail-safe ESC/POS queue)
       getPrintQueueStatus: () => Promise<{ queued: number; failed: number; sending: number }>;
       retryPrintQueue: () => Promise<number>;

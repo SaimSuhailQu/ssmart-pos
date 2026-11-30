@@ -12,6 +12,7 @@ import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/full_data_export.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
+import 'package:ssmart_pos_admin/core/widgets/demo_mode_banner.dart';
 import 'package:ssmart_pos_admin/core/widgets/offline_banner.dart';
 import 'package:ssmart_pos_admin/core/widgets/sync_health_strip.dart';
 import 'package:ssmart_pos_admin/core/widgets/pressable.dart';
@@ -561,6 +562,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       bottomNavigationBar: _buildBottomActionBar(),
       body: Column(
         children: [
+          const DemoModeBanner(),
           const LicenseBanner(),
           const OfflineBanner(),
           const SyncHealthStrip(),

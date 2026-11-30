@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { CartItem } from './types';
-import { initDb, getAllProducts, getProductByBarcode, saveSale, getNextSaleId, addProduct, updateProduct, deleteProduct, bulkUpdateProducts, bulkAddProducts,
+import { initDb, isTestProfile, getAllProducts, getProductByBarcode, saveSale, getNextSaleId, addProduct, updateProduct, deleteProduct, bulkUpdateProducts, bulkAddProducts,
   getAllCustomers, getCustomerByPhone, addCustomer, updateCustomer, deleteCustomer,
   getCustomerKhataEntries, addCustomerLoanPayment, addCustomerLoanEntry, updateCustomerKhataEntry, deleteCustomerKhataEntry,
   verifyUserPin, clockIn, clockOut, getActiveShift, getSalesAnalytics,
@@ -17,7 +17,8 @@ import { sendWhatsAppMessage } from './whatsappService';
 import { setupAutoUpdater, checkForUpdatesManual, quitAndInstallUpdate } from './updater';
 import { checkLicense, computeFingerprint, scheduleRevalidation, shutdownLicensing, LicenseState } from './licensing';
 import { registerLicensingIpc } from './main/licensing/ipc';
-import { startBackupScheduler } from './main/db/backup';
+import { startBackupScheduler, listLocalBackups, restoreBackup } from './main/db/backup';
+import { getCloudBackupStatus, uploadLatestLocalBackup } from './main/db/driveBackup';
 import { evaluateLicense } from './main/licensing/licenseManager';
 import {
   initPrintSpooler,
@@ -183,40 +184,58 @@ app.on('ready', () => {
   initPrintSpooler();
   configurePrinterTransports();
 
-  // Device-locked licensing check (blocks the UI when expired/revoked)
-  checkLicense()
-    .then((state) => {
-      initialLicenseState = state;
-      licenseBlocked = state.status === 'expired';
-      // Route cloud sync for this device: master -> legacy root (data intact),
-      // sold copy -> its tenant subtree. Must precede startCloudSync().
-      setTenant(state.tenantId ?? null);
-      startCloudSync();
-      sendLicenseState();
-      scheduleRevalidation((next) => {
-        initialLicenseState = next;
-        const nowBlocked = next.status === 'expired';
-        if (nowBlocked && !licenseBlocked && mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send('license-revoked');
-        }
-        licenseBlocked = nowBlocked;
+  // TEST PROFILE (v2.6.12): --test-mode launches against a separate
+  // local database with NO license check and NO cloud sync, so the shop
+  // can be checked thoroughly without touching real data. Licensing and
+  // sync are skipped entirely — never half-started — and the renderer
+  // learns it is in test mode via the get-app-mode IPC.
+  if (isTestProfile) {
+    console.log('[POS] Test profile: separate local database, cloud sync OFF, licensing bypassed.');
+    initialLicenseState = {
+      status: 'trial',
+      mode: 'trial',
+      fingerprint: 'test-profile',
+      platform: process.platform,
+      checkedAt: new Date().toISOString(),
+    };
+    licenseBlocked = false;
+    sendLicenseState();
+  } else {
+    // Device-locked licensing check (blocks the UI when expired/revoked)
+    checkLicense()
+      .then((state) => {
+        initialLicenseState = state;
+        licenseBlocked = state.status === 'expired';
+        // Route cloud sync for this device: master -> legacy root (data intact),
+        // sold copy -> its tenant subtree. Must precede startCloudSync().
+        setTenant(state.tenantId ?? null);
+        startCloudSync();
+        sendLicenseState();
+        scheduleRevalidation((next) => {
+          initialLicenseState = next;
+          const nowBlocked = next.status === 'expired';
+          if (nowBlocked && !licenseBlocked && mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.send('license-revoked');
+          }
+          licenseBlocked = nowBlocked;
+        });
+      })
+      .catch((err) => {
+        console.warn('[Licensing] check failed, continuing in trial/offline mode:', err);
+        initialLicenseState = {
+          status: 'trial',
+          mode: 'trial',
+          fingerprint: 'unknown',
+          platform: process.platform,
+          checkedAt: new Date().toISOString(),
+          error: 'check_failed',
+        };
+        licenseBlocked = false;
+        setTenant(null);
+        startCloudSync();
+        sendLicenseState();
       });
-    })
-    .catch((err) => {
-      console.warn('[Licensing] check failed, continuing in trial/offline mode:', err);
-      initialLicenseState = {
-        status: 'trial',
-        mode: 'trial',
-        fingerprint: 'unknown',
-        platform: process.platform,
-        checkedAt: new Date().toISOString(),
-        error: 'check_failed',
-      };
-      licenseBlocked = false;
-      setTenant(null);
-      startCloudSync();
-      sendLicenseState();
-    });
+  }
 
   createWindow();
 
@@ -746,12 +765,74 @@ registerLicensingIpc((state) => {
 });
 
 ipcMain.handle('get-license-state', () => {
+  // Test profile: never evaluate the real license — the synthetic trial
+  // state set at startup is the whole story, and a real-machine expired
+  // state must not block the sandbox.
+  if (isTestProfile) {
+    return (
+      initialLicenseState ?? {
+        status: 'trial',
+        mode: 'trial',
+        fingerprint: 'test-profile',
+        platform: process.platform,
+        checkedAt: new Date().toISOString(),
+      }
+    );
+  }
   return evaluateLicense();
 });
 
 ipcMain.handle('get-device-fingerprint', () => {
   return computeFingerprint();
 });
+
+// --- Test profile, cloud backup & restore (v2.6.12) ----------------------
+function relaunchWithTestMode(testMode: boolean): void {
+  const args = process.argv.slice(1).filter((a) => a !== '--test-mode');
+  if (testMode) args.push('--test-mode');
+  app.relaunch({ args });
+  app.exit(0);
+}
+
+ipcMain.handle('get-app-mode', () => ({ testMode: isTestProfile }));
+
+ipcMain.handle('enter-test-mode', () => {
+  relaunchWithTestMode(true);
+});
+
+ipcMain.handle('exit-test-mode', () => {
+  relaunchWithTestMode(false);
+});
+
+/** Seed a few demo products/customers into the TEST database only. */
+ipcMain.handle('seed-test-data', () => {
+  if (!isTestProfile) return { ok: false, error: 'not-test-mode' };
+  if (getAllProducts().length > 0 || getAllCustomers().length > 0) {
+    return { ok: false, error: 'already-seeded' };
+  }
+  const products = [
+    { name: 'Basmati Rice 1kg (TEST)', barcode: 'TEST-001', price: 520, stock: 20, category: 'Grocery', cost_price: 470 },
+    { name: 'Cooking Oil 3L (TEST)', barcode: 'TEST-002', price: 1850, stock: 12, category: 'Grocery', cost_price: 1720 },
+    { name: 'Sugar 1kg (TEST)', barcode: 'TEST-003', price: 165, stock: 50, category: 'Grocery', cost_price: 150 },
+    { name: 'Tea 950g (TEST)', barcode: 'TEST-004', price: 1450, stock: 8, category: 'Grocery', cost_price: 1300 },
+    { name: 'Milk 1L (TEST)', barcode: 'TEST-005', price: 280, stock: 30, category: 'Dairy', cost_price: 250 },
+  ];
+  for (const p of products) addProduct(p);
+  addCustomer({ name: 'Test Customer', phone: '03000000001', email: '', points: 0, balance: 0 });
+  addCustomer({ name: 'Demo Khata', phone: '03000000002', email: '', points: 0, balance: 0 });
+  return { ok: true };
+});
+
+ipcMain.handle('get-local-backups', () => listLocalBackups());
+
+ipcMain.handle('restore-backup', async (_event, name: unknown) => {
+  if (typeof name !== 'string') return { ok: false, error: 'invalid-name' };
+  return restoreBackup(name);
+});
+
+ipcMain.handle('get-cloud-backup-status', () => getCloudBackupStatus());
+
+ipcMain.handle('upload-cloud-backup-now', async () => uploadLatestLocalBackup());
 
 app.on('will-quit', (): void => {
   void shutdownLicensing().catch(() => undefined);

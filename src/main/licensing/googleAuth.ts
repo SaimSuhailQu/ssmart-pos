@@ -47,7 +47,20 @@ export interface GoogleSession {
   refreshToken: string;
   /** Epoch ms when the id_token expires. */
   idTokenExpiresAt: number;
+  /** OAuth access_token, when the grant included one (Drive backup). */
+  accessToken?: string;
+  /** Epoch ms when the access_token expires. */
+  accessTokenExpiresAt?: number;
 }
+
+/** Drive scope for cloud backups: appDataFolder only — the app can see
+ * ONLY files it created itself, never the user's Drive. Added in v2.6.12
+ * for the daily cloud backup. Existing refresh tokens were granted WITHOUT
+ * this scope, so the first cloud backup after upgrade needs one fresh
+ * interactive Google sign-in (the consent page will list Drive access);
+ * silent refresh cannot expand scopes. */
+export const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
+const GOOGLE_SIGNIN_SCOPES = `openid email profile ${GOOGLE_DRIVE_SCOPE}`;
 
 interface StoredSession {
   email: string;
@@ -97,7 +110,7 @@ async function exchangeCode(
   clientId: string,
   code: string,
   redirectUri: string,
-): Promise<{ idToken: string; refreshToken: string }> {
+): Promise<{ idToken: string; refreshToken: string; accessToken?: string; accessTokenExpiresAt?: number; scope?: string }> {
   const body = new URLSearchParams({
     code,
     client_id: clientId,
@@ -116,16 +129,38 @@ async function exchangeCode(
   const json = (await res.json()) as {
     id_token?: string;
     refresh_token?: string;
+    access_token?: string;
+    expires_in?: number;
+    scope?: string;
     error?: string;
   };
   if (!json.id_token) throw new Error('Google did not return an ID token.');
-  return { idToken: json.id_token, refreshToken: json.refresh_token ?? '' };
+  if (typeof json.scope === 'string') lastGrantedScope = json.scope;
+  return {
+    idToken: json.id_token,
+    refreshToken: json.refresh_token ?? '',
+    accessToken: json.access_token,
+    accessTokenExpiresAt:
+      typeof json.expires_in === 'number' ? Date.now() + json.expires_in * 1000 : undefined,
+    scope: json.scope,
+  };
+}
+
+/** Scopes from the most recent token response this launch, if Google
+ * reported them. null = unknown (no token exchange yet this launch). */
+let lastGrantedScope: string | null = null;
+
+/** True when a token response confirmed the Drive appdata scope was
+ * granted; false when a response confirmed it was NOT; null unknown. */
+export function driveScopeGranted(): boolean | null {
+  if (lastGrantedScope === null) return null;
+  return lastGrantedScope.includes(GOOGLE_DRIVE_SCOPE);
 }
 
 async function refreshIdToken(
   clientId: string,
   refreshToken: string,
-): Promise<{ idToken: string; refreshToken: string }> {
+): Promise<{ idToken: string; refreshToken: string; accessToken?: string; accessTokenExpiresAt?: number; scope?: string }> {
   const body = new URLSearchParams({
     client_id: clientId,
     grant_type: 'refresh_token',
@@ -137,9 +172,23 @@ async function refreshIdToken(
     body: body.toString(),
   });
   if (!res.ok) throw new Error(`Token refresh failed (${res.status}).`);
-  const json = (await res.json()) as { id_token?: string; refresh_token?: string };
+  const json = (await res.json()) as {
+    id_token?: string;
+    refresh_token?: string;
+    access_token?: string;
+    expires_in?: number;
+    scope?: string;
+  };
   if (!json.id_token) throw new Error('Google did not return an ID token.');
-  return { idToken: json.id_token, refreshToken: json.refresh_token ?? refreshToken };
+  if (typeof json.scope === 'string') lastGrantedScope = json.scope;
+  return {
+    idToken: json.id_token,
+    refreshToken: json.refresh_token ?? refreshToken,
+    accessToken: json.access_token,
+    accessTokenExpiresAt:
+      typeof json.expires_in === 'number' ? Date.now() + json.expires_in * 1000 : undefined,
+    scope: json.scope,
+  };
 }
 
 /**
@@ -193,7 +242,7 @@ export async function googleSignIn(): Promise<Result<GoogleSession>> {
           client_id: clientId,
           redirect_uri: redirectUri,
           response_type: 'code',
-          scope: 'openid email profile',
+          scope: GOOGLE_SIGNIN_SCOPES,
           access_type: 'offline',
           prompt: 'consent',
         });
@@ -214,7 +263,7 @@ export async function googleSignIn(): Promise<Result<GoogleSession>> {
 
     const redirectUri =
       (refs.server as unknown as { __redirectUri?: string } | null)?.__redirectUri ?? '';
-    const { idToken, refreshToken } = await exchangeCode(clientId, code, redirectUri);
+    const { idToken, refreshToken, accessToken, accessTokenExpiresAt } = await exchangeCode(clientId, code, redirectUri);
     const email = decodeIdTokenEmail(idToken);
     if (!email) throw new Error('Google did not return an email address.');
 
@@ -231,6 +280,8 @@ export async function googleSignIn(): Promise<Result<GoogleSession>> {
       idToken,
       refreshToken,
       idTokenExpiresAt: idTokenExpiry(idToken),
+      accessToken,
+      accessTokenExpiresAt,
     });
   } catch (e) {
     log.warn('google sign-in failed', { error: String(e) });
@@ -261,13 +312,13 @@ export async function googleSilentAuth(): Promise<GoogleSession | null> {
   const stored = okOrNull(readSecureCache<StoredSession>(SESSION_CACHE, fingerprint));
   if (!stored?.refreshToken) return null;
   try {
-    const { idToken, refreshToken } = await refreshIdToken(clientId, stored.refreshToken);
+    const { idToken, refreshToken, accessToken, accessTokenExpiresAt } = await refreshIdToken(clientId, stored.refreshToken);
     const email = decodeIdTokenEmail(idToken) ?? stored.email;
     writeSecureCache(SESSION_CACHE, fingerprint, {
       email,
       refreshToken,
     } satisfies StoredSession);
-    return { email, idToken, refreshToken, idTokenExpiresAt: idTokenExpiry(idToken) };
+    return { email, idToken, refreshToken, idTokenExpiresAt: idTokenExpiry(idToken), accessToken, accessTokenExpiresAt };
   } catch (e) {
     log.warn('google silent auth failed (offline?)', { error: String(e) });
     return null;
@@ -281,6 +332,8 @@ export function googleSignOut(): void {
   } catch {
     /* ignore */
   }
+  activeSession = null;
+  lastGrantedScope = null;
 }
 
 /** The cached Google email, if this device ever signed in. */
@@ -309,4 +362,36 @@ export async function getUsableSession(): Promise<GoogleSession | null> {
   const silent = await googleSilentAuth();
   if (silent) activeSession = silent;
   return silent;
+}
+
+function isAccessTokenFresh(session: GoogleSession): boolean {
+  return (
+    typeof session.accessToken === 'string' &&
+    typeof session.accessTokenExpiresAt === 'number' &&
+    session.accessTokenExpiresAt - Date.now() > REFRESH_SKEW_MS
+  );
+}
+
+/**
+ * An OAuth access_token usable for Google Drive (appDataFolder), or null.
+ * Null means: no OAuth client ID in this build, no stored Google session,
+ * or the granted scopes do not include Drive (needs one fresh interactive
+ * sign-in after the v2.6.12 scope change). Never throws — callers treat
+ * null as "cloud backup unavailable" and keep the local backups running.
+ */
+export async function getDriveAccessToken(): Promise<string | null> {
+  try {
+    if (!resolveGoogleClientId()) return null;
+    if (activeSession && isAccessTokenFresh(activeSession)) {
+      return activeSession.accessToken ?? null;
+    }
+    const silent = await googleSilentAuth();
+    if (silent) {
+      activeSession = silent;
+      if (isAccessTokenFresh(silent)) return silent.accessToken ?? null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }

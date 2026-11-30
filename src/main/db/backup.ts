@@ -22,13 +22,15 @@
 import { app } from 'electron';
 import path from 'path';
 import fs from 'fs';
-import { db } from '../../db';
+import { db, appDataDir } from '../../db';
 
 const BACKUP_KEEP_COUNT = 30;
 const BACKUP_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 export function backupsDir(): string {
-  return path.join(app.getPath('userData'), 'backups');
+  // Test-profile launches keep their backups under <userData>/test-profile/
+  // via appDataDir (db.ts), so test data never mixes with shop backups.
+  return path.join(appDataDir, 'backups');
 }
 
 function timestamp(): string {
@@ -85,6 +87,18 @@ export async function ensureDailyBackup(): Promise<void> {
   } catch (err) {
     console.warn('[Backup] Daily check failed:', err);
   }
+  // Cloud snapshot (v2.6.12): after the local backup is assured, try to
+  // push the newest one to Drive. Best-effort, deduped by file name, and
+  // dynamically imported so backup.ts and driveBackup.ts never form a
+  // static import cycle. A failed upload never affects local backups.
+  try {
+    const { uploadLatestLocalBackup } = await import('./driveBackup');
+    void uploadLatestLocalBackup().catch((e) =>
+      console.warn('[Backup] Cloud upload failed:', e),
+    );
+  } catch {
+    /* cloud backup unavailable; local backups already done */
+  }
 }
 
 /**
@@ -96,4 +110,83 @@ export function startBackupScheduler(): void {
   setInterval(() => {
     void ensureDailyBackup();
   }, BACKUP_CHECK_INTERVAL_MS);
+}
+
+export interface LocalBackupInfo {
+  name: string;
+  size: number;
+  mtimeMs: number;
+}
+
+/** Local backup files, newest first, for the in-app restore list. */
+export function listLocalBackups(): LocalBackupInfo[] {
+  try {
+    const dir = backupsDir();
+    return fs
+      .readdirSync(dir)
+      .filter((f) => f.startsWith('mart-pos-') && f.endsWith('.db'))
+      .map((f) => {
+        const file = path.join(dir, f);
+        const stat = fs.statSync(file);
+        return { name: f, size: stat.size, mtimeMs: stat.mtimeMs };
+      })
+      .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  } catch {
+    return [];
+  }
+}
+
+const RESTORE_NAME_RE = /^mart-pos-\d{8}-\d{6}-[A-Za-z0-9_-]+\.db$/;
+
+/**
+ * Restore a local backup over the live database, then relaunch the app.
+ *
+ * Safety order (v2.6.12): a fresh safety backup of the CURRENT database
+ * is taken first, so a restore can itself be undone by restoring the
+ * pre-restore file. The name is strictly validated (no path traversal),
+ * the database is checkpointed and closed before the file is swapped via
+ * a temp file + rename, and stale WAL sidecars are removed so the
+ * relaunched process never reads a half-old database. On any failure
+ * before the swap, the app relaunches against the untouched live file.
+ * The renderer must confirm twice before invoking this.
+ */
+export async function restoreBackup(name: string): Promise<{ ok: boolean; error?: string }> {
+  if (!RESTORE_NAME_RE.test(name)) return { ok: false, error: 'invalid-name' };
+  const dir = backupsDir();
+  const src = path.join(dir, name);
+  if (!fs.existsSync(src)) return { ok: false, error: 'not-found' };
+  const safety = await createBackup('pre-restore');
+  if (!safety) return { ok: false, error: 'safety-backup-failed' };
+  const dbFile = path.join(appDataDir, 'mart-pos.db');
+  try {
+    try {
+      db.pragma('wal_checkpoint(TRUNCATE)');
+    } catch {
+      /* checkpoint is best-effort; close() below is the real barrier */
+    }
+    db.close();
+    const tmp = `${dbFile}.restore-tmp`;
+    fs.copyFileSync(src, tmp);
+    fs.renameSync(tmp, dbFile);
+    for (const sidecar of [`${dbFile}-wal`, `${dbFile}-shm`]) {
+      try {
+        fs.unlinkSync(sidecar);
+      } catch {
+        /* sidecars may not exist */
+      }
+    }
+    console.log(`[Backup] Restored ${name}; relaunching`);
+    app.relaunch();
+    app.exit(0);
+    return { ok: true };
+  } catch (e) {
+    console.error('[Backup] Restore failed, relaunching on the live file:', e);
+    try {
+      app.relaunch();
+      app.exit(0);
+    } catch {
+      /* already exiting */
+    }
+    return { ok: false, error: 'restore-failed' };
+  }
 }

@@ -7,9 +7,22 @@ import { hashPin, authenticatePin, toSafeUser, isHashed } from './main/security/
 import { validatePin } from './core/validation';
 import { isRealCustomerPhone } from './core/customerSync';
 
-// Setup database in user data directory
-const userDataPath = app.getPath('userData');
-const dbPath = path.join(userDataPath, 'mart-pos.db');
+// Setup database in user data directory.
+//
+// TEST PROFILE (v2.6.12): launching with `--test-mode` (or
+// SSPOS_TEST_MODE=1) uses a SEPARATE database under
+// <userData>/test-profile/ and never touches the real shop database.
+// argv/env are readable at import time, before any window exists, which
+// is what makes the switch safe: the Database handle below is created
+// exactly once, against the right file, for the whole launch.
+export const isTestProfile: boolean =
+  process.argv.includes('--test-mode') || process.env.SSPOS_TEST_MODE === '1';
+const baseUserDataPath = app.getPath('userData');
+export const appDataDir: string = isTestProfile
+  ? path.join(baseUserDataPath, 'test-profile')
+  : baseUserDataPath;
+fs.mkdirSync(appDataDir, { recursive: true });
+const dbPath = path.join(appDataDir, 'mart-pos.db');
 
 export const db = new Database(dbPath);
 

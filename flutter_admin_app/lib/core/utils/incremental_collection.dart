@@ -241,6 +241,20 @@ class IncrementalCollection<T> {
     _state.clear();
   }
 
+  /// Detach NOW: cancel Firebase subscriptions and timers and drop
+  /// state, so a discarded instance can never emit stale-namespace data
+  /// again. Used when FirebaseService rebinds its collections to the
+  /// other namespace (test mode enter/exit). The shared [_updates]
+  /// controller is deliberately left open: listeners attached to a
+  /// discarded instance drain away with their widgets, and closing it
+  /// here would complete their streams mid-frame. The instance is
+  /// unreachable after this, so the controller is collected with it.
+  void dispose() {
+    _detachTimer?.cancel();
+    _detachTimer = null;
+    _detach();
+  }
+
   /// Shared stream for this collection. Every caller gets the same
   /// underlying Firebase subscription; new callers replay the current
   /// list immediately, then follow live updates.
