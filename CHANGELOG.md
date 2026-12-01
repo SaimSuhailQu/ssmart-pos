@@ -4,6 +4,21 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.11] — 2026-12-01
+
+### Khata Entry dialog toggle labels fixed (layout only)
+
+The Give Loan / Cash Received toggle buttons in the Khata Entry dialog
+clipped their labels mid-word ("Give Loan (Udh…", "Cash Received
+(W…") at phone widths. Root cause: `ChoiceChip`'s internal checkmark +
+padding overflow the half-width slot. The toggles are now built from
+standard layout widgets with the label in an `Expanded` + `FittedBox`,
+so the full wording — "Give Loan (Udhaar)" and "Cash Received
+(Wasool)" — always shows, shrinking slightly instead of clipping. Same
+look (pill, red/green fill + checkmark when selected), same default
+Give Loan selection, same Confirm button and Wasool behavior. No
+behavior, data, or money-logic changes.
+
 ## [2.7.10] — 2026-12-01
 
 ### Quick khata (name-only ledgers, no customer record)

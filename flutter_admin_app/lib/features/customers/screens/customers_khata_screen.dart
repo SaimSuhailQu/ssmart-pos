@@ -748,6 +748,51 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
     );
   }
 
+  /// Type toggle for the khata entry dialog. ChoiceChip clipped the long
+  /// labels ("Give Loan (Udhaar)" / "Cash Received (Wasool)") because its
+  /// internal checkmark + padding overflow the half-width slot at 360px.
+  /// This keeps the same look (pill, red/green fill + checkmark when
+  /// selected) but the label is an Expanded + FittedBox, so it shrinks to
+  /// fit instead of clipping — the full wording is always visible.
+  Widget _khataTypeToggle({
+    required String label,
+    required bool selected,
+    required Color selectedColor,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        if (!selected) onTap();
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+        decoration: BoxDecoration(
+          color: selected ? selectedColor : AppTheme.cardBackground,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: selected ? selectedColor : GraphiteTheme.cardBorder,
+          ),
+        ),
+        child: Row(
+          children: [
+            if (selected) ...[
+              const Icon(CupertinoIcons.check_mark, size: 16),
+              const SizedBox(width: 4),
+            ],
+            Expanded(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.center,
+                child: Text(label, maxLines: 1),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   void _showKhataTransactionDialog(BuildContext context, CustomerModel customer) {
     final amountCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
@@ -795,29 +840,25 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                 Row(
                   children: [
                     Expanded(
-                      child: ChoiceChip(
-                        label: const Text('Give Loan (Udhaar)'),
+                      child: _khataTypeToggle(
+                        label: 'Give Loan (Udhaar)',
                         selected: type == 'LOAN',
                         selectedColor: GraphiteTheme.redAccent,
-                        onSelected: (val) {
-                          if (val) {
-                            Haptics.select();
-                            setModalState(() => type = 'LOAN');
-                          }
+                        onTap: () {
+                          Haptics.select();
+                          setModalState(() => type = 'LOAN');
                         },
                       ),
                     ),
                     const SizedBox(width: AppTheme.spacingS),
                     Expanded(
-                      child: ChoiceChip(
-                        label: const Text('Cash Received (Wasool)'),
+                      child: _khataTypeToggle(
+                        label: 'Cash Received (Wasool)',
                         selected: type == 'PAYMENT',
                         selectedColor: AppTheme.successGreen,
-                        onSelected: (val) {
-                          if (val) {
-                            Haptics.select();
-                            setModalState(() => type = 'PAYMENT');
-                          }
+                        onTap: () {
+                          Haptics.select();
+                          setModalState(() => type = 'PAYMENT');
                         },
                       ),
                     ),
