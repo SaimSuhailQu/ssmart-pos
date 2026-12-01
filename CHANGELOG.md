@@ -4,6 +4,47 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.12] — 2026-12-01
+
+### "Stream has already been listened to" crash fixed (Khata Entry dialog)
+
+Toggling the Khata Entry dialog between Money and Items crashed the
+sheet with "Bad state: Stream has already been listened to" on the
+second entry into Items mode. Root cause: the catalog stream was
+created once when the dialog opened, but its `StreamBuilder` only
+mounts in Items mode — switching back to Money unmounted it, and the
+next switch re-listened to the same single-subscription stream
+instance, which Dart forbids. Entering Items mode now swaps in a fresh
+stream instance every time (replaying the catalog from the shared
+collection, no subscription leak: the abandoned instance was already
+cancelled on unmount). Switching Money ↔ Items repeatedly no longer
+throws. Same fix applied at the source for the Daily Cash streams
+(`getDailyCashStream`, `getLatestDailyCashStream`,
+`getMonthCashStream`): their controllers are now broadcast with a
+re-listenable start-once lifecycle, so the Previous Month card — whose
+`StreamBuilder` mounts and unmounts as the selected day moves in and
+out of the current month — re-attaches cleanly instead of throwing.
+No figures, math, or ledger behavior changed.
+
+### Daily Cash screen hardened against null records
+
+Opening Daily Cash could show the full-page "Null check operator used
+on a null value" error. Every nullable read on the screen's build path
+now goes through a null-checked local (no `!` operators left in the
+screen), and the three cash streams degrade instead of dying: if the
+shared computation throws on a malformed record, Daily Cash renders an
+empty day, and the dashboard / Previous Month cards hide, with the
+error logged for diagnosis — the next data change retries. All Daily
+Cash figures are identical for well-formed data; no math, monthly
+reset, or ledger behavior changed.
+
+### Items mode: Subtotal row
+
+Items mode now shows an explicit Subtotal row above the Total row
+(sum of picked lines at catalog price × qty, updating live as items
+and quantities change). Display-only: in v1 Subtotal equals Total
+(no discount/tax), and the sale total computation is unchanged.
+
 ## [2.7.11] — 2026-12-01
 
 ### Khata Entry dialog toggle labels fixed (layout only)

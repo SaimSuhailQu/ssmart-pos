@@ -999,13 +999,16 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
     String paymentMethod = 'Cash';
 
     // Items mode: goods given on credit without going through Make
-    // Bill. The catalog stream is created once here (not in build) so
-    // the sheet does not resubscribe on every keystroke.
+    // Bill. The catalog stream is created here (not in build) so the
+    // sheet does not resubscribe on every keystroke; entering Items
+    // mode swaps in a fresh instance (see the mode switch below),
+    // because the picker StreamBuilder unmounts in Money mode and a
+    // single-subscription stream cannot be listened to twice.
     String entryMode = 'MONEY'; // MONEY or ITEMS
     final List<_KhataItemLine> itemLines = [];
     String itemQuery = '';
     final itemSearchCtrl = TextEditingController();
-    final productsStream =
+    Stream<List<Product>> productsStream =
         context.read<FirebaseService>().getProductsStream();
     final cachedProducts = context.read<FirebaseService>().cachedProducts;
 
@@ -1044,7 +1047,22 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                 const SizedBox(height: AppTheme.spacingM),
                 _entryModeSegment(
                   entryMode: entryMode,
-                  onSelect: (mode) => setModalState(() => entryMode = mode),
+                  onSelect: (mode) => setModalState(() {
+                    entryMode = mode;
+                    if (mode == 'ITEMS') {
+                      // Fresh single-subscription stream per entry
+                      // into Items mode: the picker StreamBuilder
+                      // unmounts in Money mode, and re-listening to
+                      // the same instance throws "Stream has already
+                      // been listened to". A new instance replays the
+                      // catalog from the shared collection, and the
+                      // abandoned instance's subscription was already
+                      // cancelled on unmount, so nothing leaks.
+                      productsStream = context
+                          .read<FirebaseService>()
+                          .getProductsStream();
+                    }
+                  }),
                 ),
                 const SizedBox(height: AppTheme.spacingM),
                 if (entryMode == 'MONEY') ...[
@@ -1218,6 +1236,17 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           context,
                         )),
                     const SizedBox(height: AppTheme.spacingS),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Subtotal', style: TextStyle(fontWeight: FontWeight.bold, color: GraphiteTheme.ink)),
+                        Text(
+                          AppDateUtils.formatCurrency(itemLines.fold(0.0, (s, l) => s + l.lineTotal)),
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: GraphiteTheme.ink),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
                     Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [

@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.11",
-      "versionDate": "2026-12-01T17:38:58Z",
-      "versionDescription": "SSmart POS v2.7.11 \u2014 Khata Entry dialog: toggle labels fixed, plus new Items mode to give catalog goods on credit without making a bill (same Khata sale path as checkout).",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.11/ssmartpos.ipa",
+      "version": "2.7.12",
+      "versionDate": "2026-12-01T18:17:19Z",
+      "versionDescription": "SSmart POS v2.7.12 — crash fixes: Money/Items toggle double-listen crash fixed, Daily Cash hardened against null records; Items mode gains a Subtotal row.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.12/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.12 Released!",
+      "identifier": "release-v2.7.12",
+      "caption": "SSmart POS v2.7.12 Update \u2014 Money/Items toggle crash fixed, Daily Cash hardened, Items mode Subtotal row",
+      "date": "2026-12-01",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.11 Released!",
       "identifier": "release-v2.7.11",

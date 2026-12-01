@@ -482,8 +482,11 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
   }
 
   Widget _buildCountedCard(DailyCashSummary s) {
-    final counted = s.countedClosing!;
-    final diff = s.countedDifference!;
+    // Read once into locals: a missing count shows no card (the call
+    // site guards on countedClosing), never a null-check crash.
+    final counted = s.countedClosing;
+    final diff = s.countedDifference;
+    if (counted == null || diff == null) return const SizedBox.shrink();
     final matches = diff.abs() < 0.5;
     return _card(
       child: Column(
@@ -524,6 +527,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
           const SizedBox(height: 8),
           ...adjustments.map((e) {
             final added = e.amount >= 0;
+            final detail = e.detail;
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Row(
@@ -550,9 +554,9 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        if ((e.detail ?? '').isNotEmpty)
+                        if (detail != null && detail.isNotEmpty)
                           Text(
-                            e.detail!,
+                            detail,
                             style: const TextStyle(
                               color: GraphiteTheme.slate,
                               fontSize: 11,
@@ -611,6 +615,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
             final shownAmount = e.kind == CashFlowKind.adjustment
                 ? e.amount.abs()
                 : e.amount;
+            final detail = e.detail;
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 7),
               child: Row(
@@ -640,7 +645,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                           overflow: TextOverflow.ellipsis,
                         ),
                         Text(
-                          '${_kindLabel(e.kind)}${e.detail != null && e.detail!.isNotEmpty ? ' · ${e.detail}' : ''}',
+                          '${_kindLabel(e.kind)}${detail != null && detail.isNotEmpty ? ' · $detail' : ''}',
                           style: const TextStyle(
                             color: GraphiteTheme.slate,
                             fontSize: 12,
@@ -698,11 +703,13 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
     return StreamBuilder<MonthCashSummary?>(
       stream: _prevMonthStream,
       builder: (context, snap) {
-        if (snap.hasError || !snap.hasData || snap.data == null) {
+        final m = snap.data;
+        if (snap.hasError || !snap.hasData || m == null) {
           return const SizedBox.shrink();
         }
-        final m = snap.data!;
         final label = DateFormat('MMMM yyyy').format(m.month);
+        final counted = m.countedClosing;
+        final difference = m.countedDifference;
         return Column(
           children: [
             GestureDetector(
@@ -737,16 +744,16 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                       bold: true,
                       neutral: true,
                     ),
-                    if (m.countedClosing != null) ...[
+                    if (counted != null && difference != null) ...[
                       _flowRow(
                         'Last counted closing',
-                        m.countedClosing!,
+                        counted,
                         neutral: true,
                       ),
                       _flowRow(
                         'Difference',
-                        m.countedDifference!,
-                        subtitle: m.countedDifference!.abs() < 0.5
+                        difference,
+                        subtitle: difference.abs() < 0.5
                             ? 'Drawer matches the count'
                             : 'Final closing differs from the count',
                         signed: true,

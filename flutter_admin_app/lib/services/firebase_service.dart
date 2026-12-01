@@ -1435,7 +1435,7 @@ class FirebaseService {
 
   Stream<DailyCashSummary> getDailyCashStream(DateTime day) {
     final dayStart = DateTime(day.year, day.month, day.day);
-    final controller = StreamController<DailyCashSummary>();
+    final controller = StreamController<DailyCashSummary>.broadcast();
     List<Sale>? sales;
     List<ExpenseModel>? expenses;
     List<PurchaseOrderModel>? orders;
@@ -1457,6 +1457,45 @@ class FirebaseService {
           controller.isClosed) {
         return;
       }
+      // A single malformed record must never kill the screen: if the
+      // shared computation throws on the live data, degrade to an
+      // empty day for this emission (the next source change retries)
+      // and log the error for diagnosis. Figures for well-formed data
+      // are untouched — the helper below is the existing computation,
+      // verbatim.
+      try {
+        _emitDailyCashBody();
+      } catch (e, st) {
+        print('getDailyCashStream: degrading to empty day: $e $st');
+        if (!controller.isClosed) {
+          controller.add(
+            DailyCashSummary(
+              day: dayStart,
+              openingCash: 0,
+              cashSales: 0,
+              cashSaleCount: 0,
+              khataReceived: 0,
+              khataReceivedCount: 0,
+              khataLoans: 0,
+              khataLoanCount: 0,
+              vendorPayments: 0,
+              vendorPaymentCount: 0,
+              expenses: 0,
+              expenseCount: 0,
+              adjustmentsIn: 0,
+              adjustmentInCount: 0,
+              adjustmentsOut: 0,
+              adjustmentOutCount: 0,
+              countedClosing: null,
+              todaysEvents: const [],
+              hasHistory: false,
+            ),
+          );
+        }
+      }
+    }
+
+    void _emitDailyCashBody() {
       final names = <String, String>{};
       for (final c in customers!) {
         names[c.id.toString()] = c.name;
@@ -1593,10 +1632,26 @@ class FirebaseService {
       ]);
     };
     controller.onCancel = () async {
-      for (final s in subscriptions) {
+      // Re-listenable: a StreamBuilder that unmounts and remounts
+      // (date navigation, mode toggle) must re-attach cleanly instead
+      // of throwing "Stream has already been listened to". Reset the
+      // start-once flag and the cached lists so the next listen
+      // replays every source from scratch. Snapshot the subscription
+      // list first: a re-listen racing these cancels must not have
+      // its fresh subscriptions wiped by the trailing clear().
+      started = false;
+      sales = null;
+      expenses = null;
+      orders = null;
+      khata = null;
+      customers = null;
+      closings = null;
+      adjustments = null;
+      final toCancel = subscriptions.toList();
+      subscriptions.clear();
+      for (final s in toCancel) {
         await s.cancel();
       }
-      subscriptions.clear();
     };
     return controller.stream;
   }
@@ -1612,7 +1667,7 @@ class FirebaseService {
   /// [summarizeDailyCash]), so the dashboard card and the Daily Cash
   /// page can never disagree.
   Stream<LatestClosingSnapshot?> getLatestDailyCashStream() {
-    final controller = StreamController<LatestClosingSnapshot?>();
+    final controller = StreamController<LatestClosingSnapshot?>.broadcast();
     List<Sale>? sales;
     List<ExpenseModel>? expenses;
     List<PurchaseOrderModel>? orders;
@@ -1634,6 +1689,22 @@ class FirebaseService {
           controller.isClosed) {
         return;
       }
+      // Same degrade as getDailyCashStream: a throw in the shared
+      // computation hides the card (null = "nothing recorded") for
+      // this emission instead of killing the dashboard, and the error
+      // is logged. Figures for well-formed data are untouched — the
+      // helper below is the existing computation, verbatim.
+      try {
+        _emitLatestClosingBody();
+      } catch (e, st) {
+        print('getLatestDailyCashStream: degrading to null: $e $st');
+        if (!controller.isClosed) {
+          controller.add(null);
+        }
+      }
+    }
+
+    void _emitLatestClosingBody() {
       final names = <String, String>{};
       for (final c in customers!) {
         names[c.id.toString()] = c.name;
@@ -1793,10 +1864,23 @@ class FirebaseService {
       ]);
     };
     controller.onCancel = () async {
-      for (final s in subscriptions) {
+      // Re-listenable: same reset as getDailyCashStream — a remount
+      // re-attaches cleanly instead of throwing "Stream has already
+      // been listened to". Snapshot the list first so a re-listen
+      // racing these cancels keeps its fresh subscriptions.
+      started = false;
+      sales = null;
+      expenses = null;
+      orders = null;
+      khata = null;
+      customers = null;
+      closings = null;
+      adjustments = null;
+      final toCancel = subscriptions.toList();
+      subscriptions.clear();
+      for (final s in toCancel) {
         await s.cancel();
       }
-      subscriptions.clear();
     };
     return controller.stream;
   }
@@ -1807,7 +1891,7 @@ class FirebaseService {
   /// and the month has no drawer activity — the card hides then.
   Stream<MonthCashSummary?> getMonthCashStream(DateTime month) {
     final monthStart = DateTime(month.year, month.month, 1);
-    final controller = StreamController<MonthCashSummary?>();
+    final controller = StreamController<MonthCashSummary?>.broadcast();
     List<Sale>? sales;
     List<ExpenseModel>? expenses;
     List<PurchaseOrderModel>? orders;
@@ -1829,6 +1913,22 @@ class FirebaseService {
           controller.isClosed) {
         return;
       }
+      // Same degrade as getDailyCashStream: a throw in the shared
+      // computation hides the card (null = no activity) for this
+      // emission instead of killing the screen, and the error is
+      // logged. Figures for well-formed data are untouched — the
+      // helper below is the existing computation, verbatim.
+      try {
+        _emitMonthCashBody();
+      } catch (e, st) {
+        print('getMonthCashStream: degrading to null: $e $st');
+        if (!controller.isClosed) {
+          controller.add(null);
+        }
+      }
+    }
+
+    void _emitMonthCashBody() {
       final names = <String, String>{};
       for (final c in customers!) {
         names[c.id.toString()] = c.name;
@@ -1958,10 +2058,26 @@ class FirebaseService {
       ]);
     };
     controller.onCancel = () async {
-      for (final s in subscriptions) {
+      // Re-listenable: the Previous Month card's StreamBuilder mounts
+      // only while the selected day is in the current month, so date
+      // navigation unmounts and remounts it — a remount must
+      // re-attach cleanly instead of throwing "Stream has already
+      // been listened to". Same reset as getDailyCashStream; snapshot
+      // the list first so a re-listen racing these cancels keeps its
+      // fresh subscriptions.
+      started = false;
+      sales = null;
+      expenses = null;
+      orders = null;
+      khata = null;
+      customers = null;
+      closings = null;
+      adjustments = null;
+      final toCancel = subscriptions.toList();
+      subscriptions.clear();
+      for (final s in toCancel) {
         await s.cancel();
       }
-      subscriptions.clear();
     };
     return controller.stream;
   }
