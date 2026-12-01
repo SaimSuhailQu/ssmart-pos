@@ -1446,6 +1446,38 @@ class FirebaseService {
     var started = false;
     final subscriptions = <StreamSubscription>[];
 
+    void _emitDailyCashBody() {
+      final names = <String, String>{};
+      for (final c in customers!) {
+        names[c.id.toString()] = c.name;
+        names[c.dbKey] = c.name;
+      }
+      // Quick-khata ledgers have no customer record, so their display
+      // names come from the entries themselves; without this, Daily
+      // Cash events for quick ledgers fall back to 'Customer <key>'.
+      for (final k in khata!) {
+        if (k.quickName.isNotEmpty) {
+          names.putIfAbsent(k.customerId, () => k.quickName);
+        }
+      }
+      // One shared computation: the event mapping lives in
+      // buildCashFlowEvents (daily_cash.dart) so the Daily Cash page
+      // and the dashboard closing card can never drift apart.
+      final events = buildCashFlowEvents(
+        sales: sales!,
+        expenses: expenses!,
+        orders: orders!,
+        khata: khata!,
+        customerNames: names,
+        adjustments: adjustments!,
+      );
+      final counted = countedClosingForDay(closings!, dayStart);
+
+      controller.add(
+        summarizeDailyCash(dayStart, events, countedClosing: counted),
+      );
+    }
+
     void emitIfReady() {
       if (sales == null ||
           expenses == null ||
@@ -1461,7 +1493,7 @@ class FirebaseService {
       // shared computation throws on the live data, degrade to an
       // empty day for this emission (the next source change retries)
       // and log the error for diagnosis. Figures for well-formed data
-      // are untouched — the helper below is the existing computation,
+      // are untouched — the helper above is the existing computation,
       // verbatim.
       try {
         _emitDailyCashBody();
@@ -1493,38 +1525,6 @@ class FirebaseService {
           );
         }
       }
-    }
-
-    void _emitDailyCashBody() {
-      final names = <String, String>{};
-      for (final c in customers!) {
-        names[c.id.toString()] = c.name;
-        names[c.dbKey] = c.name;
-      }
-      // Quick-khata ledgers have no customer record, so their display
-      // names come from the entries themselves; without this, Daily
-      // Cash events for quick ledgers fall back to 'Customer <key>'.
-      for (final k in khata!) {
-        if (k.quickName.isNotEmpty) {
-          names.putIfAbsent(k.customerId, () => k.quickName);
-        }
-      }
-      // One shared computation: the event mapping lives in
-      // buildCashFlowEvents (daily_cash.dart) so the Daily Cash page
-      // and the dashboard closing card can never drift apart.
-      final events = buildCashFlowEvents(
-        sales: sales!,
-        expenses: expenses!,
-        orders: orders!,
-        khata: khata!,
-        customerNames: names,
-        adjustments: adjustments!,
-      );
-      final counted = countedClosingForDay(closings!, dayStart);
-
-      controller.add(
-        summarizeDailyCash(dayStart, events, countedClosing: counted),
-      );
     }
 
     controller.onListen = () {
@@ -1678,32 +1678,6 @@ class FirebaseService {
     var started = false;
     final subscriptions = <StreamSubscription>[];
 
-    void emitIfReady() {
-      if (sales == null ||
-          expenses == null ||
-          orders == null ||
-          khata == null ||
-          customers == null ||
-          closings == null ||
-          adjustments == null ||
-          controller.isClosed) {
-        return;
-      }
-      // Same degrade as getDailyCashStream: a throw in the shared
-      // computation hides the card (null = "nothing recorded") for
-      // this emission instead of killing the dashboard, and the error
-      // is logged. Figures for well-formed data are untouched — the
-      // helper below is the existing computation, verbatim.
-      try {
-        _emitLatestClosingBody();
-      } catch (e, st) {
-        print('getLatestDailyCashStream: degrading to null: $e $st');
-        if (!controller.isClosed) {
-          controller.add(null);
-        }
-      }
-    }
-
     void _emitLatestClosingBody() {
       final names = <String, String>{};
       for (final c in customers!) {
@@ -1758,6 +1732,32 @@ class FirebaseService {
           netSales: netSales,
         ),
       );
+    }
+
+    void emitIfReady() {
+      if (sales == null ||
+          expenses == null ||
+          orders == null ||
+          khata == null ||
+          customers == null ||
+          closings == null ||
+          adjustments == null ||
+          controller.isClosed) {
+        return;
+      }
+      // Same degrade as getDailyCashStream: a throw in the shared
+      // computation hides the card (null = "nothing recorded") for
+      // this emission instead of killing the dashboard, and the error
+      // is logged. Figures for well-formed data are untouched — the
+      // helper above is the existing computation, verbatim.
+      try {
+        _emitLatestClosingBody();
+      } catch (e, st) {
+        print('getLatestDailyCashStream: degrading to null: $e $st');
+        if (!controller.isClosed) {
+          controller.add(null);
+        }
+      }
     }
 
     controller.onListen = () {
@@ -1902,32 +1902,6 @@ class FirebaseService {
     var started = false;
     final subscriptions = <StreamSubscription>[];
 
-    void emitIfReady() {
-      if (sales == null ||
-          expenses == null ||
-          orders == null ||
-          khata == null ||
-          customers == null ||
-          closings == null ||
-          adjustments == null ||
-          controller.isClosed) {
-        return;
-      }
-      // Same degrade as getDailyCashStream: a throw in the shared
-      // computation hides the card (null = no activity) for this
-      // emission instead of killing the screen, and the error is
-      // logged. Figures for well-formed data are untouched — the
-      // helper below is the existing computation, verbatim.
-      try {
-        _emitMonthCashBody();
-      } catch (e, st) {
-        print('getMonthCashStream: degrading to null: $e $st');
-        if (!controller.isClosed) {
-          controller.add(null);
-        }
-      }
-    }
-
     void _emitMonthCashBody() {
       final names = <String, String>{};
       for (final c in customers!) {
@@ -1952,6 +1926,32 @@ class FirebaseService {
       );
       final summary = summarizeMonthCash(monthStart, events, closings!);
       controller.add(summary.hasActivity ? summary : null);
+    }
+
+    void emitIfReady() {
+      if (sales == null ||
+          expenses == null ||
+          orders == null ||
+          khata == null ||
+          customers == null ||
+          closings == null ||
+          adjustments == null ||
+          controller.isClosed) {
+        return;
+      }
+      // Same degrade as getDailyCashStream: a throw in the shared
+      // computation hides the card (null = no activity) for this
+      // emission instead of killing the screen, and the error is
+      // logged. Figures for well-formed data are untouched — the
+      // helper above is the existing computation, verbatim.
+      try {
+        _emitMonthCashBody();
+      } catch (e, st) {
+        print('getMonthCashStream: degrading to null: $e $st');
+        if (!controller.isClosed) {
+          controller.add(null);
+        }
+      }
     }
 
     controller.onListen = () {
