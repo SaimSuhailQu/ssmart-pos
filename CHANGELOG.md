@@ -4,6 +4,26 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.7] — 2026-12-01
+
+### Profile menu cleaned up (menu only)
+
+The dashboard avatar menu listed entries that all already live in
+the Settings hub, so the menu now shows only the profile header,
+Settings, and Sign Out. No behavior, data, or money-logic changes;
+no screens or routes were touched.
+
+- **Removed from the menu:** License Manager, Quick Entry,
+  AI Settings (Gemini key), USB Printer (OTG), Export Full Data
+  (Backup), and Cloud Backup (Google Drive) — every one of these
+  is reachable from inside Settings (License Manager, AI Settings,
+  USB Printer, and Cloud Backup as Settings rows; Export Full Data
+  as the Settings data-export row running the same export). The
+  six imports that only served the removed menu entries are gone.
+- **Kept:** the profile header (name + email), Settings, and
+  Sign Out, with the same styling. Quick Entry stays one tap away
+  on the bottom action bar's lightning button.
+
 ## [2.7.6] — 2026-12-01
 
 ### Daily Closing Sales history refined (layout only)

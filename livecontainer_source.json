@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.6",
-      "versionDate": "2026-12-01T04:51:00Z",
-      "versionDescription": "SSmart POS v2.7.6 \u2014 Daily Closing Sales history refined: rebuilt rows with no overlap and full Cash/Online figures, scrollable filter chips, same card system as the dashboard. Layout only.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.6/ssmartpos.ipa",
+      "version": "2.7.7",
+      "versionDate": "2026-12-01T06:05:24Z",
+      "versionDescription": "SSmart POS v2.7.7 \u2014 profile menu cleaned up: only the profile header, Settings, and Sign Out remain; License Manager, Quick Entry, AI Settings, USB Printer, data export, and Cloud Backup all live in Settings. Menu only.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.7/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.7 Released!",
+      "identifier": "release-v2.7.7",
+      "caption": "SSmart POS v2.7.7 Update \u2014 profile menu cleaned up: header, Settings, and Sign Out only; everything else lives in Settings",
+      "date": "2026-12-01",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.6 Released!",
       "identifier": "release-v2.7.6",

@@ -9,8 +9,6 @@ import 'package:ssmart_pos_admin/core/printing/print_relay_host.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
-import 'package:ssmart_pos_admin/core/utils/full_data_export.dart';
-import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/dashboard_status_pill.dart';
 import 'package:ssmart_pos_admin/core/widgets/demo_mode_banner.dart';
@@ -25,13 +23,9 @@ import 'package:ssmart_pos_admin/features/dashboard/screens/daily_closings_scree
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_hero_card.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_metric_card.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_sales_chart.dart';
-import 'package:ssmart_pos_admin/features/licensing/screens/license_manager_screen.dart';
 import 'package:ssmart_pos_admin/features/pos/screens/mobile_checkout_screen.dart';
 import 'package:ssmart_pos_admin/features/quick_entry/screens/quick_entry_screen.dart';
-import 'package:ssmart_pos_admin/features/quick_entry/screens/quick_entry_settings_screen.dart';
-import 'package:ssmart_pos_admin/features/printing/screens/printer_settings_screen.dart';
 import 'package:ssmart_pos_admin/features/transactions/screens/transactions_screen.dart';
-import 'package:ssmart_pos_admin/features/backup/screens/drive_backup_screen.dart';
 import 'package:ssmart_pos_admin/core/drive_backup_scheduler.dart';
 import 'package:ssmart_pos_admin/features/settings/screens/settings_screen.dart';
 import 'package:ssmart_pos_admin/features/catalog/screens/catalog_screen.dart';
@@ -451,53 +445,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                 _go(const SettingsScreen());
               } else if (value == 'logout') {
                 _handleLogout();
-              } else if (value == 'licenses') {
-                _go(const LicenseManagerScreen());
-              } else if (value == 'quick_entry') {
-                _go(const QuickEntryScreen());
-              } else if (value == 'ai_settings') {
-                _go(const QuickEntrySettingsScreen());
-              } else if (value == 'usb_printer') {
-                _go(const PrinterSettingsScreen());
-              } else if (value == 'drive_backup') {
-                _go(const DriveBackupScreen());
-              } else if (value == 'export_data') {
-                try {
-                  final result = await exportAndShareFullData(
-                    context,
-                    sharePositionOrigin:
-                        StatementPdfHelper.shareOriginFromContext(context),
-                  );
-                  if (!context.mounted) return;
-                  if (result.failedNodes.isNotEmpty) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'Backup shared (${result.totalRecords} records), but these sections could not be read: ${result.failedNodes.join(', ')}. Deploy database.rules.json if a section is new.',
-                        ),
-                        backgroundColor: AppTheme.warningOrange,
-                        duration: const Duration(seconds: 6),
-                      ),
-                    );
-                  } else {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          'Backup shared — ${result.totalRecords} records.',
-                        ),
-                        backgroundColor: AppTheme.successGreen,
-                      ),
-                    );
-                  }
-                } catch (e) {
-                  if (!context.mounted) return;
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text('Could not export data: $e'),
-                      backgroundColor: AppTheme.errorRed,
-                    ),
-                  );
-                }
               }
             },
             itemBuilder: (context) => [
@@ -530,92 +477,6 @@ class _DashboardScreenState extends State<DashboardScreen>
                     ),
                     SizedBox(width: 8),
                     Text('Settings'),
-                  ],
-                ),
-              ),
-              const PopupMenuDivider(),
-              const PopupMenuItem(
-                value: 'licenses',
-                child: Row(
-                  children: [
-                    Icon(
-                      CupertinoIcons.shield,
-                      size: 18,
-                      color: GraphiteTheme.platinumLight,
-                    ),
-                    SizedBox(width: 8),
-                    Text('License Manager'),
-                  ],
-                ),
-              ),
-              const PopupMenuDivider(),
-              const PopupMenuItem(
-                value: 'quick_entry',
-                child: Row(
-                  children: [
-                    Icon(
-                      CupertinoIcons.bolt_fill,
-                      size: 18,
-                      color: Color(0xFFD4AF37),
-                    ),
-                    SizedBox(width: 8),
-                    Text('Quick Entry'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'ai_settings',
-                child: Row(
-                  children: [
-                    Icon(
-                      CupertinoIcons.sparkles,
-                      size: 18,
-                      color: GraphiteTheme.platinumLight,
-                    ),
-                    SizedBox(width: 8),
-                    Text('AI Settings (Gemini key)'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'usb_printer',
-                child: Row(
-                  children: [
-                    Icon(
-                      CupertinoIcons.printer_fill,
-                      size: 18,
-                      color: GraphiteTheme.platinumLight,
-                    ),
-                    SizedBox(width: 8),
-                    Text('USB Printer (OTG)'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'export_data',
-                child: Row(
-                  children: [
-                    Icon(
-                      CupertinoIcons.cloud_download,
-                      size: 18,
-                      color: GraphiteTheme.platinumLight,
-                    ),
-                    SizedBox(width: 8),
-                    Text('Export Full Data (Backup)'),
-                  ],
-                ),
-              ),
-              const PopupMenuItem(
-                value: 'drive_backup',
-                child: Row(
-                  children: [
-                    Icon(
-                      CupertinoIcons.cloud_upload,
-                      size: 18,
-                      color: GraphiteTheme.platinumLight,
-                    ),
-                    SizedBox(width: 8),
-                    Text('Cloud Backup (Google Drive)'),
                   ],
                 ),
               ),
