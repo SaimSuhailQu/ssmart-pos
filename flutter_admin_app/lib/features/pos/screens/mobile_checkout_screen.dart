@@ -9,6 +9,7 @@ import 'package:ssmart_pos_admin/core/printing/usb_printer_service.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/receipt_printer_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_loading_indicator.dart';
@@ -480,7 +481,12 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                             const Icon(CupertinoIcons.person_crop_circle_fill, color: AppTheme.textPrimary, size: 20),
                             const SizedBox(width: 8),
                             Text(
-                              _selectedCustomer != null ? '${_selectedCustomer!.name} (${_selectedCustomer!.phone})' : 'Walk-in Cash Customer',
+                              _selectedCustomer == null
+                                  ? 'Walk-in Cash Customer'
+                                  : QuickKhata.isQuickKey(
+                                          _selectedCustomer!.dbKey)
+                                      ? '${_selectedCustomer!.name} • Quick khata'
+                                      : '${_selectedCustomer!.name} (${_selectedCustomer!.phone})',
                               style: const TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.bold, fontSize: 13),
                             ),
                           ],
@@ -616,6 +622,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
     // Search text lives in the dialog's own state so typing never
     // rebuilds the payment modal underneath.
     String query = '';
+    String quickName = '';
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -664,6 +671,44 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                   onChanged: (val) => setDialogState(() => query = val),
                 ),
                 const SizedBox(height: 8),
+                // Quick khata: name only, no customer record. The typed
+                // name becomes a quick ledger; the debt is tracked
+                // under just this name and can be made a full customer
+                // later from the Khata screen.
+                TextField(
+                  style: const TextStyle(color: AppTheme.textPrimary),
+                  decoration: const InputDecoration(
+                    hintText: 'Quick khata name (no customer needed)…',
+                    prefixIcon: Icon(CupertinoIcons.bolt, color: AppTheme.textSecondary),
+                  ),
+                  onChanged: (val) => setDialogState(() => quickName = val),
+                ),
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton(
+                    onPressed: QuickKhata.normalizeName(quickName).isEmpty
+                        ? null
+                        : () {
+                            final displayName =
+                                QuickKhata.normalizeName(quickName);
+                            setState(() => _selectedCustomer =
+                                QuickKhata.asCustomer(
+                              key: QuickKhata.keyForName(displayName),
+                              displayName: displayName,
+                            ));
+                            setPayState(() {});
+                            Navigator.pop(ctx);
+                          },
+                    child: Text(
+                      quickName.trim().isEmpty
+                          ? 'Type a name for quick khata'
+                          : 'Use "$quickName" for Quick Khata',
+                      style: const TextStyle(color: AppTheme.primaryCyan, fontSize: 12, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+                const Divider(),
                 ListTile(
                   leading: const Icon(CupertinoIcons.person_crop_circle_badge_xmark, color: AppTheme.textTertiary),
                   title: const Text('Walk-in Cash Customer', style: TextStyle(color: AppTheme.textPrimary)),
@@ -766,6 +811,9 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
     // A Khata sale with no picked customer would record the sale and
     // move stock with no ledger trace — refuse it while the modal is
     // still open, so the cashier can pick the customer and retry.
+    // A quick-khata name satisfies this gate: picking it sets a
+    // synthetic _selectedCustomer whose dbKey is the quick ledger
+    // key, so the ledger write in processMobileSale has a home.
     if (isKhataPaymentMethod(paymentMethod) &&
         _selectedCustomer == null) {
       ScaffoldMessenger.of(context).showSnackBar(

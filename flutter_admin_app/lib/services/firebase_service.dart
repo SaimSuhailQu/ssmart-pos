@@ -5,6 +5,7 @@ import 'package:ssmart_pos_admin/core/backup_trigger_bus.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_utils.dart' as vendor_utils;
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/sales_ts_range.dart';
@@ -866,6 +867,7 @@ class FirebaseService {
             paymentMethod: entry['payment_method']?.toString() ?? 'Cash',
             timestamp: entry['timestamp']?.toString() ?? '',
             saleId: entry['sale_id'],
+            quickName: entry['quick_name']?.toString() ?? '',
           ));
         }
 
@@ -886,6 +888,194 @@ class FirebaseService {
       print('Error in all-khata stream: $err');
       return <KhataCashEntry>[];
     });
+  }
+
+  /// True when [key] is a quick-khata ledger key with NO customer record
+  /// yet (unpromoted). Writers must never touch `customers/<key>` for
+  /// such a key: the write would create a phantom customer row for a
+  /// person who was never added as a customer, and phone matching
+  /// could then merge it. Fails closed (assumes unpromoted) when the
+  /// existence read itself fails. Only ever called for quick keys.
+  Future<bool> _isUnpromotedQuickKey(String key) async {
+    if (!QuickKhata.isQuickKey(key)) return false;
+    try {
+      final snap =
+          await _database.ref('${FirebasePaths.customers}/$key').get();
+      return !snap.exists;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Real-time stream of name-only quick-khata ledgers: every child of
+  /// `customer_khata` whose key starts with `quick_`, with its display
+  /// name (newest entry's `quick_name`), tombstone-filtered balance,
+  /// and entry count. No customer record is read or created here.
+  Stream<List<QuickKhataLedger>> getQuickKhataLedgersStream() {
+    final khataRef = _database.ref(FirebasePaths.khata);
+    final deletedRef = _database.ref(FirebasePaths.deletedKhataEntries);
+
+    return khataRef.onValue.asyncMap((event) async {
+      final data = event.snapshot.value;
+      if (data is! Map) return <QuickKhataLedger>[];
+
+      final Map<String, Set<String>> deletedByCustomer = {};
+      try {
+        final delSnap = await deletedRef.get();
+        if (delSnap.exists && delSnap.value is Map) {
+          (delSnap.value as Map).forEach((custKey, v) {
+            if (v is Map) {
+              final keys = <String>{};
+              v.forEach((k, val) {
+                if (val == true || val != null) keys.add(k.toString());
+              });
+              deletedByCustomer[custKey.toString()] = keys;
+            }
+          });
+        }
+      } catch (_) {
+        // Degrades to "no tombstones", like the other khata streams.
+      }
+
+      final ledgers = <QuickKhataLedger>[];
+      data.forEach((rawKey, node) {
+        final key = rawKey.toString();
+        if (!QuickKhata.isQuickKey(key)) return;
+        if (node is! Map && node is! List) return;
+
+        final deleted = deletedByCustomer[key] ?? const <String>{};
+        final kept = <String, Map<String, dynamic>>{};
+        String displayName = '';
+        String newestTs = '';
+        String lastTs = '';
+
+        void addEntry(String entryRawKey, dynamic item) {
+          if (item is! Map) return;
+          final e = Map<String, dynamic>.from(item);
+          final syncId = e['sync_id']?.toString() ?? '';
+          final id = e['id']?.toString() ?? '';
+          if (deleted.contains(entryRawKey) ||
+              (syncId.isNotEmpty && deleted.contains(syncId)) ||
+              (id.isNotEmpty && deleted.contains(id))) {
+            return;
+          }
+          kept[entryRawKey] = e;
+          final ts = e['timestamp']?.toString() ?? '';
+          if (ts.compareTo(lastTs) > 0) lastTs = ts;
+          final qn = e['quick_name']?.toString() ?? '';
+          if (qn.isNotEmpty && ts.compareTo(newestTs) >= 0) {
+            displayName = qn;
+            newestTs = ts;
+          }
+        }
+
+        if (node is Map) {
+          node.forEach((k, v) => addEntry(k.toString(), v));
+        } else if (node is List) {
+          for (var i = 0; i < node.length; i++) {
+            addEntry(i.toString(), node[i]);
+          }
+        }
+        if (kept.isEmpty) return;
+        ledgers.add(QuickKhataLedger(
+          key: key,
+          displayName: displayName.isNotEmpty ? displayName : 'Quick khata',
+          balance: khataBalanceFromEntries(kept),
+          entryCount: kept.length,
+          lastTimestamp: lastTs,
+        ));
+      });
+      ledgers.sort((a, b) => b.lastTimestamp.compareTo(a.lastTimestamp));
+      return ledgers;
+    }).handleError((err) {
+      print('Error in quick khata stream: $err');
+      return <QuickKhataLedger>[];
+    });
+  }
+
+  /// Promote a quick ledger to a full customer, safely: the history is
+  /// COPIED (same entry keys/sync_ids, `customer_id` re-pointed, quick
+  /// tags dropped) under a fresh numeric key, the quick node is
+  /// removed, and tombstones are written for the old keys — all in ONE
+  /// atomic multi-path update, so a failure changes nothing and a retry
+  /// is safe. No history row is rewritten in place, and no customer
+  /// record is ever written under the quick key (the desktop sync
+  /// would ingest a non-numeric customer key as a brand-new local row
+  /// and duplicate the person). Returns the new customer key.
+  Future<String> promoteQuickKhata({
+    required String quickKey,
+    required String displayName,
+    required String phone,
+  }) async {
+    final snap =
+        await _database.ref(FirebasePaths.khataByCustomer(quickKey)).get();
+    final deleted = await _deletedKhataKeys(quickKey);
+    final entries = <String, Map<String, dynamic>>{};
+    if (snap.exists && snap.value is Map) {
+      (snap.value as Map).forEach((k, v) {
+        if (v is! Map) return;
+        final rawKey = k.toString();
+        final e = Map<String, dynamic>.from(v);
+        final syncId = e['sync_id']?.toString() ?? '';
+        final id = e['id']?.toString() ?? '';
+        if (deleted.contains(rawKey) ||
+            (syncId.isNotEmpty && deleted.contains(syncId)) ||
+            (id.isNotEmpty && deleted.contains(id))) {
+          return;
+        }
+        entries[rawKey] = e;
+      });
+    }
+    final balance = khataBalanceFromEntries(entries);
+    final newKey = DateTime.now().millisecondsSinceEpoch.toString();
+    final updates = <String, Object?>{};
+    updates['${FirebasePaths.customers}/$newKey'] = {
+      'id': int.tryParse(newKey) ?? newKey,
+      'name': displayName,
+      'phone': phone,
+      'email': '',
+      'balance': balance,
+      'points': 0,
+      'updated_at': ServerValue.timestamp,
+    };
+    for (final entry in entries.entries) {
+      final copy = Map<String, dynamic>.from(entry.value);
+      copy['customer_id'] = int.tryParse(newKey) ?? newKey;
+      copy.remove('quick');
+      copy.remove('quick_name');
+      updates[FirebasePaths.khataEntry(newKey, entry.key)] = copy;
+      updates[FirebasePaths.deletedKhataEntry(quickKey, entry.key)] = true;
+    }
+    updates[FirebasePaths.khataByCustomer(quickKey)] = null;
+    await _database.ref().update(updates);
+    return newKey;
+  }
+
+  /// Delete a whole quick ledger: tombstone every entry key first (so a
+  /// stale device can never resurrect an entry), then remove the node.
+  /// Never touches the customers node — quick ledgers have no record.
+  Future<void> deleteQuickKhataLedger(String quickKey) async {
+    final snap =
+        await _database.ref(FirebasePaths.khataByCustomer(quickKey)).get();
+    final updates = <String, Object?>{};
+    if (snap.exists && snap.value is Map) {
+      (snap.value as Map).forEach((k, v) {
+        if (v is! Map) return;
+        final rawKey = k.toString();
+        final e = Map<String, dynamic>.from(v);
+        updates[FirebasePaths.deletedKhataEntry(quickKey, rawKey)] = true;
+        final syncId = e['sync_id']?.toString() ?? '';
+        if (syncId.isNotEmpty && syncId != rawKey) {
+          updates[FirebasePaths.deletedKhataEntry(quickKey, syncId)] = true;
+        }
+        final id = e['id']?.toString() ?? '';
+        if (id.isNotEmpty && id != rawKey && id != syncId) {
+          updates[FirebasePaths.deletedKhataEntry(quickKey, id)] = true;
+        }
+      });
+    }
+    updates[FirebasePaths.khataByCustomer(quickKey)] = null;
+    await _database.ref().update(updates);
   }
 
   /// Get real-time stream of all registered vendors
@@ -1091,6 +1281,7 @@ class FirebaseService {
         try {
           final String entryKey = 'khata_sale_${saleId}_${DateTime.now().millisecondsSinceEpoch}';
           final khataRef = _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
+          final isQuick = QuickKhata.isQuickKey(customerId);
           await khataRef.set({
             'id': entryKey,
             'sync_id': entryKey,
@@ -1100,17 +1291,28 @@ class FirebaseService {
             'payment_method': 'Khata Bill #$saleId',
             'notes': 'Mobile POS Checkout: ${items.map((i) => '${i.quantity}x ${i.productName}').join(', ')}',
             'timestamp': timestamp,
+            // Quick ledgers carry their typed name on every entry so
+            // Daily Cash and the ledger list can label them without a
+            // customer record. Sale-linked entries move no cash either
+            // way (the 'Khata Bill #…' marker) — see khataEntryMovesCash.
+            if (isQuick) 'quick': true,
+            if (isQuick && customerName != null && customerName.isNotEmpty)
+              'quick_name': customerName,
           });
 
           // Compute exact balance from all entries (shared helper,
-          // tombstoned entries excluded).
-          final snap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
-          if (snap.exists && snap.value != null) {
-            final double calcBal = khataBalanceFromEntries(
-              snap.value,
-              deletedKeys: await _deletedKhataKeys(customerId),
-            );
-            await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
+          // tombstoned entries excluded). Skipped for unpromoted quick
+          // ledgers: there is no customers/<key> row to update, and
+          // writing one would invent a customer record.
+          if (!await _isUnpromotedQuickKey(customerId)) {
+            final snap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
+            if (snap.exists && snap.value != null) {
+              final double calcBal = khataBalanceFromEntries(
+                snap.value,
+                deletedKeys: await _deletedKhataKeys(customerId),
+              );
+              await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
+            }
           }
         } catch (e) {
           print('Khata credit sale update warning: $e');
@@ -1255,6 +1457,14 @@ class FirebaseService {
       for (final c in customers!) {
         names[c.id.toString()] = c.name;
         names[c.dbKey] = c.name;
+      }
+      // Quick-khata ledgers have no customer record, so their display
+      // names come from the entries themselves; without this, Daily
+      // Cash events for quick ledgers fall back to 'Customer <key>'.
+      for (final k in khata!) {
+        if (k.quickName.isNotEmpty) {
+          names.putIfAbsent(k.customerId, () => k.quickName);
+        }
       }
       // One shared computation: the event mapping lives in
       // buildCashFlowEvents (daily_cash.dart) so the Daily Cash page
@@ -1424,6 +1634,14 @@ class FirebaseService {
       for (final c in customers!) {
         names[c.id.toString()] = c.name;
         names[c.dbKey] = c.name;
+      }
+      // Quick-khata ledgers have no customer record, so their display
+      // names come from the entries themselves; without this, Daily
+      // Cash events for quick ledgers fall back to 'Customer <key>'.
+      for (final k in khata!) {
+        if (k.quickName.isNotEmpty) {
+          names.putIfAbsent(k.customerId, () => k.quickName);
+        }
       }
       final events = buildCashFlowEvents(
         sales: sales!,
@@ -1611,6 +1829,14 @@ class FirebaseService {
       for (final c in customers!) {
         names[c.id.toString()] = c.name;
         names[c.dbKey] = c.name;
+      }
+      // Quick-khata ledgers have no customer record, so their display
+      // names come from the entries themselves; without this, Daily
+      // Cash events for quick ledgers fall back to 'Customer <key>'.
+      for (final k in khata!) {
+        if (k.quickName.isNotEmpty) {
+          names.putIfAbsent(k.customerId, () => k.quickName);
+        }
       }
       final events = buildCashFlowEvents(
         sales: sales!,
@@ -1905,6 +2131,7 @@ class FirebaseService {
     // 1. Save khata entry audit record with unique key
     final String entryKey = 'khata_${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(9999)}';
     final entryRef = _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
+    final bool isQuickLedger = QuickKhata.isQuickKey(customerId);
     await entryRef.set({
       'id': entryKey,
       'sync_id': entryKey,
@@ -1914,7 +2141,19 @@ class FirebaseService {
       'payment_method': paymentMethod,
       'notes': notes ?? (type == 'LOAN' ? 'Mobile App Udhaar Entry' : 'Mobile App Loan Repayment'),
       'timestamp': DateTime.now().toIso8601String(),
+      // Quick ledgers carry their typed name on every entry so the
+      // ledger list and Daily Cash can label them with no customer
+      // record. Manual cash Udhaar/Wasool entries move drawer cash
+      // exactly like normal khata (khataEntryMovesCash).
+      if (isQuickLedger) 'quick': true,
+      if (isQuickLedger) 'quick_name': customerName,
     });
+
+    // Unpromoted quick ledgers have no customers/<key> row: every
+    // balance write below must be skipped for them, or the write
+    // would invent a customer record for a person never added.
+    final bool skipCustomerWrite =
+        await _isUnpromotedQuickKey(customerId);
 
     // 2. Optimistic balance: the outer customer list listens to the customers
     // node, while the detail sheet listens to the khata entries directly — so
@@ -1927,7 +2166,9 @@ class FirebaseService {
     // Mirror the cache listener's rule (credit clamps to 0 for display).
     _khataBalanceCache[customerId] =
         optimisticBalance > 0 ? optimisticBalance : 0.0;
-    await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': optimisticBalance, 'updated_at': ServerValue.timestamp});
+    if (!skipCustomerWrite) {
+      await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': optimisticBalance, 'updated_at': ServerValue.timestamp});
+    }
 
     // 3. Fetch all khata entries to calculate the exact, authoritative balance
     // (single shared helper — see khata_utils.dart; tombstoned entries
@@ -1939,20 +2180,27 @@ class FirebaseService {
           snap.value,
           deletedKeys: await _deletedKhataKeys(customerId),
         );
-        await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
+        if (!skipCustomerWrite) {
+          await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
+        }
       } else {
         final double newBalance = type == 'LOAN' ? currentBalance + amount : currentBalance - amount;
-        await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': newBalance, 'updated_at': ServerValue.timestamp});
+        if (!skipCustomerWrite) {
+          await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': newBalance, 'updated_at': ServerValue.timestamp});
+        }
       }
     } catch (e) {
       final double newBalance = type == 'LOAN' ? currentBalance + amount : currentBalance - amount;
-      await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': newBalance, 'updated_at': ServerValue.timestamp});
+      if (!skipCustomerWrite) {
+        await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': newBalance, 'updated_at': ServerValue.timestamp});
+      }
     }
 
     // Best-effort: keep the legacy numeric-id node's balance in sync too when
     // the khata lives under a different key (desktop-created customers).
+    // Quick keys never enter this: they have no numeric id and no mirror.
     final numericId = int.tryParse(customerId);
-    if (numericId == null) {
+    if (numericId == null && !isQuickLedger) {
       try {
         final allSnap = await _database.ref(FirebasePaths.customers).get();
         if (allSnap.exists && allSnap.value is Map) {
@@ -2004,7 +2252,8 @@ class FirebaseService {
     await entryRef.update(updates);
 
     // Recalculate customer balance from all entries (shared helper,
-    // tombstoned entries excluded).
+    // tombstoned entries excluded). Skipped for unpromoted quick
+    // ledgers: no customers/<key> row exists to update.
     try {
       final khataSnap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
       if (khataSnap.exists && khataSnap.value != null) {
@@ -2012,7 +2261,9 @@ class FirebaseService {
           khataSnap.value,
           deletedKeys: await _deletedKhataKeys(customerId),
         );
-        await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
+        if (!await _isUnpromotedQuickKey(customerId)) {
+          await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
+        }
       }
     } catch (e) {
       print('Recalculate balance on edit warning: $e');
@@ -2054,12 +2305,15 @@ class FirebaseService {
 
       // Shared helper with the tombstones just written, so the deleted
       // entry is excluded from the recomputed balance even if the
-      // remove above has not propagated yet.
+      // remove above has not propagated yet. Skipped for unpromoted
+      // quick ledgers: no customers/<key> row exists to update.
       final double calcBal = khataBalanceFromEntries(
         khataSnap.exists ? khataSnap.value : null,
         deletedKeys: deletedKeys,
       );
-      await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
+      if (!await _isUnpromotedQuickKey(customerId)) {
+        await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
+      }
     } catch (e) {
       print('Recalculate balance on delete warning: $e');
     }

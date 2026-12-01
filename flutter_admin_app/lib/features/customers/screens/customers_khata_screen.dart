@@ -5,6 +5,7 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/widgets/demo_mode_banner.dart';
@@ -37,16 +38,23 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
   /// (that is the dashboard double-listen bug).
   late Stream<List<CustomerModel>> _customersStream;
 
+  /// Quick (name-only) ledgers, enumerated from the khata tree.
+  late Stream<List<QuickKhataLedger>> _quickStream;
+
   @override
   void initState() {
     super.initState();
     _customersStream = context.read<FirebaseService>().getCustomersStream();
+    _quickStream =
+        context.read<FirebaseService>().getQuickKhataLedgersStream();
   }
 
   Future<void> _refreshCustomers() async {
     setState(() {
       _customersStream =
           context.read<FirebaseService>().getCustomersStream();
+      _quickStream =
+          context.read<FirebaseService>().getQuickKhataLedgersStream();
     });
   }
 
@@ -99,6 +107,11 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
         // scrolls (zero height when test mode is off).
         bottom: const DemoModeBanner(),
         actions: [
+          IconButton(
+            icon: const Icon(CupertinoIcons.bolt_fill, color: GraphiteTheme.platinum),
+            tooltip: 'Quick khata (name only)',
+            onPressed: () => _showQuickKhataDialog(context),
+          ),
           IconButton(
             icon: const Icon(CupertinoIcons.person_add_solid, color: GraphiteTheme.platinum),
             tooltip: 'Add New Customer',
@@ -166,13 +179,29 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
           }
 
           final customers = snapshot.data ?? [];
-          final totalKhata = _totalUdhaar(customers);
+          // Quick ledgers ride a second stream nested here (not a
+          // combined stream) so a quick-ledger event never
+          // resubscribes the customer list.
+          return StreamBuilder<List<QuickKhataLedger>>(
+            stream: _quickStream,
+            builder: (context, quickSnap) {
+              final quickLedgers = quickSnap.data ?? [];
+              final quickByKey = <String, QuickKhataLedger>{
+                for (final l in quickLedgers) l.key: l,
+              };
+              final rows = <CustomerModel>[
+                ...customers,
+                ...quickLedgers.map((l) => l.asCustomer),
+              ];
+              final totalKhata = _totalUdhaar(customers) +
+                  quickLedgers.fold<double>(
+                      0, (sum, l) => sum + (l.balance > 0 ? l.balance : 0));
 
-          final q = _searchQuery.trim().toLowerCase();
-          final digitsQuery = _digitsOnly(q);
-          final tokens = q.split(RegExp(r'\s+'));
+              final q = _searchQuery.trim().toLowerCase();
+              final digitsQuery = _digitsOnly(q);
+              final tokens = q.split(RegExp(r'\s+'));
 
-          final filtered = customers.where((c) {
+              final filtered = rows.where((c) {
             if (q.isEmpty) return true;
             final cDigits = _digitsOnly(c.phone);
             final searchable = '${c.name} ${c.phone} ${c.email}'.toLowerCase();
@@ -205,7 +234,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'TOTAL CUSTOMER UDHAAR (LOAN)',
+                            'TOTAL UDHAAR (LOAN)',
                             style: GraphiteTheme.eyebrow,
                             // Two lines: the full label was ellipsised
                             // to "TOTAL CUSTOMER UDHAAR (L…" on narrow
@@ -268,7 +297,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                       height: 36,
                       child: CupertinoSearchTextField(
                         controller: _searchController,
-                        placeholder: 'Search customer name or phone...',
+                        placeholder: 'Search name, phone or quick khata...',
                         onChanged: (value) {
                           setState(() {
                             _searchQuery = value;
@@ -291,19 +320,19 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: GraphiteEmptyState(
-                        icon: customers.isEmpty
+                        icon: rows.isEmpty
                             ? CupertinoIcons.person_2
                             : CupertinoIcons.search,
-                        title: customers.isEmpty
-                            ? 'No Customers Found'
+                        title: rows.isEmpty
+                            ? 'No Khata Records'
                             : 'No Matching Customers',
-                        message: customers.isEmpty
-                            ? 'Customers registered at your POS cash counter or added to ledger will appear here.'
-                            : 'No customer matches your name or phone number search.',
+                        message: rows.isEmpty
+                            ? 'Customers registered at your POS cash counter, added to the ledger, or quick khata names will appear here.'
+                            : 'No customer or quick khata matches your name or phone number search.',
                         iconColor: GraphiteTheme.platinum,
-                        actionLabel: customers.isEmpty ? null : 'Clear Search',
+                        actionLabel: rows.isEmpty ? null : 'Clear Search',
                         actionIcon: CupertinoIcons.arrow_counterclockwise,
-                        onAction: customers.isEmpty
+                        onAction: rows.isEmpty
                             ? null
                             : () {
                                 setState(() {
@@ -327,6 +356,9 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           final item = filtered[index];
                           final hasDebt = item.balance > 0;
                           final hasCredit = item.balance < 0;
+                          final isQuick =
+                              quickByKey.containsKey(item.dbKey);
+                          final quickLedger = quickByKey[item.dbKey];
 
                           return StaggeredEntrance(
                             delay: Duration(milliseconds: (index % 12) * 20),
@@ -343,7 +375,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           ),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(16),
-                            onTap: () => _showKhataDetailsSheet(context, item),
+                            onTap: () => _showKhataDetailsSheet(context, item, quickLedger: quickLedger),
                             child: Padding(
                               padding: const EdgeInsets.all(AppTheme.spacingM),
                               child: Column(
@@ -375,19 +407,34 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                                                     overflow: TextOverflow.ellipsis,
                                                   ),
                                                 ),
+                                                if (isQuick)
+                                                  Container(
+                                                    margin: const EdgeInsets.only(right: 4),
+                                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                                    decoration: BoxDecoration(
+                                                      color: GraphiteTheme.platinumFaint,
+                                                      borderRadius: BorderRadius.circular(8),
+                                                      border: Border.all(color: GraphiteTheme.cardBorder),
+                                                    ),
+                                                    child: const Text('Quick', style: TextStyle(color: GraphiteTheme.platinum, fontSize: 10, fontWeight: FontWeight.bold)),
+                                                  ),
                                                 const Icon(CupertinoIcons.chevron_right, size: 14, color: GraphiteTheme.slateDim),
                                               ],
                                             ),
                                             const SizedBox(height: 2),
                                             Text(
-                                              item.phone.isNotEmpty ? item.phone : 'No Phone Listed',
+                                              isQuick
+                                                  ? 'Quick khata \u2022 No customer record'
+                                                  : (item.phone.isNotEmpty ? item.phone : 'No Phone Listed'),
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: GraphiteTheme.body.copyWith(color: GraphiteTheme.slate, fontSize: 12),
                                             ),
                                             const SizedBox(height: 2),
                                             Text(
-                                              'Loyalty Points: ${item.points}',
+                                              isQuick
+                                                  ? '${quickLedger!.entryCount} entries \u2022 Tap for statement'
+                                                  : 'Loyalty Points: ${item.points}',
                                               style: GraphiteTheme.captionPlatinum.copyWith(fontSize: 10),
                                             ),
                                           ],
@@ -471,17 +518,28 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                                         label: const Text('Loan Entry', style: TextStyle(color: GraphiteTheme.platinum, fontSize: 12, fontWeight: FontWeight.bold)),
                                         onPressed: () => _showKhataTransactionDialog(context, item),
                                       ),
-                                      // Edit Customer button
-                                      TextButton.icon(
-                                        icon: const Icon(CupertinoIcons.pencil, size: 15, color: GraphiteTheme.slate),
-                                        label: const Text('Edit', style: TextStyle(color: GraphiteTheme.slate, fontSize: 12)),
-                                        onPressed: () => _showCustomerDialog(context, item),
-                                      ),
+                                      // Edit Customer button — quick
+                                      // ledgers offer promotion instead:
+                                      // there is no customer record to edit.
+                                      if (isQuick)
+                                        TextButton.icon(
+                                          icon: const Icon(CupertinoIcons.person_crop_circle_badge_plus, size: 15, color: GraphiteTheme.platinum),
+                                          label: const Text('Make customer', style: TextStyle(color: GraphiteTheme.platinum, fontSize: 12, fontWeight: FontWeight.bold)),
+                                          onPressed: () => _showPromoteDialog(context, quickLedger!),
+                                        )
+                                      else
+                                        TextButton.icon(
+                                          icon: const Icon(CupertinoIcons.pencil, size: 15, color: GraphiteTheme.slate),
+                                          label: const Text('Edit', style: TextStyle(color: GraphiteTheme.slate, fontSize: 12)),
+                                          onPressed: () => _showCustomerDialog(context, item),
+                                        ),
                                       // Delete button — visualSize keeps the icon
                                       // from being clipped by the card's rounded edge.
                                       IconButton(
                                         icon: const Icon(CupertinoIcons.trash, size: 15, color: GraphiteTheme.errorRed),
-                                        onPressed: () => _confirmDeleteCustomer(context, item),
+                                        onPressed: () => isQuick
+                                            ? _confirmDeleteQuickLedger(context, quickLedger!)
+                                            : _confirmDeleteCustomer(context, item),
                                         tooltip: 'Delete',
                                         padding: const EdgeInsets.symmetric(horizontal: 6),
                                         constraints: const BoxConstraints(minWidth: 30, minHeight: 30),
@@ -501,12 +559,14 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
             ],
             ),
           );
+            },
+          );
         },
       ),
     );
   }
 
-  void _showKhataDetailsSheet(BuildContext context, CustomerModel customer) {
+  void _showKhataDetailsSheet(BuildContext context, CustomerModel customer, {QuickKhataLedger? quickLedger}) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -514,6 +574,9 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
       builder: (ctx) => CustomerKhataDetailsSheet(
         customer: customer,
         onAddEntry: () => _showKhataTransactionDialog(context, customer),
+        onPromote: quickLedger == null
+            ? null
+            : () => _showPromoteDialog(context, quickLedger),
       ),
     );
   }
@@ -934,6 +997,233 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
           ),
           ),
         ),
+      ),
+    );
+  }
+
+  /// Name-only quick khata: type a name, no customer record is created.
+  /// If the name already has a quick ledger, the entry lands there
+  /// (same normalized key); the current balance is read one-shot so
+  /// the transaction dialog starts from the true ledger balance.
+  void _showQuickKhataDialog(BuildContext context) {
+    final nameCtrl = TextEditingController();
+    String name = '';
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surfaceDark,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+            top: 20,
+            left: 20,
+            right: 20,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text('Quick Khata', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: GraphiteTheme.ink)),
+                  IconButton(
+                    icon: const Icon(CupertinoIcons.xmark_circle, color: AppTheme.textSecondary),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              const Text(
+                'For misc / minor people: just a name, no customer record, no phone needed. The debt is tracked under this name only.',
+                style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: nameCtrl,
+                textCapitalization: TextCapitalization.words,
+                autofocus: true,
+                decoration: const InputDecoration(labelText: 'Name (e.g. Ali Khan)', prefixIcon: Icon(CupertinoIcons.person)),
+                onChanged: (v) => setModalState(() => name = v),
+              ),
+              const SizedBox(height: 8),
+              if (_customerNameExists(name))
+                const Text(
+                  'A full customer with this name already exists — this quick ledger will stay separate from them.',
+                  style: TextStyle(color: GraphiteTheme.platinum, fontSize: 12),
+                ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryTeal, foregroundColor: Colors.black),
+                  icon: const Icon(CupertinoIcons.arrow_right_circle),
+                  label: const Text('Continue to Khata Entry', style: TextStyle(fontWeight: FontWeight.bold)),
+                  onPressed: () async {
+                    final displayName = QuickKhata.normalizeName(name);
+                    if (displayName.isEmpty) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(content: Text('Please type a name')),
+                      );
+                      return;
+                    }
+                    final key = QuickKhata.keyForName(displayName);
+                    Navigator.pop(ctx);
+                    double balance = 0;
+                    try {
+                      final entries = await context
+                          .read<FirebaseService>()
+                          .getCustomerKhataStream(key)
+                          .first
+                          .timeout(const Duration(seconds: 5));
+                      balance = khataBalanceFromEntries(entries);
+                    } catch (_) {
+                      // New name or slow read: start from 0; the entry
+                      // write recomputes from the ledger either way.
+                    }
+                    if (!context.mounted) return;
+                    _showKhataTransactionDialog(
+                      context,
+                      QuickKhata.asCustomer(
+                          key: key, displayName: displayName, balance: balance),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  bool _customerNameExists(String name) {
+    final normalized = QuickKhata.normalizeName(name).toLowerCase();
+    if (normalized.isEmpty) return false;
+    final existing = context.read<FirebaseService>().cachedCustomers ??
+        <CustomerModel>[];
+    return existing
+        .any((c) => c.name.trim().toLowerCase() == normalized);
+  }
+
+  /// Turn a quick ledger into a full customer. The history is copied
+  /// under a fresh numeric key in one atomic update (see
+  /// FirebaseService.promoteQuickKhata); nothing is rewritten in
+  /// place and the quick node is removed by the same update.
+  void _showPromoteDialog(BuildContext context, QuickKhataLedger ledger) {
+    final nameCtrl = TextEditingController(text: ledger.displayName);
+    final phoneCtrl = TextEditingController();
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surfaceDark,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+          top: 20,
+          left: 20,
+          right: 20,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text('Make Full Customer', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold, color: GraphiteTheme.ink)),
+                IconButton(
+                  icon: const Icon(CupertinoIcons.xmark_circle, color: AppTheme.textSecondary),
+                  onPressed: () => Navigator.pop(ctx),
+                ),
+              ],
+            ),
+            Text(
+              'The ${ledger.entryCount} entries for "${ledger.displayName}" move with them into a full customer record. Their balance stays exactly as it is.',
+              style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+            ),
+            const SizedBox(height: 16),
+            TextField(
+              controller: nameCtrl,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(labelText: 'Customer Full Name', prefixIcon: Icon(CupertinoIcons.person)),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: phoneCtrl,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'Phone Number (Optional)', prefixIcon: Icon(CupertinoIcons.phone)),
+            ),
+            const SizedBox(height: 24),
+            SizedBox(
+              width: double.infinity,
+              height: 48,
+              child: ElevatedButton.icon(
+                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryTeal, foregroundColor: Colors.black),
+                icon: const Icon(CupertinoIcons.checkmark_alt_circle),
+                label: const Text('Make Full Customer', style: TextStyle(fontWeight: FontWeight.bold)),
+                onPressed: () async {
+                  final displayName = QuickKhata.normalizeName(nameCtrl.text);
+                  if (displayName.isEmpty) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('Please type a name')),
+                    );
+                    return;
+                  }
+                  final phone = phoneCtrl.text.trim();
+                  Navigator.pop(ctx);
+                  await _runCrud(
+                    () => context.read<FirebaseService>().promoteQuickKhata(
+                          quickKey: ledger.key,
+                          displayName: displayName,
+                          phone: phone,
+                        ),
+                    '"$displayName" is now a full customer — history moved with them.',
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _confirmDeleteQuickLedger(
+      BuildContext context, QuickKhataLedger ledger) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppTheme.surfaceDark,
+        title: const Text('Delete Quick Khata?'),
+        content: Text(
+            'Are you sure you want to delete the quick ledger for ${ledger.displayName} (${ledger.entryCount} entries)? This only removes their khata entries — no customer record exists.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              await _runCrud(
+                () => context
+                    .read<FirebaseService>()
+                    .deleteQuickKhataLedger(ledger.key),
+                'Deleted quick khata for ${ledger.displayName}',
+              );
+            },
+            child: const Text('Delete'),
+          ),
+        ],
       ),
     );
   }

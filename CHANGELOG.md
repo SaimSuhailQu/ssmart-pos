@@ -4,6 +4,32 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.10] — 2026-12-01
+
+### Quick khata (name-only ledgers, no customer record)
+
+Khata for misc / minor people without adding them as customers: type
+just a name and the debt is tracked under that name alone. Quick
+ledgers live under `customer_khata/quick_<hash-of-name>` in the same
+ledger tree (no new nodes, no customer record, no phone, so phone
+matching can never merge them); retyping the same name (any case or
+spacing) lands on the same ledger. In the Khata screen they appear
+with a "Quick" tag, searchable, with statement, entry edit/delete and
+the same tombstone rules; in checkout, "Quick khata — name only" in
+the customer picker satisfies the Khata gate. "Make full customer"
+promotes a quick ledger in one atomic multi-path update: history is
+copied under a fresh numeric customer key, the quick node is removed,
+tombstones are written for the old keys — no history rewritten in
+place, no customer record under the quick key (the desktop would
+duplicate it). Writers never create a `customers/<quickKey>` row for
+an unpromoted ledger. Daily Cash and dashboard totals are unchanged
+computations: quick-khata sales count in the day's sale total, manual
+quick Udhaar/Wasool move drawer cash like normal khata, sale-linked
+quick credit moves no cash. Desktop does not display quick ledgers in
+this release (its SQLite khata tables are integer-keyed and its Daily
+Cash reads SQLite); cloud quick ledgers are untouched by desktop sync
+cycles and remain fully visible on the phone.
+
 ## [2.7.9] — 2026-12-01
 
 ### Dashboard header toggle-back fix + bottom dock restyle (animation + layout only)

@@ -11,15 +11,23 @@ import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
-/// Full Customer Khata Statement & Details Modal Sheet
+/// Full Customer Khata Statement & Details Modal Sheet.
+/// For a name-only quick ledger, [customer] is the synthetic row built
+/// by [QuickKhata.asCustomer] (phone empty, dbKey = quick key) and
+/// [onPromote] is set: the sheet offers "Make full customer".
 class CustomerKhataDetailsSheet extends StatefulWidget {
   final CustomerModel customer;
   final VoidCallback onAddEntry;
+
+  /// Null for normal customers. Set for quick ledgers: tapping the
+  /// promote action pops this sheet, then the caller runs promotion.
+  final VoidCallback? onPromote;
 
   const CustomerKhataDetailsSheet({
     super.key,
     required this.customer,
     required this.onAddEntry,
+    this.onPromote,
   });
 
   @override
@@ -227,6 +235,23 @@ class _CustomerKhataDetailsSheetState
                                           .copyWith(balance: displayBalance),
                                     ),
                                   ),
+                                if (widget.onPromote != null) ...[
+                                  const SizedBox(width: 6),
+                                  _sheetAction(
+                                    backgroundColor: GraphiteTheme.platinum,
+                                    icon: const Icon(
+                                      CupertinoIcons
+                                          .person_crop_circle_badge_plus,
+                                      color: GraphiteTheme.graphiteDeep,
+                                      size: 19,
+                                    ),
+                                    tooltip: 'Make full customer',
+                                    onPressed: (_) {
+                                      Navigator.pop(context);
+                                      widget.onPromote!();
+                                    },
+                                  ),
+                                ],
                                 const SizedBox(width: 6),
                                 _sheetAction(
                                   backgroundColor: GraphiteTheme.cardSurface,

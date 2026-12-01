@@ -121,6 +121,11 @@ class KhataCashEntry {
   final String timestamp;
   final dynamic saleId;
 
+  /// Display name for a name-only quick-khata ledger (`quick_name` on
+  /// the entry); empty for normal customer ledgers, whose names come
+  /// from the customers node instead.
+  final String quickName;
+
   const KhataCashEntry({
     required this.customerId,
     required this.key,
@@ -129,6 +134,7 @@ class KhataCashEntry {
     required this.paymentMethod,
     required this.timestamp,
     this.saleId,
+    this.quickName = '',
   });
 
   bool get isPayment => type.toUpperCase() == 'PAYMENT';
