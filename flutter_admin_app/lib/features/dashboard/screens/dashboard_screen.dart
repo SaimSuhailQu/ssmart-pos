@@ -1152,6 +1152,11 @@ class _DashboardScreenState extends State<DashboardScreen>
         final loading =
             snapshot.connectionState == ConnectionState.waiting;
         final netSales = closing?.netSales ?? m.totalRevenue;
+        // Display-only total including unrecorded drawer cash; null
+        // when no counted closing exists for the day (row hidden).
+        final totalSale = closing == null
+            ? null
+            : totalSaleInclDrawerCash(closing.summary, closing.netSales);
         return Container(
           decoration: GraphiteTheme.cardDecoration,
           padding: const EdgeInsets.all(AppTheme.spacingM),
@@ -1237,6 +1242,13 @@ class _DashboardScreenState extends State<DashboardScreen>
                   ),
                 ],
               ),
+              if (totalSale != null) ...[
+                const SizedBox(height: 12),
+                _closingFigureRow(
+                  'Total sale (incl. drawer cash)',
+                  totalSale,
+                ),
+              ],
               if (closing != null)
                 _closingBreakdown(closing.summary)
               else ...[

@@ -45,6 +45,18 @@ Items mode now shows an explicit Subtotal row above the Total row
 and quantities change). Display-only: in v1 Subtotal equals Total
 (no discount/tax), and the sale total computation is unchanged.
 
+### Dashboard Daily Closing card: total sale including drawer cash
+
+Below Net Daily Sales, the card now shows "Total sale (incl. drawer
+cash)" whenever a counted closing exists for the day. The counted pile
+is today's cash only, and it already holds recorded cash-bill cash and
+Wasool, so those are deducted first (no double-count); payouts are
+added back (they left the pile but were part of today's cash in), and
+Wasool is subtracted (old-debt cash, not a sale). Unrecorded cash is
+clamped at zero for display. Display only: no change to Expected /
+counted / difference math, khata balances, sales writes, or any other
+screen. Hidden entirely when no counted closing exists.
+
 ## [2.7.11] — 2026-12-01
 
 ### Khata Entry dialog toggle labels fixed (layout only)

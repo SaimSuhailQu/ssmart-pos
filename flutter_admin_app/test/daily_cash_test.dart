@@ -476,4 +476,72 @@ void main() {
       );
     });
   });
+
+  group('totalSaleInclDrawerCash', () {
+    DailyCashSummary summary({
+      double cashSales = 0,
+      double khataReceived = 0,
+      double khataLoans = 0,
+      double vendorPayments = 0,
+      double expenses = 0,
+      double? countedClosing,
+    }) {
+      return DailyCashSummary(
+        day: DateTime(2026, 12, 1),
+        openingCash: 0,
+        cashSales: cashSales,
+        cashSaleCount: 0,
+        khataReceived: khataReceived,
+        khataReceivedCount: 0,
+        khataLoans: khataLoans,
+        khataLoanCount: 0,
+        vendorPayments: vendorPayments,
+        vendorPaymentCount: 0,
+        expenses: expenses,
+        expenseCount: 0,
+        adjustmentsIn: 0,
+        adjustmentInCount: 0,
+        adjustmentsOut: 0,
+        adjustmentOutCount: 0,
+        countedClosing: countedClosing,
+        todaysEvents: const [],
+        hasHistory: false,
+      );
+    }
+
+    test('worked example: recorded + counted pile minus cash bills and wasool plus payouts', () {
+      // Recorded 6,510 + counted 14,300 − 0 cash bills − 5 wasool
+      // + 600 out = 21,405.
+      final s = summary(
+        khataReceived: 5,
+        vendorPayments: 600,
+        countedClosing: 14300,
+      );
+      expect(totalSaleInclDrawerCash(s, 6510), 21405);
+    });
+
+    test('recorded cash bills are deducted to avoid double-counting', () {
+      final s = summary(
+        cashSales: 2000,
+        khataReceived: 500,
+        countedClosing: 10000,
+      );
+      // Unrecorded = 10000 − 2000 − 500 + 0 = 7500; total = 3000 + 7500.
+      expect(totalSaleInclDrawerCash(s, 3000), 10500);
+    });
+
+    test('negative unrecorded cash clamps to zero', () {
+      final s = summary(
+        cashSales: 9000,
+        countedClosing: 1000,
+      );
+      // Unrecorded = 1000 − 9000 = −8000 → clamped; total = recorded.
+      expect(totalSaleInclDrawerCash(s, 9000), 9000);
+    });
+
+    test('no counted closing: null, the card hides the row', () {
+      final s = summary(cashSales: 1000);
+      expect(totalSaleInclDrawerCash(s, 1000), isNull);
+    });
+  });
 }

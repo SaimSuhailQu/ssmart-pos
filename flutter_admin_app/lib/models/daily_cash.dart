@@ -207,6 +207,28 @@ class DailyCashSummary {
       countedClosing == null ? null : closingCash - countedClosing!;
 }
 
+/// Total sale including unrecorded hard-cash sales inferred from the
+/// counted drawer pile. Dashboard-card display ONLY — never feeds back
+/// into Daily Cash math, khata balances, or sales writes.
+///
+/// The counted pile is today's cash only (yesterday's cash is kept in
+/// a separate drawer), and it already holds the cash from recorded
+/// cash bills plus Wasool, so those are deducted first to avoid
+/// double-counting; payouts left the pile but were part of today's
+/// cash in, so they are added back. Wasool is old-debt cash, not a
+/// sale, hence subtracted. The unrecorded part is clamped at zero: a
+/// negative value means cash left the drawer unrecorded, not negative
+/// sales. Null when no counted closing exists — the card hides the
+/// row then. Drawer corrections are deliberately not part of the
+/// formula: they are count adjustments, not sales or payouts.
+double? totalSaleInclDrawerCash(DailyCashSummary s, double netDailySales) {
+  final counted = s.countedClosing;
+  if (counted == null) return null;
+  final cashPaidOut = s.vendorPayments + s.expenses + s.khataLoans;
+  final unrecorded = counted - s.cashSales - s.khataReceived + cashPaidOut;
+  return netDailySales + (unrecorded < 0 ? 0 : unrecorded);
+}
+
 bool _isSameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 
