@@ -4,6 +4,40 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.6] — 2026-12-01
+
+### Daily Closing Sales history refined (layout only)
+
+Visual/layout refinement of the Daily Closing Sales screen to the
+dashboard's card system. No behavior, data, or money-logic changes;
+no new features or totals.
+
+- **History rows rebuilt.** The old `ListTile` squeezed the title
+  column between a fixed leading and trailing, so the date +
+  "Daily Closing" badge Row overflowed onto the amount and the
+  one-line Cash subtitle ellipsized mid-number ("Cash: Rs. ...").
+  Rows are now a two-row card on the shared `cardDecoration`:
+  date and amount own the first row (amount scales down, date
+  ellipsizes cleanly); the Cash / Online breakdown owns the second
+  row at two lines, so full figures stay visible. The redundant
+  per-row badge is dropped. Tap-to-select, View / Edit, and the
+  delete confirm flow are unchanged.
+- **Filter chips fit.** "All History" was clipped at the right
+  edge by the fixed title + chips Row. The section now uses the
+  shared section header with the chips in a horizontally
+  scrollable row, so every chip is fully visible and tappable
+  at 360pt.
+- **Whole screen, same system.** Graphite screen base, card
+  system, pill chips, and section spacing (16px) as the
+  dashboard; graphite search field and empty state; the selected
+  date summary card drops the glow card for the shared card
+  decoration. Header actions, filters, search, and the
+  summary card's Edit/Add/Delete/Copy actions are unchanged.
+
+Also folds in the behavior-neutral commits already on main
+(CI-only node:sqlite test switch, sales-filter typing, and the
+v2.7.5 size correction) — no app behavior change.
+
 ## [2.7.5] — 2026-12-01
 
 ### Whole-app sweep: faster laptop, missing essentials filled in

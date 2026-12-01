@@ -3,8 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
-import 'package:ssmart_pos_admin/core/widgets/glass_card.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/widgets/error_widget.dart';
@@ -144,21 +144,34 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
     final firebaseService = context.watch<FirebaseService>();
 
     return Scaffold(
-      backgroundColor: AppTheme.backgroundLight,
+      backgroundColor: GraphiteTheme.screenBase,
       appBar: AppBar(
-        title: const Text('Daily Closing Sales'),
+        backgroundColor: GraphiteTheme.screenBase,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        shape: const Border(
+          bottom: BorderSide(color: GraphiteTheme.cardBorder),
+        ),
+        title: const Text(
+          'Daily Closing Sales',
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: GraphiteTheme.ink,
+          ),
+        ),
         leading: IconButton(
-          icon: const Icon(CupertinoIcons.back),
+          icon: const Icon(CupertinoIcons.back, color: GraphiteTheme.platinumLight),
           onPressed: () => Navigator.pop(context),
         ),
         actions: [
           IconButton(
-            icon: const Icon(CupertinoIcons.calendar),
+            icon: const Icon(CupertinoIcons.calendar, color: GraphiteTheme.platinumLight),
             tooltip: 'Pick Date',
             onPressed: _pickDate,
           ),
           IconButton(
-            icon: const Icon(CupertinoIcons.add_circled, color: AppTheme.primaryCyan),
+            icon: const Icon(CupertinoIcons.add_circled, color: GraphiteTheme.platinumLight),
             tooltip: 'Add Closing for Date',
             onPressed: () => ManualClosingDialog.show(
               context,
@@ -190,6 +203,8 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
 
           return RefreshIndicator(
             onRefresh: _refreshClosings,
+            color: GraphiteTheme.platinum,
+            backgroundColor: GraphiteTheme.graphiteDeep,
             child: CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
@@ -212,7 +227,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
               _buildHistorySection(firebaseService, grouped),
 
               const SliverToBoxAdapter(
-                child: SizedBox(height: 80),
+                child: SizedBox(height: AppTheme.spacingL),
               ),
               ],
             ),
@@ -233,13 +248,18 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM, vertical: AppTheme.spacingS),
-      color: AppTheme.cardBackground,
+      decoration: const BoxDecoration(
+        color: GraphiteTheme.graphiteDeep,
+        border: Border(
+          bottom: BorderSide(color: GraphiteTheme.cardBorder),
+        ),
+      ),
       child: Column(
         children: [
           Row(
             children: [
               IconButton(
-                icon: const Icon(CupertinoIcons.chevron_left_circle, color: AppTheme.primaryCyan, size: 28),
+                icon: const Icon(CupertinoIcons.chevron_left_circle, color: GraphiteTheme.platinumLight, size: 28),
                 onPressed: () {
                   setState(() {
                     _selectedDate = _selectedDate.subtract(const Duration(days: 1));
@@ -254,21 +274,21 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     decoration: BoxDecoration(
-                      color: AppTheme.surfaceDark,
+                      color: GraphiteTheme.cardSurface,
                       borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: AppTheme.primaryCyan.withValues(alpha: 0.3)),
+                      border: Border.all(color: GraphiteTheme.cardBorder),
                     ),
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
-                        const Icon(CupertinoIcons.calendar_today, size: 16, color: AppTheme.primaryCyan),
+                        const Icon(CupertinoIcons.calendar_today, size: 16, color: GraphiteTheme.platinumLight),
                         const SizedBox(width: 8),
                         Text(
                           formattedTitle,
                           style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.bold,
-                            color: AppTheme.textPrimary,
+                            color: GraphiteTheme.ink,
                           ),
                         ),
                       ],
@@ -277,7 +297,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                 ),
               ),
               IconButton(
-                icon: const Icon(CupertinoIcons.chevron_right_circle, color: AppTheme.primaryCyan, size: 28),
+                icon: const Icon(CupertinoIcons.chevron_right_circle, color: GraphiteTheme.platinumLight, size: 28),
                 onPressed: () {
                   setState(() {
                     _selectedDate = _selectedDate.add(const Duration(days: 1));
@@ -314,21 +334,11 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
         });
       },
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-        decoration: BoxDecoration(
-          color: isSelected ? AppTheme.primaryCyan : AppTheme.surfaceDark,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: isSelected ? AppTheme.primaryCyan : Colors.white12,
-          ),
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: GraphiteTheme.pillDecoration(filled: isSelected),
         child: Text(
           label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-            color: isSelected ? Colors.black : AppTheme.textSecondary,
-          ),
+          style: GraphiteTheme.pillText(filled: isSelected),
         ),
       ),
     );
@@ -355,17 +365,15 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
     }
 
     return Padding(
-      padding: const EdgeInsets.all(AppTheme.spacingM),
-      child: GlassCard(
+      padding: const EdgeInsets.fromLTRB(
+        AppTheme.spacingM,
+        AppTheme.spacingM,
+        AppTheme.spacingM,
+        AppTheme.spacingS,
+      ),
+      child: Container(
+        decoration: GraphiteTheme.cardDecoration,
         padding: const EdgeInsets.all(16),
-        borderColor: AppTheme.successGreen.withValues(alpha: 0.4),
-        enableGlow: true,
-        glowColor: AppTheme.successGreen,
-        gradient: const LinearGradient(
-          colors: [Color(0xDD0D281E), Color(0xEE141722)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -401,7 +409,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                                 closings.isEmpty
                                     ? 'No Closing Logged Yet'
                                     : '${closings.length} Closing Entry Recorded',
-                                style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+                                style: const TextStyle(color: GraphiteTheme.slate, fontSize: 11),
                               ),
                             ],
                           ),
@@ -456,7 +464,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
                   letterSpacing: 1.1,
-                  color: AppTheme.textSecondary,
+                  color: GraphiteTheme.slate,
                 ),
               ),
               const SizedBox(height: 4),
@@ -465,7 +473,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                 style: const TextStyle(
                   fontSize: 28,
                   fontWeight: FontWeight.w900,
-                  color: AppTheme.textPrimary,
+                  color: GraphiteTheme.ink,
                   letterSpacing: 0.5,
                   fontFeatures: [FontFeature.tabularFigures()],
                 ),
@@ -478,7 +486,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                 decoration: BoxDecoration(
                   color: Colors.black38,
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.white10),
+                  border: Border.all(color: GraphiteTheme.cardBorder),
                 ),
                 child: Row(
                   children: [
@@ -508,18 +516,18 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                   decoration: BoxDecoration(
-                    color: AppTheme.primaryCyan.withValues(alpha: 0.1),
+                    color: GraphiteTheme.platinumFaint,
                     borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: AppTheme.primaryCyan.withValues(alpha: 0.2)),
+                    border: Border.all(color: GraphiteTheme.platinum.withValues(alpha: 0.3)),
                   ),
                   child: Row(
                     children: [
-                      const Icon(CupertinoIcons.info_circle, size: 14, color: AppTheme.primaryCyan),
+                      const Icon(CupertinoIcons.info_circle, size: 14, color: GraphiteTheme.platinum),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
                           primaryClosing.notes,
-                          style: const TextStyle(fontSize: 11, color: AppTheme.primaryCyan),
+                          style: const TextStyle(fontSize: 11, color: GraphiteTheme.platinum),
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                         ),
@@ -589,7 +597,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
             Flexible(
               child: Text(
                 label,
-                style: const TextStyle(fontSize: 10, color: AppTheme.textSecondary),
+                style: const TextStyle(fontSize: 10, color: GraphiteTheme.slate),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -614,44 +622,63 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
 
   Widget _buildFilterBar() {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM, vertical: 8),
+      padding: const EdgeInsets.fromLTRB(
+        AppTheme.spacingM,
+        AppTheme.spacingS,
+        AppTheme.spacingM,
+        AppTheme.spacingM,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Historical Closing Log',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.textPrimary),
-              ),
-              Row(
-                children: [
-                  _buildViewFilterChip('Daily'),
-                  const SizedBox(width: 6),
-                  _buildViewFilterChip('This Month'),
-                  const SizedBox(width: 6),
-                  _buildViewFilterChip('All History'),
-                ],
-              ),
-            ],
+          GraphiteTheme.sectionHeader('Historical Closing Log'),
+          const SizedBox(height: 12),
+          // Horizontally scrollable so every chip stays fully visible and
+          // tappable at 360pt — the old fixed Row clipped "All History".
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                _buildViewFilterChip('Daily'),
+                const SizedBox(width: 6),
+                _buildViewFilterChip('This Month'),
+                const SizedBox(width: 6),
+                _buildViewFilterChip('All History'),
+              ],
+            ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 12),
           TextField(
             controller: _searchController,
+            style: GraphiteTheme.body,
             decoration: InputDecoration(
               hintText: 'Search date (e.g. 2026-09, 2026-09-12)...',
-              prefixIcon: const Icon(CupertinoIcons.search, size: 18),
+              hintStyle: const TextStyle(color: GraphiteTheme.slate, fontSize: 13),
+              prefixIcon: const Icon(CupertinoIcons.search, size: 18, color: GraphiteTheme.slate),
               suffixIcon: _searchQuery.isNotEmpty
                   ? IconButton(
-                      icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 16),
+                      icon: const Icon(CupertinoIcons.xmark_circle_fill, size: 16, color: GraphiteTheme.slate),
                       onPressed: () {
                         _searchController.clear();
                         setState(() => _searchQuery = '');
                       },
                     )
                   : null,
-              contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 12),
+              filled: true,
+              fillColor: GraphiteTheme.cardSurface,
+              contentPadding: const EdgeInsets.symmetric(vertical: 10, horizontal: 12),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: GraphiteTheme.cardBorder),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: GraphiteTheme.cardBorderHi),
+              ),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(12),
+                borderSide: const BorderSide(color: GraphiteTheme.cardBorder),
+              ),
             ),
             onChanged: (val) => setState(() => _searchQuery = val.trim().toLowerCase()),
           ),
@@ -665,21 +692,11 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
     return GestureDetector(
       onTap: () => setState(() => _viewFilter = label),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: BoxDecoration(
-          color: isSelected ? AppTheme.primaryCyan.withValues(alpha: 0.2) : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(
-            color: isSelected ? AppTheme.primaryCyan : Colors.white12,
-          ),
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: GraphiteTheme.pillDecoration(filled: isSelected),
         child: Text(
           label,
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-            color: isSelected ? AppTheme.primaryCyan : AppTheme.textSecondary,
-          ),
+          style: GraphiteTheme.pillText(filled: isSelected),
         ),
       ),
     );
@@ -711,17 +728,17 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
           child: Center(
             child: Column(
               children: [
-                const Icon(CupertinoIcons.calendar_badge_minus, size: 48, color: AppTheme.textSecondary),
+                const Icon(CupertinoIcons.calendar_badge_minus, size: 48, color: GraphiteTheme.slate),
                 const SizedBox(height: 12),
                 const Text(
                   'No Daily Closing Logged',
-                  style: TextStyle(color: AppTheme.textPrimary, fontSize: 16, fontWeight: FontWeight.bold),
+                  style: TextStyle(color: GraphiteTheme.ink, fontSize: 16, fontWeight: FontWeight.bold),
                 ),
                 const SizedBox(height: 6),
                 const Text(
                   'Tap the button below to add a closing sale record for this date.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+                  style: TextStyle(color: GraphiteTheme.slate, fontSize: 13),
                 ),
                 const SizedBox(height: 16),
                 ElevatedButton.icon(
@@ -729,8 +746,8 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                   icon: const Icon(CupertinoIcons.plus, size: 14),
                   label: const Text('Add Daily Closing Sale'),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primaryCyan,
-                    foregroundColor: Colors.black,
+                    backgroundColor: GraphiteTheme.platinumLight,
+                    foregroundColor: GraphiteTheme.graphiteDeep,
                   ),
                 ),
               ],
@@ -759,109 +776,136 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
 
             final isCurrentSelected = parsedDt != null && _isSameDay(parsedDt, _selectedDate);
 
-            return GlassCard(
-              margin: const EdgeInsets.only(bottom: 8),
-              borderRadius: 12,
-              padding: EdgeInsets.zero,
-              borderColor: isCurrentSelected ? AppTheme.primaryCyan : Colors.white12,
-              borderWidth: isCurrentSelected ? 1.5 : 1,
-              backgroundColor: isCurrentSelected ? AppTheme.surfaceDark : null,
-              child: ListTile(
-                onTap: () {
-                  if (parsedDt != null) {
-                    setState(() {
-                      _selectedDate = parsedDt!;
-                      _viewFilter = 'Daily';
-                    });
-                  }
-                },
-                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                leading: Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: AppTheme.successGreen.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                  child: const Icon(
-                    CupertinoIcons.calendar_badge_plus,
-                    color: AppTheme.successGreen,
-                    size: 20,
-                  ),
-                ),
-                title: Row(
-                  children: [
-                    Text(
-                      dateStr,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                        color: isCurrentSelected ? AppTheme.primaryCyan : AppTheme.textPrimary,
+            // Custom two-row card (not ListTile): the old ListTile squeezed
+            // the title column between a fixed leading and trailing, so the
+            // unbounded date + "Daily Closing" badge Row overflowed onto the
+            // amount, and the one-line Cash subtitle ellipsized mid-number.
+            // Date and amount own row 1; the breakdown owns row 2. The
+            // redundant per-row badge is dropped — the screen itself is the
+            // Daily Closing log, and the badge was the overlapping element.
+            return Container(
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: isCurrentSelected
+                  ? GraphiteTheme.cardDecoration.copyWith(
+                      color: const Color(0x14FFFFFF),
+                      border: Border.all(
+                        color: GraphiteTheme.cardBorderHi,
+                        width: 1.5,
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: AppTheme.successGreen.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: const Text(
-                        'Daily Closing',
-                        style: TextStyle(fontSize: 9, color: AppTheme.successGreen, fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                  ],
-                ),
-                subtitle: Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  child: Text(
-                    firstClosing?.notes.isNotEmpty == true
-                        ? firstClosing!.notes
-                        : 'Cash: ${firstClosing == null ? 'Rs. 0.00' : AppDateUtils.formatCurrency(firstClosing.cashAmount)} • Online: ${firstClosing == null ? 'Rs. 0.00' : AppDateUtils.formatCurrency(firstClosing.onlineAmount)}',
-                    style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                trailing: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.end,
+                    )
+                  : GraphiteTheme.cardDecoration,
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(18),
+                  onTap: () {
+                    if (parsedDt != null) {
+                      setState(() {
+                        _selectedDate = parsedDt!;
+                        _viewFilter = 'Daily';
+                      });
+                    }
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          AppDateUtils.formatCurrency(total),
-                          style: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
-                            color: AppTheme.textPrimary,
-                            fontFeatures: [FontFeature.tabularFigures()],
-                          ),
+                        Row(
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.all(10),
+                              decoration: BoxDecoration(
+                                color: AppTheme.successGreen.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: const Icon(
+                                CupertinoIcons.calendar_badge_plus,
+                                color: AppTheme.successGreen,
+                                size: 20,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                dateStr,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 15,
+                                  color: isCurrentSelected ? GraphiteTheme.platinum : GraphiteTheme.ink,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerRight,
+                                  child: Text(
+                                    AppDateUtils.formatCurrency(total),
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 15,
+                                      color: GraphiteTheme.ink,
+                                      fontFeatures: [FontFeature.tabularFigures()],
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  isCurrentSelected ? 'Selected' : 'View / Edit',
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    color: isCurrentSelected ? GraphiteTheme.platinum : GraphiteTheme.slate,
+                                    fontWeight: isCurrentSelected ? FontWeight.bold : FontWeight.normal,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          isCurrentSelected ? 'Selected' : 'View / Edit',
-                          style: TextStyle(
-                            fontSize: 10,
-                            color: isCurrentSelected ? AppTheme.primaryCyan : AppTheme.textSecondary,
-                            fontWeight: isCurrentSelected ? FontWeight.bold : FontWeight.normal,
-                          ),
+                        const SizedBox(height: 8),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const SizedBox(width: 52),
+                            Expanded(
+                              child: Text(
+                                firstClosing?.notes.isNotEmpty == true
+                                    ? firstClosing!.notes
+                                    : 'Cash: ${firstClosing == null ? 'Rs. 0.00' : AppDateUtils.formatCurrency(firstClosing.cashAmount)} • Online: ${firstClosing == null ? 'Rs. 0.00' : AppDateUtils.formatCurrency(firstClosing.onlineAmount)}',
+                                style: const TextStyle(color: GraphiteTheme.slate, fontSize: 12),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (firstClosing != null) ...[
+                              const SizedBox(width: 8),
+                              SizedBox(
+                                width: 40,
+                                height: 40,
+                                child: IconButton(
+                                  padding: EdgeInsets.zero,
+                                  constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+                                  icon: const Icon(CupertinoIcons.trash, size: 17, color: AppTheme.errorRed),
+                                  tooltip: 'Delete Closing',
+                                  onPressed: () => _confirmDeleteClosing(context, firebaseService, firstClosing),
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
                       ],
                     ),
-                    if (firstClosing != null) ...[
-                      const SizedBox(width: 8),
-                      IconButton(
-                        icon: const Icon(CupertinoIcons.trash, size: 16, color: AppTheme.errorRed),
-                        tooltip: 'Delete Closing',
-                        onPressed: () => _confirmDeleteClosing(context, firebaseService, firstClosing),
-                      ),
-                    ],
-                  ],
+                  ),
                 ),
               ),
             );
+
           },
           childCount: keys.length,
         ),

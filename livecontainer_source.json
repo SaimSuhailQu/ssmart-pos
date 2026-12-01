@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.5",
-      "versionDate": "2026-11-30T21:15:00Z",
-      "versionDescription": "SSmart POS v2.7.5 — whole-app sweep: faster laptop (paged sales, ranged analytics, new indexes), khata ledger fix, checkout guards, print-preview fix, Sync now button; same rules on phone and laptop.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.5/ssmartpos.ipa",
+      "version": "2.7.6",
+      "versionDate": "2026-12-01T04:51:00Z",
+      "versionDescription": "SSmart POS v2.7.6 — Daily Closing Sales history refined: rebuilt rows with no overlap and full Cash/Online figures, scrollable filter chips, same card system as the dashboard. Layout only.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.6/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.6 Released!",
+      "identifier": "release-v2.7.6",
+      "caption": "SSmart POS v2.7.6 Update — Daily Closing Sales history refined: no-overlap rows, full Cash/Online figures, scrollable filters, dashboard card system",
+      "date": "2026-12-01",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.5 Released!",
       "identifier": "release-v2.7.5",
