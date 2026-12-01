@@ -4,6 +4,29 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.9] — 2026-12-01
+
+### Dashboard header toggle-back fix + bottom dock restyle (animation + layout only)
+
+Fixes the v2.7.8 header corruption seen on device: the second tap on
+SS MART could leave the title vanished with two icons stranded at the
+left edge, and the flipped chevron hid behind the first icon. Root
+cause: the header actions row changed width with the animation (icons
+collapsed to zero width, the hint kept full width), so mid-reverse it
+measured ~242px and the toolbar squeezed the title slot to ~0. The
+actions area is now a fixed 200px with the hint and icons overlaid, so
+the title's width is identical at every animation value in both
+directions; the chevron keeps its own space and the icons' slide is
+clipped to the actions area. Toggle is symmetric and safe under rapid
+double-taps. No behavior, data, or money-logic changes; every icon
+keeps its exact current destination.
+
+- **Bottom dock:** the "Make Bill / POS" pill is gone — icons only.
+  Billing is a white cart icon, Quick Entry stays gold, Expenses is
+  green, Khata is soft red, Vendors is muted platinum (all from the
+  existing GraphiteTheme palette). Grip strip, slide-up animation,
+  and tap-to-collapse unchanged.
+
 ## [2.7.8] — 2026-12-01
 
 ### Dashboard header & dock slide out (Option A — animation + layout only)

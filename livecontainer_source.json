@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.8",
-      "versionDate": "2026-12-01T06:40:22Z",
-      "versionDescription": "SSmart POS v2.7.8 \u2014 dashboard header icons and bottom dock slide out on tap (Option A): tap SS MART to reveal the header icons, tap the grip strip to slide the dock up. Animation and layout only.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.8/ssmartpos.ipa",
+      "version": "2.7.9",
+      "versionDate": "2026-12-01T07:21:46Z",
+      "versionDescription": "SSmart POS v2.7.9 — header toggle-back corruption fixed (fixed-width actions area, chevron clearance) and bottom dock restyled to icons-only with color-coded glyphs. Animation and layout only.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.9/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.9 Released!",
+      "identifier": "release-v2.7.9",
+      "caption": "SSmart POS v2.7.9 Update \u2014 header toggle-back fixed, chevron clear of the icons, bottom dock is icons-only with color-coded glyphs",
+      "date": "2026-12-01",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.8 Released!",
       "identifier": "release-v2.7.8",

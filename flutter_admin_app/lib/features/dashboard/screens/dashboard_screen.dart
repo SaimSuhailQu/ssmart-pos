@@ -197,6 +197,9 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   /// Header reveal toggle: tapping the SS MART title slides the action
   /// icons out from behind it (or back in). Manual toggle only.
+  /// forward()/reverse() retarget from the controller's current value,
+  /// and the bool flips with the controller in the same setState, so
+  /// rapid double-taps can't strand the animation mid-flight.
   void _toggleHeader() {
     unawaited(Haptics.tap());
     setState(() {
@@ -396,7 +399,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -454,7 +457,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ),
               ],
             ),
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
             // Chevron affordance: flips with the header state so the
             // tap-to-reveal is discoverable.
             AnimatedRotation(
@@ -467,141 +470,16 @@ class _DashboardScreenState extends State<DashboardScreen>
                 color: GraphiteTheme.slate,
               ),
             ),
+            // Sacrificial spacer: if the title slot is ever squeezed a
+            // few px, this empty space overflows first — the chevron
+            // keeps its own room (see _buildHeaderActionsArea).
+            const SizedBox(width: 6),
               ],
             ),
           ),
         ),
         actions: [
-          _headerHint(),
-          _staggeredHeaderIcon(
-            0,
-            _appBarAction(
-            icon: CupertinoIcons.cart_badge_plus,
-            tooltip: 'Mobile POS Billing',
-            onTap: () => _go(const MobileCheckoutScreen()),
-          ),
-          ),
-          _staggeredHeaderIcon(
-            1,
-            _appBarAction(
-            icon: CupertinoIcons.calendar_badge_plus,
-            tooltip: 'Daily Closing Sales',
-            onTap: () => _go(const DailyClosingsScreen()),
-          ),
-          ),
-          _staggeredHeaderIcon(
-            2,
-            StreamBuilder<List<ItemToBring>>(
-            stream: _itemsBadgeStream,
-            builder: (context, snap) {
-              final pendingCount = (snap.data ?? []).where((i) => !i.isBrought).length;
-              return Stack(
-                alignment: Alignment.center,
-                children: [
-                  _appBarAction(
-                    icon: CupertinoIcons.list_bullet_below_rectangle,
-                    tooltip: 'Items to Bring ($pendingCount pending)',
-                    onTap: () => _go(const ItemsToBringScreen()),
-                  ),
-                  if (pendingCount > 0)
-                    Positioned(
-                      right: 6,
-                      top: 8,
-                      child: IgnorePointer(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF59E0B),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            pendingCount > 99 ? '99+' : '$pendingCount',
-                            style: const TextStyle(
-                              color: Colors.black,
-                              fontSize: 9,
-                              fontWeight: FontWeight.w900,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              );
-            },
-          ),
-          ),
-          _staggeredHeaderIcon(
-            3,
-            _appBarAction(
-            icon: CupertinoIcons.square_grid_2x2_fill,
-            tooltip: 'Items Catalog',
-            onTap: () => _go(const CatalogScreen()),
-          ),
-          ),
-          _staggeredHeaderIcon(
-            4,
-            PopupMenuButton<String>(
-            icon: const Icon(
-              CupertinoIcons.person_circle,
-              color: GraphiteTheme.platinumLight,
-            ),
-            offset: const Offset(0, 50),
-            onSelected: (value) async {
-              await Haptics.tap();
-              if (!context.mounted) return;
-              if (value == 'settings') {
-                _go(const SettingsScreen());
-              } else if (value == 'logout') {
-                _handleLogout();
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                enabled: false,
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      authService.userDisplayName,
-                      style: AppTheme.titleMedium,
-                    ),
-                    if (authService.userEmail != null)
-                      Text(
-                        authService.userEmail!,
-                        style: AppTheme.bodySmall,
-                      ),
-                  ],
-                ),
-              ),
-              const PopupMenuDivider(),
-              const PopupMenuItem(
-                value: 'settings',
-                child: Row(
-                  children: [
-                    Icon(
-                      CupertinoIcons.settings,
-                      size: 18,
-                      color: GraphiteTheme.platinumLight,
-                    ),
-                    SizedBox(width: 8),
-                    Text('Settings'),
-                  ],
-                ),
-              ),
-              const PopupMenuDivider(),
-              const PopupMenuItem(
-                value: 'logout',
-                child: Row(
-                  children: [
-                    Icon(CupertinoIcons.square_arrow_right, size: 18),
-                    SizedBox(width: 8),
-                    Text('Sign Out'),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          ),
+          _buildHeaderActionsArea(authService),
         ],
       ),
       // Primary action + quick actions live in a bottom-docked bar so they
@@ -694,21 +572,187 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  /// "TAP SS MART" hint at the right of the header while the action icons
-  /// are hidden; fades out as the icons slide in, and back in as they hide.
+  /// Fixed-width header actions area — the v2.7.9 root-cause fix for the
+  /// toggle-back corruption. In v2.7.8 the trailing row's layout width
+  /// changed with the animation: each icon collapsed to zero width when
+  /// its interval value hit exactly 0, while the "TAP SS MART" hint kept
+  /// its full layout width at every opacity (Opacity never shrinks
+  /// layout). Mid-reverse the row measured ~242px (hint + three
+  /// near-invisible icons) against a 393px screen, the toolbar squeezed
+  /// the title slot to ~0, and the title overflowed underneath the
+  /// icons — the title "vanished", the chevron (rightmost title child)
+  /// was covered first, and the row's first icons painted at the
+  /// collapsed title slot on the left edge. Here the area is always
+  /// exactly 5 x 40px = 200px: hint and icons overlay in a Stack and the
+  /// reveal is visual only (opacity + translate, clipped to the area),
+  /// so the title's width is identical at every animation value, in
+  /// both directions. Width arithmetic (title: 34 logo + 8 + ~73 "SS
+  /// MART" + 4 + 14 chevron + 6 spacer = 139; trailing 200; toolbar
+  /// spacing <= 32 worst case): 139 + 200 + 32 = 371 <= 393 with 22px
+  /// spare on the user's phone; at 360px the same worst case is 11px
+  /// over, absorbed by the 6px spacer + transparent icon backgrounds,
+  /// and the ClipRect below stops every icon's -18px slide at the
+  /// area's edge, so the chevron can never be painted over.
+  Widget _buildHeaderActionsArea(AuthService authService) {
+    final actions = _headerActionWidgets(authService);
+    return SizedBox(
+      width: 200,
+      child: ClipRect(
+        child: Stack(
+          alignment: Alignment.centerRight,
+          children: [
+            _headerHint(),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (int i = 0; i < actions.length; i++)
+                  _staggeredHeaderIcon(i, actions[i]),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// The five header action icons, in order. Built here so the
+  /// fixed-width actions area above can overlay them with the
+  /// "TAP SS MART" hint. Destinations are exactly the v2.7.8 ones.
+  List<Widget> _headerActionWidgets(AuthService authService) {
+    return [
+      _appBarAction(
+        icon: CupertinoIcons.cart_badge_plus,
+        tooltip: 'Mobile POS Billing',
+        onTap: () => _go(const MobileCheckoutScreen()),
+      ),
+      _appBarAction(
+        icon: CupertinoIcons.calendar_badge_plus,
+        tooltip: 'Daily Closing Sales',
+        onTap: () => _go(const DailyClosingsScreen()),
+      ),
+      StreamBuilder<List<ItemToBring>>(
+        stream: _itemsBadgeStream,
+        builder: (context, snap) {
+          final pendingCount =
+              (snap.data ?? []).where((i) => !i.isBrought).length;
+          return Stack(
+            alignment: Alignment.center,
+            children: [
+              _appBarAction(
+                icon: CupertinoIcons.list_bullet_below_rectangle,
+                tooltip: 'Items to Bring ($pendingCount pending)',
+                onTap: () => _go(const ItemsToBringScreen()),
+              ),
+              if (pendingCount > 0)
+                Positioned(
+                  right: 6,
+                  top: 8,
+                  child: IgnorePointer(
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 5, vertical: 1.5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF59E0B),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        pendingCount > 99 ? '99+' : '$pendingCount',
+                        style: const TextStyle(
+                          color: Colors.black,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+      _appBarAction(
+        icon: CupertinoIcons.square_grid_2x2_fill,
+        tooltip: 'Items Catalog',
+        onTap: () => _go(const CatalogScreen()),
+      ),
+      PopupMenuButton<String>(
+        icon: const Icon(
+          CupertinoIcons.person_circle,
+          color: GraphiteTheme.platinumLight,
+        ),
+        offset: const Offset(0, 50),
+        onSelected: (value) async {
+          await Haptics.tap();
+          if (!context.mounted) return;
+          if (value == 'settings') {
+            _go(const SettingsScreen());
+          } else if (value == 'logout') {
+            _handleLogout();
+          }
+        },
+        itemBuilder: (context) => [
+          PopupMenuItem(
+            enabled: false,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  authService.userDisplayName,
+                  style: AppTheme.titleMedium,
+                ),
+                if (authService.userEmail != null)
+                  Text(
+                    authService.userEmail!,
+                    style: AppTheme.bodySmall,
+                  ),
+              ],
+            ),
+          ),
+          const PopupMenuDivider(),
+          const PopupMenuItem(
+            value: 'settings',
+            child: Row(
+              children: [
+                Icon(
+                  CupertinoIcons.settings,
+                  size: 18,
+                  color: GraphiteTheme.platinumLight,
+                ),
+                SizedBox(width: 8),
+                Text('Settings'),
+              ],
+            ),
+          ),
+          const PopupMenuDivider(),
+          const PopupMenuItem(
+            value: 'logout',
+            child: Row(
+              children: [
+                Icon(CupertinoIcons.square_arrow_right, size: 18),
+                SizedBox(width: 8),
+                Text('Sign Out'),
+              ],
+            ),
+          ),
+        ],
+      ),
+    ];
+  }
+
+  /// "TAP SS MART" hint, overlaid at the right of the fixed-width actions
+  /// area while the icons are hidden; fades out as they slide in, and
+  /// back in as they hide. Opacity only — it never changes size, so the
+  /// trailing row's width stays constant (see _buildHeaderActionsArea).
   Widget _headerHint() {
     return AnimatedBuilder(
       animation: _headerController,
       builder: (context, child) {
         final v = _headerController.value;
-        if (v >= 0.5) return const SizedBox.shrink();
         return Opacity(
           opacity: (1 - v * 2).clamp(0.0, 1.0),
           child: child,
         );
       },
-      // Sizes to its text: no Center/Align here, which would expand in
-      // the AppBar actions row and squeeze the title.
       child: const Padding(
         padding: EdgeInsets.only(right: 12),
         child: Text(
@@ -726,15 +770,17 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   /// One header action icon in the "Slide out" reveal: slides in from the
   /// left (from behind the title) and fades in on its staggered interval.
-  /// A fully hidden icon collapses to zero width and ignores taps, so it
-  /// can never intercept touches while invisible.
+  /// The icon ALWAYS occupies its 40px slot — no zero-width collapse —
+  /// so the trailing row's width never changes with the animation (see
+  /// _buildHeaderActionsArea). A fully hidden icon is opacity-0 and
+  /// tap-dead; the -18px slide is clipped to the actions area, so it can
+  /// never paint over the title chevron.
   Widget _staggeredHeaderIcon(int index, Widget child) {
     final animation = _headerIconAnimations[index];
     return AnimatedBuilder(
       animation: animation,
       builder: (context, child) {
         final v = animation.value;
-        if (v == 0) return const SizedBox.shrink();
         return IgnorePointer(
           ignoring: !_headerExpanded,
           child: Opacity(
@@ -746,7 +792,11 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
         );
       },
-      child: child,
+      child: SizedBox(
+        width: 40,
+        height: 48,
+        child: Center(child: child),
+      ),
     );
   }
 
@@ -1607,9 +1657,9 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  /// Bottom-docked action bar: the primary Make Bill / POS pill plus the
-  /// Khata / Expenses / Vendors shortcuts, always within thumb reach and
-  /// never overlapping dashboard content.
+  /// Bottom-docked action bar: five icon-only shortcuts (Make Bill / POS,
+  /// Quick Entry, Khata, Expenses, Vendors), always within thumb reach
+  /// and never overlapping dashboard content.
   ///
   /// Option A "Slide out": collapsed to a slim 38px grip strip by default;
   /// tapping the strip slides the full dock up out of it (250 ms ease-out)
@@ -1653,44 +1703,17 @@ class _DashboardScreenState extends State<DashboardScreen>
                         10,
                       ),
                       child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Expanded(
-                            child: GestureDetector(
-                              onTap: () async {
-                                await Haptics.medium();
-                                if (mounted) goCheckout();
-                              },
-                              child: Container(
-                                height: 50,
-                                padding:
-                                    const EdgeInsets.symmetric(horizontal: 16),
-                                decoration: GraphiteTheme
-                                    .primaryButtonDecoration
-                                    .copyWith(
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
-                                alignment: Alignment.center,
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      const Icon(
-                                        CupertinoIcons.cart_fill,
-                                        color: GraphiteTheme.graphiteDeep,
-                                        size: 19,
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        'Make Bill / POS',
-                                        style: GraphiteTheme.primaryButtonText
-                                            .copyWith(fontSize: 14.5),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
+                          _barAction(
+                            'Make Bill / POS',
+                            CupertinoIcons.cart_fill,
+                            () async {
+                              await Haptics.medium();
+                              if (mounted) goCheckout();
+                            },
+                            glyphColor: GraphiteTheme.platinumLight,
+                            brightBorder: true,
                           ),
                           const SizedBox(width: 10),
                           _barAction(
@@ -1704,18 +1727,21 @@ class _DashboardScreenState extends State<DashboardScreen>
                             'Khata / Udhaar',
                             CupertinoIcons.book_fill,
                             () => _go(const CustomersKhataScreen()),
+                            glyphColor: GraphiteTheme.redSoft,
                           ),
                           const SizedBox(width: 10),
                           _barAction(
                             'Expenses Ledger',
                             CupertinoIcons.money_dollar_circle_fill,
                             () => _go(const ExpensesScreen()),
+                            glyphColor: GraphiteTheme.success,
                           ),
                           const SizedBox(width: 10),
                           _barAction(
                             'Vendors / Stock',
                             CupertinoIcons.cube_box_fill,
                             () => _go(const VendorsScreen()),
+                            glyphColor: GraphiteTheme.platinumDeep,
                           ),
                         ],
                       ),
@@ -1779,8 +1805,14 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   /// Compact square shortcut tile used in the bottom action bar.
+  /// Glyph colors are the v2.7.9 dock mapping (all from the existing
+  /// GraphiteTheme palette / established accents, no new hues): billing
+  /// white, Quick Entry gold, Khata soft red, Expenses green, Vendors
+  /// muted platinum. `brightBorder` keeps the billing tile primary.
   Widget _barAction(String tooltip, IconData icon, VoidCallback onTap,
-      {bool accent = false}) {
+      {bool accent = false, Color? glyphColor, bool brightBorder = false}) {
+    final color = glyphColor ??
+        (accent ? const Color(0xFFD4AF37) : GraphiteTheme.platinumLight);
     return Tooltip(
       message: tooltip,
       child: Pressable(
@@ -1795,15 +1827,15 @@ class _DashboardScreenState extends State<DashboardScreen>
             border: accent
                 ? Border.all(
                     color: const Color(0xFFD4AF37).withValues(alpha: 0.5))
-                : null,
+                : brightBorder
+                    ? Border.all(color: GraphiteTheme.cardBorderHi)
+                    : null,
           ),
           alignment: Alignment.center,
           child: Icon(
             icon,
             size: 21,
-            color: accent
-                ? const Color(0xFFD4AF37)
-                : GraphiteTheme.platinumLight,
+            color: color,
           ),
         ),
       ),
