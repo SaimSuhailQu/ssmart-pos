@@ -59,9 +59,27 @@ class DashboardScreen extends StatefulWidget {
 }
 
 class _DashboardScreenState extends State<DashboardScreen>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   /// Bumped on every successful refresh so entrance animations replay.
   int _refreshCycle = 0;
+
+  /// Header action icons (Option A "Slide out"): hidden by default, they
+  /// slide out from behind the title when the title is tapped. Local state
+  /// only — collapsed again on every fresh dashboard build, no persistence,
+  /// no auto-collapse on outside taps; manual toggle only.
+  bool _headerExpanded = false;
+  late final AnimationController _headerController;
+
+  /// One staggered reveal animation per header action icon: 250 ms
+  /// ease-out each, starting 60 ms after the previous icon (5 icons, so
+  /// the controller runs 250 + 4 x 60 = 490 ms).
+  late final List<Animation<double>> _headerIconAnimations;
+
+  /// Bottom dock (Option A "Slide out"): collapsed to a slim grip strip by
+  /// default; the dock slides up out of the strip on tap. Local state only.
+  bool _dockExpanded = false;
+  late final AnimationController _dockController;
+  late final Animation<double> _dockAnimation;
 
   /// One stable stream instance. getDashboardSalesStream() builds a new
   /// query stream per call, and StreamBuilder resubscribes (re-download)
@@ -87,6 +105,29 @@ class _DashboardScreenState extends State<DashboardScreen>
   @override
   void initState() {
     super.initState();
+    _headerController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 490),
+    );
+    _headerIconAnimations = List.generate(5, (index) {
+      const totalMs = 490.0;
+      return CurvedAnimation(
+        parent: _headerController,
+        curve: Interval(
+          index * 60 / totalMs,
+          (index * 60 + 250) / totalMs,
+          curve: Curves.easeOut,
+        ),
+      );
+    });
+    _dockController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 250),
+    );
+    _dockAnimation = CurvedAnimation(
+      parent: _dockController,
+      curve: Curves.easeOut,
+    );
     _salesStream = context.read<FirebaseService>().getDashboardSalesStream();
     _itemsBadgeStream =
         context.read<FirebaseService>().getItemsToBringStream();
@@ -122,6 +163,8 @@ class _DashboardScreenState extends State<DashboardScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     DriveBackupScheduler.unbind();
+    _headerController.dispose();
+    _dockController.dispose();
     super.dispose();
   }
 
@@ -150,6 +193,34 @@ class _DashboardScreenState extends State<DashboardScreen>
     } catch (_) {
       // Stream timeout or network fallback, state remains stable
     }
+  }
+
+  /// Header reveal toggle: tapping the SS MART title slides the action
+  /// icons out from behind it (or back in). Manual toggle only.
+  void _toggleHeader() {
+    unawaited(Haptics.tap());
+    setState(() {
+      _headerExpanded = !_headerExpanded;
+      if (_headerExpanded) {
+        _headerController.forward();
+      } else {
+        _headerController.reverse();
+      }
+    });
+  }
+
+  /// Bottom dock toggle: tapping the grip strip slides the dock up out of
+  /// it (or back down into it). Manual toggle only.
+  void _toggleDock() {
+    unawaited(Haptics.tap());
+    setState(() {
+      _dockExpanded = !_dockExpanded;
+      if (_dockExpanded) {
+        _dockController.forward();
+      } else {
+        _dockController.reverse();
+      }
+    });
   }
 
   void _handleLogout() {
@@ -287,7 +358,12 @@ class _DashboardScreenState extends State<DashboardScreen>
             color: GraphiteTheme.cardBorder,
           ),
         ),
-        title: Row(
+        title: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: _toggleHeader,
+          child: SizedBox(
+            height: 48,
+            child: Row(
           children: [
             Container(
               height: 34,
@@ -346,13 +422,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                           height: 6,
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,
+                            // Green = good: the online dot reads as a live
+                            // status, not a platinum highlight.
                             color: online
-                                ? GraphiteTheme.platinumLight
+                                ? GraphiteTheme.success
                                 : GraphiteTheme.slateDim,
                             boxShadow: online
                                 ? [
                                     BoxShadow(
-                                      color: GraphiteTheme.platinumLight
+                                      color: GraphiteTheme.success
                                           .withValues(alpha: 0.8),
                                       blurRadius: 6,
                                     ),
@@ -376,20 +454,44 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ),
               ],
             ),
-          ],
+            const SizedBox(width: 6),
+            // Chevron affordance: flips with the header state so the
+            // tap-to-reveal is discoverable.
+            AnimatedRotation(
+              turns: _headerExpanded ? 0.5 : 0.0,
+              duration: const Duration(milliseconds: 250),
+              curve: Curves.easeOut,
+              child: const Icon(
+                CupertinoIcons.chevron_down,
+                size: 14,
+                color: GraphiteTheme.slate,
+              ),
+            ),
+              ],
+            ),
+          ),
         ),
         actions: [
-          _appBarAction(
+          _headerHint(),
+          _staggeredHeaderIcon(
+            0,
+            _appBarAction(
             icon: CupertinoIcons.cart_badge_plus,
             tooltip: 'Mobile POS Billing',
             onTap: () => _go(const MobileCheckoutScreen()),
           ),
-          _appBarAction(
+          ),
+          _staggeredHeaderIcon(
+            1,
+            _appBarAction(
             icon: CupertinoIcons.calendar_badge_plus,
             tooltip: 'Daily Closing Sales',
             onTap: () => _go(const DailyClosingsScreen()),
           ),
-          StreamBuilder<List<ItemToBring>>(
+          ),
+          _staggeredHeaderIcon(
+            2,
+            StreamBuilder<List<ItemToBring>>(
             stream: _itemsBadgeStream,
             builder: (context, snap) {
               final pendingCount = (snap.data ?? []).where((i) => !i.isBrought).length;
@@ -427,12 +529,18 @@ class _DashboardScreenState extends State<DashboardScreen>
               );
             },
           ),
-          _appBarAction(
+          ),
+          _staggeredHeaderIcon(
+            3,
+            _appBarAction(
             icon: CupertinoIcons.square_grid_2x2_fill,
             tooltip: 'Items Catalog',
             onTap: () => _go(const CatalogScreen()),
           ),
-          PopupMenuButton<String>(
+          ),
+          _staggeredHeaderIcon(
+            4,
+            PopupMenuButton<String>(
             icon: const Icon(
               CupertinoIcons.person_circle,
               color: GraphiteTheme.platinumLight,
@@ -492,6 +600,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ),
               ),
             ],
+          ),
           ),
         ],
       ),
@@ -585,12 +694,74 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
+  /// "TAP SS MART" hint at the right of the header while the action icons
+  /// are hidden; fades out as the icons slide in, and back in as they hide.
+  Widget _headerHint() {
+    return AnimatedBuilder(
+      animation: _headerController,
+      builder: (context, child) {
+        final v = _headerController.value;
+        if (v >= 0.5) return const SizedBox.shrink();
+        return Opacity(
+          opacity: (1 - v * 2).clamp(0.0, 1.0),
+          child: child,
+        );
+      },
+      // Sizes to its text: no Center/Align here, which would expand in
+      // the AppBar actions row and squeeze the title.
+      child: const Padding(
+        padding: EdgeInsets.only(right: 12),
+        child: Text(
+          'TAP SS MART',
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 1.2,
+            color: GraphiteTheme.slate,
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// One header action icon in the "Slide out" reveal: slides in from the
+  /// left (from behind the title) and fades in on its staggered interval.
+  /// A fully hidden icon collapses to zero width and ignores taps, so it
+  /// can never intercept touches while invisible.
+  Widget _staggeredHeaderIcon(int index, Widget child) {
+    final animation = _headerIconAnimations[index];
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) {
+        final v = animation.value;
+        if (v == 0) return const SizedBox.shrink();
+        return IgnorePointer(
+          ignoring: !_headerExpanded,
+          child: Opacity(
+            opacity: v,
+            child: Transform.translate(
+              offset: Offset(-18 * (1 - v), 0),
+              child: child,
+            ),
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+
   Widget _appBarAction({
     required IconData icon,
     required String tooltip,
     required VoidCallback onTap,
   }) {
     return IconButton(
+      // Aligned 40px containers with even spacing (Option A
+      // beautification): the standard 48px IconButton boxes crowded the
+      // title at narrow widths. The glyph stays 24px and the tap target
+      // stays 48px tall; only the horizontal footprint tightens.
+      padding: EdgeInsets.zero,
+      constraints: const BoxConstraints(minWidth: 40, minHeight: 48),
       icon: Icon(icon, color: GraphiteTheme.platinumLight),
       tooltip: tooltip,
       onPressed: () async {
@@ -1439,6 +1610,13 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// Bottom-docked action bar: the primary Make Bill / POS pill plus the
   /// Khata / Expenses / Vendors shortcuts, always within thumb reach and
   /// never overlapping dashboard content.
+  ///
+  /// Option A "Slide out": collapsed to a slim 38px grip strip by default;
+  /// tapping the strip slides the full dock up out of it (250 ms ease-out)
+  /// and back down into it. The grip strip stays visible under the expanded
+  /// dock so collapsing stays discoverable, and the dock ignores taps while
+  /// collapsed. The dock expands inside the bar area, so page content
+  /// above it never shifts.
   Widget _buildBottomActionBar() {
     void goCheckout() => _go(const MobileCheckoutScreen());
 
@@ -1451,44 +1629,93 @@ class _DashboardScreenState extends State<DashboardScreen>
       ),
       child: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppTheme.spacingM,
-            10,
-            AppTheme.spacingM,
-            10,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: GestureDetector(
-                  onTap: () async {
-                    await Haptics.medium();
-                    if (mounted) goCheckout();
-                  },
-                  child: Container(
-                    height: 50,
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    decoration:
-                        GraphiteTheme.primaryButtonDecoration.copyWith(
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    alignment: Alignment.center,
-                    child: FittedBox(
-                      fit: BoxFit.scaleDown,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            SizeTransition(
+              sizeFactor: _dockAnimation,
+              // Collapse toward the bottom: the dock sinks into the strip.
+              axisAlignment: 1.0,
+              child: FadeTransition(
+                opacity: _dockAnimation,
+                child: SlideTransition(
+                  position: Tween<Offset>(
+                    begin: const Offset(0, 0.35),
+                    end: Offset.zero,
+                  ).animate(_dockAnimation),
+                  child: IgnorePointer(
+                    ignoring: !_dockExpanded,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppTheme.spacingM,
+                        10,
+                        AppTheme.spacingM,
+                        10,
+                      ),
                       child: Row(
-                        mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(
-                            CupertinoIcons.cart_fill,
-                            color: GraphiteTheme.graphiteDeep,
-                            size: 19,
+                          Expanded(
+                            child: GestureDetector(
+                              onTap: () async {
+                                await Haptics.medium();
+                                if (mounted) goCheckout();
+                              },
+                              child: Container(
+                                height: 50,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 16),
+                                decoration: GraphiteTheme
+                                    .primaryButtonDecoration
+                                    .copyWith(
+                                  borderRadius: BorderRadius.circular(16),
+                                ),
+                                alignment: Alignment.center,
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      const Icon(
+                                        CupertinoIcons.cart_fill,
+                                        color: GraphiteTheme.graphiteDeep,
+                                        size: 19,
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Make Bill / POS',
+                                        style: GraphiteTheme.primaryButtonText
+                                            .copyWith(fontSize: 14.5),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
                           ),
-                          const SizedBox(width: 8),
-                          Text(
-                            'Make Bill / POS',
-                            style: GraphiteTheme.primaryButtonText
-                                .copyWith(fontSize: 14.5),
+                          const SizedBox(width: 10),
+                          _barAction(
+                            'Quick Entry',
+                            CupertinoIcons.bolt_fill,
+                            () => _go(const QuickEntryScreen()),
+                            accent: true,
+                          ),
+                          const SizedBox(width: 10),
+                          _barAction(
+                            'Khata / Udhaar',
+                            CupertinoIcons.book_fill,
+                            () => _go(const CustomersKhataScreen()),
+                          ),
+                          const SizedBox(width: 10),
+                          _barAction(
+                            'Expenses Ledger',
+                            CupertinoIcons.money_dollar_circle_fill,
+                            () => _go(const ExpensesScreen()),
+                          ),
+                          const SizedBox(width: 10),
+                          _barAction(
+                            'Vendors / Stock',
+                            CupertinoIcons.cube_box_fill,
+                            () => _go(const VendorsScreen()),
                           ),
                         ],
                       ),
@@ -1496,33 +1723,56 @@ class _DashboardScreenState extends State<DashboardScreen>
                   ),
                 ),
               ),
-              const SizedBox(width: 10),
-              _barAction(
-                'Quick Entry',
-                CupertinoIcons.bolt_fill,
-                () => _go(const QuickEntryScreen()),
-                accent: true,
+            ),
+            _buildGripStrip(),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Slim 38px grip strip: the always-visible trigger for the bottom dock.
+  /// The grip bar, chevron, and label name the action in both states.
+  Widget _buildGripStrip() {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _toggleDock,
+      child: SizedBox(
+        height: 38,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(2),
+                color: GraphiteTheme.slateDim,
               ),
-              const SizedBox(width: 8),
-              _barAction(
-                'Khata / Udhaar',
-                CupertinoIcons.book_fill,
-                () => _go(const CustomersKhataScreen()),
+            ),
+            const SizedBox(width: 8),
+            AnimatedRotation(
+              turns: _dockExpanded ? 0.5 : 0.0,
+              duration: const Duration(milliseconds: 250),
+              curve: Curves.easeOut,
+              child: const Icon(
+                CupertinoIcons.chevron_up,
+                size: 13,
+                color: GraphiteTheme.slate,
               ),
-              const SizedBox(width: 8),
-              _barAction(
-                'Expenses Ledger',
-                CupertinoIcons.money_dollar_circle_fill,
-                () => _go(const ExpensesScreen()),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              _dockExpanded ? 'TAP TO COLLAPSE' : 'TAP TO EXPAND',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                letterSpacing: 1.2,
+                color: GraphiteTheme.slate,
               ),
-              const SizedBox(width: 8),
-              _barAction(
-                'Vendors / Stock',
-                CupertinoIcons.cube_box_fill,
-                () => _go(const VendorsScreen()),
-              ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );

@@ -4,6 +4,37 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.8] — 2026-12-01
+
+### Dashboard header & dock slide out (Option A — animation + layout only)
+
+The dashboard header icons and the bottom action dock are hidden by
+default and slide out on tap, per the approved Option A mockup. No
+behavior, data, or money-logic changes; every icon keeps its exact
+current destination.
+
+- **Header:** only the SS logo, "SS MART", the green Online dot, and a
+  small chevron show by default. Tapping the title slides the five
+  action icons (Mobile POS billing, Daily Closing Sales, Items to
+  Bring with its pending badge, Items Catalog, profile menu) out from
+  behind the title, left to right, 60 ms stagger, 250 ms ease-out;
+  tapping again hides them in reverse and the chevron flips. Hidden
+  icons collapse to zero width and ignore taps. A "TAP SS MART" hint
+  shows at the right while collapsed. The Online dot is green now
+  (green = good); icon buttons use aligned 40px containers with even
+  spacing.
+- **Bottom dock:** a slim 38px grip strip (grip bar, chevron,
+  "TAP TO EXPAND") is all that shows by default. Tapping it slides the
+  full dock — Make Bill / POS pill, Quick Entry, Khata, Expenses,
+  Vendors — up out of the strip (250 ms ease-out); the strip stays
+  visible under the expanded dock ("TAP TO COLLAPSE") so collapsing
+  stays discoverable. The dock ignores taps while collapsed, and it
+  expands inside the bar area, so page content above it never shifts.
+  Dock gaps are evened to 10px; the Make Bill / POS pill stays on one
+  line.
+- **State is local to the dashboard:** collapsed again on every fresh
+  dashboard build, no persistence, no auto-collapse on outside taps.
+
 ## [2.7.7] — 2026-12-01
 
 ### Profile menu cleaned up (menu only)

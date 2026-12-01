@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.7",
-      "versionDate": "2026-12-01T06:05:24Z",
-      "versionDescription": "SSmart POS v2.7.7 \u2014 profile menu cleaned up: only the profile header, Settings, and Sign Out remain; License Manager, Quick Entry, AI Settings, USB Printer, data export, and Cloud Backup all live in Settings. Menu only.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.7/ssmartpos.ipa",
+      "version": "2.7.8",
+      "versionDate": "2026-12-01T06:40:22Z",
+      "versionDescription": "SSmart POS v2.7.8 \u2014 dashboard header icons and bottom dock slide out on tap (Option A): tap SS MART to reveal the header icons, tap the grip strip to slide the dock up. Animation and layout only.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.8/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.8 Released!",
+      "identifier": "release-v2.7.8",
+      "caption": "SSmart POS v2.7.8 Update \u2014 header icons and bottom dock slide out on tap: tap SS MART for the header icons, tap the grip strip for the dock",
+      "date": "2026-12-01",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.7 Released!",
       "identifier": "release-v2.7.7",
