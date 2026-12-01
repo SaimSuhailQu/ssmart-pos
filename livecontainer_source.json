@@ -12,7 +12,7 @@
       "developerName": "SSmart POS",
       "version": "2.7.11",
       "versionDate": "2026-12-01T17:38:58Z",
-      "versionDescription": "SSmart POS v2.7.11 \u2014 Khata Entry dialog toggle labels fixed: \"Give Loan (Udhaar)\" and \"Cash Received (Wasool)\" now show in full instead of clipping mid-word. Layout only.",
+      "versionDescription": "SSmart POS v2.7.11 \u2014 Khata Entry dialog: toggle labels fixed, plus new Items mode to give catalog goods on credit without making a bill (same Khata sale path as checkout).",
       "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.11/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
@@ -27,7 +27,7 @@
     {
       "title": "SSmart POS v2.7.11 Released!",
       "identifier": "release-v2.7.11",
-      "caption": "SSmart POS v2.7.11 Update \u2014 Khata Entry toggle labels fixed, full wording visible",
+      "caption": "SSmart POS v2.7.11 Update \u2014 Khata Entry toggle labels fixed, plus Items mode for goods on credit without a bill",
       "date": "2026-12-01",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",

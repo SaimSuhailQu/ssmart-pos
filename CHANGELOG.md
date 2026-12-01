@@ -19,6 +19,18 @@ look (pill, red/green fill + checkmark when selected), same default
 Give Loan selection, same Confirm button and Wasool behavior. No
 behavior, data, or money-logic changes.
 
+### Items mode in the Khata Entry dialog
+
+Give goods on credit without making a bill: switch the Khata Entry
+dialog to Items, pick catalog items with quantities (capped at stock,
+same rule as checkout), and confirm. It records a real Khata sale
+through the same sale path checkout uses — stock decrements, the
+ledger entry carries the 'Khata Bill' marker so no drawer cash moves,
+and the sale counts in the day's sale total and bill count. Catalog
+price only: no discount, no price editing, no receipt in v1. Works
+for regular customers and quick-khata ledgers alike (same dialog,
+same ledger key).
+
 ## [2.7.10] — 2026-12-01
 
 ### Quick khata (name-only ledgers, no customer record)

@@ -18,7 +18,21 @@ import 'package:ssmart_pos_admin/core/widgets/graphite_empty_state.dart';
 import 'package:ssmart_pos_admin/core/widgets/liquid_scaffold.dart';
 import 'package:ssmart_pos_admin/features/customers/widgets/customer_khata_details_sheet.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
+import 'package:ssmart_pos_admin/models/product.dart';
+import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
+
+/// One picked catalog line in the Khata Entry dialog's Items mode: the
+/// catalog snapshot at add time (catalog price + stock cap), and the qty.
+/// Mirrors checkout's cart cap rule: qty can never exceed the stock seen
+/// when the item was added.
+class _KhataItemLine {
+  final Product product;
+  int quantity;
+  _KhataItemLine({required this.product, this.quantity = 1});
+
+  double get lineTotal => quantity * product.price;
+}
 
 class CustomersKhataScreen extends StatefulWidget {
   const CustomersKhataScreen({super.key});
@@ -793,6 +807,186 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
     );
   }
 
+  /// Money / Items switch at the top of the khata entry dialog. Items
+  /// mode records catalog goods on credit without a bill (Udhaar only);
+  /// Money mode is the original amount + payment-method entry.
+  Widget _entryModeSegment({
+    required String entryMode,
+    required void Function(String) onSelect,
+  }) {
+    Widget segment(String mode, String label) {
+      final selected = entryMode == mode;
+      return Expanded(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            if (!selected) onSelect(mode);
+          },
+          child: Container(
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: selected
+                  ? GraphiteTheme.cardBorderHi
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontWeight:
+                    selected ? FontWeight.bold : FontWeight.normal,
+                color:
+                    selected ? GraphiteTheme.ink : GraphiteTheme.slate,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppTheme.cardBackground,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: GraphiteTheme.cardBorder),
+      ),
+      child: Row(
+        children: [
+          segment('MONEY', 'Money'),
+          Container(width: 1, height: 22, color: GraphiteTheme.cardBorder),
+          segment('ITEMS', 'Items'),
+        ],
+      ),
+    );
+  }
+
+  /// Adds a catalog product to the Items-mode lines, enforcing the SAME
+  /// stock cap checkout uses: qty can never exceed the stock on hand,
+  /// and out-of-stock items are refused with the limit named.
+  void _addKhataItemLine(
+    StateSetter setModalState,
+    List<_KhataItemLine> lines,
+    Product product,
+    BuildContext context,
+  ) {
+    final existingIndex = lines.indexWhere((l) =>
+        (product.id != 0 && l.product.id == product.id) ||
+        (product.barcode.isNotEmpty && l.product.barcode == product.barcode));
+    final inLines = existingIndex >= 0 ? lines[existingIndex].quantity : 0;
+    if (inLines >= product.stock) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            product.stock <= 0
+                ? '"${product.name}" is out of stock.'
+                : 'Only ${product.stock} of "${product.name}" in stock — already added.',
+          ),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+      return;
+    }
+    setModalState(() {
+      if (existingIndex >= 0) {
+        lines[existingIndex].quantity += 1;
+      } else {
+        lines.add(_KhataItemLine(product: product));
+      }
+    });
+  }
+
+  /// One picked line in Items mode: name + unit price, qty stepper
+  /// capped at the stock seen at add time, line total, remove button.
+  Widget _khataItemLineRow(
+    StateSetter setModalState,
+    List<_KhataItemLine> lines,
+    _KhataItemLine line,
+    BuildContext context,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  line.product.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(color: GraphiteTheme.ink),
+                ),
+                Text(
+                  '${AppDateUtils.formatCurrency(line.product.price)} each',
+                  style: const TextStyle(color: GraphiteTheme.slate, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+            iconSize: 16,
+            icon: const Icon(CupertinoIcons.minus),
+            onPressed: () {
+              setModalState(() {
+                if (line.quantity > 1) {
+                  line.quantity -= 1;
+                } else {
+                  lines.remove(line);
+                }
+              });
+            },
+          ),
+          SizedBox(
+            width: 24,
+            child: Text(
+              '${line.quantity}',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: GraphiteTheme.ink, fontWeight: FontWeight.bold),
+            ),
+          ),
+          IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+            iconSize: 16,
+            icon: const Icon(CupertinoIcons.plus),
+            onPressed: () {
+              if (line.quantity >= line.product.stock) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text('Only ${line.product.stock} of "${line.product.name}" in stock.'),
+                    backgroundColor: AppTheme.errorRed,
+                  ),
+                );
+                return;
+              }
+              setModalState(() => line.quantity += 1);
+            },
+          ),
+          const SizedBox(width: 4),
+          SizedBox(
+            width: 64,
+            child: Text(
+              AppDateUtils.formatCurrency(line.lineTotal),
+              textAlign: TextAlign.right,
+              style: const TextStyle(color: GraphiteTheme.ink, fontWeight: FontWeight.bold),
+            ),
+          ),
+          IconButton(
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+            iconSize: 15,
+            icon: const Icon(CupertinoIcons.xmark, color: GraphiteTheme.slate),
+            onPressed: () => setModalState(() => lines.remove(line)),
+          ),
+        ],
+      ),
+    );
+  }
+
   void _showKhataTransactionDialog(BuildContext context, CustomerModel customer) {
     final amountCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
@@ -803,6 +997,17 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
     // by bank/wallet adds no drawer cash, and a non-cash Udhaar is not
     // a cash loan out of the drawer.
     String paymentMethod = 'Cash';
+
+    // Items mode: goods given on credit without going through Make
+    // Bill. The catalog stream is created once here (not in build) so
+    // the sheet does not resubscribe on every keystroke.
+    String entryMode = 'MONEY'; // MONEY or ITEMS
+    final List<_KhataItemLine> itemLines = [];
+    String itemQuery = '';
+    final itemSearchCtrl = TextEditingController();
+    final productsStream =
+        context.read<FirebaseService>().getProductsStream();
+    final cachedProducts = context.read<FirebaseService>().cachedProducts;
 
     showModalBottomSheet(
       context: context,
@@ -837,6 +1042,12 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                   ],
                 ),
                 const SizedBox(height: AppTheme.spacingM),
+                _entryModeSegment(
+                  entryMode: entryMode,
+                  onSelect: (mode) => setModalState(() => entryMode = mode),
+                ),
+                const SizedBox(height: AppTheme.spacingM),
+                if (entryMode == 'MONEY') ...[
                 Row(
                   children: [
                     Expanded(
@@ -902,16 +1113,225 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                     if (val != null) setModalState(() => paymentMethod = val);
                   },
                 ),
+                ],
+                if (entryMode == 'ITEMS') ...[
+                  TextField(
+                    controller: itemSearchCtrl,
+                    style: const TextStyle(color: GraphiteTheme.ink),
+                    decoration: InputDecoration(
+                      hintText: 'Search items by name or barcode…',
+                      prefixIcon: const Icon(CupertinoIcons.search),
+                      suffixIcon: itemQuery.isNotEmpty
+                          ? IconButton(
+                              icon: const Icon(CupertinoIcons.clear_circled_solid, size: 18, color: Colors.white54),
+                              onPressed: () {
+                                itemSearchCtrl.clear();
+                                setModalState(() => itemQuery = '');
+                              },
+                            )
+                          : null,
+                    ),
+                    onChanged: (val) => setModalState(() => itemQuery = val),
+                  ),
+                  const SizedBox(height: AppTheme.spacingM),
+                  StreamBuilder<List<Product>>(
+                    initialData: cachedProducts,
+                    stream: productsStream,
+                    builder: (context, snap) {
+                      final products = snap.data ?? [];
+                      final q = itemQuery.trim().toLowerCase();
+                      final filtered = products.where((p) {
+                        if (q.isEmpty) return true;
+                        final tokens = q.split(RegExp(r'\s+'));
+                        final searchable = '${p.name} ${p.barcode.trim()} ${p.category.trim()} ${p.price.toStringAsFixed(0)}'.toLowerCase();
+                        return tokens.every((t) => searchable.contains(t));
+                      }).toList();
+                      if (filtered.isEmpty) {
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          child: Text(
+                            q.isEmpty ? 'No catalog items found.' : 'No items match "$itemQuery".',
+                            style: const TextStyle(color: AppTheme.textSecondary),
+                          ),
+                        );
+                      }
+                      return SizedBox(
+                        height: 168,
+                        child: ListView.builder(
+                          itemCount: filtered.length,
+                          itemBuilder: (context, index) {
+                            final p = filtered[index];
+                            final inLines = itemLines
+                                .where((l) => l.product.id == p.id)
+                                .fold(0, (s, l) => s + l.quantity);
+                            final outOfStock = p.stock <= 0;
+                            return InkWell(
+                              onTap: () => _addKhataItemLine(
+                                setModalState,
+                                itemLines,
+                                p,
+                                context,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 8),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        p.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: outOfStock ? GraphiteTheme.slate : GraphiteTheme.ink,
+                                        ),
+                                      ),
+                                    ),
+                                    Text(
+                                      AppDateUtils.formatCurrency(p.price),
+                                      style: const TextStyle(color: GraphiteTheme.ink, fontWeight: FontWeight.bold),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      outOfStock
+                                          ? 'Out of stock'
+                                          : '${p.stock - inLines} in stock',
+                                      style: TextStyle(
+                                        color: outOfStock ? GraphiteTheme.redAccent : GraphiteTheme.slate,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      );
+                    },
+                  ),
+                  if (itemLines.isNotEmpty) ...[
+                    const SizedBox(height: AppTheme.spacingM),
+                    ...itemLines.map((line) => _khataItemLineRow(
+                          setModalState,
+                          itemLines,
+                          line,
+                          context,
+                        )),
+                    const SizedBox(height: AppTheme.spacingS),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text('Total', style: TextStyle(fontWeight: FontWeight.bold, color: GraphiteTheme.ink)),
+                        Text(
+                          AppDateUtils.formatCurrency(itemLines.fold(0.0, (s, l) => s + l.lineTotal)),
+                          style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: GraphiteTheme.ink),
+                        ),
+                      ],
+                    ),
+                  ],
+                  const SizedBox(height: AppTheme.spacingM),
+                  TextField(
+                    controller: noteCtrl,
+                    style: const TextStyle(color: GraphiteTheme.ink),
+                    decoration: const InputDecoration(labelText: 'Description / Notes (Optional)', prefixIcon: Icon(CupertinoIcons.doc_text)),
+                  ),
+                ],
                 const SizedBox(height: AppTheme.spacingL),
                 SizedBox(
                   height: 48,
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: type == 'PAYMENT' ? AppTheme.successGreen : GraphiteTheme.redAccent,
+                      backgroundColor: entryMode == 'MONEY' && type == 'PAYMENT' ? AppTheme.successGreen : GraphiteTheme.redAccent,
                       foregroundColor: Colors.black,
                     ),
-                    child: Text('Confirm ${type == 'PAYMENT' ? 'Wasool' : 'Udhaar'}', style: const TextStyle(fontWeight: FontWeight.bold)),
+                    child: Text(entryMode == 'ITEMS' ? 'Confirm Udhaar' : 'Confirm ${type == 'PAYMENT' ? 'Wasool' : 'Udhaar'}', style: const TextStyle(fontWeight: FontWeight.bold)),
                     onPressed: () async {
+                      if (entryMode == 'ITEMS') {
+                        // Goods on credit: a REAL Khata sale through the
+                        // existing sale path (same as checkout) — stock
+                        // decrements, the ledger entry carries the
+                        // 'Khata Bill #' marker, so no cash moves.
+                        if (itemLines.isEmpty) {
+                          Haptics.error();
+                          shakeCtrl.shake();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Add at least one item')),
+                          );
+                          return;
+                        }
+                        _KhataItemLine? overStock;
+                        for (final line in itemLines) {
+                          if (line.quantity < 1 || line.quantity > line.product.stock) {
+                            overStock = line;
+                            break;
+                          }
+                        }
+                        if (overStock != null) {
+                          Haptics.error();
+                          shakeCtrl.shake();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Only ${overStock.product.stock} of "${overStock.product.name}" in stock.'),
+                              backgroundColor: AppTheme.errorRed,
+                            ),
+                          );
+                          return;
+                        }
+                        final itemsTotal = itemLines.fold(0.0, (s, l) => s + l.lineTotal);
+                        if (itemsTotal <= 0) {
+                          Haptics.error();
+                          shakeCtrl.shake();
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Items total must be more than Rs. 0')),
+                          );
+                          return;
+                        }
+                        Navigator.pop(ctx);
+                        try {
+                          final result = await context.read<FirebaseService>().processMobileSale(
+                            items: itemLines
+                                .map((l) => SaleItem(
+                                      productId: l.product.id,
+                                      productName: l.product.name,
+                                      productBarcode: l.product.barcode,
+                                      productCategory: l.product.category,
+                                      quantity: l.quantity,
+                                      price: l.product.price,
+                                    ))
+                                .toList(),
+                            subtotal: itemsTotal,
+                            discount: 0,
+                            tax: 0,
+                            total: itemsTotal,
+                            paymentMethod: 'Khata (Udhaar)',
+                            amountTendered: 0,
+                            changeGiven: 0,
+                            cashierName: 'Mobile Admin',
+                            customerId: customer.dbKey,
+                            customerName: customer.name,
+                            customerPhone: customer.phone,
+                            khataNotes: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
+                          );
+                          if (!context.mounted) return;
+                          if (result.khataError != null) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Sale recorded, but the Khata entry failed: ${result.khataError} Add it from the Khata screen.'),
+                                backgroundColor: AppTheme.errorRed,
+                                duration: const Duration(seconds: 6),
+                              ),
+                            );
+                          } else {
+                            showSuccessOverlay(context, message: 'Khata entry saved');
+                          }
+                        } catch (e) {
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Error saving sale: $e'), backgroundColor: AppTheme.errorRed),
+                          );
+                        }
+                        return;
+                      }
                       final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
                       if (amount <= 0) {
                         Haptics.error();

@@ -1224,6 +1224,10 @@ class FirebaseService {
     String? customerId,
     String? customerName,
     String? customerPhone,
+    // Optional note typed by the cashier (Khata Entry dialog Items
+    // mode). Appended to the auto-generated ledger notes; null/empty
+    // keeps the checkout wording byte-identical.
+    String? khataNotes,
   }) async {
     final String saleId = DateTime.now().millisecondsSinceEpoch.toString();
     final String timestamp = DateTime.now().toIso8601String();
@@ -1289,7 +1293,7 @@ class FirebaseService {
             'type': 'LOAN',
             'amount': total,
             'payment_method': 'Khata Bill #$saleId',
-            'notes': 'Mobile POS Checkout: ${items.map((i) => '${i.quantity}x ${i.productName}').join(', ')}',
+            'notes': 'Mobile POS Checkout: ${items.map((i) => '${i.quantity}x ${i.productName}').join(', ')}${khataNotes != null && khataNotes.isNotEmpty ? ' — $khataNotes' : ''}',
             'timestamp': timestamp,
             // Quick ledgers carry their typed name on every entry so
             // Daily Cash and the ledger list can label them without a
