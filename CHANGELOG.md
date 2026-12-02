@@ -4,6 +4,27 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.14] — 2026-12-02
+
+### Daily Closing card rows show the closing entry's split
+
+The "Cash (offline)" and "Online / Bank / Card" rows now show the
+day's Daily Closing entry split (cash in drawer / online) when the
+card's day has a closing entry whose parts sum to more than zero —
+the same record the Counted figure is built from, so the two can
+never disagree. When no closing entry exists, or its split is 0/0,
+the rows fall back to the day's bills split exactly as in v2.7.13.
+Worked example: Dec 1's closing entry (total Rs. 14,300 = cash Rs.
+13,600 + online Rs. 700) now shows Cash Rs. 13,600 / Online Rs. 700
+instead of 0/0. Correction to the v2.7.13 note: the counted chain
+anchors at the closing record's cash part (drawer cash), so Dec 2
+opens at Rs. 13,600, not the Rs. 14,300 total — the Rs. 700 online
+money is not drawer cash. The Copy Note keeps the bills split, so
+rows and note may differ on a day with a closing entry; that is
+intended. No changes to Expected, Counted, the difference chip, the
+drawer-cash row, Net Daily Sales, or the counted-chain rule. Phone
+only: the desktop has no Daily Closing card with these rows.
+
 ## [2.7.13] — 2026-12-02
 
 ### Recorded closing cash chains to tomorrow's opening

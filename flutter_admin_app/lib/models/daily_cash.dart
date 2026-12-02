@@ -478,7 +478,12 @@ DailyCashSummary summarizeDailyCash(
 /// only when positive. This is the chain-anchor map for
 /// [summarizeDailyCash]: a day's counted closing is the closing cash
 /// the next day opens with.
-Map<DateTime, double> countedClosingsByDay(
+/// The latest Daily Closing record per local calendar day: latest
+/// timestamp wins, malformed date keys skipped. The ONE latest-record
+/// rule — [countedClosingsByDay] and [latestClosingForDay] both read
+/// it, so the card's Counted figure and its Cash/Online rows can
+/// never be built from different records.
+Map<DateTime, DailyClosingModel> latestClosingsByDay(
   List<DailyClosingModel> closings,
 ) {
   final latestByDay = <DateTime, DailyClosingModel>{};
@@ -490,13 +495,30 @@ Map<DateTime, double> countedClosingsByDay(
       latestByDay[d] = c;
     }
   }
+  return latestByDay;
+}
+
+Map<DateTime, double> countedClosingsByDay(
+  List<DailyClosingModel> closings,
+) {
   final map = <DateTime, double>{};
-  for (final entry in latestByDay.entries) {
+  for (final entry in latestClosingsByDay(closings).entries) {
     final v =
         entry.value.cashAmount > 0 ? entry.value.cashAmount : entry.value.total;
     if (v > 0) map[entry.key] = v;
   }
   return map;
+}
+
+/// The latest Daily Closing record for [day], or null when none was
+/// recorded that day. Same latest-record rule as
+/// [countedClosingsByDay]: the Cash/Online rows read the SAME record
+/// the Counted figure is built from.
+DailyClosingModel? latestClosingForDay(
+  List<DailyClosingModel> closings,
+  DateTime day,
+) {
+  return latestClosingsByDay(closings)[DateTime(day.year, day.month, day.day)];
 }
 
 /// The local calendar day of a stored timestamp, or null when it cannot
@@ -801,15 +823,26 @@ class LatestClosingSnapshot {
   final double netSales;
 
   /// Revenue by payment method for [day], split-payment legs attributed
-  /// per leg exactly as in [DashboardMetrics.fromSales] — the Daily
-  /// Closing card's Cash/Online rows. Built from the same day's sales
-  /// as [netSales], so the rows and the hero can never disagree.
+  /// per leg exactly as in [DashboardMetrics.fromSales] — the FALLBACK
+  /// for the Daily Closing card's Cash/Online rows. Built from the same
+  /// day's sales as [netSales], so the rows and the hero can never
+  /// disagree when no closing split exists.
   final Map<String, double> revenueByPaymentMethod;
+
+  /// The day's Daily Closing record split: cash in drawer and online.
+  /// 0/0 when no closing was recorded for [day]. The card's Cash/Online
+  /// rows show this split when its parts sum > 0 (see closingCardSplit
+  /// in dashboard_metrics.dart); otherwise they fall back to
+  /// [revenueByPaymentMethod].
+  final double closingCashAmount;
+  final double closingOnlineAmount;
 
   const LatestClosingSnapshot({
     required this.day,
     required this.summary,
     required this.netSales,
     required this.revenueByPaymentMethod,
+    this.closingCashAmount = 0.0,
+    this.closingOnlineAmount = 0.0,
   });
 }

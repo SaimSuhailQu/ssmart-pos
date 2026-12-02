@@ -422,6 +422,64 @@ void main() {
     });
   });
 
+  group('latestClosingForDay', () {
+    test('latest record wins, malformed keys skipped, other days null', () {
+      final closings = [
+        DailyClosingModel(
+          id: 'early',
+          date: '2026-12-01',
+          total: 100,
+          cashAmount: 100,
+          timestamp: '2026-12-01T20:00:00',
+        ),
+        DailyClosingModel(
+          id: 'late',
+          date: '2026-12-01',
+          total: 14300,
+          cashAmount: 13600,
+          onlineAmount: 700,
+          timestamp: '2026-12-01T21:00:00',
+        ),
+        DailyClosingModel(
+          id: 'bad-date',
+          date: 'not-a-date',
+          total: 9999,
+          cashAmount: 9999,
+          timestamp: '2026-12-01T22:00:00',
+        ),
+      ];
+      final record = latestClosingForDay(closings, DateTime(2026, 12, 1));
+      expect(record?.id, 'late');
+      expect(record?.cashAmount, 13600);
+      expect(record?.onlineAmount, 700);
+      expect(
+        latestClosingForDay(closings, DateTime(2026, 12, 2)),
+        isNull,
+      );
+    });
+
+    test('same record feeds Counted and the card rows (Dec 1 case)', () {
+      final closings = [
+        DailyClosingModel(
+          id: 'dec1',
+          date: '2026-12-01',
+          total: 14300,
+          cashAmount: 13600,
+          onlineAmount: 700,
+          timestamp: '2026-12-01T21:00:00',
+        ),
+      ];
+      final day = DateTime(2026, 12, 1);
+      // Counted is the record's cash part (drawer cash only).
+      expect(countedClosingForDay(closings, day), 13600);
+      // The rows read the same record's split.
+      final record = latestClosingForDay(closings, day);
+      expect(record?.cashAmount, 13600);
+      expect(record?.onlineAmount, 700);
+      expect(record?.total, 14300);
+    });
+  });
+
   group('DailyCashAdjustment.fromMap', () {
     test('parses signed amounts and keeps the reason', () {
       final a = DailyCashAdjustment.fromMap('k1', {

@@ -1142,14 +1142,20 @@ class _DashboardScreenState extends State<DashboardScreen>
         final totalSale = closing == null
             ? null
             : totalSaleInclDrawerCash(closing.summary, closing.netSales);
-        // Payment split for the SAME day the hero shows: the closing
-        // day's buckets when a closing exists, else today's (the hero
-        // falls back to today's revenue then too). Predicates are the
-        // Copy Note's, shared via dashboard_metrics.dart.
-        final splitSource =
-            closing?.revenueByPaymentMethod ?? m.revenueByPaymentMethod;
-        final cashRev = cashBucketRevenue(splitSource);
-        final onlineRev = onlineBucketRevenue(splitSource);
+        // Payment split for the SAME day the hero shows. The day's
+        // Daily Closing entry split wins when it has one (the same
+        // record Counted is built from); otherwise the closing day's
+        // bills buckets, else today's (the hero falls back to today's
+        // revenue then too). The Copy Note keeps the bills split, so
+        // rows and note may differ on a day with a closing entry.
+        final cardSplit = closingCardSplit(
+          closingCashAmount: closing?.closingCashAmount ?? 0.0,
+          closingOnlineAmount: closing?.closingOnlineAmount ?? 0.0,
+          billsSplit:
+              closing?.revenueByPaymentMethod ?? m.revenueByPaymentMethod,
+        );
+        final cashRev = cardSplit.cash;
+        final onlineRev = cardSplit.online;
         return Container(
           decoration: GraphiteTheme.cardDecoration,
           padding: const EdgeInsets.all(AppTheme.spacingM),

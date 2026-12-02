@@ -137,4 +137,58 @@ void main() {
       expect(metrics.totalRevenue, 3500.0);
     });
   });
+
+  group('closingCardSplit (card Cash/Online rows)', () {
+    const billsOnlyKhata = {'Khata (Udhaar)': 6510.0};
+
+    test('Dec 1 proof case: closing split wins over all-khata bills', () {
+      final split = closingCardSplit(
+        closingCashAmount: 13600,
+        closingOnlineAmount: 700,
+        billsSplit: billsOnlyKhata,
+      );
+      expect(split.cash, 13600.0);
+      expect(split.online, 700.0);
+    });
+
+    test('one-sided splits still win (cash-only, online-only)', () {
+      final cashOnly = closingCardSplit(
+        closingCashAmount: 13600,
+        closingOnlineAmount: 0,
+        billsSplit: {'Cash': 500.0},
+      );
+      expect(cashOnly.cash, 13600.0);
+      expect(cashOnly.online, 0.0);
+
+      final onlineOnly = closingCardSplit(
+        closingCashAmount: 0,
+        closingOnlineAmount: 700,
+        billsSplit: {'Online / Bank': 500.0},
+      );
+      expect(onlineOnly.cash, 0.0);
+      expect(onlineOnly.online, 700.0);
+    });
+
+    test('zero closing split falls back to the bills split', () {
+      final split = closingCardSplit(
+        closingCashAmount: 0,
+        closingOnlineAmount: 0,
+        billsSplit: {'Cash': 100.0, 'JazzCash': 50.0},
+      );
+      // JazzCash double bucket is the bills path's long-standing
+      // behavior, preserved here.
+      expect(split.cash, 150.0);
+      expect(split.online, 50.0);
+    });
+
+    test('zero closing split and empty bills map shows 0/0', () {
+      final split = closingCardSplit(
+        closingCashAmount: 0,
+        closingOnlineAmount: 0,
+        billsSplit: {},
+      );
+      expect(split.cash, 0.0);
+      expect(split.online, 0.0);
+    });
+  });
 }

@@ -1736,12 +1736,20 @@ class FirebaseService {
           ),
           netSales: netSales,
           // Same day's sales, same attribution as the Copy Note's
-          // metrics: the card's Cash/Online rows can never disagree
-          // with the hero or the note on this day's split.
+          // metrics: the FALLBACK for the card's Cash/Online rows (used
+          // when the day has no closing-entry split) and the Copy
+          // Note's own split.
           revenueByPaymentMethod: DashboardMetrics.fromSales(
             daySales,
             daysHistory: 1,
           ).revenueByPaymentMethod,
+          // The day's own closing record, when one exists: the SAME
+          // record Counted is built from (latest wins — see
+          // latestClosingForDay), so the rows show its split.
+          closingCashAmount:
+              latestClosingForDay(closings!, latestDay)?.cashAmount ?? 0.0,
+          closingOnlineAmount:
+              latestClosingForDay(closings!, latestDay)?.onlineAmount ?? 0.0,
         ),
       );
     }

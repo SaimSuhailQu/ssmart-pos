@@ -39,6 +39,39 @@ double khataBucketRevenue(Map<String, double> revenueByPaymentMethod) {
       .fold<double>(0.0, (sum, e) => sum + e.value);
 }
 
+/// The Daily Closing card's Cash/Online row values.
+class ClosingCardSplit {
+  final double cash;
+  final double online;
+
+  const ClosingCardSplit({required this.cash, required this.online});
+}
+
+/// Resolves the Daily Closing card's Cash/Online rows: the day's Daily
+/// Closing record split wins when its parts sum > 0 (that record is
+/// the same one the card's Counted figure is built from); otherwise
+/// the day's bills split, via the Copy Note predicates above —
+/// including the JazzCash double bucket. The Copy Note itself always
+/// uses the bills split, so rows and note may differ on a day with a
+/// closing entry; that is intended — the entry is the shopkeeper's
+/// own record of the day's take.
+ClosingCardSplit closingCardSplit({
+  required double closingCashAmount,
+  required double closingOnlineAmount,
+  required Map<String, double> billsSplit,
+}) {
+  if (closingCashAmount + closingOnlineAmount > 0) {
+    return ClosingCardSplit(
+      cash: closingCashAmount,
+      online: closingOnlineAmount,
+    );
+  }
+  return ClosingCardSplit(
+    cash: cashBucketRevenue(billsSplit),
+    online: onlineBucketRevenue(billsSplit),
+  );
+}
+
 /// Aggregated metrics for the dashboard
 class DashboardMetrics {
   final double totalRevenue;
