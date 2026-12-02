@@ -2853,6 +2853,8 @@ class FirebaseService {
   // Thin wrappers over the pure, unit-tested helpers in vendor_utils.dart.
   double _poNum(dynamic v) => vendor_utils.poNum(v);
   List<dynamic> _poList(dynamic v) => vendor_utils.poList(v);
+  int _resolveVendorRecordIndex(List<dynamic> rows, dynamic target) =>
+      vendor_utils.resolveVendorRecordIndex(rows, target);
   String _poPaymentStatus(double totalCost, double paidAmount) =>
       vendor_utils.poPaymentStatus(totalCost, paidAmount);
 
@@ -3027,9 +3029,7 @@ class FirebaseService {
       throw Exception('Purchase Order #$poId not found');
     }
     final prePayments = _poList(preData['payments']);
-    final preIdx = prePayments.indexWhere(
-      (p) => p is Map && p['id']?.toString() == paymentId.toString(),
-    );
+    final preIdx = _resolveVendorRecordIndex(prePayments, paymentId);
     if (preIdx == -1) {
       throw Exception('Payment record not found on PO #$poId');
     }
@@ -3048,9 +3048,8 @@ class FirebaseService {
 
     await _transactPurchaseOrder(poId, (poData) {
       final List<dynamic> currentPayments = _poList(poData['payments']);
-      final payIndex = currentPayments.indexWhere(
-        (p) => p is Map && p['id']?.toString() == paymentId.toString(),
-      );
+      final payIndex =
+          _resolveVendorRecordIndex(currentPayments, paymentId);
       if (payIndex == -1) return null; // vanished concurrently -> abort, retry
 
       final Map<String, dynamic> targetPay = currentPayments[payIndex] is Map
@@ -3102,9 +3101,7 @@ class FirebaseService {
       throw Exception('Purchase Order #$poId not found');
     }
     final prePayments = _poList(preData['payments']);
-    final preIdx = prePayments.indexWhere(
-      (p) => p is Map && p['id']?.toString() == paymentId.toString(),
-    );
+    final preIdx = _resolveVendorRecordIndex(prePayments, paymentId);
     if (preIdx == -1) {
       throw Exception('Payment record not found on PO #$poId');
     }
@@ -3123,9 +3120,8 @@ class FirebaseService {
 
     await _transactPurchaseOrder(poId, (poData) {
       final List<dynamic> currentPayments = _poList(poData['payments']);
-      final payIndex = currentPayments.indexWhere(
-        (p) => p is Map && p['id']?.toString() == paymentId.toString(),
-      );
+      final payIndex =
+          _resolveVendorRecordIndex(currentPayments, paymentId);
       if (payIndex == -1) return null;
 
       final Map<String, dynamic> targetPay = currentPayments[payIndex] is Map
@@ -3176,9 +3172,7 @@ class FirebaseService {
       throw Exception('Purchase Order #$poId not found');
     }
     final preEntries = _poList(preData['order_entries']);
-    final preIdx = preEntries.indexWhere(
-      (e) => e is Map && e['id']?.toString() == entryId.toString(),
-    );
+    final preIdx = _resolveVendorRecordIndex(preEntries, entryId);
     if (preIdx == -1) {
       throw Exception('Order entry record not found on PO #$poId');
     }
@@ -3197,9 +3191,8 @@ class FirebaseService {
 
     await _transactPurchaseOrder(poId, (poData) {
       final List<dynamic> currentEntries = _poList(poData['order_entries']);
-      final entryIndex = currentEntries.indexWhere(
-        (e) => e is Map && e['id']?.toString() == entryId.toString(),
-      );
+      final entryIndex =
+          _resolveVendorRecordIndex(currentEntries, entryId);
       if (entryIndex == -1) return null;
 
       final Map<String, dynamic> targetEntry = currentEntries[entryIndex] is Map

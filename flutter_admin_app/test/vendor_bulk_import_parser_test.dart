@@ -341,7 +341,8 @@ void main() {
       );
       expect(projection.billsTotal, 5800);
       expect(projection.paymentsTotal, 5000);
-      expect(projection.dueAfter, 8000);
+      // 68,171 + 5,800 billed − 55,171 − 5,000 paid = 13,800 due.
+      expect(projection.dueAfter, 13800);
     });
 
     test('due clamps at zero when payments overpay', () {

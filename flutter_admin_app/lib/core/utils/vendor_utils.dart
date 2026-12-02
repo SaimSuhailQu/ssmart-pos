@@ -21,6 +21,51 @@ List<dynamic> poList(dynamic v) {
   return out;
 }
 
+/// Resolve a record identifier passed by the UI into an index into a
+/// [poList]-normalized payments/entries list, or -1 when the record is
+/// not there. The sheet identifies a row as `row['id'] ?? idx`, so old
+/// records stored without an `id` field arrive here as their list
+/// index — and an id-only lookup could never find them, failing every
+/// edit/delete with "record not found" even though the row is on
+/// screen.
+///
+/// 1. Exact id match first: a row whose `id?.toString()` equals
+///    `target.toString()`. An id always wins over a position.
+/// 2. Positional fallback ONLY when [target] parses as a non-negative
+///    integer index in bounds AND the row at that index has NO `id`
+///    field (null or missing) — exactly the UI's `?? idx` case. When
+///    the row at that index HAS an id, [target] is a stale or wrong id
+///    and the answer stays -1, the previous behavior.
+///
+/// Never matches a row by amount or any other field. Non-map rows
+/// never match either: they carry no `id` to compare, and the service
+/// cannot edit them meaningfully.
+int resolveVendorRecordIndex(List<dynamic> rows, dynamic target) {
+  for (var i = 0; i < rows.length; i++) {
+    final row = rows[i];
+    if (row is Map && row['id']?.toString() == target.toString()) {
+      return i;
+    }
+  }
+  final index = _recordIndexTarget(target);
+  if (index == null || index < 0 || index >= rows.length) return -1;
+  final row = rows[index];
+  if (row is Map && row['id'] == null) return index;
+  return -1;
+}
+
+/// Parse an index target: ints as-is, integral doubles, and numeric
+/// strings (trimmed). Anything else — including decimals and text —
+/// is not an index.
+int? _recordIndexTarget(dynamic target) {
+  if (target is int) return target;
+  if (target is double) {
+    final truncated = target.truncate();
+    return target == truncated.toDouble() ? truncated : null;
+  }
+  return int.tryParse(target.toString().trim());
+}
+
 /// Standard vendor payment status from billed vs paid totals.
 String poPaymentStatus(double totalCost, double paidAmount) {
   if (totalCost > 0 && paidAmount >= totalCost) return 'Paid';

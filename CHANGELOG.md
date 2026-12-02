@@ -34,6 +34,20 @@ deletes existing rows, and there is no file, PDF, or desktop version.
 
 Phone only; no desktop, schema, or Firebase changes.
 
+### Id-less vendor payments & entries are editable again
+
+Old vendor payments and order entries stored without an `id` field
+could not be edited or deleted: the sheet identifies such a row by
+its list index, but the service looked records up by id only, so every
+attempt failed with "record not found" and nothing was written. The
+lookup now resolves an id-less row by its index — exact id match
+first, positional fallback only when the row at that index has no
+`id` — in both the pre-read and the transaction check of the
+update/delete payment and delete order-entry paths. No data
+migration, no UI change; genuinely missing records still report
+"not found". This completes the v2.7.15 admin-password gate for
+old records.
+
 ## [2.7.18] — 2026-12-02
 
 ### Dashboard header: title left, status cluster right (Option J)
