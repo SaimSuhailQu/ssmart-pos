@@ -4,6 +4,30 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.18] — 2026-12-02
+
+### Dashboard header: title left, status cluster right (Option J)
+
+The dashboard header is now one row using the full top bar, as picked
+from the rendered mockups (Option J, superseding v2.7.17's centred
+slide). The left edge holds the SS logo, "SS MART", and the chevron;
+the right edge holds a status cluster — glowing Online dot, "Synced
+HH:mm", and the Drive backup item — separated by hairline dividers.
+The title no longer slides and there is no Online row under it. The
+status pill below the header is gone: its content moved up into the
+cluster, and tapping the cluster opens the same "Sync & backup" bottom
+sheet with the same full detail and "Open Drive backup" button.
+
+Tapping the title swaps the cluster out for the five action icons
+(same order, destinations, Items to Bring badge, and profile menu as
+before) with the same staggered fade/slide-in; tapping again restores
+the cluster. The cluster fades with a small rightward drift on the
+first half of the same animation, and the layout widths never change
+with the animation, so the title is never squeezed — the trailing
+slot stays 200px and the gap stays positive down to a 360px bar.
+
+Phone only; no desktop, schema, or Firebase changes.
+
 ## [2.7.17] — 2026-12-02
 
 ### Dashboard header: SS MART title centred, slides to the edge (Option D)

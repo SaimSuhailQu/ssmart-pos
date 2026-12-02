@@ -11,21 +11,29 @@ import 'haptics.dart';
 import '../../features/backup/screens/drive_backup_screen.dart';
 import '../../services/firebase_service.dart';
 
-/// One integrated status pill replacing the two separate dashboard
-/// strips (sync health + Drive backup). A single row in the card
-/// system — same surface, border, radius and padding language as the
-/// rest of the dashboard — instead of two full-bleed strips crowding
-/// the header.
+/// The Option J (v2.7.18) dashboard header status cluster: the right-hand
+/// half of the single header row. Three compact items, edge to edge with
+/// the title block on the left:
 ///
-/// Left half: cloud sync, from the same stream and last-contact time
-/// the old SyncHealthStrip used. Right half: Drive backup, from the
-/// same stored status the old DriveBackupStrip read. Tapping opens a
-/// bottom sheet with both statuses in full and a button to the backup
-/// screen. The pill stays visible while offline (the old sync strip
-/// hid then); the OfflineBanner above it still carries the offline
-/// message, and the pill's dot + "Offline" text stay truthful.
-class DashboardStatusPill extends StatelessWidget {
-  const DashboardStatusPill({super.key});
+///   glowing dot + Online  ·  Synced HH:mm  ·  Drive icon + time
+///
+/// The strings and state logic are the DashboardStatusPill's (which this
+/// replaces — the pill below the header is gone, its content moved up
+/// here): the same connection stream, the same last-contact time, the
+/// same stored Drive backup status. The compact row abbreviates only
+/// where the 200px trailing slot forces it (the Drive item shows the
+/// backup time, not the words "Drive backup"; failure/never-run show
+/// short labels); the bottom sheet below keeps the pill's full wording
+/// verbatim. Tapping the cluster opens that same "Sync & backup" sheet.
+/// The cluster stays visible while offline (the OfflineBanner above the
+/// dashboard still carries the offline message, and the dot + "Offline"
+/// text stay truthful).
+///
+/// The middle item flexes and ellipsizes so the cluster can never
+/// overflow the trailing slot on narrow bars; the connection item never
+/// shrinks.
+class HeaderStatusCluster extends StatelessWidget {
+  const HeaderStatusCluster({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -38,45 +46,28 @@ class DashboardStatusPill extends StatelessWidget {
           future: DriveBackupStatus.load(),
           builder: (context, backupSnapshot) {
             final backup = backupSnapshot.data;
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppTheme.spacingM,
-                12,
-                AppTheme.spacingM,
-                0,
-              ),
-              child: GestureDetector(
-                onTap: () async {
-                  await Haptics.tap();
-                  if (!context.mounted) return;
-                  _showStatusSheet(context, service, status, backup);
-                },
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: GraphiteTheme.cardSurface,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: GraphiteTheme.cardBorder),
-                  ),
+            return GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () async {
+                await Haptics.tap();
+                if (!context.mounted) return;
+                _showStatusSheet(context, service, status, backup);
+              },
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 8),
                   child: Row(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      _syncHalf(status, service.lastOnlineAt),
-                      Container(
-                        width: 1,
-                        height: 16,
-                        margin: const EdgeInsets.symmetric(horizontal: 10),
-                        color: GraphiteTheme.platinum.withValues(alpha: 0.16),
+                      _connectionItem(status),
+                      _divider(),
+                      Flexible(
+                        flex: 3,
+                        child: _syncItem(status, service.lastOnlineAt),
                       ),
-                      _backupHalf(backup),
-                      const SizedBox(width: 6),
-                      const Icon(
-                        CupertinoIcons.chevron_right,
-                        size: 12,
-                        color: GraphiteTheme.slateDim,
-                      ),
+                      _divider(),
+                      _driveItem(backup),
                     ],
                   ),
                 ),
@@ -88,77 +79,111 @@ class DashboardStatusPill extends StatelessWidget {
     );
   }
 
-  /// Left half: sync dot + short status text.
-  Widget _syncHalf(ConnectionStatus status, DateTime? lastOnlineAt) {
+  /// Hairline divider between cluster items (the pill's divider style).
+  Widget _divider() {
+    return Container(
+      width: 1,
+      height: 14,
+      margin: const EdgeInsets.symmetric(horizontal: 6),
+      color: GraphiteTheme.platinum.withValues(alpha: 0.16),
+    );
+  }
+
+  /// First item: connection dot + state word. The dot reuses the old
+  /// title-block style: 6px, green with a soft glow while online.
+  Widget _connectionItem(ConnectionStatus status) {
     final Color dot;
-    final String text;
+    final Color textColor;
     switch (status) {
       case ConnectionStatus.online:
-        dot = AppTheme.successGreen;
-        text = lastOnlineAt == null
-            ? 'Synced — waiting'
-            : 'Synced ${DateFormat('HH:mm').format(lastOnlineAt)}';
+        dot = GraphiteTheme.success;
+        textColor = GraphiteTheme.platinumLight;
       case ConnectionStatus.connecting:
         dot = AppTheme.warningOrange;
-        text = 'Connecting…';
+        textColor = GraphiteTheme.slate;
       case ConnectionStatus.offline:
         dot = GraphiteTheme.slateDim;
-        text = 'Offline';
+        textColor = GraphiteTheme.slate;
     }
-    return Flexible(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Container(
-            width: 7,
-            height: 7,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: dot,
-            ),
+    final online = status.isOnline;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 6,
+          height: 6,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: dot,
+            boxShadow: online
+                ? [
+                    BoxShadow(
+                      color: GraphiteTheme.success.withValues(alpha: 0.8),
+                      blurRadius: 6,
+                    ),
+                  ]
+                : null,
           ),
-          const SizedBox(width: 7),
-          Flexible(
-            child: Text(
-              text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: GraphiteTheme.platinum,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+        ),
+        const SizedBox(width: 4),
+        Text(
+          status.displayName,
+          maxLines: 1,
+          style: TextStyle(
+            color: textColor,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
           ),
-        ],
+        ),
+      ],
+    );
+  }
+
+  /// Middle item: last sync time, muted secondary colour. Same time
+  /// source and same branches as the pill's sync half; ellipsizes
+  /// rather than ever overflowing the slot.
+  Widget _syncItem(ConnectionStatus status, DateTime? lastOnlineAt) {
+    final String text;
+    if (lastOnlineAt != null) {
+      text = 'Synced ${DateFormat('HH:mm').format(lastOnlineAt)}';
+    } else if (status.isOnline) {
+      text = 'Synced — waiting';
+    } else {
+      text = 'Never synced';
+    }
+    return Text(
+      text,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        color: GraphiteTheme.slate,
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
       ),
     );
   }
 
-  /// Right half: backup check/dot + short status text. While the stored
-  /// status loads, a neutral placeholder holds the layout (no flicker).
-  Widget _backupHalf(DriveBackupStatus? backup) {
+  /// Last item: Drive backup state, compact. Same state branches as the
+  /// pill's backup half (success / failure / never-run / loading); the
+  /// row shows the backup time when there is one, and a short label
+  /// otherwise — the sheet carries the full wording.
+  Widget _driveItem(DriveBackupStatus? backup) {
     if (backup == null) {
-      return const Flexible(
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizedBox(width: 13, height: 13),
-            SizedBox(width: 7),
-            Flexible(
-              child: Text(
-                'Checking backup…',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: GraphiteTheme.slate,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
+      return const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(width: 12, height: 12),
+          SizedBox(width: 4),
+          Text(
+            '…',
+            maxLines: 1,
+            style: TextStyle(
+              color: GraphiteTheme.slate,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
             ),
-          ],
-        ),
+          ),
+        ],
       );
     }
     final lastOk = backup.lastSuccess;
@@ -170,37 +195,38 @@ class DashboardStatusPill extends StatelessWidget {
       color = AppTheme.successGreen;
       icon = CupertinoIcons.checkmark_alt;
       text = _isToday(lastOk)
-          ? 'Drive backup ${DateFormat('HH:mm').format(lastOk)}'
-          : 'Drive backup ${DateFormat('d MMM HH:mm').format(lastOk)}';
+          ? DateFormat('HH:mm').format(lastOk)
+          : DateFormat('d MMM').format(lastOk);
     } else if (lastFail != null) {
       color = AppTheme.warningOrange;
       icon = CupertinoIcons.exclamationmark_triangle_fill;
-      text = 'Backup failed';
+      text = 'Failed';
     } else {
       color = AppTheme.warningOrange;
       icon = CupertinoIcons.exclamationmark_triangle_fill;
-      text = 'Backup needed';
+      text = 'No backup';
     }
-    return Flexible(
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 13, color: color),
-          const SizedBox(width: 7),
-          Flexible(
-            child: Text(
-              text,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                color: GraphiteTheme.platinum,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-              ),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 12, color: color),
+        const SizedBox(width: 4),
+        // Bounded, never flexed: this Row is measured with unbounded
+        // width by its parent, so a Flexible here would throw.
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 58),
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: GraphiteTheme.platinum,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
