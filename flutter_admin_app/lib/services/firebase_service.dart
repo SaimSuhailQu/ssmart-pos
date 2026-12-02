@@ -2568,6 +2568,10 @@ class FirebaseService {
     List<dynamic>? items,
     List<dynamic>? payments,
     List<dynamic>? orderEntries,
+    // Backdated entry: new rows carry the picked book date (noon local).
+    // Null = today, stamped now. Only used when creating/accumulating;
+    // edits keep their existing rows untouched.
+    DateTime? entryDate,
   }) async {
     // If no explicit ID is provided, check if a unified PO already exists for this vendor
     String? targetPoId = id;
@@ -2651,6 +2655,14 @@ class FirebaseService {
     final String poId = targetPoId ?? DateTime.now().millisecondsSinceEpoch.toString();
     final poRef = _database.ref('${FirebasePaths.purchaseOrders}/$poId');
 
+    // Stamp for rows this call creates: the picked book date at noon
+    // local time when backdating, otherwise right now. Row ids stay
+    // now-based so backdated rows can never collide.
+    final String entryStampIso = entryDate == null
+        ? DateTime.now().toIso8601String()
+        : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
+            .toIso8601String();
+
     // Fetch existing node data if targetPoId already existed and existingData not already loaded
     if (targetPoId != null && (existingData == null || existingData['payments'] == null)) {
       final snap = await poRef.get();
@@ -2668,7 +2680,7 @@ class FirebaseService {
     // transaction so a stale read can never wipe the PO's history.
     if (id == null && existingData != null) {
       final int entryId = DateTime.now().millisecondsSinceEpoch;
-      final String nowIso = DateTime.now().toIso8601String();
+      final String nowIso = entryStampIso;
       final String entryNotes =
           notes?.isNotEmpty == true ? notes! : 'New order delivery / bill';
       final String payNotes = notes?.isNotEmpty == true
@@ -2749,7 +2761,7 @@ class FirebaseService {
           'amount': paidAmount,
           'payment_method': 'Cash',
           'notes': 'Initial deposit / payment',
-          'timestamp': DateTime.now().toIso8601String(),
+          'timestamp': entryStampIso,
         }
       ];
     }
@@ -2764,7 +2776,7 @@ class FirebaseService {
           'amount': totalAmount,
           'notes': notes?.isNotEmpty == true ? notes : 'Initial order delivery',
           if (billUrl != null && billUrl.isNotEmpty) 'bill_url': billUrl,
-          'timestamp': DateTime.now().toIso8601String(),
+          'timestamp': entryStampIso,
         }
       ];
     }
@@ -2798,7 +2810,7 @@ class FirebaseService {
       'items': items ?? [],
       'payments': poPayments,
       'order_entries': poEntries,
-      'timestamp': DateTime.now().toIso8601String(),
+      'timestamp': entryStampIso,
     };
 
     await poRef.set(payload);
@@ -2878,11 +2890,17 @@ class FirebaseService {
     required double amount,
     String? notes,
     String? billUrl,
+    // Backdated entry: the bill's book date. Null = today, stamped now.
+    DateTime? entryDate,
   }) async {
     // Generated once outside the transaction: the transaction function may run
     // multiple times and must stay pure.
     final int entryId = DateTime.now().millisecondsSinceEpoch;
     final String nowIso = DateTime.now().toIso8601String();
+    final String stampIso = entryDate == null
+        ? nowIso
+        : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
+            .toIso8601String();
     final String noteText =
         notes?.isNotEmpty == true ? notes! : 'Purchase order delivery / bill';
 
@@ -2900,7 +2918,7 @@ class FirebaseService {
         'amount': amount,
         'notes': noteText,
         if (billUrl != null && billUrl.isNotEmpty) 'bill_url': billUrl,
-        'timestamp': nowIso,
+        'timestamp': stampIso,
       });
 
       final String prevNotes = poData['notes']?.toString() ?? '';
@@ -2924,9 +2942,15 @@ class FirebaseService {
     required String paymentMethod,
     String? notes,
     String? receiptUrl,
+    // Backdated entry: the payment's book date. Null = today, stamped now.
+    DateTime? entryDate,
   }) async {
     final int paymentId = DateTime.now().millisecondsSinceEpoch;
     final String nowIso = DateTime.now().toIso8601String();
+    final String stampIso = entryDate == null
+        ? nowIso
+        : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
+            .toIso8601String();
     final String noteText =
         notes ?? 'Payment recorded from mobile app';
 
@@ -2944,7 +2968,7 @@ class FirebaseService {
           'notes': noteText,
         if (receiptUrl != null && receiptUrl.isNotEmpty)
           'receipt_url': receiptUrl,
-        'timestamp': nowIso,
+        'timestamp': stampIso,
       });
 
       // Re-sum total paid from all payments to ensure consistency
@@ -3045,6 +3069,10 @@ class FirebaseService {
     String? newMethod,
     String? newNotes,
     bool bypassTimeCheck = false,
+    // Audit suffix appended to the payment's notes when this update passed
+    // the admin-password gate (old records). Never set for young records,
+    // so their notes stay exactly as typed.
+    String? auditNote,
   }) async {
     // Pre-read for friendly validation errors; the transaction re-validates.
     final preRef = await _resolvePoRef(poId);
@@ -3091,7 +3119,12 @@ class FirebaseService {
 
       targetPay['amount'] = newAmount;
       if (newMethod != null) targetPay['payment_method'] = newMethod;
-      if (newNotes != null) targetPay['notes'] = newNotes;
+      if (newNotes != null || auditNote != null) {
+        final String base =
+            newNotes ?? targetPay['notes']?.toString() ?? '';
+        targetPay['notes'] =
+            auditNote != null ? '$base$auditNote' : base;
+      }
       currentPayments[payIndex] = targetPay;
 
       final double totalCost =

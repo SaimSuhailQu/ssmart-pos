@@ -27,3 +27,28 @@ String poPaymentStatus(double totalCost, double paidAmount) {
   if (paidAmount > 0) return 'Partially Paid';
   return 'Unpaid';
 }
+
+/// Balance due after correcting one payment's amount, clamped exactly
+/// like [PurchaseOrderModel.balanceDue]: never below zero. Used for the
+/// preview shown before a password-gated correction is confirmed.
+double dueAfterPaymentCorrection(
+  double totalCost,
+  double paidAmount,
+  double oldAmount,
+  double newAmount,
+) {
+  final correctedPaid = paidAmount - oldAmount + newAmount;
+  return (totalCost - correctedPaid).clamp(0.0, double.infinity);
+}
+
+/// Balance due after correcting one bill/order-entry amount, clamped
+/// exactly like [PurchaseOrderModel.balanceDue].
+double dueAfterEntryCorrection(
+  double totalCost,
+  double paidAmount,
+  double oldAmount,
+  double newAmount,
+) {
+  final correctedTotal = totalCost - oldAmount + newAmount;
+  return (correctedTotal - paidAmount).clamp(0.0, double.infinity);
+}

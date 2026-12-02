@@ -13,6 +13,7 @@ import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/deep_link/deep_link_handler.dart';
 import 'package:ssmart_pos_admin/features/auth/screens/login_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/dashboard_screen.dart';
+import 'package:ssmart_pos_admin/services/admin_password_service.dart';
 import 'package:ssmart_pos_admin/services/auth_service.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/services/license_service.dart';
@@ -222,6 +223,12 @@ class SSMartPOSAdminApp extends StatelessWidget {
         Provider<FirebaseService>(
           create: (context) => FirebaseService(context.read<FirebaseDatabase>()),
           dispose: (_, service) => service.dispose(),
+        ),
+
+        // Admin password (salted hash in secure storage; gates edits/deletes
+        // of vendor records older than the 30-minute window)
+        Provider<AdminPasswordService>(
+          create: (_) => AdminPasswordService(),
         ),
       ],
       child: MaterialApp(

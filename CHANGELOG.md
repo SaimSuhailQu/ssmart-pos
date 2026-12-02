@@ -4,6 +4,37 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.15] — 2026-12-02
+
+### Vendor records older than 30 minutes: admin-password gate instead of a lock
+
+Vendor payments and purchase orders older than 30 minutes can now be
+edited and deleted on the phone exactly like young records, except
+every such action first asks for the admin password. Within 30
+minutes nothing changes and no password is asked. The password is set
+once in Settings → Security → Admin password (minimum 4 characters);
+only a salted SHA-256 hash is stored in the phone's secure storage —
+never the password itself, never in Firebase, never in logs. Changing
+it needs the current password; forgetting it can be reset only by
+re-signing in with the owner's Google account in the app. A wrong
+password refuses the action and writes nothing.
+
+Every password-gated edit appends a `[CORRECTED …]` audit note to the
+record (old amount → new amount, timestamp); every password-gated
+delete asks for confirmation naming the record and amount, in
+addition to the password. Totals are always recomputed inside the
+existing purchase-order transaction — never typed. No records are
+deleted by the edit path, no bulk actions, no new Firebase fields.
+The 30-minute locks on khata entries are unchanged (reported, not
+gated — a follow-up decision); the desktop keeps its own locks.
+
+Backdated adds: the Pay sheet, the Add Bill dialog, and the Create PO
+dialog now have an entry-date picker (default today). A picked past
+date stamps the new payment/bill rows with that book date at noon
+local time; row ids stay now-based so backdated rows can never
+collide. Edits keep every existing row's original timestamp. Quick
+Entry is unchanged and still cannot backdate.
+
 ## [2.7.14] — 2026-12-02
 
 ### Daily Closing card rows show the closing entry's split

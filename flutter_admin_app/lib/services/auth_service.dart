@@ -149,6 +149,52 @@ class AuthService {
     }
   }
 
+  /// Prove owner identity with a fresh Google sign-in, WITHOUT touching
+  /// the current Firebase session. Used ONLY by the admin-password
+  /// forgot flow: the owner picks their Google account again, the email
+  /// is checked against the allowlist BEFORE any Firebase sign-in, and
+  /// the plugin session is disconnected afterwards. A non-owner account
+  /// is refused here and the app session is left exactly as it was.
+  Future<bool> verifyOwnerGoogleIdentity() async {
+    try {
+      final GoogleSignIn signIn = GoogleSignIn.instance;
+      await signIn.initialize(serverClientId: _androidServerClientId());
+
+      final GoogleSignInAccount account = await signIn.authenticate();
+      try {
+        if (!OwnerConfig.isMasterEmail(account.email)) {
+          throw AuthException(
+            'That Google account (${account.email}) is not the owner '
+            'account (${OwnerConfig.ownerEmail}).',
+            code: 'not-owner',
+          );
+        }
+        return true;
+      } finally {
+        try {
+          await signIn.disconnect();
+        } catch (_) {
+          // Non-fatal: the Firebase session was never touched.
+        }
+      }
+    } on AuthException {
+      rethrow;
+    } on GoogleSignInException catch (e) {
+      if (e.code == GoogleSignInExceptionCode.canceled) {
+        throw AuthException(
+          'Google sign-in was canceled.',
+          code: 'google-canceled',
+        );
+      }
+      throw AuthException(
+        'Google sign-in failed: ${e.description ?? e.code.name}',
+        code: 'google-sign-in-error',
+      );
+    } catch (e) {
+      throw AuthException('Owner verification failed: $e');
+    }
+  }
+
   /// Sign out the current user
   Future<void> signOut() async {
     try {

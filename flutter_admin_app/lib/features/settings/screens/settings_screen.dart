@@ -11,6 +11,8 @@ import 'package:ssmart_pos_admin/features/backup/screens/drive_backup_screen.dar
 import 'package:ssmart_pos_admin/features/licensing/screens/license_manager_screen.dart';
 import 'package:ssmart_pos_admin/features/printing/screens/printer_settings_screen.dart';
 import 'package:ssmart_pos_admin/features/quick_entry/screens/quick_entry_settings_screen.dart';
+import 'package:ssmart_pos_admin/features/settings/widgets/admin_password_dialogs.dart';
+import 'package:ssmart_pos_admin/services/admin_password_service.dart';
 import 'package:ssmart_pos_admin/services/auth_service.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
@@ -30,6 +32,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _autoAfterSale = true;
   bool _autoNightly = true;
+  bool _passwordSet = false;
   DriveBackupStatus _backupStatus = const DriveBackupStatus();
   bool _exporting = false;
 
@@ -43,12 +46,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final afterSale = await AppBackupSettings.autoAfterSale();
     final nightly = await AppBackupSettings.autoNightly();
     final status = await DriveBackupStatus.load();
+    final passwordSet =
+        await context.read<AdminPasswordService>().hasPassword();
     if (!mounted) return;
     setState(() {
       _autoAfterSale = afterSale;
       _autoNightly = nightly;
       _backupStatus = status;
+      _passwordSet = passwordSet;
     });
+  }
+
+  Future<void> _openAdminPassword() async {
+    final changed = _passwordSet
+        ? await AdminPasswordGate.showAdminPasswordChangeSheet(context)
+        : await AdminPasswordGate.showAdminPasswordSetupSheet(context);
+    if (!mounted) return;
+    if (changed) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Admin password saved.'),
+          backgroundColor: AppTheme.successGreen,
+        ),
+      );
+    }
+    _load();
   }
 
   Future<void> _open(Widget screen) async {
@@ -185,6 +207,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
             title: const Text('License Manager'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => _open(const LicenseManagerScreen()),
+          ),
+          _section('Security'),
+          ListTile(
+            leading: const Icon(Icons.lock_outline),
+            title: const Text('Admin password'),
+            subtitle: Text(
+              _passwordSet
+                  ? 'Set — asked when editing or deleting vendor records older than 30 minutes.'
+                  : 'Not set — set one to edit or delete old vendor records.',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _openAdminPassword,
           ),
           _section('Data'),
           ListTile(

@@ -5,16 +5,21 @@ import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/admin_password_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
+import 'package:ssmart_pos_admin/features/settings/widgets/admin_password_dialogs.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 /// Full Vendor Purchase Order & Bill Details Sheet
 class VendorPODetailsSheet extends StatelessWidget {
   final PurchaseOrderModel po;
-  final VoidCallback onEdit;
+
+  /// Opens the PO editor. [passwordGated] is true when the edit passed
+  /// the admin-password gate (old PO), so the save appends an audit note.
+  final void Function({bool passwordGated}) onEdit;
 
   const VendorPODetailsSheet({
     super.key,
@@ -100,6 +105,7 @@ class VendorPODetailsSheet extends StatelessWidget {
     final noteCtrl = TextEditingController();
     String selectedMethod = 'Cash';
     String? attachedReceiptUrl;
+    DateTime selectedDate = DateTime.now();
 
     showModalBottomSheet(
       context: context,
@@ -227,6 +233,70 @@ class VendorPODetailsSheet extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 14),
+                  InkWell(
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: selectedDate,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime.now(),
+                        builder: (context, child) {
+                          return Theme(
+                            data: Theme.of(context).copyWith(
+                              colorScheme: const ColorScheme.dark(
+                                primary: AppTheme.primaryBlue,
+                                surface: AppTheme.surfaceDark,
+                                onSurface: AppTheme.textPrimary,
+                              ),
+                            ),
+                            child: child!,
+                          );
+                        },
+                      );
+                      if (picked != null) {
+                        setSheetState(() => selectedDate = picked);
+                      }
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: AppTheme.cardBackground,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.white12),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(CupertinoIcons.calendar,
+                                  size: 18, color: AppTheme.primaryBlue),
+                              const SizedBox(width: 10),
+                              Text(
+                                'Payment date: ${selectedDate.year}-${selectedDate.month.toString().padLeft(2, '0')}-${selectedDate.day.toString().padLeft(2, '0')}',
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.textPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Text(
+                            'Change',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.primaryBlue,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
                   // Payment Receipt / Slip Attachment
                   Container(
                     padding: const EdgeInsets.all(12),
@@ -345,6 +415,16 @@ class VendorPODetailsSheet extends StatelessWidget {
                           return;
                         }
 
+                        // A picked past date stamps the payment with its
+                        // book date; today keeps the exact now-stamp.
+                        final now = DateTime.now();
+                        final DateTime? entryDate =
+                            selectedDate.year == now.year &&
+                                    selectedDate.month == now.month &&
+                                    selectedDate.day == now.day
+                                ? null
+                                : selectedDate;
+
                         Navigator.pop(ctx);
                         Navigator.pop(context); // Close details sheet
 
@@ -356,6 +436,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                             paymentMethod: selectedMethod,
                             notes: noteCtrl.text.trim().isNotEmpty ? noteCtrl.text.trim() : null,
                             receiptUrl: attachedReceiptUrl,
+                            entryDate: entryDate,
                           );
 
                           if (!context.mounted) return;
@@ -383,12 +464,13 @@ class VendorPODetailsSheet extends StatelessWidget {
     );
   }
 
-  /// Edit a recorded vendor payment within the same 30-minute grace
-  /// window as the Undo delete: the button only appears while the
-  /// payment is editable, the service re-validates the window inside
-  /// its transaction, and saving asks for confirmation first — the
-  /// same pattern as the Undo flow. Paid totals are re-summed by the
-  /// service, so the PO balance can never drift from its payments.
+  /// Edit a recorded vendor payment. Within the 30-minute grace window
+  /// it works exactly as before. Past the window, [passwordGated] is
+  /// true (the admin password was verified before opening): the save
+  /// bypasses the time check inside the service transaction and appends
+  /// a CORRECTED audit note to the payment, so the change is never
+  /// silent. Paid totals are re-summed by the service, so the PO
+  /// balance can never drift from its payments.
   void _showEditVendorPaymentDialog(
     BuildContext context, {
     required dynamic paymentId,
@@ -396,6 +478,7 @@ class VendorPODetailsSheet extends StatelessWidget {
     required String currentMethod,
     required String currentNotes,
     required int remainingMins,
+    bool passwordGated = false,
   }) {
     final amountCtrl = TextEditingController(
       text: currentAmount > 0 ? currentAmount.toStringAsFixed(0) : '',
@@ -443,7 +526,9 @@ class VendorPODetailsSheet extends StatelessWidget {
                     ],
                   ),
                   Text(
-                    'Payments can only be edited within 30 minutes ($remainingMins min left).',
+                    passwordGated
+                        ? 'This payment is older than 30 minutes — the admin password was verified. The change will be marked CORRECTED on the record.'
+                        : 'Payments can only be edited within 30 minutes ($remainingMins min left).',
                     style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                   ),
                   const SizedBox(height: 16),
@@ -513,7 +598,11 @@ class VendorPODetailsSheet extends StatelessWidget {
                           builder: (c) => AlertDialog(
                             backgroundColor: AppTheme.surfaceDark,
                             title: const Text('Update Payment?'),
-                            content: Text('Change this payment to ${AppDateUtils.formatCurrency(amount)} via $selectedMethod? ($remainingMins min left in grace window)'),
+                            content: Text(
+                              passwordGated
+                                  ? 'Change this payment from ${AppDateUtils.formatCurrency(currentAmount)} to ${AppDateUtils.formatCurrency(amount)} via $selectedMethod? This will be marked CORRECTED on the record.'
+                                  : 'Change this payment to ${AppDateUtils.formatCurrency(amount)} via $selectedMethod? ($remainingMins min left in grace window)',
+                            ),
                             actions: [
                               TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
                               ElevatedButton(
@@ -534,6 +623,13 @@ class VendorPODetailsSheet extends StatelessWidget {
                                 newAmount: amount,
                                 newMethod: selectedMethod,
                                 newNotes: noteCtrl.text.trim(),
+                                bypassTimeCheck: passwordGated,
+                                auditNote: passwordGated
+                                    ? correctionAuditSuffix(
+                                        oldAmount: currentAmount,
+                                        newAmount: amount,
+                                      )
+                                    : null,
                               );
                           if (!context.mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
@@ -564,6 +660,7 @@ class VendorPODetailsSheet extends StatelessWidget {
     final amountCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
     String? attachedBillUrl;
+    DateTime selectedDate = DateTime.now();
 
     showModalBottomSheet(
       context: context,
@@ -735,6 +832,70 @@ class VendorPODetailsSheet extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 20),
+                  InkWell(
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: selectedDate,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime.now(),
+                        builder: (context, child) {
+                          return Theme(
+                            data: Theme.of(context).copyWith(
+                              colorScheme: const ColorScheme.dark(
+                                primary: AppTheme.primaryBlue,
+                                surface: AppTheme.surfaceDark,
+                                onSurface: AppTheme.textPrimary,
+                              ),
+                            ),
+                            child: child!,
+                          );
+                        },
+                      );
+                      if (picked != null) {
+                        setSheetState(() => selectedDate = picked);
+                      }
+                    },
+                    borderRadius: BorderRadius.circular(12),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 14, vertical: 12),
+                      decoration: BoxDecoration(
+                        color: AppTheme.cardBackground,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: Colors.white12),
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(CupertinoIcons.calendar,
+                                  size: 18, color: AppTheme.primaryBlue),
+                              const SizedBox(width: 10),
+                              Text(
+                                'Bill date: ${selectedDate.year}-${selectedDate.month.toString().padLeft(2, '0')}-${selectedDate.day.toString().padLeft(2, '0')}',
+                                style: const TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppTheme.textPrimary,
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Text(
+                            'Change',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.primaryBlue,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
                   SizedBox(
                     width: double.infinity,
                     height: 48,
@@ -755,6 +916,16 @@ class VendorPODetailsSheet extends StatelessWidget {
                           return;
                         }
 
+                        // A picked past date stamps the bill with its
+                        // book date; today keeps the exact now-stamp.
+                        final now = DateTime.now();
+                        final DateTime? entryDate =
+                            selectedDate.year == now.year &&
+                                    selectedDate.month == now.month &&
+                                    selectedDate.day == now.day
+                                ? null
+                                : selectedDate;
+
                         Navigator.pop(ctx); // Close dialog
                         Navigator.pop(context); // Close details sheet
 
@@ -764,6 +935,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                             amount: amount,
                             notes: noteCtrl.text.trim().isNotEmpty ? noteCtrl.text.trim() : null,
                             billUrl: attachedBillUrl,
+                            entryDate: entryDate,
                           );
 
                           if (!context.mounted) return;
@@ -1195,7 +1367,20 @@ class VendorPODetailsSheet extends StatelessWidget {
                   ),
                   icon: const Icon(CupertinoIcons.pencil, size: 16, color: GraphiteTheme.slate),
                   tooltip: 'Edit PO Profile',
-                  onPressed: () {
+                  onPressed: () async {
+                    // Old POs need the admin password before editing.
+                    if (isPastVendorGraceWindow(po.timestamp)) {
+                      final allowed =
+                          await AdminPasswordGate.requireAdminPassword(
+                        context,
+                        isOldRecord: true,
+                        actionLabel: 'Edit purchase order #${po.id}.',
+                      );
+                      if (!allowed || !context.mounted) return;
+                      Navigator.pop(context);
+                      onEdit(passwordGated: true);
+                      return;
+                    }
                     Navigator.pop(context);
                     onEdit();
                   },
@@ -1320,14 +1505,14 @@ class VendorPODetailsSheet extends StatelessWidget {
                     final String? billUrl = entry['bill_url']?.toString();
                     final dynamic entryId = entry['id'] ?? idx;
 
-                    // 30 minute grace period calculation
-                    bool isEditable = false;
+                    // Minutes left in the 30-minute grace window,
+                    // shown on young rows; old rows are gated by the
+                    // admin password instead of being locked.
                     int remainingMins = 0;
                     if (time.isNotEmpty) {
                       try {
                         final parsed = DateTime.parse(time.replaceAll(' ', 'T'));
                         final diffMins = DateTime.now().difference(parsed).inMinutes;
-                        isEditable = diffMins <= 30;
                         remainingMins = (30 - diffMins).clamp(0, 30);
                       } catch (_) {}
                     }
@@ -1385,72 +1570,76 @@ class VendorPODetailsSheet extends StatelessWidget {
                             children: [
                               Text('${AppDateUtils.formatCurrency(amount)}', style: const TextStyle(color: AppTheme.primaryCyan, fontWeight: FontWeight.bold)),
                               const SizedBox(width: 8),
-                              if (isEditable)
-                                InkWell(
-                                  onTap: () async {
-                                    final fb = context.read<FirebaseService>();
-                                    final confirm = await showDialog<bool>(
-                                      context: context,
-                                      builder: (c) => AlertDialog(
-                                        backgroundColor: AppTheme.surfaceDark,
-                                        title: const Text('Undo Order Delivery?'),
-                                        content: Text('Remove this order delivery of ${AppDateUtils.formatCurrency(amount)}? ($remainingMins min left in grace window)'),
-                                        actions: [
-                                          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-                                          ElevatedButton(
-                                            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed),
-                                            onPressed: () => Navigator.pop(c, true),
-                                            child: const Text('Remove'),
-                                          ),
-                                        ],
-                                      ),
+                              InkWell(
+                                onTap: () async {
+                                  // Old entries need the admin password
+                                  // first; young entries undo as before.
+                                  final isOld =
+                                      isPastVendorGraceWindow(time);
+                                  if (isOld) {
+                                    final allowed = await AdminPasswordGate
+                                        .requireAdminPassword(
+                                      context,
+                                      isOldRecord: true,
+                                      actionLabel:
+                                          'Delete this order delivery of ${AppDateUtils.formatCurrency(amount)}.',
                                     );
-                                    if (confirm == true) {
-                                      try {
-                                        await fb.deleteVendorOrderEntry(
-                                          poId: po.key.isNotEmpty ? po.key : po.id.toString(),
-                                          entryId: entryId,
+                                    if (!allowed || !context.mounted) return;
+                                  }
+                                  final fb = context.read<FirebaseService>();
+                                  final confirm = await showDialog<bool>(
+                                    context: context,
+                                    builder: (c) => AlertDialog(
+                                      backgroundColor: AppTheme.surfaceDark,
+                                      title: const Text('Undo Order Delivery?'),
+                                      content: Text('Remove this order delivery of ${AppDateUtils.formatCurrency(amount)}?${isOld ? '' : ' ($remainingMins min left in grace window)'}'),
+                                      actions: [
+                                        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+                                        ElevatedButton(
+                                          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed),
+                                          onPressed: () => Navigator.pop(c, true),
+                                          child: const Text('Remove'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirm == true) {
+                                    try {
+                                      await fb.deleteVendorOrderEntry(
+                                        poId: po.key.isNotEmpty ? po.key : po.id.toString(),
+                                        entryId: entryId,
+                                        bypassTimeCheck: isOld,
+                                      );
+                                      if (context.mounted) {
+                                        Navigator.pop(context); // close sheet
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          const SnackBar(content: Text('Order delivery removed!'), backgroundColor: AppTheme.errorRed),
                                         );
-                                        if (context.mounted) {
-                                          Navigator.pop(context); // close sheet
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(content: Text('Order delivery removed!'), backgroundColor: AppTheme.errorRed),
-                                          );
-                                        }
-                                      } catch (e) {
-                                        if (context.mounted) {
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.errorRed),
-                                          );
-                                        }
+                                      }
+                                    } catch (e) {
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.errorRed),
+                                        );
                                       }
                                     }
-                                  },
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.errorRed.withValues(alpha: 0.15),
-                                      borderRadius: BorderRadius.circular(4),
-                                      border: Border.all(color: AppTheme.errorRed.withValues(alpha: 0.3)),
-                                    ),
-                                    child: Text(
-                                      'Undo (${remainingMins}m)',
-                                      style: const TextStyle(color: AppTheme.errorRed, fontSize: 10, fontWeight: FontWeight.bold),
-                                    ),
-                                  ),
-                                )
-                              else
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                  }
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                                   decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.05),
+                                    color: AppTheme.errorRed.withValues(alpha: 0.15),
                                     borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(color: AppTheme.errorRed.withValues(alpha: 0.3)),
                                   ),
-                                  child: const Text(
-                                    '🔒 Permanent',
-                                    style: TextStyle(color: Colors.white38, fontSize: 9, fontWeight: FontWeight.bold),
+                                  child: Text(
+                                    isPastVendorGraceWindow(time)
+                                        ? 'Undo'
+                                        : 'Undo (${remainingMins}m)',
+                                    style: const TextStyle(color: AppTheme.errorRed, fontSize: 10, fontWeight: FontWeight.bold),
                                   ),
                                 ),
+                              ),
                             ],
                           ),
                         ],
@@ -1477,14 +1666,14 @@ class VendorPODetailsSheet extends StatelessWidget {
                     final String? receiptUrl = p['receipt_url']?.toString();
                     final dynamic paymentId = p['id'] ?? idx;
 
-                    // 30 minute grace period calculation
-                    bool isEditable = false;
+                    // Minutes left in the 30-minute grace window,
+                    // shown on young rows; old rows are gated by the
+                    // admin password instead of being locked.
                     int remainingMins = 0;
                     if (time.isNotEmpty) {
                       try {
                         final parsed = DateTime.parse(time.replaceAll(' ', 'T'));
                         final diffMins = DateTime.now().difference(parsed).inMinutes;
-                        isEditable = diffMins <= 30;
                         remainingMins = (30 - diffMins).clamp(0, 30);
                       } catch (_) {}
                     }
@@ -1552,96 +1741,118 @@ class VendorPODetailsSheet extends StatelessWidget {
                             children: [
                               Text('-${AppDateUtils.formatCurrency(amount)}', style: const TextStyle(color: AppTheme.successGreen, fontWeight: FontWeight.bold)),
                               const SizedBox(width: 8),
-                              if (isEditable)
-                                InkWell(
-                                  onTap: () => _showEditVendorPaymentDialog(
+                              InkWell(
+                                onTap: () async {
+                                  // Old payments need the admin password
+                                  // first; young payments edit as before.
+                                  final isOld =
+                                      isPastVendorGraceWindow(time);
+                                  if (isOld) {
+                                    final allowed = await AdminPasswordGate
+                                        .requireAdminPassword(
+                                      context,
+                                      isOldRecord: true,
+                                      actionLabel:
+                                          'Edit this payment of ${AppDateUtils.formatCurrency(amount)}.',
+                                    );
+                                    if (!allowed || !context.mounted) return;
+                                  }
+                                  _showEditVendorPaymentDialog(
                                     context,
                                     paymentId: paymentId,
                                     currentAmount: amount,
                                     currentMethod: method,
                                     currentNotes: notes,
                                     remainingMins: remainingMins,
+                                    passwordGated: isOld,
+                                  );
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                  decoration: BoxDecoration(
+                                    color: AppTheme.primaryTeal.withValues(alpha: 0.15),
+                                    borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(color: AppTheme.primaryTeal.withValues(alpha: 0.3)),
                                   ),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.primaryTeal.withValues(alpha: 0.15),
-                                      borderRadius: BorderRadius.circular(4),
-                                      border: Border.all(color: AppTheme.primaryTeal.withValues(alpha: 0.3)),
-                                    ),
-                                    child: Text(
-                                      'Edit (${remainingMins}m)',
-                                      style: const TextStyle(color: AppTheme.primaryTeal, fontSize: 10, fontWeight: FontWeight.bold),
-                                    ),
+                                  child: Text(
+                                    isPastVendorGraceWindow(time)
+                                        ? 'Edit'
+                                        : 'Edit (${remainingMins}m)',
+                                    style: const TextStyle(color: AppTheme.primaryTeal, fontSize: 10, fontWeight: FontWeight.bold),
                                   ),
                                 ),
-                              if (isEditable) const SizedBox(width: 6),
-                              if (isEditable)
-                                InkWell(
-                                  onTap: () async {
-                                    final fb = context.read<FirebaseService>();
-                                    final confirm = await showDialog<bool>(
-                                      context: context,
-                                      builder: (c) => AlertDialog(
-                                        backgroundColor: AppTheme.surfaceDark,
-                                        title: const Text('Undo Payment?'),
-                                        content: Text('Remove this payment installment of ${AppDateUtils.formatCurrency(amount)}? ($remainingMins min left in grace window)'),
-                                        actions: [
-                                          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-                                          ElevatedButton(
-                                            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed),
-                                            onPressed: () => Navigator.pop(c, true),
-                                            child: const Text('Remove'),
-                                          ),
-                                        ],
-                                      ),
+                              ),
+                              const SizedBox(width: 6),
+                              InkWell(
+                                onTap: () async {
+                                  // Old payments need the admin password
+                                  // first; young payments undo as before.
+                                  final isOld =
+                                      isPastVendorGraceWindow(time);
+                                  if (isOld) {
+                                    final allowed = await AdminPasswordGate
+                                        .requireAdminPassword(
+                                      context,
+                                      isOldRecord: true,
+                                      actionLabel:
+                                          'Delete this payment of ${AppDateUtils.formatCurrency(amount)} via $method.',
                                     );
-                                    if (confirm == true) {
-                                      try {
-                                        await fb.deleteVendorPayment(
-                                          poId: po.key.isNotEmpty ? po.key : po.id.toString(),
-                                          paymentId: paymentId,
+                                    if (!allowed || !context.mounted) return;
+                                  }
+                                  final fb = context.read<FirebaseService>();
+                                  final confirm = await showDialog<bool>(
+                                    context: context,
+                                    builder: (c) => AlertDialog(
+                                      backgroundColor: AppTheme.surfaceDark,
+                                      title: const Text('Undo Payment?'),
+                                      content: Text('Remove this payment installment of ${AppDateUtils.formatCurrency(amount)}?${isOld ? '' : ' ($remainingMins min left in grace window)'}'),
+                                      actions: [
+                                        TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
+                                        ElevatedButton(
+                                          style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed),
+                                          onPressed: () => Navigator.pop(c, true),
+                                          child: const Text('Remove'),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                  if (confirm == true) {
+                                    try {
+                                      await fb.deleteVendorPayment(
+                                        poId: po.key.isNotEmpty ? po.key : po.id.toString(),
+                                        paymentId: paymentId,
+                                        bypassTimeCheck: isOld,
+                                      );
+                                      if (context.mounted) {
+                                        Navigator.pop(context); // close sheet
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          const SnackBar(content: Text('Payment installment removed! Balance restored.'), backgroundColor: AppTheme.errorRed),
                                         );
-                                        if (context.mounted) {
-                                          Navigator.pop(context); // close sheet
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            const SnackBar(content: Text('Payment installment removed! Balance restored.'), backgroundColor: AppTheme.errorRed),
-                                          );
-                                        }
-                                      } catch (e) {
-                                        if (context.mounted) {
-                                          ScaffoldMessenger.of(context).showSnackBar(
-                                            SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.errorRed),
-                                          );
-                                        }
+                                      }
+                                    } catch (e) {
+                                      if (context.mounted) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.errorRed),
+                                        );
                                       }
                                     }
-                                  },
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.errorRed.withValues(alpha: 0.15),
-                                      borderRadius: BorderRadius.circular(4),
-                                      border: Border.all(color: AppTheme.errorRed.withValues(alpha: 0.3)),
-                                    ),
-                                    child: Text(
-                                      'Undo (${remainingMins}m)',
-                                      style: const TextStyle(color: AppTheme.errorRed, fontSize: 10, fontWeight: FontWeight.bold),
-                                    ),
-                                  ),
-                                )
-                              else
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                                  }
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                                   decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.05),
+                                    color: AppTheme.errorRed.withValues(alpha: 0.15),
                                     borderRadius: BorderRadius.circular(4),
+                                    border: Border.all(color: AppTheme.errorRed.withValues(alpha: 0.3)),
                                   ),
-                                  child: const Text(
-                                    '🔒 Permanent',
-                                    style: TextStyle(color: Colors.white38, fontSize: 9, fontWeight: FontWeight.bold),
+                                  child: Text(
+                                    isPastVendorGraceWindow(time)
+                                        ? 'Undo'
+                                        : 'Undo (${remainingMins}m)',
+                                    style: const TextStyle(color: AppTheme.errorRed, fontSize: 10, fontWeight: FontWeight.bold),
                                   ),
                                 ),
+                              ),
                             ],
                           ),
                         ],
