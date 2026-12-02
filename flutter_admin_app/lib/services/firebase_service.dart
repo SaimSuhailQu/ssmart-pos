@@ -15,8 +15,9 @@ import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/expense.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
-import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
+import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
 import 'package:ssmart_pos_admin/models/item_to_bring.dart';
 
 /// Service class for Firebase Realtime Database operations
@@ -1714,6 +1715,7 @@ class FirebaseService {
         return;
       }
       var netSales = 0.0;
+      final daySales = <Sale>[];
       for (final s in sales!) {
         final d = cashFlowDay(s.timestamp);
         if (d == null) continue;
@@ -1721,6 +1723,7 @@ class FirebaseService {
             d.month == latestDay.month &&
             d.day == latestDay.day) {
           netSales += s.total;
+          daySales.add(s);
         }
       }
       controller.add(
@@ -1732,6 +1735,13 @@ class FirebaseService {
             countedClosingsByDay: countedClosingsByDay(closings!),
           ),
           netSales: netSales,
+          // Same day's sales, same attribution as the Copy Note's
+          // metrics: the card's Cash/Online rows can never disagree
+          // with the hero or the note on this day's split.
+          revenueByPaymentMethod: DashboardMetrics.fromSales(
+            daySales,
+            daysHistory: 1,
+          ).revenueByPaymentMethod,
         ),
       );
     }

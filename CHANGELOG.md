@@ -24,6 +24,15 @@ still reduces tomorrow's opening through the net unless today's count,
 taken after the payment, supersedes it. No writes, no new fields, no
 database or rules changes.
 
+### Payment split rows on the Daily Closing card
+
+The card now shows "Cash (offline)" and "Online / Bank / Card" rows
+directly below "Total sale (incl. drawer cash)", using the same
+payment-method buckets as the Copy Note (one shared predicate set).
+The split is for the same day the card's NET DAILY SALES hero shows:
+the latest closing day's buckets when a closing exists, else today's.
+No khata row: khata stays inside Net Daily Sales only, as before.
+
 ## [2.7.12] — 2026-12-01
 
 ### "Stream has already been listened to" crash fixed (Khata Entry dialog)

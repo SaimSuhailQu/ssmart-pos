@@ -56,4 +56,82 @@ void main() {
       expect(metrics.revenueByPaymentMethod['Card'], 700.0);
     });
   });
+
+  group('payment bucket predicates (Copy Note and card rows share them)', () {
+    test('cash bucket: cash spellings only', () {
+      final map = <String, double>{
+        'Cash': 100.0,
+        'Cash (Tomorrow)': 50.0,
+        'CASH': 25.0,
+        'Online / Bank': 400.0,
+        'Khata (Udhaar)': 6510.0,
+      };
+      expect(cashBucketRevenue(map), 175.0);
+      expect(onlineBucketRevenue(map), 400.0);
+      expect(khataBucketRevenue(map), 6510.0);
+    });
+
+    test('online bucket: online, bank, card, jazz, easy', () {
+      final map = <String, double>{
+        'Online / Bank': 400.0,
+        'JazzCash': 100.0,
+        'EasyPaisa': 50.0,
+        'Card': 200.0,
+        'Bank Transfer': 300.0,
+        'Cash': 100.0,
+      };
+      expect(onlineBucketRevenue(map), 1050.0);
+      expect(cashBucketRevenue(map), 100.0);
+      expect(khataBucketRevenue(map), 0.0);
+    });
+
+    test('khata bucket: khata and credit markers', () {
+      final map = <String, double>{
+        'Khata (Udhaar)': 6510.0,
+        'Store Credit': 200.0,
+        'Cash': 100.0,
+      };
+      expect(khataBucketRevenue(map), 6710.0);
+    });
+
+    test('unmatched methods land in no bucket; empty map is all zeros', () {
+      final map = <String, double>{'Cheque': 500.0};
+      expect(cashBucketRevenue(map), 0.0);
+      expect(onlineBucketRevenue(map), 0.0);
+      expect(khataBucketRevenue(map), 0.0);
+      expect(cashBucketRevenue({}), 0.0);
+      expect(onlineBucketRevenue({}), 0.0);
+      expect(khataBucketRevenue({}), 0.0);
+    });
+
+    test('Dec 1 shape: all-khata day buckets to khata only', () {
+      final metrics = DashboardMetrics.fromSales([
+        _sale(total: 6510, paymentMethod: 'Khata (Udhaar)'),
+      ]);
+      final map = metrics.revenueByPaymentMethod;
+      expect(cashBucketRevenue(map), 0.0);
+      expect(onlineBucketRevenue(map), 0.0);
+      expect(khataBucketRevenue(map), 6510.0);
+    });
+
+    test('mixed day with split legs buckets each leg once', () {
+      final metrics = DashboardMetrics.fromSales([
+        _sale(
+          total: 1000,
+          paymentMethod: 'Split',
+          payments: [
+            PaymentDetail(method: 'Cash', amount: 600),
+            PaymentDetail(method: 'Card', amount: 400),
+          ],
+        ),
+        _sale(total: 2000, paymentMethod: 'Khata (Udhaar)'),
+        _sale(total: 500, paymentMethod: 'JazzCash'),
+      ]);
+      final map = metrics.revenueByPaymentMethod;
+      expect(cashBucketRevenue(map), 600.0);
+      expect(onlineBucketRevenue(map), 900.0);
+      expect(khataBucketRevenue(map), 2000.0);
+      expect(metrics.totalRevenue, 3500.0);
+    });
+  });
 }

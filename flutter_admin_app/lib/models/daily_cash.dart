@@ -800,9 +800,16 @@ class LatestClosingSnapshot {
   final DailyCashSummary summary;
   final double netSales;
 
+  /// Revenue by payment method for [day], split-payment legs attributed
+  /// per leg exactly as in [DashboardMetrics.fromSales] — the Daily
+  /// Closing card's Cash/Online rows. Built from the same day's sales
+  /// as [netSales], so the rows and the hero can never disagree.
+  final Map<String, double> revenueByPaymentMethod;
+
   const LatestClosingSnapshot({
     required this.day,
     required this.summary,
     required this.netSales,
+    required this.revenueByPaymentMethod,
   });
 }

@@ -288,26 +288,11 @@ class _DashboardScreenState extends State<DashboardScreen>
     final timeFormatted =
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
 
-    final cashRev = m.revenueByPaymentMethod.entries
-        .where((e) => e.key.toLowerCase().contains('cash'))
-        .fold<double>(0.0, (sum, e) => sum + e.value);
-    final onlineRev = m.revenueByPaymentMethod.entries
-        .where(
-          (e) =>
-              e.key.toLowerCase().contains('online') ||
-              e.key.toLowerCase().contains('bank') ||
-              e.key.toLowerCase().contains('card') ||
-              e.key.toLowerCase().contains('jazz') ||
-              e.key.toLowerCase().contains('easy'),
-        )
-        .fold<double>(0.0, (sum, e) => sum + e.value);
-    final khataRev = m.revenueByPaymentMethod.entries
-        .where(
-          (e) =>
-              e.key.toLowerCase().contains('khata') ||
-              e.key.toLowerCase().contains('credit'),
-        )
-        .fold<double>(0.0, (sum, e) => sum + e.value);
+    // Buckets are the shared predicates in dashboard_metrics.dart —
+    // the same ones the Daily Closing card rows use.
+    final cashRev = cashBucketRevenue(m.revenueByPaymentMethod);
+    final onlineRev = onlineBucketRevenue(m.revenueByPaymentMethod);
+    final khataRev = khataBucketRevenue(m.revenueByPaymentMethod);
 
     final text = '🏪 *SS MART*\n'
         '📅 *DAILY CLOSING SALES NOTE*\n'
@@ -1157,6 +1142,14 @@ class _DashboardScreenState extends State<DashboardScreen>
         final totalSale = closing == null
             ? null
             : totalSaleInclDrawerCash(closing.summary, closing.netSales);
+        // Payment split for the SAME day the hero shows: the closing
+        // day's buckets when a closing exists, else today's (the hero
+        // falls back to today's revenue then too). Predicates are the
+        // Copy Note's, shared via dashboard_metrics.dart.
+        final splitSource =
+            closing?.revenueByPaymentMethod ?? m.revenueByPaymentMethod;
+        final cashRev = cashBucketRevenue(splitSource);
+        final onlineRev = onlineBucketRevenue(splitSource);
         return Container(
           decoration: GraphiteTheme.cardDecoration,
           padding: const EdgeInsets.all(AppTheme.spacingM),
@@ -1249,6 +1242,11 @@ class _DashboardScreenState extends State<DashboardScreen>
                   totalSale,
                 ),
               ],
+              // Always shown: Rs. 0 in an empty bucket is information.
+              const SizedBox(height: 12),
+              _closingFigureRow('Cash (offline)', cashRev),
+              const SizedBox(height: 8),
+              _closingFigureRow('Online / Bank / Card', onlineRev),
               if (closing != null)
                 _closingBreakdown(closing.summary)
               else ...[

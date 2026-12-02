@@ -1,6 +1,43 @@
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 
+/// Payment-method revenue buckets shared by the Copy Note
+/// (_copyDailySummary) and the Daily Closing card rows: one predicate
+/// set, one source of truth, so the two can never disagree about a
+/// day's split. Keys are matched case-insensitively by substring, and
+/// each bucket sums its own matches independently — exactly as the
+/// Copy Note always has. No built-in method name matches two buckets
+/// at once ('Cash (Tomorrow)' is cash-only; 'Khata (Udhaar)' is
+/// khata-only).
+double cashBucketRevenue(Map<String, double> revenueByPaymentMethod) {
+  return revenueByPaymentMethod.entries
+      .where((e) => e.key.toLowerCase().contains('cash'))
+      .fold<double>(0.0, (sum, e) => sum + e.value);
+}
+
+double onlineBucketRevenue(Map<String, double> revenueByPaymentMethod) {
+  return revenueByPaymentMethod.entries
+      .where(
+        (e) =>
+            e.key.toLowerCase().contains('online') ||
+            e.key.toLowerCase().contains('bank') ||
+            e.key.toLowerCase().contains('card') ||
+            e.key.toLowerCase().contains('jazz') ||
+            e.key.toLowerCase().contains('easy'),
+      )
+      .fold<double>(0.0, (sum, e) => sum + e.value);
+}
+
+double khataBucketRevenue(Map<String, double> revenueByPaymentMethod) {
+  return revenueByPaymentMethod.entries
+      .where(
+        (e) =>
+            e.key.toLowerCase().contains('khata') ||
+            e.key.toLowerCase().contains('credit'),
+      )
+      .fold<double>(0.0, (sum, e) => sum + e.value);
+}
+
 /// Aggregated metrics for the dashboard
 class DashboardMetrics {
   final double totalRevenue;
