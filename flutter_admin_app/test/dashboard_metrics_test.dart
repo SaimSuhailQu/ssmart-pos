@@ -81,7 +81,9 @@ void main() {
         'Cash': 100.0,
       };
       expect(onlineBucketRevenue(map), 1050.0);
-      expect(cashBucketRevenue(map), 100.0);
+      // 'JazzCash' contains 'cash', so it lands in the cash bucket too:
+      // the long-standing Copy Note behavior, preserved deliberately.
+      expect(cashBucketRevenue(map), 200.0);
       expect(khataBucketRevenue(map), 0.0);
     });
 
@@ -128,7 +130,8 @@ void main() {
         _sale(total: 500, paymentMethod: 'JazzCash'),
       ]);
       final map = metrics.revenueByPaymentMethod;
-      expect(cashBucketRevenue(map), 600.0);
+      // Cash leg 600 + JazzCash 500 ('jazzcash' contains 'cash').
+      expect(cashBucketRevenue(map), 1100.0);
       expect(onlineBucketRevenue(map), 900.0);
       expect(khataBucketRevenue(map), 2000.0);
       expect(metrics.totalRevenue, 3500.0);

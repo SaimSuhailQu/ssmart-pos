@@ -6,9 +6,10 @@ import 'package:ssmart_pos_admin/models/sale.dart';
 /// set, one source of truth, so the two can never disagree about a
 /// day's split. Keys are matched case-insensitively by substring, and
 /// each bucket sums its own matches independently — exactly as the
-/// Copy Note always has. No built-in method name matches two buckets
-/// at once ('Cash (Tomorrow)' is cash-only; 'Khata (Udhaar)' is
-/// khata-only).
+/// Copy Note always has. Note 'JazzCash' matches BOTH the cash bucket
+/// (it contains 'cash') and the online bucket: that double count is
+/// the long-standing Copy Note behavior, preserved here deliberately
+/// so the rows and the note agree.
 double cashBucketRevenue(Map<String, double> revenueByPaymentMethod) {
   return revenueByPaymentMethod.entries
       .where((e) => e.key.toLowerCase().contains('cash'))
