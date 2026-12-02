@@ -77,8 +77,10 @@ void main() {
       expect(HeaderTitleGeometry.fitsExpanded(360), isTrue);
     });
 
-    test('narrower than 355px would squeeze (below supported widths)', () {
-      expect(HeaderTitleGeometry.fitsExpanded(355), isFalse);
+    test('355px is the exact-fit boundary; narrower squeezes', () {
+      expect(HeaderTitleGeometry.expandedGap(355), 0);
+      expect(HeaderTitleGeometry.fitsExpanded(355), isTrue);
+      expect(HeaderTitleGeometry.fitsExpanded(354), isFalse);
     });
   });
 
