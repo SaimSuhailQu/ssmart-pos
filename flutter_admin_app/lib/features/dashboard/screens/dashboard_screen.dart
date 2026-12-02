@@ -9,6 +9,7 @@ import 'package:ssmart_pos_admin/core/printing/print_relay_host.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/header_title_geometry.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/dashboard_status_pill.dart';
 import 'package:ssmart_pos_admin/core/widgets/demo_mode_banner.dart';
@@ -75,6 +76,14 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// the controller runs 250 + 4 x 60 = 490 ms).
   late final List<Animation<double>> _headerIconAnimations;
 
+  /// Title slide (Option D): 0 = title block centred in the header,
+  /// 1 = title block at the left edge. Driven by the SAME controller as
+  /// the icon reveal, on its first half (250 ms ease-out), so the block
+  /// travels with the icons and is clear of the icon area before the
+  /// icons reach visible opacity — the toggle-back then returns it to
+  /// dead centre by the same path, with no mid-flight stranding.
+  late final Animation<double> _titleSlideAnimation;
+
   /// Bottom dock (Option A "Slide out"): collapsed to a slim grip strip by
   /// default; the dock slides up out of the strip on tap. Local state only.
   bool _dockExpanded = false;
@@ -120,6 +129,10 @@ class _DashboardScreenState extends State<DashboardScreen>
         ),
       );
     });
+    _titleSlideAnimation = CurvedAnimation(
+      parent: _headerController,
+      curve: const Interval(0.0, 0.5, curve: Curves.easeOut),
+    );
     _dockController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 250),
@@ -224,6 +237,190 @@ class _DashboardScreenState extends State<DashboardScreen>
         _dockController.reverse();
       }
     });
+  }
+
+  /// Option D header (mockup centered-d.png): the title block is centred
+  /// in the full header width while collapsed, and tapping it slides the
+  /// whole block to the left edge while the five action icons slide in on
+  /// the right. The title widget spans the full toolbar width (the AppBar
+  /// has no leading, no actions slot, and zero title spacing), so the
+  /// centred position is the true centre of the bar. The block's left edge
+  /// is [HeaderTitleGeometry.titleLeft] driven by [_titleSlideAnimation]
+  /// — the first half of the same controller that reveals the icons — so
+  /// forward()/reverse() retargeting moves title and icons together and
+  /// the toggle-back returns the block to dead centre by the same path.
+  /// The icons paint above the title: while collapsed they are opacity-0
+  /// and tap-dead underneath the centred block; by the time they reach
+  /// visible opacity the block has already slid clear of their area.
+  Widget _buildHeaderTitle(
+    AuthService authService,
+    FirebaseService firebaseService,
+  ) {
+    return SizedBox(
+      width: double.infinity,
+      height: 48,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final barWidth = constraints.maxWidth;
+          // Built once: the icons subtree (badge stream, popup menu)
+          // must not rebuild on every animation tick.
+          final actionsArea = Positioned(
+            right: 0,
+            top: 0,
+            bottom: 0,
+            width: HeaderTitleGeometry.actionsWidth,
+            child: _buildHeaderActionsArea(authService),
+          );
+          return AnimatedBuilder(
+            animation: _headerController,
+            builder: (context, child) {
+              final left = HeaderTitleGeometry.titleLeft(
+                barWidth: barWidth,
+                slide: _titleSlideAnimation.value,
+              );
+              return Stack(
+                children: [
+                  // Title block: its own tap target, travelling centre
+                  // <-> left edge. Min-width row, so it sizes to its
+                  // content and can never overflow its slot.
+                  Positioned(
+                    left: left,
+                    top: 0,
+                    bottom: 0,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: _toggleHeader,
+                      child: _headerTitleBlock(firebaseService),
+                    ),
+                  ),
+                  // Fixed-width actions area, flush right, exactly as
+                  // before — the expanded state is pixel-identical.
+                  child!,
+                ],
+              );
+            },
+            child: actionsArea,
+          );
+        },
+      ),
+    );
+  }
+
+  /// The SS MART title block, identical in content to the pre-Option-D
+  /// header: logo, "SS MART", live Online row, flipping chevron,
+  /// sacrificial spacer. Only its position moves now.
+  Widget _headerTitleBlock(FirebaseService firebaseService) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          height: 34,
+          width: 34,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            gradient: const LinearGradient(
+              colors: [
+                GraphiteTheme.platinumLight,
+                GraphiteTheme.platinumDeep,
+              ],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: GraphiteTheme.platinum.withValues(alpha: 0.25),
+                blurRadius: 12,
+                offset: const Offset(0, 3),
+              ),
+            ],
+          ),
+          alignment: Alignment.center,
+          child: const Text(
+            'SS',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w900,
+              color: GraphiteTheme.graphiteDeep,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'SS MART',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.6,
+                color: GraphiteTheme.ink,
+              ),
+            ),
+            StreamBuilder<ConnectionStatus>(
+              stream: firebaseService.connectionStatusStream,
+              builder: (context, snapshot) {
+                final status = snapshot.data ?? ConnectionStatus.connecting;
+                final online = status.isOnline;
+                return Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        // Green = good: the online dot reads as a live
+                        // status, not a platinum highlight.
+                        color: online
+                            ? GraphiteTheme.success
+                            : GraphiteTheme.slateDim,
+                        boxShadow: online
+                            ? [
+                                BoxShadow(
+                                  color: GraphiteTheme.success
+                                      .withValues(alpha: 0.8),
+                                  blurRadius: 6,
+                                ),
+                              ]
+                            : null,
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      status.displayName,
+                      style: AppTheme.labelSmall.copyWith(
+                        fontSize: 10,
+                        color: online
+                            ? GraphiteTheme.platinumLight
+                            : GraphiteTheme.slate,
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ],
+        ),
+        const SizedBox(width: 4),
+        // Chevron affordance: flips with the header state so the
+        // tap-to-reveal is discoverable.
+        AnimatedRotation(
+          turns: _headerExpanded ? 0.5 : 0.0,
+          duration: const Duration(milliseconds: 250),
+          curve: Curves.easeOut,
+          child: const Icon(
+            CupertinoIcons.chevron_down,
+            size: 14,
+            color: GraphiteTheme.slate,
+          ),
+        ),
+        // Sacrificial spacer: if the title block is ever squeezed a
+        // few px, this empty space overflows first — the chevron
+        // keeps its own room (see _buildHeaderActionsArea).
+        const SizedBox(width: 6),
+      ],
+    );
   }
 
   void _handleLogout() {
@@ -341,131 +538,20 @@ class _DashboardScreenState extends State<DashboardScreen>
         // header instead of being chopped mid-glyph by the viewport edge.
         backgroundColor: GraphiteTheme.screenBase,
         elevation: 0,
+        // No leading, no trailing actions slot, no title spacing: the
+        // title widget below spans the full toolbar width, so the
+        // centred/left title positions are computed against the whole
+        // bar (see _buildHeaderTitle). The geometry assumes no leading
+        // widget, as the header arithmetic always has.
+        automaticallyImplyLeading: false,
+        titleSpacing: 0,
+        centerTitle: false,
         shape: const Border(
           bottom: BorderSide(
             color: GraphiteTheme.cardBorder,
           ),
         ),
-        title: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _toggleHeader,
-          child: SizedBox(
-            height: 48,
-            child: Row(
-          children: [
-            Container(
-              height: 34,
-              width: 34,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(10),
-                gradient: const LinearGradient(
-                  colors: [
-                    GraphiteTheme.platinumLight,
-                    GraphiteTheme.platinumDeep,
-                  ],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: GraphiteTheme.platinum.withValues(alpha: 0.25),
-                    blurRadius: 12,
-                    offset: const Offset(0, 3),
-                  ),
-                ],
-              ),
-              alignment: Alignment.center,
-              child: const Text(
-                'SS',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w900,
-                  color: GraphiteTheme.graphiteDeep,
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  'SS MART',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.6,
-                    color: GraphiteTheme.ink,
-                  ),
-                ),
-                StreamBuilder<ConnectionStatus>(
-                  stream: firebaseService.connectionStatusStream,
-                  builder: (context, snapshot) {
-                    final status = snapshot.data ?? ConnectionStatus.connecting;
-                    final online = status.isOnline;
-                    return Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Container(
-                          width: 6,
-                          height: 6,
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            // Green = good: the online dot reads as a live
-                            // status, not a platinum highlight.
-                            color: online
-                                ? GraphiteTheme.success
-                                : GraphiteTheme.slateDim,
-                            boxShadow: online
-                                ? [
-                                    BoxShadow(
-                                      color: GraphiteTheme.success
-                                          .withValues(alpha: 0.8),
-                                      blurRadius: 6,
-                                    ),
-                                  ]
-                                : null,
-                          ),
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          status.displayName,
-                          style: AppTheme.labelSmall.copyWith(
-                            fontSize: 10,
-                            color: online
-                                ? GraphiteTheme.platinumLight
-                                : GraphiteTheme.slate,
-                          ),
-                        ),
-                      ],
-                    );
-                  },
-                ),
-              ],
-            ),
-            const SizedBox(width: 4),
-            // Chevron affordance: flips with the header state so the
-            // tap-to-reveal is discoverable.
-            AnimatedRotation(
-              turns: _headerExpanded ? 0.5 : 0.0,
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeOut,
-              child: const Icon(
-                CupertinoIcons.chevron_down,
-                size: 14,
-                color: GraphiteTheme.slate,
-              ),
-            ),
-            // Sacrificial spacer: if the title slot is ever squeezed a
-            // few px, this empty space overflows first — the chevron
-            // keeps its own room (see _buildHeaderActionsArea).
-            const SizedBox(width: 6),
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          _buildHeaderActionsArea(authService),
-        ],
+        title: _buildHeaderTitle(authService, firebaseService),
       ),
       // Primary action + quick actions live in a bottom-docked bar so they
       // never float over (or get overlapped by) dashboard content.
@@ -558,51 +644,40 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   /// Fixed-width header actions area — the v2.7.9 root-cause fix for the
-  /// toggle-back corruption. In v2.7.8 the trailing row's layout width
-  /// changed with the animation: each icon collapsed to zero width when
-  /// its interval value hit exactly 0, while the "TAP SS MART" hint kept
-  /// its full layout width at every opacity (Opacity never shrinks
-  /// layout). Mid-reverse the row measured ~242px (hint + three
-  /// near-invisible icons) against a 393px screen, the toolbar squeezed
-  /// the title slot to ~0, and the title overflowed underneath the
-  /// icons — the title "vanished", the chevron (rightmost title child)
-  /// was covered first, and the row's first icons painted at the
-  /// collapsed title slot on the left edge. Here the area is always
-  /// exactly 5 x 40px = 200px: hint and icons overlay in a Stack and the
-  /// reveal is visual only (opacity + translate, clipped to the area),
-  /// so the title's width is identical at every animation value, in
-  /// both directions. Width arithmetic (title: 34 logo + 8 + ~73 "SS
-  /// MART" + 4 + 14 chevron + 6 spacer = 139; trailing 200; toolbar
-  /// spacing <= 32 worst case): 139 + 200 + 32 = 371 <= 393 with 22px
-  /// spare on the user's phone; at 360px the same worst case is 11px
-  /// over, absorbed by the 6px spacer + transparent icon backgrounds,
-  /// and the ClipRect below stops every icon's -18px slide at the
-  /// area's edge, so the chevron can never be painted over.
+  /// toggle-back corruption, kept verbatim under Option D. In v2.7.8 the
+  /// trailing row's layout width changed with the animation: each icon
+  /// collapsed to zero width when its interval value hit exactly 0, while
+  /// the "TAP SS MART" hint kept its full layout width at every opacity
+  /// (Opacity never shrinks layout). Mid-reverse the row measured ~242px
+  /// against a 393px screen, the toolbar squeezed the title slot to ~0,
+  /// and the title overflowed underneath the icons. Here the area is
+  /// always exactly 5 x 40px = 200px and the reveal is visual only
+  /// (opacity + translate, clipped to the area), so the trailing width
+  /// is identical at every animation value, in both directions. The hint
+  /// is gone under Option D (no room beside a centred title; the title
+  /// itself is the button), so the Stack holds only the icons row.
+  /// Width arithmetic at the expanded end (see HeaderTitleGeometry):
+  /// title 139 + gap + trailing 200 = bar width with 38px spare at
+  /// 393px and 5px spare at 360px — the title is never squeezed. The
+  /// ClipRect below stops every icon's -18px slide at the area's edge.
   Widget _buildHeaderActionsArea(AuthService authService) {
     final actions = _headerActionWidgets(authService);
     return SizedBox(
-      width: 200,
+      width: HeaderTitleGeometry.actionsWidth,
       child: ClipRect(
-        child: Stack(
-          alignment: Alignment.centerRight,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            _headerHint(),
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (int i = 0; i < actions.length; i++)
-                  _staggeredHeaderIcon(i, actions[i]),
-              ],
-            ),
+            for (int i = 0; i < actions.length; i++)
+              _staggeredHeaderIcon(i, actions[i]),
           ],
         ),
       ),
     );
   }
 
-  /// The five header action icons, in order. Built here so the
-  /// fixed-width actions area above can overlay them with the
-  /// "TAP SS MART" hint. Destinations are exactly the v2.7.8 ones.
+  /// The five header action icons, in order. Destinations are exactly the
+  /// v2.7.8 ones.
   List<Widget> _headerActionWidgets(AuthService authService) {
     return [
       _appBarAction(
@@ -722,35 +797,6 @@ class _DashboardScreenState extends State<DashboardScreen>
         ],
       ),
     ];
-  }
-
-  /// "TAP SS MART" hint, overlaid at the right of the fixed-width actions
-  /// area while the icons are hidden; fades out as they slide in, and
-  /// back in as they hide. Opacity only — it never changes size, so the
-  /// trailing row's width stays constant (see _buildHeaderActionsArea).
-  Widget _headerHint() {
-    return AnimatedBuilder(
-      animation: _headerController,
-      builder: (context, child) {
-        final v = _headerController.value;
-        return Opacity(
-          opacity: (1 - v * 2).clamp(0.0, 1.0),
-          child: child,
-        );
-      },
-      child: const Padding(
-        padding: EdgeInsets.only(right: 12),
-        child: Text(
-          'TAP SS MART',
-          style: TextStyle(
-            fontSize: 11,
-            fontWeight: FontWeight.w700,
-            letterSpacing: 1.2,
-            color: GraphiteTheme.slate,
-          ),
-        ),
-      ),
-    );
   }
 
   /// One header action icon in the "Slide out" reveal: slides in from the

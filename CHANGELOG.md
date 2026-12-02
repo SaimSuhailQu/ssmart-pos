@@ -4,6 +4,24 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.17] — 2026-12-02
+
+### Dashboard header: SS MART title centred, slides to the edge (Option D)
+
+The dashboard header title block (SS logo, "SS MART", Online status,
+chevron) now sits centred in the header while collapsed, as picked from
+the rendered mockups. Tapping it slides the whole block to the left edge
+while the five action icons slide in on the right; tapping again slides
+it back to dead centre. The expanded state is unchanged — same icon
+order, destinations, Items to Bring badge, profile menu, and haptics —
+and the "TAP SS MART" hint is gone (no room beside a centred title; the
+title itself is the button).
+
+The slide runs on the first half of the same animation that reveals the
+icons, so title and icons travel together in both directions and the
+toggle-back cannot strand the title mid-flight. Phone only; no desktop,
+schema, or Firebase changes.
+
 ## [2.7.16] — 2026-12-02
 
 ### Daily Closing card: Opening online row
