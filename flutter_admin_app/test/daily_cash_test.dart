@@ -198,6 +198,230 @@ void main() {
     });
   });
 
+  group('counted closing chains the opening', () {
+    // v2.7.13: the cash counted when the mart closes IS the closing
+    // cash, so tomorrow opens with it. Mirrors
+    // tests/dailyCash.test.ts "counted closing chains the opening".
+    final day1 = DateTime(2026, 11, 28);
+    final day2 = DateTime(2026, 11, 29);
+    final day3 = DateTime(2026, 11, 30);
+
+    List<CashFlowEvent> day1Events() => [
+          _event(CashFlowKind.cashSale, day1, 5000,
+              timestamp: DateTime(2026, 11, 28, 10)),
+          _event(CashFlowKind.khataReceived, day1, 1000,
+              timestamp: DateTime(2026, 11, 28, 11)),
+          _event(CashFlowKind.khataLoan, day1, 500,
+              timestamp: DateTime(2026, 11, 28, 12)),
+          _event(CashFlowKind.vendorPayment, day1, 2000,
+              timestamp: DateTime(2026, 11, 28, 13)),
+          _event(CashFlowKind.expense, day1, 300,
+              timestamp: DateTime(2026, 11, 28, 14)),
+        ];
+
+    test('counted closing chains to the next day opening', () {
+      final anchors = {DateTime(2026, 11, 28): 5000.0};
+      final events = day1Events();
+      final s1 = summarizeDailyCash(
+        day1,
+        events,
+        countedClosingsByDay: anchors,
+      );
+      expect(s1.openingCash, 0);
+      expect(s1.closingCash, 3200);
+      expect(s1.countedClosing, 5000);
+      expect(s1.countedDifference, 3200 - 5000);
+      expect(s1.tomorrowOpeningCash, 5000);
+      final s2 = summarizeDailyCash(
+        day2,
+        events,
+        countedClosingsByDay: anchors,
+      );
+      expect(s2.openingCash, 5000);
+      expect(s2.hasHistory, isTrue);
+      expect(s2.closingCash, 5000);
+      expect(s2.tomorrowOpeningCash, 5000);
+    });
+
+    test('no counted closing falls back to the computed chain', () {
+      final events = day1Events();
+      // A counted closing from the prior month never anchors this month.
+      final october = {DateTime(2026, 10, 31): 9999.0};
+      expect(
+        summarizeDailyCash(day2, events, countedClosingsByDay: october)
+            .openingCash,
+        3200,
+      );
+      // A counted closing on a LATER day does not reach back.
+      final later = {day2: 9999.0};
+      final s1 = summarizeDailyCash(
+        day1,
+        events,
+        countedClosingsByDay: later,
+      );
+      expect(s1.openingCash, 0);
+      expect(s1.countedClosing, isNull);
+      // An explicitly empty map is the same fallback.
+      expect(
+        summarizeDailyCash(day2, events, countedClosingsByDay: {})
+            .openingCash,
+        3200,
+      );
+    });
+
+    test('vendor payment today still reduces tomorrow opening when no count exists', () {
+      final events = [
+        ...day1Events(),
+        _event(CashFlowKind.vendorPayment, day1, 1200,
+            timestamp: DateTime(2026, 11, 28, 15)),
+      ];
+      final october = {DateTime(2026, 10, 31): 9999.0};
+      final s = summarizeDailyCash(
+        day2,
+        events,
+        countedClosingsByDay: october,
+      );
+      expect(s.openingCash, 3200 - 1200);
+      expect(s.closingCash, 3200 - 1200);
+    });
+
+    test('with a counted closing, today payment is already reflected in the count', () {
+      final events = [
+        ...day1Events(),
+        _event(CashFlowKind.vendorPayment, day1, 1200,
+            timestamp: DateTime(2026, 11, 28, 15)),
+      ];
+      final anchors = {DateTime(2026, 11, 28): 5000.0};
+      final s = summarizeDailyCash(
+        day2,
+        events,
+        countedClosingsByDay: anchors,
+      );
+      expect(s.openingCash, 5000);
+    });
+
+    test('month-start opening is zero despite a counted November closing', () {
+      final events = [
+        ...day1Events(),
+        _event(CashFlowKind.cashSale, DateTime(2026, 12, 1), 5000,
+            timestamp: DateTime(2026, 12, 1, 10)),
+      ];
+      final anchors = {DateTime(2026, 11, 30): 5000.0};
+      final s1 = summarizeDailyCash(
+        DateTime(2026, 12, 1),
+        events,
+        countedClosingsByDay: anchors,
+      );
+      expect(s1.openingCash, 0);
+      expect(s1.hasHistory, isFalse);
+      expect(s1.closingCash, 5000);
+    });
+
+    test('Dec 1 to Dec 2 worked example: recorded count chains', () {
+      final dec1 = DateTime(2026, 12, 1);
+      final dec2 = DateTime(2026, 12, 2);
+      final events = [
+        _event(CashFlowKind.khataReceived, dec1, 5,
+            timestamp: DateTime(2026, 12, 1, 10)),
+        _event(CashFlowKind.khataLoan, dec1, 600,
+            timestamp: DateTime(2026, 12, 1, 11)),
+      ];
+      final anchors = {dec1: 14300.0};
+      final s1 = summarizeDailyCash(
+        dec1,
+        events,
+        countedClosingsByDay: anchors,
+      );
+      expect(s1.openingCash, 0);
+      expect(s1.net, -595);
+      expect(s1.closingCash, -595);
+      expect(s1.countedClosing, 14300);
+      expect(s1.countedDifference, -595 - 14300);
+      expect(s1.tomorrowOpeningCash, 14300);
+      final s2 = summarizeDailyCash(
+        dec2,
+        events,
+        countedClosingsByDay: anchors,
+      );
+      expect(s2.openingCash, 14300);
+      expect(s2.hasHistory, isTrue);
+      expect(s2.closingCash, 14300);
+      expect(s2.countedClosing, isNull);
+    });
+
+    test('latest counted day anchors; nets after it still count', () {
+      final events = [
+        ...day1Events(),
+        _event(CashFlowKind.cashSale, day2, 100,
+            timestamp: DateTime(2026, 11, 29, 9)),
+      ];
+      final both = {
+        DateTime(2026, 11, 28): 5000.0,
+        DateTime(2026, 11, 29): 9000.0,
+      };
+      expect(
+        summarizeDailyCash(day3, events, countedClosingsByDay: both)
+            .openingCash,
+        9000,
+      );
+      final onlyDay1 = {DateTime(2026, 11, 28): 5000.0};
+      expect(
+        summarizeDailyCash(day3, events, countedClosingsByDay: onlyDay1)
+            .openingCash,
+        5100,
+      );
+    });
+  });
+
+  group('countedClosingsByDay', () {
+    List<DailyClosingModel> closings() => [
+          DailyClosingModel(
+            id: 'c1',
+            date: '2026-11-28',
+            total: 100,
+            cashAmount: 100,
+            timestamp: '2026-11-28T20:00:00',
+          ),
+          DailyClosingModel(
+            id: 'c2',
+            date: '2026-11-28',
+            total: 700,
+            timestamp: '2026-11-28T21:00:00',
+          ),
+          DailyClosingModel(
+            id: 'c3',
+            date: '2026-11-29',
+            total: 0,
+            timestamp: '2026-11-29T21:00:00',
+          ),
+          DailyClosingModel(
+            id: 'c4',
+            date: 'not-a-date',
+            total: 9999,
+            cashAmount: 9999,
+            timestamp: '2026-11-29T21:00:00',
+          ),
+        ];
+
+    test('latest record wins, cash amount preferred, non-positive ignored', () {
+      final map = countedClosingsByDay(closings());
+      expect(map[DateTime(2026, 11, 28)], 700);
+      expect(map.containsKey(DateTime(2026, 11, 29)), isFalse);
+      expect(map.length, 1);
+    });
+
+    test('countedClosingForDay agrees with the map', () {
+      expect(
+        countedClosingForDay(closings(), DateTime(2026, 11, 28)),
+        700,
+      );
+      expect(
+        countedClosingForDay(closings(), DateTime(2026, 11, 29)),
+        isNull,
+      );
+    });
+  });
+
   group('DailyCashAdjustment.fromMap', () {
     test('parses signed amounts and keeps the reason', () {
       final a = DailyCashAdjustment.fromMap('k1', {

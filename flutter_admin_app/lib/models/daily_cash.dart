@@ -10,8 +10,9 @@
 /// MONTHLY RESET: the running balance restarts at Rs. 0 on the 1st
 /// of every month, automatically — pure computation, nothing is
 /// written and nothing is deleted. The opening for any day counts
-/// ONLY events dated from the 1st of that calendar month through
-/// the previous day; the chain never crosses a month boundary.
+/// ONLY events and recorded closings dated from the 1st of that
+/// calendar month through the previous day; the chain never crosses
+/// a month boundary.
 /// Per-day cash in/out figures are unchanged. History views apply
 /// the same rule retroactively (a November day's opening counts
 /// from Nov 1, not from all history).
@@ -25,11 +26,17 @@
 /// - Vendor payments with a cash payment method REMOVE cash; bank/online
 ///   payments do not touch the drawer.
 /// - Expenses are cash OUT of the drawer.
-/// - Opening cash for a day = the net cash of every earlier day IN THE
-///   SAME CALENDAR MONTH (the chain restarts at 0 on the 1st).
-///   Closing cash = opening + today's net.
-///   Tomorrow's opening cash = today's closing cash — so a vendor payment
-///   made today automatically reduces tomorrow's cash.
+/// - Opening cash for a day = the RECORDED (counted) closing cash of the
+///   latest earlier day IN THE SAME CALENDAR MONTH that has one, plus
+///   the net cash of the days after it; when no earlier day in the
+///   month has a counted closing, the opening is the net cash of every
+///   earlier day in the month. The chain restarts at 0 on the 1st: a
+///   counted closing from the prior month never opens the new month.
+///   Closing cash = opening + today's net (the computed closing).
+///   Tomorrow's opening cash = today's RECORDED closing cash when one
+///   exists, else today's computed closing cash — so a vendor payment
+///   made today automatically reduces tomorrow's cash unless today's
+///   count, taken after the payment, supersedes it.
 /// - A missing/legacy payment method counts as cash, matching the
 ///   historical default ('Cash') used by the sale, khata and vendor writers.
 
@@ -160,7 +167,10 @@ class DailyCashSummary {
   final int adjustmentOutCount;
 
   /// The shopkeeper's counted figure from a Daily Closing record, when one
-  /// exists for this day. Shown for comparison only — never part of the math.
+  /// exists for this day. For THIS day it is comparison-only (see
+  /// [countedDifference]); for LATER days it anchors the opening chain
+  /// (see [summarizeDailyCash]): the cash counted at closing IS the
+  /// closing cash tomorrow opens with.
   final double? countedClosing;
 
   /// Today's movements, newest first, for the detail list.
@@ -197,9 +207,11 @@ class DailyCashSummary {
   double get net => totalIn - totalOut;
   double get closingCash => openingCash + net;
 
-  /// Tomorrow's opening cash is today's closing cash.
+  /// Tomorrow's opening cash is today's closing cash: the recorded
+  /// (counted) figure when the mart was counted closed, else the
+  /// computed closing.
   DateTime get tomorrow => DateTime(day.year, day.month, day.day + 1);
-  double get tomorrowOpeningCash => closingCash;
+  double get tomorrowOpeningCash => countedClosing ?? closingCash;
 
   /// Difference between the computed closing and the counted closing, when
   /// a counted figure exists. 0 means the drawer matches the count.
@@ -315,14 +327,24 @@ double cashFromSale(Sale sale) {
 /// in the SAME calendar month build the opening chain; events from
 /// later days are ignored, and events from earlier MONTHS never count:
 /// the running balance restarts at 0 on the 1st of every month.
+///
+/// The opening chain is anchored by RECORDED closings: when
+/// [countedClosingsByDay] holds a counted closing for an earlier day in
+/// the month, the latest such day replaces the computed chain up to and
+/// including itself — the cash counted at closing IS that day's closing
+/// cash, so the opening is the counted figure plus the nets of the days
+/// after it. With no counted day, the opening is the computed chain:
+/// the net cash of every earlier day in the month. [countedClosing]
+/// (the target day's own display figure) is taken from the map when
+/// not passed explicitly.
 DailyCashSummary summarizeDailyCash(
   DateTime day,
   List<CashFlowEvent> allEvents, {
   double? countedClosing,
+  Map<DateTime, double>? countedClosingsByDay,
 }) {
   final dayStart = DateTime(day.year, day.month, day.day);
   final monthStart = DateTime(day.year, day.month, 1);
-  var opening = 0.0;
   var hasHistory = false;
 
   var cashSales = 0.0;
@@ -346,6 +368,8 @@ DailyCashSummary summarizeDailyCash(
           ? e.amount // signed as stored
           : (e.kind.isIn ? e.amount : -e.amount);
 
+  // Net cash per earlier day in this month, for the opening chain.
+  final netsByDay = <DateTime, double>{};
   for (final e in allEvents) {
     if (_isBeforeDay(e.day, dayStart)) {
       // The chain never crosses a month boundary: an event from an
@@ -353,7 +377,8 @@ DailyCashSummary summarizeDailyCash(
       // one recorded late, after the new month began.
       if (_isBeforeDay(e.day, monthStart)) continue;
       hasHistory = true;
-      opening += signed(e);
+      final d = DateTime(e.day.year, e.day.month, e.day.day);
+      netsByDay[d] = (netsByDay[d] ?? 0.0) + signed(e);
     } else if (_isSameDay(e.day, dayStart)) {
       todays.add(e);
       if (e.kind == CashFlowKind.cashSale) {
@@ -392,6 +417,38 @@ DailyCashSummary summarizeDailyCash(
     return tb.compareTo(ta);
   });
 
+  // The recorded closing anchors the chain: the latest earlier day in
+  // this month with a counted closing replaces the computed chain up
+  // to and including itself — the cash counted at closing IS the
+  // closing cash. Only the nets of the days after it still count
+  // toward this opening. With no counted day, the opening is the
+  // computed chain: every earlier net in the month, as before.
+  final anchors = <DateTime, double>{};
+  if (countedClosingsByDay != null) {
+    for (final entry in countedClosingsByDay.entries) {
+      final d = DateTime(entry.key.year, entry.key.month, entry.key.day);
+      anchors[d] = entry.value;
+    }
+  }
+  var opening = 0.0;
+  DateTime? anchor;
+  for (final d in anchors.keys) {
+    if (_isBeforeDay(d, dayStart) && !_isBeforeDay(d, monthStart)) {
+      if (anchor == null || d.isAfter(anchor)) anchor = d;
+    }
+  }
+  if (anchor != null) {
+    opening = anchors[anchor]!;
+    hasHistory = true;
+    for (final entry in netsByDay.entries) {
+      if (entry.key.isAfter(anchor)) opening += entry.value;
+    }
+  } else {
+    for (final net in netsByDay.values) {
+      opening += net;
+    }
+  }
+
   return DailyCashSummary(
     day: dayStart,
     openingCash: opening,
@@ -409,10 +466,37 @@ DailyCashSummary summarizeDailyCash(
     adjustmentInCount: adjustmentInCount,
     adjustmentsOut: adjustmentsOut,
     adjustmentOutCount: adjustmentOutCount,
-    countedClosing: countedClosing,
+    countedClosing: countedClosing ?? anchors[dayStart],
     todaysEvents: todays,
     hasHistory: hasHistory,
   );
+}
+
+/// The recorded (counted) closing for every day that has one, keyed by
+/// local calendar day. Latest Daily Closing record per day wins; the
+/// figure is the record's cash amount when positive, else its total —
+/// only when positive. This is the chain-anchor map for
+/// [summarizeDailyCash]: a day's counted closing is the closing cash
+/// the next day opens with.
+Map<DateTime, double> countedClosingsByDay(
+  List<DailyClosingModel> closings,
+) {
+  final latestByDay = <DateTime, DailyClosingModel>{};
+  for (final c in closings) {
+    final d = closingDateKeyDay(c.date);
+    if (d == null) continue;
+    final prev = latestByDay[d];
+    if (prev == null || c.timestamp.compareTo(prev.timestamp) > 0) {
+      latestByDay[d] = c;
+    }
+  }
+  final map = <DateTime, double>{};
+  for (final entry in latestByDay.entries) {
+    final v =
+        entry.value.cashAmount > 0 ? entry.value.cashAmount : entry.value.total;
+    if (v > 0) map[entry.key] = v;
+  }
+  return map;
 }
 
 /// The local calendar day of a stored timestamp, or null when it cannot
@@ -544,23 +628,14 @@ List<CashFlowEvent> buildCashFlowEvents({
 
 /// The counted figure from the latest Daily Closing record for [day],
 /// or null when no closing was recorded that day. Closing records carry
-/// a 'YYYY-MM-DD' date key; [day] is a local calendar day.
+/// a 'YYYY-MM-DD' date key; [day] is a local calendar day. Delegates to
+/// [countedClosingsByDay] so the latest-record rule lives in one place.
 double? countedClosingForDay(
   List<DailyClosingModel> closings,
   DateTime day,
 ) {
-  final dayKey =
-      '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
-  DailyClosingModel? latest;
-  for (final c in closings) {
-    if (c.date != dayKey) continue;
-    if (latest == null || c.timestamp.compareTo(latest.timestamp) > 0) {
-      latest = c;
-    }
-  }
-  if (latest == null) return null;
-  final v = latest.cashAmount > 0 ? latest.cashAmount : latest.total;
-  return v > 0 ? v : null;
+  return countedClosingsByDay(closings)[
+      DateTime(day.year, day.month, day.day)];
 }
 
 /// Parses a Daily Closing 'YYYY-MM-DD' date key into a local calendar

@@ -1471,10 +1471,12 @@ class FirebaseService {
         customerNames: names,
         adjustments: adjustments!,
       );
-      final counted = countedClosingForDay(closings!, dayStart);
-
       controller.add(
-        summarizeDailyCash(dayStart, events, countedClosing: counted),
+        summarizeDailyCash(
+          dayStart,
+          events,
+          countedClosingsByDay: countedClosingsByDay(closings!),
+        ),
       );
     }
 
@@ -1727,7 +1729,7 @@ class FirebaseService {
           summary: summarizeDailyCash(
             latestDay,
             events,
-            countedClosing: countedClosingForDay(closings!, latestDay),
+            countedClosingsByDay: countedClosingsByDay(closings!),
           ),
           netSales: netSales,
         ),

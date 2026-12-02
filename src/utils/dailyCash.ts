@@ -294,12 +294,51 @@ function signed(e: CashFlowEvent): number {
     : -e.amount;
 }
 
+/** The recorded (counted) closing for every day that has one, keyed by
+ * local day (YYYY-MM-DD). Latest Daily Closing record per day wins;
+ * the figure is the record's cash amount when positive, else its
+ * total — only when positive. This is the chain-anchor map for
+ * `summarizeDailyCash`: a day's counted closing is the closing cash
+ * the next day opens with. Mirrors the phone's
+ * `countedClosingsByDay` in `lib/models/daily_cash.dart`. */
+export function countedClosingsByDay(
+  closings: DailyCashRows['closings'],
+): Map<string, number> {
+  const latest = new Map<string, DailyCashRows['closings'][number]>();
+  for (const c of closings) {
+    // Only well-formed YYYY-MM-DD keys anchor the chain, mirroring the
+    // phone's closingDateKeyDay validation.
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(c.date)) continue;
+    const m = Number(c.date.slice(5, 7));
+    const d = Number(c.date.slice(8, 10));
+    if (m < 1 || m > 12 || d < 1 || d > 31) continue;
+    const prev = latest.get(c.date);
+    if (prev === undefined || c.timestamp > prev.timestamp) {
+      latest.set(c.date, c);
+    }
+  }
+  const map = new Map<string, number>();
+  for (const [date, c] of latest) {
+    const v = c.cash_amount > 0 ? c.cash_amount : c.total;
+    if (v > 0) map.set(date, v);
+  }
+  return map;
+}
+
 /** Summarize one day from the full event history. Events from earlier
  * days in the SAME calendar month build the opening chain; events
  * from later days are ignored, and events from earlier MONTHS never
  * count: the running balance restarts at 0 on the 1st of every month.
- * The counted figure is the latest Daily Closing record for the day:
- * its cash amount when positive, else its total, only when positive. */
+ *
+ * The opening chain is anchored by RECORDED closings: when an earlier
+ * day in the month has a counted closing, the latest such day
+ * replaces the computed chain up to and including itself — the cash
+ * counted at closing IS that day's closing cash, so the opening is
+ * the counted figure plus the nets of the days after it. With no
+ * counted day, the opening is the computed chain: the net cash of
+ * every earlier day in the month. The counted figure is the latest
+ * Daily Closing record for the day: its cash amount when positive,
+ * else its total, only when positive. */
 export function summarizeDailyCash(
   day: string,
   allEvents: CashFlowEvent[],
@@ -307,8 +346,10 @@ export function summarizeDailyCash(
 ): DailyCashSummary {
   // Day keys are YYYY-MM-DD, so string comparison is chronological.
   const monthStart = `${day.slice(0, 8)}01`;
-  let opening = 0;
   let hasHistory = false;
+
+  // Net cash per earlier day in this month, for the opening chain.
+  const netsByDay = new Map<string, number>();
 
   let cashSales = 0;
   let cashSaleCount = 0;
@@ -332,7 +373,7 @@ export function summarizeDailyCash(
       // earlier month never enters this month's opening — not even
       // one recorded late, after the new month began.
       if (e.day < monthStart) continue;
-      opening += signed(e);
+      netsByDay.set(e.day, (netsByDay.get(e.day) ?? 0) + signed(e));
       hasHistory = true;
     } else if (e.day === day) {
       todays.push(e);
@@ -378,15 +419,30 @@ export function summarizeDailyCash(
   };
   todays.sort((a, b) => timeOf(b.timestamp) - timeOf(a.timestamp));
 
-  let countedClosing: number | null = null;
-  let latest: DailyCashRows['closings'][number] | null = null;
-  for (const c of closings) {
-    if (c.date !== day) continue;
-    if (latest === null || c.timestamp > latest.timestamp) latest = c;
+  const countedByDay = countedClosingsByDay(closings);
+  const countedClosing = countedByDay.get(day) ?? null;
+
+  // The recorded closing anchors the chain: the latest earlier day in
+  // this month with a counted closing replaces the computed chain up
+  // to and including itself — the cash counted at closing IS the
+  // closing cash. Only the nets of the days after it still count
+  // toward this opening. With no counted day, the opening is the
+  // computed chain: every earlier net in the month, as before.
+  let opening = 0;
+  let anchor: string | null = null;
+  for (const key of countedByDay.keys()) {
+    if (key >= monthStart && key < day) {
+      if (anchor === null || key > anchor) anchor = key;
+    }
   }
-  if (latest !== null) {
-    const v = latest.cash_amount > 0 ? latest.cash_amount : latest.total;
-    if (v > 0) countedClosing = v;
+  if (anchor !== null) {
+    opening = countedByDay.get(anchor)!;
+    hasHistory = true;
+    for (const [key, net] of netsByDay) {
+      if (key > anchor) opening += net;
+    }
+  } else {
+    for (const net of netsByDay.values()) opening += net;
   }
 
   const totalIn = cashSales + khataReceived + adjustmentsIn;
@@ -418,7 +474,7 @@ export function summarizeDailyCash(
     totalOut,
     net,
     closingCash,
-    tomorrowOpeningCash: closingCash,
+    tomorrowOpeningCash: countedClosing ?? closingCash,
     countedDifference:
       countedClosing === null ? null : countedClosing - closingCash,
   };

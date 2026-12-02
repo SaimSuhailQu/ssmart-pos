@@ -4,6 +4,26 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.13] — 2026-12-02
+
+### Recorded closing cash chains to tomorrow's opening
+
+The cash counted when the mart closes IS the closing cash, on both the
+phone and the laptop. Tomorrow now opens with the recorded (counted)
+closing of the latest earlier day in the same month that has one, plus
+the net cash of the days after it; when no earlier day in the month
+was counted, the opening is the computed chain as before (net cash of
+every earlier day in the month). Worked example: Dec 1 counted Rs.
+14,300 (computed closing was Rs. −595) → Dec 2 opens at Rs. 14,300.
+The monthly reset is unchanged: the 1st still opens at Rs. 0 whatever
+the prior month-end count was, and the prior month stays as a summary.
+No display meanings changed: Expected, Counted, the difference chip,
+and the "Total sale (incl. drawer cash)" row keep their existing
+formulas — only the chain source changed. A vendor payment today
+still reduces tomorrow's opening through the net unless today's count,
+taken after the payment, supersedes it. No writes, no new fields, no
+database or rules changes.
+
 ## [2.7.12] — 2026-12-01
 
 ### "Stream has already been listened to" crash fixed (Khata Entry dialog)
