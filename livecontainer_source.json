@@ -25,6 +25,15 @@
   ],
   "news": [
     {
+      "title": "SSmart POS v2.7.15 Released!",
+      "identifier": "release-v2.7.15",
+      "caption": "SSmart POS v2.7.15 Update \u2014 Old vendor records now open with an admin password instead of a 30-minute lock; backdated Pay / Add Bill / Create PO entry dates",
+      "date": "2026-12-02",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
+    {
       "title": "SSmart POS v2.7.14 Released!",
       "identifier": "release-v2.7.14",
       "caption": "SSmart POS v2.7.14 Update \u2014 Cash/Online rows show the closing entry\u2019s cash/online split",
