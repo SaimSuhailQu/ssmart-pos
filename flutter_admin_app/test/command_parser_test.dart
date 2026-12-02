@@ -11,6 +11,7 @@ void main() {
   const vendors = [
     NameEntry('v1', 'Walls Merchant'),
     NameEntry('v2', 'Nestle Distributor'),
+    NameEntry('v3', 'Coca cola falak naz bhai'),
   ];
 
   test('loan with full name', () {
@@ -80,5 +81,153 @@ void main() {
   test('unknown action', () {
     final p = parser.parse('jamshad mamu 700', customers: customers);
     expect(p.action, CommandAction.unknown);
+  });
+
+  test('vendor payment basic, default Cash', () {
+    final p = parser.parse('falak naz pay 3000',
+        customers: customers, vendors: vendors);
+    expect(p.action, CommandAction.vendorPayment);
+    expect(p.entityName, 'Coca cola falak naz bhai');
+    expect(p.amount, 3000);
+    expect(p.method, 'Cash');
+    expect(p.entryDate, isNull);
+    expect(p.confident, true);
+  });
+
+  test('vendor payment with trailing method word', () {
+    final p = parser.parse('paid coca cola 3000 cash',
+        customers: customers, vendors: vendors);
+    expect(p.action, CommandAction.vendorPayment);
+    expect(p.entityName, 'Coca cola falak naz bhai');
+    expect(p.method, 'Cash');
+  });
+
+  test('vendor payment cash tomorrow', () {
+    final p = parser.parse('pay walls merchant 3000 cash tomorrow',
+        vendors: vendors);
+    expect(p.action, CommandAction.vendorPayment);
+    expect(p.method, 'Cash (Tomorrow)');
+  });
+
+  test('vendor payment tomorrow alone means Cash (Tomorrow)', () {
+    final p = parser.parse('pay falak naz 3000 tomorrow', vendors: vendors);
+    expect(p.method, 'Cash (Tomorrow)');
+  });
+
+  test('vendor payment bank transfer', () {
+    final p = parser.parse('pay nestle distributor 5000 bank transfer',
+        vendors: vendors);
+    expect(p.method, 'Bank Transfer');
+  });
+
+  test('vendor payment jazzcash and easypaisa', () {
+    expect(
+        parser.parse('pay nestle 5000 jazzcash', vendors: vendors).method,
+        'JazzCash');
+    expect(
+        parser.parse('pay nestle 5000 easypaisa', vendors: vendors).method,
+        'EasyPaisa');
+  });
+
+  test('vendor payment cheque', () {
+    final p =
+        parser.parse('pay nestle 5000 cheque', vendors: vendors);
+    expect(p.method, 'Cheque');
+  });
+
+  test('vendor payment roman urdu ada', () {
+    final p = parser.parse('falak naz ada 3000', vendors: vendors);
+    expect(p.action, CommandAction.vendorPayment);
+    expect(p.entityName, 'Coca cola falak naz bhai');
+  });
+
+  test('vendor payment method word in the middle', () {
+    final p =
+        parser.parse('pay falak naz cash 3000', vendors: vendors);
+    expect(p.action, CommandAction.vendorPayment);
+    expect(p.method, 'Cash');
+  });
+
+  test('vendor bill when name matches a vendor', () {
+    final p = parser.parse('coca cola bill 8520',
+        customers: customers, vendors: vendors);
+    expect(p.action, CommandAction.vendorBill);
+    expect(p.entityName, 'Coca cola falak naz bhai');
+    expect(p.amount, 8520);
+    expect(p.confident, true);
+  });
+
+  test('bill with no vendor match stays an expense', () {
+    final p = parser.parse('electricity bill 2500',
+        customers: customers, vendors: vendors);
+    expect(p.action, CommandAction.expense);
+    expect(p.amount, 2500);
+    expect(p.confident, true);
+  });
+
+  test('bill with empty vendor list stays an expense', () {
+    final p = parser.parse('electricity bill 2500');
+    expect(p.action, CommandAction.expense);
+  });
+
+  test('yesterday books the entry on the previous day', () {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final p = parser.parse('falak naz pay 3000 yesterday', vendors: vendors);
+    expect(p.action, CommandAction.vendorPayment);
+    expect(p.entryDate, today.subtract(const Duration(days: 1)));
+  });
+
+  test('explicit date DD-MM-YYYY', () {
+    final p = parser.parse('falak naz pay 3000 02-12-2026', vendors: vendors);
+    expect(p.entryDate, DateTime(2026, 12, 2));
+  });
+
+  test('explicit date YYYY-MM-DD', () {
+    final p = parser.parse('falak naz pay 3000 2026-12-02', vendors: vendors);
+    expect(p.entryDate, DateTime(2026, 12, 2));
+  });
+
+  test('future date is refused', () {
+    final p = parser.parse('falak naz pay 3000 02-12-2099', vendors: vendors);
+    expect(p.action, CommandAction.unknown);
+    expect(p.confident, false);
+  });
+
+  test('impossible date is refused', () {
+    final p = parser.parse('falak naz pay 3000 30-02-2026', vendors: vendors);
+    expect(p.action, CommandAction.unknown);
+    expect(p.confident, false);
+  });
+
+  test('fixed vendor needs no name for pay', () {
+    const fixed = NameEntry('v3', 'Coca cola falak naz bhai');
+    final p = parser.parse('pay 3000 cash', fixedVendor: fixed);
+    expect(p.action, CommandAction.vendorPayment);
+    expect(p.entityName, 'Coca cola falak naz bhai');
+    expect(p.method, 'Cash');
+    expect(p.confident, true);
+  });
+
+  test('fixed vendor bill needs no name', () {
+    const fixed = NameEntry('v3', 'Coca cola falak naz bhai');
+    final p = parser.parse('bill 8520', fixedVendor: fixed);
+    expect(p.action, CommandAction.vendorBill);
+    expect(p.entityName, 'Coca cola falak naz bhai');
+    expect(p.confident, true);
+  });
+
+  test('payment received phrase is still wasool, not a vendor payment', () {
+    final p = parser.parse('payment received jamshad mamu 700',
+        customers: customers, vendors: vendors);
+    expect(p.action, CommandAction.khataWasool);
+    expect(p.entityName, 'Jamshad Mamu');
+  });
+
+  test('customer name with payment word and no vendor match is unknown', () {
+    final p = parser.parse('jamshad mamu payment 700',
+        customers: customers, vendors: vendors);
+    expect(p.action, CommandAction.unknown);
+    expect(p.confident, false);
   });
 }

@@ -91,21 +91,27 @@ class AiCommandInterpreter {
       String text, List<NameEntry> customers, List<NameEntry> vendors) {
     final custNames = customers.map((e) => e.name).take(80).join(', ');
     final vendNames = vendors.map((e) => e.name).take(80).join(', ');
+    final now = DateTime.now();
+    final todayIso =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
     return '''
 You interpret short shop-accounting commands (English / Roman Urdu mix).
 Return JSON ONLY, no other text, no markdown, exactly this shape:
-{"action":"loan|wasool|order|expense","name":"<person or vendor or expense label>","amount":123.45}
+{"action":"loan|wasool|order|vendorPayment|vendorBill|expense","name":"<person or vendor or expense label>","amount":123.45,"method":"<payment method or empty>","date":"<YYYY-MM-DD or empty>"}
 
 Actions:
 - "loan": udhaar diya — customer takes goods on credit (they owe MORE). Keywords: loan, udhaar, udhar, qarza.
 - "wasool": payment RECEIVED from customer (they owe LESS). Keywords: wasool, received, jama.
 - "order": purchase order TO a vendor (shop owes vendor). Keywords: order, maal.
-- "expense": shop kharcha (rent, bills, salary, chai).
+- "vendorPayment": payment made TO a vendor (shop owes vendor LESS). Keywords: pay, paid, ada. "method" is one of Cash, Cash (Tomorrow), Bank Transfer, JazzCash, EasyPaisa, Cheque — default Cash when the command names none.
+- "vendorBill": a bill/delivery FROM a vendor, added to what the shop owes. Keywords: bill, invoice — only when the name matches a known vendor below.
+- "expense": shop kharcha (rent, bills, salary, chai). A "bill" for something that is NOT a known vendor is an expense, not a vendorBill.
 
 Rules:
 - amount is a number, no commas, no currency words.
 - name: use the exact spelling from the known lists below when it matches someone; otherwise copy what the user wrote.
-- If the command is nonsense, return {"action":"unknown","name":"","amount":0}.
+- date: only when the command mentions a past date ("yesterday" = the day before today, $todayIso) or an explicit date; otherwise empty. Never a future date.
+- If the command is nonsense, return {"action":"unknown","name":"","amount":0,"method":"","date":""}.
 
 Known customers: $custNames
 Known vendors: $vendNames
@@ -118,10 +124,14 @@ Command: "$text"''';
     if (m == null) return null;
     try {
       final j = jsonDecode(m.group(0)!) as Map<String, dynamic>;
-      final action = switch ((j['action'] as String?)?.toLowerCase()) {
+      final actionKey =
+          (j['action'] as String?)?.toLowerCase().replaceAll(RegExp(r'[_\-\s]'), '');
+      final action = switch (actionKey) {
         'loan' => CommandAction.khataLoan,
         'wasool' => CommandAction.khataWasool,
         'order' => CommandAction.vendorOrder,
+        'vendorpayment' => CommandAction.vendorPayment,
+        'vendorbill' => CommandAction.vendorBill,
         'expense' => CommandAction.expense,
         _ => CommandAction.unknown,
       };
@@ -132,10 +142,39 @@ Command: "$text"''';
         action: action,
         rawName: (j['name'] as String? ?? '').trim(),
         amount: amount,
+        method: _canonicalMethod(j['method'] as String?),
+        entryDate: _parsePastDate(j['date'] as String?),
       );
     } catch (_) {
       return null;
     }
+  }
+
+  /// Canonicalises a model-returned method string to one of the six
+  /// Pay-dialog values; null when absent or unrecognised (caller
+  /// defaults to Cash).
+  static String? _canonicalMethod(String? raw) {
+    if (raw == null) return null;
+    final norm = raw.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '');
+    for (final m in vendorPaymentMethods) {
+      if (m.toLowerCase().replaceAll(RegExp(r'[^a-z]'), '') == norm) {
+        return m;
+      }
+    }
+    return null;
+  }
+
+  /// Parses a YYYY-MM-DD date, accepting only today or earlier; null
+  /// for anything absent, malformed, or in the future.
+  static DateTime? _parsePastDate(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final dt = DateTime.tryParse(raw.trim());
+    if (dt == null) return null;
+    final day = DateTime(dt.year, dt.month, dt.day);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (day.isAfter(today)) return null;
+    return day;
   }
 }
 
@@ -143,8 +182,20 @@ class AiInterpretation {
   final CommandAction action;
   final String rawName;
   final double amount;
-  const AiInterpretation(
-      {required this.action, required this.rawName, required this.amount});
+
+  /// Canonical vendor payment method, vendorPayment only.
+  final String? method;
+
+  /// Book date, date-only local, today or earlier; null means today.
+  final DateTime? entryDate;
+
+  const AiInterpretation({
+    required this.action,
+    required this.rawName,
+    required this.amount,
+    this.method,
+    this.entryDate,
+  });
 }
 
 class AiAuthException implements Exception {}

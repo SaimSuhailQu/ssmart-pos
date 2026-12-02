@@ -4,6 +4,49 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.20] — 2026-12-03
+
+### Full AI command bar: vendor payments, vendor bills, duplicate warnings
+
+Quick Entry (⚡) now understands vendor payments and vendor bills, not
+just khata, orders, and expenses. Type "falak naz pay 3000 cash",
+"paid coca cola 3000 cash tomorrow", or "coca cola bill 8520" and the
+live preview shows exactly what will be written, with the payment
+method and the book date editable before confirming. Method words
+(Cash, Cash Tomorrow, Bank Transfer, JazzCash, EasyPaisa, Cheque) work
+before or after the amount, and "yesterday" or an explicit DD-MM-YYYY
+/ YYYY-MM-DD date books the entry on that day (past dates stamp at
+noon local, the same rule the dialogs use; future dates are refused).
+"Bill" is disambiguated by name: a name matching a vendor becomes a
+vendor bill on that vendor's open PO, anything else stays a shop
+expense, as before. The rule parser runs first (offline, free,
+private); Gemini remains the fallback only for phrasing the rules
+miss, and now covers the new actions too. Nothing ever writes without
+the confirm screen.
+
+A "Type a command…" row inside the vendor PO details sheet does the
+same for the OPEN PO only — the vendor is fixed, so "pay 3000 cash"
+and "bill 8520" need no name. Writes go through the exact Pay / Add
+Bill service methods, so transaction protection, recomputed totals,
+and backdate rules are identical to the dialogs. Create-only.
+
+Duplicate logic: before confirming, the app checks the typed entry
+against what is already recorded — same day, same amount, same method
+for vendor payments; same day and amount for bills; same day, amount,
+and direction for khata; same day, amount, and label for expenses. A
+match shows a "Possible duplicate" warning naming the existing entry,
+and Confirm stays gated until "Add anyway" is ticked. A warning never
+auto-rejects or silently skips anything.
+
+### Vendor sheet scrolls like the expenses sheets
+
+The PO details sheet previously kept its header, totals, and action
+bar fixed while only the entries list scrolled, which could squeeze
+or strand content on short screens and trap the command row behind
+the keyboard. The whole sheet now scrolls as one view with
+keyboard-aware bottom padding, matching the expenses add-sheet
+pattern. No redesign; all content is reachable by scrolling.
+
 ## [2.7.19] — 2026-12-02
 
 ### Bulk import of vendor bills & payments (phone)

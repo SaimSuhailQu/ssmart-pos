@@ -5,10 +5,12 @@ import 'package:provider/provider.dart';
 
 import '../../../core/commands/command_parser.dart';
 import '../../../core/commands/ai_interpreter.dart';
+import '../../../core/commands/duplicate_check.dart';
 import '../../../core/theme/graphite_theme.dart';
 import '../../../core/widgets/pressable.dart';
 import '../../../core/widgets/success_overlay.dart';
 import '../../../core/widgets/haptics.dart';
+import '../../../models/vendor.dart';
 import '../../../services/firebase_service.dart';
 import 'quick_entry_settings_screen.dart';
 
@@ -33,6 +35,11 @@ class QuickEntryScreen extends StatefulWidget {
         return CommandAction.khataWasool;
       case 'order':
         return CommandAction.vendorOrder;
+      case 'pay':
+      case 'payment':
+        return CommandAction.vendorPayment;
+      case 'bill':
+        return CommandAction.vendorBill;
       case 'expense':
         return CommandAction.expense;
       default:
@@ -57,12 +64,47 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
   /// before). Non-cash methods flow through khataEntryMovesCash in
   /// Daily Cash, so a bank/wallet Wasool adds no drawer cash.
   String _paymentMethod = 'Cash';
+
+  /// Vendor payment method (one of the six Pay-dialog values) and book
+  /// date for vendorPayment/vendorBill commands. Both come from the
+  /// parsed command and stay editable on the confirm screen.
+  String _vendorMethod = 'Cash';
+  DateTime _entryDate = _today();
+
+  /// Duplicate warning for the current parse, if the typed entry looks
+  /// like one already recorded. Null = no warning (or check pending /
+  /// failed, which fails open — never blocks on a read error).
+  DuplicateHit? _duplicateWarning;
+  bool _duplicateAck = false;
+  int _dupGen = 0;
+
+  /// POs of the currently parsed vendor, cached per vendor id so the
+  /// duplicate check and the write target share one one-shot read.
+  List<PurchaseOrderModel> _vendorPOs = [];
+  String? _vendorPOsKey;
+
   bool _loadingNames = true;
   bool _executing = false;
   bool _aiThinking = false;
   bool _aiUsed = false;
   String? _aiError;
   String? _chosenCandidate; // disambiguation override
+
+  static DateTime _today() {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day);
+  }
+
+  static String _fmtAmount(double v) =>
+      v.toStringAsFixed(v.truncateToDouble() == v ? 0 : 2);
+
+  static String _fmtDate(DateTime d) =>
+      '${d.day} ${_months[d.month - 1]} ${d.year}';
+
+  static const _months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
 
   @override
   void initState() {
@@ -108,7 +150,11 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
     );
     // candidate override from disambiguation tap
     if (_chosenCandidate != null && parsed.candidates.contains(_chosenCandidate)) {
-      final pool = parsed.action == CommandAction.vendorOrder ? _vendors : _customers;
+      final pool = parsed.action == CommandAction.vendorOrder ||
+              parsed.action == CommandAction.vendorPayment ||
+              parsed.action == CommandAction.vendorBill
+          ? _vendors
+          : _customers;
       final alt = pool.firstWhere((e) => e.name == _chosenCandidate,
           orElse: () => NameEntry('', ''));
       if (alt.id.isNotEmpty) {
@@ -120,6 +166,8 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
           preview: parsed.preview.replaceFirst(
               parsed.entityName ?? '', alt.name),
           confident: true,
+          method: parsed.method,
+          entryDate: parsed.entryDate,
         );
       }
     } else if (_chosenCandidate != null) {
@@ -133,8 +181,144 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
           _aiUsed = false;
           _aiError = null;
         }
+        // a new command resets the duplicate warning + acknowledgement
+        _duplicateWarning = null;
+        _duplicateAck = false;
+        if (parsed.method != null) _vendorMethod = parsed.method!;
+        _entryDate = parsed.entryDate ?? _today();
       });
+      if (parsed.confident) _scheduleDuplicateCheck();
     }
+  }
+
+  void _scheduleDuplicateCheck() {
+    final gen = ++_dupGen;
+    Future.delayed(const Duration(milliseconds: 400), () {
+      if (gen == _dupGen && mounted) _checkDuplicate(gen);
+    });
+  }
+
+  /// Warns when the typed entry looks like one already recorded. Reads
+  /// are one-shot (.first) and cached per vendor; any failure fails open
+  /// (no warning) so a read error can never block a genuine entry.
+  Future<void> _checkDuplicate(int gen) async {
+    final p = _parsed;
+    if (p == null || !p.confident || p.amount == null) return;
+    DuplicateHit? hit;
+    try {
+      final svc = context.read<FirebaseService>();
+      switch (p.action) {
+        case CommandAction.vendorPayment:
+        case CommandAction.vendorBill:
+          final pos = await _vendorPOsFor(p.entityId!, p.entityName!);
+          if (gen != _dupGen || !mounted) return;
+          for (final po in pos) {
+            hit = p.action == CommandAction.vendorPayment
+                ? findVendorPaymentDuplicate(
+                    payments: po.payments,
+                    amount: p.amount!,
+                    date: _entryDate,
+                    method: _vendorMethod,
+                    poLabel: 'PO #${po.id}',
+                  )
+                : findVendorBillDuplicate(
+                    entries: po.orderEntries,
+                    amount: p.amount!,
+                    date: _entryDate,
+                    poLabel: 'PO #${po.id}',
+                  );
+            if (hit != null) break;
+          }
+          break;
+        case CommandAction.khataLoan:
+        case CommandAction.khataWasool:
+          final entries = await svc.getCustomerKhataStream(p.entityId!).first;
+          if (gen != _dupGen || !mounted) return;
+          hit = findKhataDuplicate(
+            entries: entries,
+            amount: p.amount!,
+            // Khata writes always stamp now — the check compares today,
+            // not a date word the write cannot honour.
+            date: _today(),
+            type: p.action == CommandAction.khataLoan ? 'LOAN' : 'PAYMENT',
+          );
+          break;
+        case CommandAction.expense:
+          final expenses = await svc.getExpensesStream().first;
+          if (gen != _dupGen || !mounted) return;
+          hit = findExpenseDuplicate(
+            expenses: expenses
+                .map((e) => <String, dynamic>{
+                      'amount': e.amount,
+                      'description': e.description,
+                      'timestamp': e.timestamp,
+                    })
+                .toList(),
+            amount: p.amount!,
+            // Expenses always stamp now, same as khata above.
+            date: _today(),
+            label: p.entityName ?? '',
+          );
+          break;
+        case CommandAction.vendorOrder:
+        case CommandAction.unknown:
+          break;
+      }
+    } catch (_) {
+      hit = null; // fail open
+    }
+    if (gen == _dupGen && mounted) {
+      setState(() => _duplicateWarning = hit);
+    }
+  }
+
+  /// One-shot read of this vendor's POs, cached per vendor id.
+  Future<List<PurchaseOrderModel>> _vendorPOsFor(
+      String entityId, String entityName) async {
+    if (_vendorPOsKey == entityId) return _vendorPOs;
+    final svc = context.read<FirebaseService>();
+    final all = await svc.getPurchaseOrdersStream().first;
+    final name = entityName.trim().toLowerCase();
+    final pos = all
+        .where((po) =>
+            po.vendorId.toString() == entityId ||
+            po.vendorName.trim().toLowerCase() == name)
+        .toList();
+    _vendorPOs = pos;
+    _vendorPOsKey = entityId;
+    return pos;
+  }
+
+  /// The PO a typed vendor payment/bill attaches to: the most recent PO
+  /// with a balance due, else the most recent PO. Null when the vendor
+  /// has no PO at all — the caller must refuse to write then.
+  PurchaseOrderModel? _selectTargetPo(List<PurchaseOrderModel> pos) {
+    if (pos.isEmpty) return null;
+    DateTime stampOf(PurchaseOrderModel po) {
+      try {
+        return DateTime.parse(po.timestamp.replaceAll(' ', 'T'));
+      } catch (_) {
+        return DateTime.fromMillisecondsSinceEpoch(0);
+      }
+    }
+
+    final sorted = List<PurchaseOrderModel>.from(pos)
+      ..sort((a, b) {
+        final c = stampOf(b).compareTo(stampOf(a));
+        return c != 0 ? c : b.id.compareTo(a.id);
+      });
+    for (final po in sorted) {
+      if (po.balanceDue > 0) return po;
+    }
+    return sorted.first;
+  }
+
+  /// Book date for the service call: today stays null (now-stamp, as the
+  /// dialogs do); a picked past date goes through (noon-local stamp in
+  /// the service).
+  DateTime? get _bookDate {
+    final today = _today();
+    return _entryDate == today ? null : _entryDate;
   }
 
   /// AI fallback: only when rules aren't confident. Manual tap to avoid
@@ -155,12 +339,65 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         return;
       }
       // Run the AI's raw name through the SAME fuzzy matcher + safety rules.
+      // The synthesised string carries the AI's action keyword, method and
+      // date so the rule parser resolves them exactly as typed text.
+      final keyword = switch (ai.action) {
+        CommandAction.khataLoan => 'loan',
+        CommandAction.khataWasool => 'wasool',
+        CommandAction.vendorOrder => 'order',
+        CommandAction.vendorPayment => 'pay',
+        CommandAction.vendorBill => 'bill',
+        CommandAction.expense => 'kharcha',
+        CommandAction.unknown => '',
+      };
+      var synth = '${ai.rawName} $keyword';
+      if (ai.method != null && ai.method!.isNotEmpty) {
+        synth += ' ${ai.method!.toLowerCase().replaceAll(RegExp(r'[()]'), '')}';
+      }
+      if (ai.entryDate != null) {
+        final d = ai.entryDate!;
+        synth +=
+            ' ${d.day.toString().padLeft(2, '0')}-${d.month.toString().padLeft(2, '0')}-${d.year}';
+      }
+      synth += ' ${ai.amount}';
       var parsed = _parser.parse(
-        '${ai.rawName} ${ai.action == CommandAction.khataLoan ? 'loan' : ai.action == CommandAction.khataWasool ? 'wasool' : ai.action == CommandAction.vendorOrder ? 'order' : 'kharcha'} ${ai.amount}',
+        synth,
         customers: _customers,
         vendors: _vendors,
         actionHint: hint ?? ai.action,
       );
+      // The AI's own method/date win over anything the re-parse found
+      // (they are identical when the synthesis worked; this only covers
+      // the parse dropping one of them). The preview is rebuilt so the
+      // confirm screen never shows a different method/date than the
+      // one that will be written.
+      if (parsed.confident &&
+          (ai.method != null || ai.entryDate != null)) {
+        final effMethod = ai.method ?? parsed.method;
+        final effDate = ai.entryDate ?? parsed.entryDate;
+        var preview = parsed.preview;
+        if (parsed.action == CommandAction.vendorPayment &&
+            effMethod != null) {
+          preview =
+              'Pay Rs ${_fmtAmount(parsed.amount!)} to ${parsed.entityName} ($effMethod)'
+              '${effDate == null ? '' : ' (dated ${_fmtDate(effDate)})'}';
+        } else if (parsed.action == CommandAction.vendorBill &&
+            effDate != null) {
+          preview =
+              'Add Rs ${_fmtAmount(parsed.amount!)} bill to ${parsed.entityName}\u2019s account (dated ${_fmtDate(effDate)})';
+        }
+        parsed = ParsedCommand(
+          action: parsed.action,
+          entityName: parsed.entityName,
+          entityId: parsed.entityId,
+          candidates: parsed.candidates,
+          amount: parsed.amount,
+          preview: preview,
+          confident: true,
+          method: effMethod,
+          entryDate: effDate,
+        );
+      }
       if (!parsed.confident && ai.action == CommandAction.expense) {
         parsed = ParsedCommand(
           action: CommandAction.expense,
@@ -174,7 +411,14 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         _parsed = parsed;
         _aiUsed = parsed.confident;
         if (!parsed.confident) _aiError = 'AI understood it, but I can\'t match the name. ${parsed.preview}';
+        // Keep the editable method/date in step with the AI result, and
+        // re-check duplicates for the new parse.
+        _duplicateWarning = null;
+        _duplicateAck = false;
+        if (parsed.method != null) _vendorMethod = parsed.method!;
+        _entryDate = parsed.entryDate ?? _today();
       });
+      if (parsed.confident) _scheduleDuplicateCheck();
     } on AiAuthException {
       if (mounted) setState(() => _aiError = 'Gemini key rejected — check it in Settings.');
     } catch (_) {
@@ -184,9 +428,51 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
     }
   }
 
+  /// Book-date picker for vendor payments/bills (same cap as the
+  /// dialogs: today or earlier). Picking a date re-runs the duplicate
+  /// check, since the date is part of the match.
+  Future<void> _pickEntryDate() async {
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _entryDate,
+      firstDate: DateTime(2020),
+      lastDate: DateTime.now(),
+      builder: (context, child) {
+        return Theme(
+          data: Theme.of(context).copyWith(
+            colorScheme: const ColorScheme.dark(
+              primary: Color(0xFFD4AF37),
+              surface: GraphiteTheme.graphiteCard,
+              onSurface: Colors.white,
+            ),
+          ),
+          child: child!,
+        );
+      },
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _entryDate = DateTime(picked.year, picked.month, picked.day);
+      _duplicateWarning = null;
+      _duplicateAck = false;
+    });
+    _scheduleDuplicateCheck();
+  }
+
   Future<void> _execute() async {
     final p = _parsed;
     if (p == null || !p.confident || _executing) return;
+    // A possible duplicate needs the explicit "add anyway" tick first.
+    // This guard lives here as well as in the button so no path can
+    // write past an unacknowledged warning.
+    if (_duplicateWarning != null && !_duplicateAck) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text(
+                'Possible duplicate — tick "Add anyway" if this is a separate entry.')),
+      );
+      return;
+    }
     setState(() => _executing = true);
     try {
       final svc = context.read<FirebaseService>();
@@ -219,6 +505,38 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
             notes: 'Quick entry: ${_ctrl.text.trim()}',
           );
           break;
+        case CommandAction.vendorPayment:
+        case CommandAction.vendorBill:
+          // Same service methods the vendor Pay / Add Bill dialogs use,
+          // so transaction protection, recomputed totals and backdate
+          // rules are identical. The entry attaches to the vendor's
+          // most recent PO with a balance due (else their latest PO);
+          // with no PO at all there is nowhere to attach it.
+          final pos = await _vendorPOsFor(p.entityId!, p.entityName!);
+          final po = _selectTargetPo(pos);
+          if (po == null) {
+            throw Exception(
+                'No purchase order found for ${p.entityName} — create an order first.');
+          }
+          final poId = po.key.isNotEmpty ? po.key : po.id.toString();
+          if (p.action == CommandAction.vendorPayment) {
+            await svc.recordVendorPayment(
+              poId: poId,
+              vendorId: po.vendorId,
+              amount: p.amount!,
+              paymentMethod: _vendorMethod,
+              notes: 'Quick entry: ${_ctrl.text.trim()}',
+              entryDate: _bookDate,
+            );
+          } else {
+            await svc.addVendorOrderEntry(
+              poId: poId,
+              amount: p.amount!,
+              notes: 'Quick entry: ${_ctrl.text.trim()}',
+              entryDate: _bookDate,
+            );
+          }
+          break;
         case CommandAction.expense:
           await svc.addExpense(
             amount: p.amount!,
@@ -237,6 +555,12 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         _parsed = null;
         _chosenCandidate = null;
         _paymentMethod = 'Cash';
+        _vendorMethod = 'Cash';
+        _entryDate = _today();
+        _duplicateWarning = null;
+        _duplicateAck = false;
+        _vendorPOs = [];
+        _vendorPOsKey = null;
       });
     } catch (e) {
       if (!mounted) return;
@@ -287,7 +611,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
               focusNode: _focus,
               style: const TextStyle(color: Colors.white, fontSize: 17),
               decoration: InputDecoration(
-                hintText: 'e.g. jamshad mamu loan 700',
+                hintText: 'e.g. jamshad mamu loan 700 · pay falak naz 3000 cash',
                 hintStyle: TextStyle(color: Colors.white.withOpacity(0.35)),
                 filled: true,
                 fillColor: GraphiteTheme.graphiteCard,
@@ -329,7 +653,9 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                 child: Container(
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFD4AF37),
+                    color: _duplicateWarning != null && !_duplicateAck
+                        ? const Color(0xFFD4AF37).withOpacity(0.45)
+                        : const Color(0xFFD4AF37),
                     borderRadius: BorderRadius.circular(12),
                   ),
                   child: _executing
@@ -416,6 +742,109 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                   },
                 ),
               ],
+            ),
+          ],
+          if (p.action == CommandAction.vendorPayment) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                const Text('Method: ',
+                    style: TextStyle(color: Colors.white54, fontSize: 13)),
+                const SizedBox(width: 6),
+                DropdownButton<String>(
+                  value: _vendorMethod,
+                  dropdownColor: GraphiteTheme.graphiteCard,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  underline: const SizedBox.shrink(),
+                  items: vendorPaymentMethods
+                      .map((m) =>
+                          DropdownMenuItem(value: m, child: Text(m)))
+                      .toList(),
+                  onChanged: (val) {
+                    if (val == null) return;
+                    setState(() {
+                      _vendorMethod = val;
+                      _duplicateWarning = null;
+                      _duplicateAck = false;
+                    });
+                    _scheduleDuplicateCheck();
+                  },
+                ),
+              ],
+            ),
+          ],
+          if (p.action == CommandAction.vendorPayment ||
+              p.action == CommandAction.vendorBill) ...[
+            const SizedBox(height: 10),
+            InkWell(
+              onTap: _pickEntryDate,
+              borderRadius: BorderRadius.circular(8),
+              child: Row(
+                children: [
+                  const Icon(Icons.calendar_today,
+                      size: 14, color: Colors.white54),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Date: ${_fmtDate(_entryDate)}',
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                  ),
+                  const SizedBox(width: 6),
+                  const Text('Change',
+                      style: TextStyle(
+                          color: Color(0xFFD4AF37),
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold)),
+                ],
+              ),
+            ),
+          ],
+          if (_duplicateWarning != null) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFBBF24).withOpacity(0.1),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                    color: const Color(0xFFFBBF24).withOpacity(0.5)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.warning_amber_rounded,
+                      size: 18, color: Color(0xFFFBBF24)),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Possible duplicate: ${_duplicateWarning!.describe()}',
+                      style: const TextStyle(
+                          color: Colors.white, fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            InkWell(
+              onTap: () => setState(() => _duplicateAck = !_duplicateAck),
+              borderRadius: BorderRadius.circular(8),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Checkbox(
+                      value: _duplicateAck,
+                      activeColor: const Color(0xFFD4AF37),
+                      onChanged: (v) =>
+                          setState(() => _duplicateAck = v ?? false),
+                    ),
+                    const Expanded(
+                      child: Text('Add anyway — this is a separate entry',
+                          style: TextStyle(
+                              color: Colors.white70, fontSize: 13)),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ],
           if (_aiUsed)
