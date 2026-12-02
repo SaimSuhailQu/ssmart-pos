@@ -8,7 +8,7 @@ import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/admin_password_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
-import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
+import 'package:ssmart_pos_admin/core/utils/vendor_bulk_import_parser.dart';
 import 'package:ssmart_pos_admin/features/settings/widgets/admin_password_dialogs.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
@@ -963,6 +963,609 @@ class VendorPODetailsSheet extends StatelessWidget {
     );
   }
 
+  /// Bulk import: paste CSV rows (bills + payments) into the OPEN PO
+  /// only. The vendor is fixed by the PO — pasted rows never match a
+  /// vendor by name. Preview is mandatory: rows are parsed, validated,
+  /// duplicate-flagged, and totalled, and nothing writes until the user
+  /// taps Import. Writes go sequentially through the exact
+  /// FirebaseService methods the Add Bill / Pay dialogs use, so the
+  /// transaction protection, PO-total recomputation, and backdate
+  /// stamping are identical to manual entry. If a row fails, the loop
+  /// stops at once and reports exactly which rows wrote and which did
+  /// not. Create-only: it never edits or deletes existing rows.
+  void _showBulkImportDialog(BuildContext context) {
+    final pasteCtrl = TextEditingController();
+    BulkImportParseResult? preview;
+    List<bool> included = const [];
+    List<bool> duplicates = const [];
+    bool previewStale = false;
+    bool importing = false;
+    bool importDone = false;
+    List<int> writtenLines = const [];
+    int totalWrittenCount = 0;
+    int? failedLine;
+    String? failureMessage;
+
+    String formatBulkDate(DateTime date) {
+      final month = date.month.toString().padLeft(2, '0');
+      final day = date.day.toString().padLeft(2, '0');
+      return '${date.year}-$month-$day';
+    }
+
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      isDismissible: false,
+      enableDrag: false,
+      backgroundColor: AppTheme.surfaceDark,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          int includedCount() {
+            if (preview == null) return 0;
+            var count = 0;
+            for (var i = 0; i < preview!.rows.length; i++) {
+              if (included[i] && preview!.rows[i].isValid) count++;
+            }
+            return count;
+          }
+
+          bool importBlocked() {
+            if (preview == null || previewStale || importing) return true;
+            if (includedCount() == 0) return true;
+            for (var i = 0; i < preview!.rows.length; i++) {
+              if (included[i] && !preview!.rows[i].isValid) return true;
+            }
+            return false;
+          }
+
+          Future<void> runImport() async {
+            final rows = preview!.rows;
+            final toWrite = <BulkImportRow>[];
+            for (var i = 0; i < rows.length; i++) {
+              if (included[i] && rows[i].isValid) toWrite.add(rows[i]);
+            }
+            final written = <int>[];
+            setSheetState(() {
+              importing = true;
+              writtenLines = written;
+              failedLine = null;
+              failureMessage = null;
+              importDone = false;
+            });
+            final service = context.read<FirebaseService>();
+            final poId = po.key.isNotEmpty ? po.key : po.id.toString();
+            for (var index = 0; index < toWrite.length; index++) {
+              final row = toWrite[index];
+              try {
+                final now = DateTime.now();
+                final rowDate = row.date!;
+                final entryDate = rowDate.year == now.year &&
+                        rowDate.month == now.month &&
+                        rowDate.day == now.day
+                    ? null
+                    : rowDate;
+                if (row.isBill) {
+                  await service.addVendorOrderEntry(
+                    poId: poId,
+                    amount: row.amount!,
+                    notes: row.note.isNotEmpty ? row.note : null,
+                    entryDate: entryDate,
+                  );
+                } else {
+                  await service.recordVendorPayment(
+                    poId: poId,
+                    vendorId: po.vendorId,
+                    amount: row.amount!,
+                    paymentMethod: row.method!,
+                    notes: row.note.isNotEmpty ? row.note : null,
+                    entryDate: entryDate,
+                  );
+                }
+                written.add(row.lineNumber);
+                totalWrittenCount++;
+                setSheetState(() {});
+              } catch (e) {
+                setSheetState(() {
+                  importing = false;
+                  importDone = true;
+                  failedLine = row.lineNumber;
+                  failureMessage = e.toString();
+                  // Rows that already wrote must never write again on a
+                  // retry: exclude them so a second Import tap only
+                  // retries the failed row and the rows after it.
+                  for (var i = 0; i < rows.length; i++) {
+                    if (written.contains(rows[i].lineNumber)) {
+                      included[i] = false;
+                    }
+                  }
+                });
+                return;
+              }
+            }
+            final total = totalWrittenCount;
+            setSheetState(() {
+              importing = false;
+              importDone = true;
+            });
+            Navigator.pop(ctx);
+            Navigator.pop(context);
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Imported $total row${total == 1 ? '' : 's'} into PO #${po.id}!',
+                ),
+                backgroundColor: AppTheme.successGreen,
+              ),
+            );
+          }
+
+          final projection = preview == null
+              ? null
+              : bulkImportProjection(
+                  totalCost: po.totalCost,
+                  paidAmount: po.paidAmount,
+                  includedRows: [
+                    for (var i = 0; i < preview!.rows.length; i++)
+                      if (included[i]) preview!.rows[i],
+                  ],
+                );
+
+          return Padding(
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+              top: 20,
+              left: 20,
+              right: 20,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Bulk import bills & payments',
+                        style: TextStyle(
+                          color: AppTheme.textPrimary,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(
+                          CupertinoIcons.xmark_circle,
+                          color: AppTheme.textSecondary,
+                        ),
+                        onPressed: importing
+                            ? null
+                            : () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  Text(
+                    'Vendor: ${po.vendorName} (PO #${po.id}) — imports into this PO only.',
+                    style: const TextStyle(
+                      color: GraphiteTheme.slate,
+                      fontSize: 13,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'One row per line: date, kind, amount, method, note. '
+                    'Dates as YYYY-MM-DD or DD-MM-YYYY, never in the future. '
+                    'Kind is bill or payment. Method is required for payments '
+                    '(Cash, Cash (Tomorrow), Bank Transfer, JazzCash, '
+                    'EasyPaisa, Cheque) and ignored for bills. '
+                    'Notes cannot contain commas.',
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'This only adds new rows — it never edits or deletes '
+                    'existing ones. Nothing is written until you tap Import.',
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: pasteCtrl,
+                    keyboardType: TextInputType.multiline,
+                    minLines: 6,
+                    maxLines: 10,
+                    onChanged: (_) {
+                      if (preview != null && !previewStale) {
+                        setSheetState(() => previewStale = true);
+                      }
+                    },
+                    style: const TextStyle(color: GraphiteTheme.ink),
+                    decoration: InputDecoration(
+                      labelText: 'Paste rows (CSV)',
+                      hintText: '2026-10-28, bill, 5800, , Book delivery\n'
+                          '2026-10-26, payment, 2000, Cash, October payment',
+                      prefixIcon: const Icon(CupertinoIcons.doc_text),
+                      filled: true,
+                      fillColor: AppTheme.cardBackground,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.primaryTeal,
+                        side: BorderSide(
+                          color: AppTheme.primaryTeal.withValues(alpha: 0.5),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(CupertinoIcons.eye, size: 16),
+                      label: const Text(
+                        'Preview',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      onPressed: importing
+                          ? null
+                          : () {
+                              final parsed = parseBulkImportText(
+                                pasteCtrl.text,
+                              );
+                              setSheetState(() {
+                                preview = parsed;
+                                previewStale = false;
+                                importDone = false;
+                                totalWrittenCount = 0;
+                                failedLine = null;
+                                failureMessage = null;
+                                included = parsed.rows
+                                    .map((row) => row.isValid)
+                                    .toList();
+                                duplicates = parsed.rows
+                                    .map(
+                                      (row) => bulkRowMatchesExisting(
+                                        row: row,
+                                        existingEntries: po.orderEntries,
+                                        existingPayments: po.payments,
+                                      ),
+                                    )
+                                    .toList();
+                              });
+                            },
+                    ),
+                  ),
+                  if (previewStale) ...[
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Text changed — tap Preview again before importing.',
+                      style: TextStyle(
+                        color: Colors.orangeAccent,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                  if (preview != null) ...[
+                    const SizedBox(height: 16),
+                    if (preview!.rows.isEmpty)
+                      const Text(
+                        'No rows found — paste at least one row.',
+                        style: TextStyle(
+                          color: AppTheme.errorRed,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      )
+                    else ...[
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppTheme.cardBackground,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: Colors.white10),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Current due: ${AppDateUtils.formatCurrency(po.balanceDue)}'
+                              '  →  Due after import: ${AppDateUtils.formatCurrency(projection!.dueAfter)}',
+                              style: const TextStyle(
+                                color: GraphiteTheme.ink,
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              'Bills: ${AppDateUtils.formatCurrency(projection.billsTotal)}'
+                              '  •  Payments: ${AppDateUtils.formatCurrency(projection.paymentsTotal)}'
+                              '  •  ${includedCount()} of ${preview!.rows.length} rows included',
+                              style: const TextStyle(
+                                color: AppTheme.textSecondary,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      ...preview!.rows.asMap().entries.map((entryItem) {
+                        final index = entryItem.key;
+                        final row = entryItem.value;
+                        final isIncluded = included[index];
+                        final isDuplicate = duplicates[index];
+                        return Opacity(
+                          opacity: isIncluded ? 1.0 : 0.55,
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 6),
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              color: AppTheme.cardBackground,
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: row.isValid
+                                    ? Colors.white10
+                                    : AppTheme.errorRed.withValues(alpha: 0.4),
+                              ),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Checkbox(
+                                  value: isIncluded,
+                                  activeColor: AppTheme.primaryTeal,
+                                  visualDensity: VisualDensity.compact,
+                                  onChanged: row.isValid && !importing
+                                      ? (value) {
+                                          setSheetState(() {
+                                            included[index] =
+                                                value ?? false;
+                                          });
+                                        }
+                                      : null,
+                                ),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              'Line ${row.lineNumber}: '
+                                              '${row.date == null ? '—' : formatBulkDate(row.date!)}',
+                                              style: const TextStyle(
+                                                color: GraphiteTheme.ink,
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                          Container(
+                                            padding:
+                                                const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: (row.isBill
+                                                      ? GraphiteTheme
+                                                          .redAccent
+                                                      : AppTheme
+                                                          .successGreen)
+                                                  .withValues(alpha: 0.15),
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: Text(
+                                              row.kind == null
+                                                  ? 'ROW'
+                                                  : row.isBill
+                                                      ? 'BILL'
+                                                      : 'PAYMENT',
+                                              style: TextStyle(
+                                                color: row.isBill
+                                                    ? GraphiteTheme.redAccent
+                                                    : AppTheme.successGreen,
+                                                fontSize: 10,
+                                                fontWeight: FontWeight.bold,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            row.amount == null
+                                                ? '—'
+                                                : AppDateUtils.formatCurrency(
+                                                    row.amount!,
+                                                  ),
+                                            style: const TextStyle(
+                                              color: GraphiteTheme.ink,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.bold,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      if (row.isPayment &&
+                                          row.method != null)
+                                        Text(
+                                          'Method: ${row.method}',
+                                          style: const TextStyle(
+                                            color: AppTheme.textSecondary,
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                      if (row.note.isNotEmpty)
+                                        Text(
+                                          row.note,
+                                          style: const TextStyle(
+                                            color: AppTheme.textSecondary,
+                                            fontSize: 11,
+                                          ),
+                                        ),
+                                      if (!row.isValid)
+                                        Text(
+                                          row.error!,
+                                          style: const TextStyle(
+                                            color: AppTheme.errorRed,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      if (row.isValid && isDuplicate)
+                                        const Row(
+                                          children: [
+                                            Icon(
+                                              CupertinoIcons
+                                                  .exclamationmark_triangle_fill,
+                                              size: 11,
+                                              color: Colors.orangeAccent,
+                                            ),
+                                            SizedBox(width: 4),
+                                            Text(
+                                              'Possible duplicate of an existing entry',
+                                              style: TextStyle(
+                                                color: Colors.orangeAccent,
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      }),
+                      const SizedBox(height: 8),
+                      if (importing) ...[
+                        const LinearProgressIndicator(
+                          color: AppTheme.primaryTeal,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Writing row ${writtenLines.length + 1}…',
+                          style: const TextStyle(
+                            color: AppTheme.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      if (importDone && failedLine != null) ...[
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.all(12),
+                          decoration: BoxDecoration(
+                            color: AppTheme.errorRed.withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: AppTheme.errorRed.withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Import stopped at line $failedLine: '
+                                '${writtenLines.length} row(s) written.',
+                                style: const TextStyle(
+                                  color: AppTheme.errorRed,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                ),
+                              ),
+                              if (failureMessage != null) ...[
+                                const SizedBox(height: 4),
+                                Text(
+                                  failureMessage!,
+                                  style: const TextStyle(
+                                    color: AppTheme.textSecondary,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(height: 4),
+                              Text(
+                                writtenLines.isEmpty
+                                    ? 'No rows were written.'
+                                    : 'Wrote lines: ${writtenLines.join(', ')}.',
+                                style: const TextStyle(
+                                  color: AppTheme.textSecondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                              const Text(
+                                'The remaining rows were NOT written. '
+                                'Fix the failed row and import the rest again.',
+                                style: TextStyle(
+                                  color: AppTheme.textSecondary,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      SizedBox(
+                        width: double.infinity,
+                        height: 48,
+                        child: ElevatedButton.icon(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.primaryTeal,
+                            foregroundColor: Colors.black,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: const Icon(
+                            CupertinoIcons.checkmark_seal_fill,
+                          ),
+                          label: Text(
+                            'Import ${includedCount()} rows',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 15,
+                            ),
+                          ),
+                          onPressed:
+                              importBlocked() ? null : () => runImport(),
+                        ),
+                      ),
+                    ],
+                  ],
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   void _showImagePreviewDialog(BuildContext context, String imageUrl, String title) {
     Widget imageWidget;
     if (imageUrl.startsWith('data:image')) {
@@ -1386,6 +1989,32 @@ class VendorPODetailsSheet extends StatelessWidget {
                   },
                 ),
               ],
+            ),
+          ),
+
+          // Bulk import: paste-CSV bills & payments into this PO only.
+          // Create-only; it never edits or deletes existing rows.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: AppTheme.primaryTeal,
+                  side: BorderSide(
+                    color: AppTheme.primaryTeal.withValues(alpha: 0.5),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                icon: const Icon(CupertinoIcons.doc_text, size: 16),
+                label: const Text(
+                  'Bulk import bills & payments',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold),
+                ),
+                onPressed: () => _showBulkImportDialog(context),
+              ),
             ),
           ),
 

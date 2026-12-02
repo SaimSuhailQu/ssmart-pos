@@ -4,6 +4,36 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.19] — 2026-12-02
+
+### Bulk import of vendor bills & payments (phone)
+
+A "Bulk import bills & payments" action in the vendor PO details sheet,
+next to "+ Add Bill", pastes many backdated bills and payments at once
+into the OPEN PO only — the vendor is fixed by the PO, so pasted rows
+never match a vendor by name. One row per line, comma-separated:
+`date, kind, amount, method, note`. Dates as YYYY-MM-DD or DD-MM-YYYY,
+never in the future; kind is `bill` or `payment`; method is required
+for payments and must be one of the six Pay-dialog values; notes
+cannot contain commas.
+
+Preview is mandatory before any write: each row shows its date, kind,
+amount, method, and note, with row-level error messages, a "possible
+duplicate" flag when a row exactly matches an existing entry or
+payment of the PO, per-row include toggles (error rows cannot be
+included), totals, and the PO's due after import. The Import button
+stays disabled while any included row has an error, and editing the
+pasted text invalidates the preview until Preview is tapped again.
+On confirm, rows write sequentially through the exact Add Bill / Pay
+write paths, so transaction protection, PO-total recomputation, and
+backdate stamping are identical to manual entry. If a row fails, the
+import stops at once, reports exactly which rows wrote and which did
+not, and already-written rows are excluded from any retry. The dialog
+cannot be swiped away mid-import. Create-only: it never edits or
+deletes existing rows, and there is no file, PDF, or desktop version.
+
+Phone only; no desktop, schema, or Firebase changes.
+
 ## [2.7.18] — 2026-12-02
 
 ### Dashboard header: title left, status cluster right (Option J)

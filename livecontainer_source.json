@@ -10,20 +10,29 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.18",
+      "version": "2.7.19",
       "versionDate": "2026-12-02T14:30:00Z",
-      "versionDescription": "SSmart POS v2.7.18 — Dashboard header is one full-width row: title at the left edge, Online / Synced / Drive status cluster at the right; the status pill below the header is gone and its Sync & backup sheet moved into the cluster.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.18/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.19 — Bulk import for vendor bills & payments: paste CSV rows into a PO, preview with totals and duplicate flags, then import through the same write paths as manual entry.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.19/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
-      "size": 19496956,
+      "size": 0,
       "screenshotURLs": [
         "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png"
       ]
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.19 Released!",
+      "identifier": "release-v2.7.19",
+      "caption": "SSmart POS v2.7.19 Update \u2014 Bulk import for vendor bills & payments: paste CSV rows into a PO, preview, then import",
+      "date": "2026-12-02",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.18 Released!",
       "identifier": "release-v2.7.18",
