@@ -1439,6 +1439,8 @@ class _DashboardScreenState extends State<DashboardScreen>
       children: [
         const SizedBox(height: 12),
         _closingFigureRow('Opening cash', s.openingCash),
+        const SizedBox(height: 8),
+        _closingFigureRow('Opening online', s.openingOnline),
         const SizedBox(height: 12),
         Container(
           height: 1,

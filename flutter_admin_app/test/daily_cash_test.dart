@@ -373,6 +373,135 @@ void main() {
     });
   });
 
+  group('opening online mirrors the cash chain (display only)', () {
+    // v2.7.16: the card's Opening online row shows the onlineAmount
+    // of the SAME closing record that anchors Opening cash, plus the
+    // online-split sales of the days after the anchor and before the
+    // day. It never feeds Expected — closingCash uses openingCash
+    // only — and with no anchoring record it is 0.
+    final dec1 = DateTime(2026, 12, 1);
+    final dec2 = DateTime(2026, 12, 2);
+    final dec3 = DateTime(2026, 12, 3);
+
+    test('anchor-only case: Dec 1 closing shows 700 on Dec 2', () {
+      final s = summarizeDailyCash(
+        dec2,
+        <CashFlowEvent>[],
+        countedClosingsByDay: {dec1: 13600.0},
+        onlineClosingAmountsByDay: {dec1: 700.0},
+        onlineRevenueByDay: <DateTime, double>{},
+      );
+      expect(s.openingCash, 13600);
+      expect(s.openingOnline, 700);
+      // Expected stays drawer-only: the 700 never enters closingCash.
+      expect(s.closingCash, 13600);
+    });
+
+    test('anchor plus intervening online sales accumulate', () {
+      final events = [
+        _event(CashFlowKind.cashSale, dec2, 1000,
+            timestamp: DateTime(2026, 12, 2, 10)),
+      ];
+      final s = summarizeDailyCash(
+        dec3,
+        events,
+        countedClosingsByDay: {dec1: 13600.0},
+        onlineClosingAmountsByDay: {dec1: 700.0},
+        // The anchor day's and the target day's own online sales
+        // must not count — only the days between them.
+        onlineRevenueByDay: {dec1: 999.0, dec2: 400.0, dec3: 999.0},
+      );
+      expect(s.openingCash, 13600 + 1000);
+      expect(s.openingOnline, 1100);
+    });
+
+    test('no anchoring record gives opening online 0', () {
+      final s = summarizeDailyCash(
+        dec2,
+        <CashFlowEvent>[],
+        countedClosingsByDay: <DateTime, double>{},
+        onlineClosingAmountsByDay: {dec1: 700.0},
+        onlineRevenueByDay: {dec1: 700.0},
+      );
+      expect(s.openingOnline, 0);
+    });
+
+    test('without the online maps the opening online defaults to 0', () {
+      final s = summarizeDailyCash(
+        dec2,
+        <CashFlowEvent>[],
+        countedClosingsByDay: {dec1: 13600.0},
+      );
+      expect(s.openingCash, 13600);
+      expect(s.openingOnline, 0);
+    });
+
+    test('anchor with no online take shows 0 plus intervening sales', () {
+      final s = summarizeDailyCash(
+        dec2,
+        <CashFlowEvent>[],
+        countedClosingsByDay: {dec1: 5000.0},
+        onlineClosingAmountsByDay: {dec1: 0.0},
+        onlineRevenueByDay: <DateTime, double>{},
+      );
+      expect(s.openingCash, 5000);
+      expect(s.openingOnline, 0);
+      final s2 = summarizeDailyCash(
+        dec3,
+        <CashFlowEvent>[],
+        countedClosingsByDay: {dec1: 5000.0},
+        onlineClosingAmountsByDay: {dec1: 0.0},
+        onlineRevenueByDay: {dec2: 250.0},
+      );
+      expect(s2.openingOnline, 250);
+    });
+
+    test('a prior-month anchor never chains the online opening', () {
+      final nov30 = DateTime(2026, 11, 30);
+      final s = summarizeDailyCash(
+        dec1,
+        <CashFlowEvent>[],
+        countedClosingsByDay: {nov30: 5000.0},
+        onlineClosingAmountsByDay: {nov30: 700.0},
+        onlineRevenueByDay: {nov30: 700.0},
+      );
+      expect(s.openingCash, 0);
+      expect(s.openingOnline, 0);
+    });
+  });
+
+  group('onlineAmountsByDay', () {
+    test('latest record per day wins, same rule as the cash anchor', () {
+      final closings = [
+        DailyClosingModel(
+          id: 'c1',
+          date: '2026-12-01',
+          total: 14300,
+          cashAmount: 13600,
+          onlineAmount: 700,
+          timestamp: '2026-12-01T20:00:00',
+        ),
+        DailyClosingModel(
+          id: 'c2',
+          date: '2026-12-01',
+          total: 15000,
+          cashAmount: 14000,
+          onlineAmount: 1000,
+          timestamp: '2026-12-01T21:00:00',
+        ),
+        DailyClosingModel(
+          id: 'c3',
+          date: '2026-12-02',
+          total: 0,
+          timestamp: '2026-12-02T20:00:00',
+        ),
+      ];
+      final map = onlineAmountsByDay(closings);
+      expect(map[DateTime(2026, 12, 1)], 1000);
+      expect(map[DateTime(2026, 12, 2)], 0);
+    });
+  });
+
   group('countedClosingsByDay', () {
     List<DailyClosingModel> closings() => [
           DailyClosingModel(

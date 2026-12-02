@@ -1726,6 +1726,24 @@ class FirebaseService {
           daySales.add(s);
         }
       }
+      // Per-day online-bucket revenue, for the card's Opening online
+      // row: the anchor walk in summarizeDailyCash adds the online
+      // sales of the days after the anchor day. Same computation as
+      // the card's Cash/Online rows (DashboardMetrics.fromSales +
+      // onlineBucketRevenue), grouped by local calendar day.
+      final onlineRevenueByDay = <DateTime, double>{};
+      final salesByDay = <DateTime, List<Sale>>{};
+      for (final s in sales!) {
+        final d = cashFlowDay(s.timestamp);
+        if (d == null) continue;
+        (salesByDay[d] ??= <Sale>[]).add(s);
+      }
+      for (final entry in salesByDay.entries) {
+        onlineRevenueByDay[entry.key] = onlineBucketRevenue(
+          DashboardMetrics.fromSales(entry.value, daysHistory: 1)
+              .revenueByPaymentMethod,
+        );
+      }
       controller.add(
         LatestClosingSnapshot(
           day: latestDay,
@@ -1733,6 +1751,8 @@ class FirebaseService {
             latestDay,
             events,
             countedClosingsByDay: countedClosingsByDay(closings!),
+            onlineRevenueByDay: onlineRevenueByDay,
+            onlineClosingAmountsByDay: onlineAmountsByDay(closings!),
           ),
           netSales: netSales,
           // Same day's sales, same attribution as the Copy Note's

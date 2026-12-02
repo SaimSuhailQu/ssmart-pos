@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.15",
-      "versionDate": "2026-12-02T10:53:29Z",
-      "versionDescription": "SSmart POS v2.7.15 — Old vendor records now open with an admin password instead of a 30-minute lock; backdated Pay / Add Bill / Create PO entry dates.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.15/ssmartpos.ipa",
+      "version": "2.7.16",
+      "versionDate": "2026-12-02T12:40:10Z",
+      "versionDescription": "SSmart POS v2.7.16 — Daily Closing card gains an Opening online row: the online money carried into the day, next to Opening cash.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.16/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.16 Released!",
+      "identifier": "release-v2.7.16",
+      "caption": "SSmart POS v2.7.16 Update \u2014 Opening online row on the Daily Closing card: the online money carried into the day, next to Opening cash",
+      "date": "2026-12-02",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.15 Released!",
       "identifier": "release-v2.7.15",

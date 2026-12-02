@@ -4,6 +4,25 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.16] — 2026-12-02
+
+### Daily Closing card: Opening online row
+
+The Daily Closing card now shows an "Opening online" row directly
+under "Opening cash", so the online money carried into the day is
+visible instead of only the drawer cash. The figure is the
+onlineAmount of the same Daily Closing record that anchors Opening
+cash (for Dec 2: Dec 1's record, Rs. 700), plus the online-split
+sales of the days after the anchor and before today, in the same
+month — the same walk as the cash chain, using the same
+Cash/Online-row split computation (including the JazzCash
+double-bucket behavior, so rows and Copy Note keep agreeing). With
+no anchoring closing record the row shows Rs. 0.
+
+Display only: Opening online is never added into Expected, Counted,
+cash in/out, or the Cash/Online day-split rows, and Copy Note is
+unchanged. Phone only; no desktop, schema, or Firebase changes.
+
 ## [2.7.15] — 2026-12-02
 
 ### Vendor records older than 30 minutes: admin-password gate instead of a lock

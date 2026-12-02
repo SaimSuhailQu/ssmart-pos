@@ -151,6 +151,16 @@ class KhataCashEntry {
 class DailyCashSummary {
   final DateTime day;
   final double openingCash;
+
+  /// Display-only context for the dashboard Daily Closing card: the
+  /// online money the day opens with, mirroring the [openingCash]
+  /// chain — the onlineAmount of the SAME closing record that
+  /// anchors the cash opening, plus the online-split sales of the
+  /// days after the anchor and before this day (same month). Zero
+  /// when no closing record anchors the chain. It is NEVER added
+  /// into [closingCash]/Expected: online money lives outside the
+  /// drawer, and this row only makes it visible.
+  final double openingOnline;
   final double cashSales;
   final int cashSaleCount;
   final double khataReceived;
@@ -183,6 +193,7 @@ class DailyCashSummary {
   const DailyCashSummary({
     required this.day,
     required this.openingCash,
+    this.openingOnline = 0.0,
     required this.cashSales,
     required this.cashSaleCount,
     required this.khataReceived,
@@ -342,6 +353,16 @@ DailyCashSummary summarizeDailyCash(
   List<CashFlowEvent> allEvents, {
   double? countedClosing,
   Map<DateTime, double>? countedClosingsByDay,
+  // Online-bucket revenue per local calendar day (the Cash/Online
+  // rows' computation — onlineBucketRevenue over
+  // DashboardMetrics.fromSales), used only for the
+  // [DailyCashSummary.openingOnline] walk. Callers that do not need
+  // the online opening pass nothing and get 0.
+  Map<DateTime, double>? onlineRevenueByDay,
+  // Online amount of the latest closing record per day (see
+  // [onlineAmountsByDay]); the anchor day's entry is the online leg
+  // of the SAME record that anchors the cash opening.
+  Map<DateTime, double>? onlineClosingAmountsByDay,
 }) {
   final dayStart = DateTime(day.year, day.month, day.day);
   final monthStart = DateTime(day.year, day.month, 1);
@@ -449,9 +470,35 @@ DailyCashSummary summarizeDailyCash(
     }
   }
 
+  // Opening online mirrors the cash chain, display only: the anchor
+  // record's online amount, plus the online-split sales of the days
+  // after the anchor and before this day (same month — the anchor is
+  // always in-month, so "after anchor, before today" stays in-month
+  // too; the month guard is belt-and-braces). With no anchoring
+  // record there is nothing to carry, so the figure is 0 — unlike
+  // the cash opening, it never falls back to a computed chain.
+  // Days after the anchor have no counted closing by definition of
+  // "latest", so their bills split is the only online source, just
+  // as their computed nets are the only cash source above.
+  var openingOnline = 0.0;
+  if (anchor != null) {
+    openingOnline = onlineClosingAmountsByDay?[anchor] ?? 0.0;
+    if (onlineRevenueByDay != null) {
+      for (final entry in onlineRevenueByDay.entries) {
+        final d = DateTime(entry.key.year, entry.key.month, entry.key.day);
+        if (d.isAfter(anchor) &&
+            _isBeforeDay(d, dayStart) &&
+            !_isBeforeDay(d, monthStart)) {
+          openingOnline += entry.value;
+        }
+      }
+    }
+  }
+
   return DailyCashSummary(
     day: dayStart,
     openingCash: opening,
+    openingOnline: openingOnline,
     cashSales: cashSales,
     cashSaleCount: cashSaleCount,
     khataReceived: khataReceived,
@@ -506,6 +553,22 @@ Map<DateTime, double> countedClosingsByDay(
     final v =
         entry.value.cashAmount > 0 ? entry.value.cashAmount : entry.value.total;
     if (v > 0) map[entry.key] = v;
+  }
+  return map;
+}
+
+/// The online amount of the latest Daily Closing record per day,
+/// keyed by local calendar day. Same latest-record rule as
+/// [countedClosingsByDay] ([latestClosingsByDay]), so the online
+/// figure for a day always comes from the SAME record the cash
+/// anchor is built from. A day's value may be 0 — the record simply
+/// recorded no online take.
+Map<DateTime, double> onlineAmountsByDay(
+  List<DailyClosingModel> closings,
+) {
+  final map = <DateTime, double>{};
+  for (final entry in latestClosingsByDay(closings).entries) {
+    map[entry.key] = entry.value.onlineAmount;
   }
   return map;
 }
