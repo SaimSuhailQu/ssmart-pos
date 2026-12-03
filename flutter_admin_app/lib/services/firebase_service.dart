@@ -2902,6 +2902,90 @@ class FirebaseService {
     return poRef;
   }
 
+  /// Pre-read the PO node for [poId] and locate [recordId] in its
+  /// [listField] rows ('payments' or 'order_entries'), returning the
+  /// effective child key, the rows, and the record's index in them.
+  ///
+  /// Resolution is by construction: the node the key lookup returns is
+  /// used when it holds the record; otherwise the whole collection is
+  /// scanned for the same-vendor node that holds it (see
+  /// [findPoKeyHoldingRecord] in vendor_utils). The scan exists because
+  /// a direct-child read can return an empty duplicate copy — a Map
+  /// node with zero payments — while the record lives on a sibling
+  /// node; key addressing alone cannot be trusted in this data. Throws
+  /// the same errors the callers threw before when the PO or the record
+  /// genuinely isn't found, so no caller can write to a node that
+  /// wasn't verified to hold the record.
+  Future<({String poKey, List<dynamic> rows, int index})>
+      _locateVendorRecord({
+    required String poId,
+    required String listField,
+    required dynamic recordId,
+    required String notFoundKind,
+  }) async {
+    final preRef = await _resolvePoRef(poId);
+    final preSnap = await preRef.get();
+    final preData = _safeExtractPO(preSnap.value, poId: poId);
+    if (preData == null) {
+      throw Exception('Purchase Order #$poId not found');
+    }
+    final rows = _poList(preData[listField]);
+    final idx = _resolveVendorRecordIndex(rows, recordId);
+    if (idx != -1) return (poKey: poId, rows: rows, index: idx);
+
+    final scannedKey = await _scanPoKeyHoldingRecord(
+      listField: listField,
+      recordId: recordId,
+      poId: poId,
+      vendorId: preData['vendor_id']?.toString(),
+      vendorName: preData['vendor_name']?.toString(),
+    );
+    if (scannedKey == null || scannedKey == poId) {
+      throw Exception('$notFoundKind not found on PO #$poId '
+          '${_recordNotFoundDetail(rows, recordId)}');
+    }
+    // Re-read the node that actually holds the record and validate
+    // again against fresh data; never trust the scan snapshot for the
+    // write — the transaction below re-validates once more.
+    final reRef =
+        _database.ref('${FirebasePaths.purchaseOrders}/$scannedKey');
+    final reSnap = await reRef.get();
+    final reData = _safeExtractPO(reSnap.value, poId: scannedKey);
+    if (reData == null) {
+      throw Exception('$notFoundKind not found on PO #$poId '
+          '${_recordNotFoundDetail(rows, recordId)}');
+    }
+    final reRows = _poList(reData[listField]);
+    final reIdx = _resolveVendorRecordIndex(reRows, recordId);
+    if (reIdx == -1) {
+      throw Exception('$notFoundKind not found on PO #$poId '
+          '${_recordNotFoundDetail(reRows, recordId)}');
+    }
+    return (poKey: scannedKey, rows: reRows, index: reIdx);
+  }
+
+  /// Scan the whole purchase_orders collection for the entry key of the
+  /// node holding [recordId]. One extra collection read, only on the
+  /// record-not-found path.
+  Future<String?> _scanPoKeyHoldingRecord({
+    required String listField,
+    required dynamic recordId,
+    required String poId,
+    String? vendorId,
+    String? vendorName,
+  }) async {
+    final allSnap = await _database.ref(FirebasePaths.purchaseOrders).get();
+    if (!allSnap.exists || allSnap.value == null) return null;
+    return vendor_utils.findPoKeyHoldingRecord(
+      allSnap.value,
+      listField,
+      recordId,
+      poId,
+      vendorId: vendorId,
+      vendorName: vendorName,
+    );
+  }
+
   /// Run [mutate] as an atomic Firebase transaction against the live server
   /// state of the PO node. The mutate callback receives the fresh server-side
   /// PO map and must return the full replacement map (or null to abort).
@@ -3047,19 +3131,17 @@ class FirebaseService {
     bool bypassTimeCheck = false,
   }) async {
     // Pre-read for friendly validation errors (existence + 30-minute window).
-    // The transaction below re-validates atomically before mutating.
-    final preRef = await _resolvePoRef(poId);
-    final preSnap = await preRef.get();
-    final preData = _safeExtractPO(preSnap.value, poId: poId);
-    if (preData == null) {
-      throw Exception('Purchase Order #$poId not found');
-    }
-    final prePayments = _poList(preData['payments']);
-    final preIdx = _resolveVendorRecordIndex(prePayments, paymentId);
-    if (preIdx == -1) {
-      throw Exception('Payment record not found on PO #$poId '
-          '${_recordNotFoundDetail(prePayments, paymentId)}');
-    }
+    // The transaction below re-validates atomically before mutating. The
+    // lookup scans for the node that actually holds the record when key
+    // addressing lands on an empty duplicate copy.
+    final located = await _locateVendorRecord(
+      poId: poId,
+      listField: 'payments',
+      recordId: paymentId,
+      notFoundKind: 'Payment record',
+    );
+    final prePayments = located.rows;
+    final preIdx = located.index;
     if (!bypassTimeCheck) {
       final Map<String, dynamic> prePay = prePayments[preIdx] is Map
           ? Map<String, dynamic>.from(prePayments[preIdx] as Map)
@@ -3073,7 +3155,7 @@ class FirebaseService {
       }
     }
 
-    await _transactPurchaseOrder(poId, (poData) {
+    await _transactPurchaseOrder(located.poKey, (poData) {
       final List<dynamic> currentPayments = _poList(poData['payments']);
       final payIndex =
           _resolveVendorRecordIndex(currentPayments, paymentId);
@@ -3121,18 +3203,16 @@ class FirebaseService {
     String? auditNote,
   }) async {
     // Pre-read for friendly validation errors; the transaction re-validates.
-    final preRef = await _resolvePoRef(poId);
-    final preSnap = await preRef.get();
-    final preData = _safeExtractPO(preSnap.value, poId: poId);
-    if (preData == null) {
-      throw Exception('Purchase Order #$poId not found');
-    }
-    final prePayments = _poList(preData['payments']);
-    final preIdx = _resolveVendorRecordIndex(prePayments, paymentId);
-    if (preIdx == -1) {
-      throw Exception('Payment record not found on PO #$poId '
-          '${_recordNotFoundDetail(prePayments, paymentId)}');
-    }
+    // The lookup scans for the node that actually holds the record when
+    // key addressing lands on an empty duplicate copy.
+    final located = await _locateVendorRecord(
+      poId: poId,
+      listField: 'payments',
+      recordId: paymentId,
+      notFoundKind: 'Payment record',
+    );
+    final prePayments = located.rows;
+    final preIdx = located.index;
     if (!bypassTimeCheck) {
       final Map<String, dynamic> prePay = prePayments[preIdx] is Map
           ? Map<String, dynamic>.from(prePayments[preIdx] as Map)
@@ -3146,7 +3226,7 @@ class FirebaseService {
       }
     }
 
-    await _transactPurchaseOrder(poId, (poData) {
+    await _transactPurchaseOrder(located.poKey, (poData) {
       final List<dynamic> currentPayments = _poList(poData['payments']);
       final payIndex =
           _resolveVendorRecordIndex(currentPayments, paymentId);
@@ -3193,18 +3273,16 @@ class FirebaseService {
     bool bypassTimeCheck = false,
   }) async {
     // Pre-read for friendly validation errors; the transaction re-validates.
-    final preRef = await _resolvePoRef(poId);
-    final preSnap = await preRef.get();
-    final preData = _safeExtractPO(preSnap.value, poId: poId);
-    if (preData == null) {
-      throw Exception('Purchase Order #$poId not found');
-    }
-    final preEntries = _poList(preData['order_entries']);
-    final preIdx = _resolveVendorRecordIndex(preEntries, entryId);
-    if (preIdx == -1) {
-      throw Exception('Order entry record not found on PO #$poId '
-          '${_recordNotFoundDetail(preEntries, entryId)}');
-    }
+    // The lookup scans for the node that actually holds the record when
+    // key addressing lands on an empty duplicate copy.
+    final located = await _locateVendorRecord(
+      poId: poId,
+      listField: 'order_entries',
+      recordId: entryId,
+      notFoundKind: 'Order entry record',
+    );
+    final preEntries = located.rows;
+    final preIdx = located.index;
     if (!bypassTimeCheck) {
       final Map<String, dynamic> preEntry = preEntries[preIdx] is Map
           ? Map<String, dynamic>.from(preEntries[preIdx] as Map)
@@ -3218,7 +3296,7 @@ class FirebaseService {
       }
     }
 
-    await _transactPurchaseOrder(poId, (poData) {
+    await _transactPurchaseOrder(located.poKey, (poData) {
       final List<dynamic> currentEntries = _poList(poData['order_entries']);
       final entryIndex =
           _resolveVendorRecordIndex(currentEntries, entryId);

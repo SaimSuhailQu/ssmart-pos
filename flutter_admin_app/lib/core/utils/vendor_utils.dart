@@ -149,3 +149,132 @@ String? resolvePoChildKey(dynamic collectionValue, String poId) {
   }
   return null;
 }
+
+/// Find the Firebase child key of the PO node that actually holds a
+/// record with id [recordId] in [listField] ('payments' or
+/// 'order_entries'), or null when no single node can be identified.
+///
+/// Why this exists: key addressing alone cannot be trusted in this
+/// data. Duplicate PO copies exist — the desktop pushes keyed by its
+/// SQLite id while mobile merges leave key and `id` field out of line,
+/// and the same payment is replicated across copies — and a
+/// direct-child read can return an empty duplicate shell: a Map node
+/// with zero payments, while the record lives on a sibling node. The
+/// v2.7.22 diagnostic proved it live: "looked for 1031756 among 0
+/// records" on a node the UI displayed as holding the row.
+///
+/// Selection, in order:
+/// 1. Nodes whose [listField] contains a row whose `id` exactly equals
+///    [recordId] (string-compared, the resolver's rule). Id-exact
+///    only — never amount, date, or any other field.
+/// 2. When the requested PO's vendor identity is known ([vendorId] /
+///    [vendorName]), only nodes of the same vendor. Vendor rows are
+///    themselves duplicated in this data (several vendor rows for one
+///    supplier, e.g. 'Coca Cola' and 'Coca Cola Falak Naz Bahi'), so a
+///    vendor matches on equal id, equal normalized name, or when the
+///    shorter name's tokens are all contained in the longer name (the
+///    shorter name must have at least two tokens, so a lone shared
+///    word can't join two different shops). A genuinely different
+///    vendor never matches. When the vendor identity is unknown, this
+///    step is skipped and the preference/ambiguity rules below still
+///    guard.
+/// 3. A single remaining node wins outright. Several remaining nodes:
+///    the one whose KEY equals [poId] wins, then the one whose `id`
+///    field equals [poId]. Anything still ambiguous is null — never a
+///    guess, so the caller throws its diagnostic error instead of
+///    writing to the wrong node.
+String? findPoKeyHoldingRecord(
+  dynamic collectionValue,
+  String listField,
+  dynamic recordId,
+  String poId, {
+  String? vendorId,
+  String? vendorName,
+}) {
+  final holders = <MapEntry<String, Map<dynamic, dynamic>>>[];
+  void consider(String key, dynamic value) {
+    if (value is! Map) return;
+    final rows = poList(value[listField]);
+    final holds = rows.any(
+      (row) => row is Map && row['id']?.toString() == recordId.toString(),
+    );
+    if (holds) holders.add(MapEntry(key, value));
+  }
+
+  if (collectionValue is Map) {
+    for (final entry in collectionValue.entries) {
+      consider(entry.key.toString(), entry.value);
+    }
+  } else if (collectionValue is List) {
+    for (var i = 0; i < collectionValue.length; i++) {
+      consider(i.toString(), collectionValue[i]);
+    }
+  } else {
+    return null;
+  }
+  if (holders.isEmpty) return null;
+
+  var candidates = holders;
+  final wantVendorId = (vendorId ?? '').trim();
+  final wantNameTokens = _vendorNameTokens(vendorName);
+  final vendorKnown = (wantVendorId.isNotEmpty && wantVendorId != '0') ||
+      wantNameTokens.isNotEmpty;
+  if (vendorKnown) {
+    final sameVendor = holders
+        .where((h) => _sameVendor(h.value, wantVendorId, wantNameTokens))
+        .toList();
+    if (sameVendor.isEmpty) return null;
+    candidates = sameVendor;
+  }
+
+  if (candidates.length == 1) return candidates.first.key;
+  final keyMatches = candidates.where((h) => h.key == poId).toList();
+  if (keyMatches.length == 1) return keyMatches.first.key;
+  final idMatches = candidates
+      .where((h) => h.value['id']?.toString() == poId)
+      .toList();
+  if (idMatches.length == 1) return idMatches.first.key;
+  return null;
+}
+
+/// Normalized vendor-name tokens: lowercase, punctuation dropped, split
+/// on whitespace. 'Coca Cola Falak Naz Bahi' becomes
+/// {coca, cola, falak, naz, bahi}.
+Set<String> _vendorNameTokens(String? name) {
+  final cleaned =
+      (name ?? '').toLowerCase().replaceAll(RegExp(r'[^a-z0-9 ]'), ' ');
+  return cleaned.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toSet();
+}
+
+/// Same-vendor test for a candidate PO node against the requested PO's
+/// known vendor identity ([wantVendorId] trimmed, '0' meaning unknown;
+/// [wantNameTokens] normalized). Matches on equal vendor id, equal
+/// normalized name, or token containment where the shorter name has at
+/// least two tokens (duplicate vendor rows for one supplier differ by
+/// suffixes: 'Coca Cola' vs 'Coca Cola Falak Naz Bahi'). A genuinely
+/// different vendor never matches; unknown or zero ids never match on
+/// id.
+bool _sameVendor(
+  Map<dynamic, dynamic> po,
+  String wantVendorId,
+  Set<String> wantNameTokens,
+) {
+  final vid = po['vendor_id']?.toString().trim() ?? '';
+  if (wantVendorId.isNotEmpty &&
+      wantVendorId != '0' &&
+      vid.isNotEmpty &&
+      vid != '0' &&
+      vid == wantVendorId) {
+    return true;
+  }
+  final tokens = _vendorNameTokens(po['vendor_name']?.toString());
+  if (wantNameTokens.isEmpty || tokens.isEmpty) return false;
+  final smaller =
+      tokens.length <= wantNameTokens.length ? tokens : wantNameTokens;
+  final larger =
+      tokens.length <= wantNameTokens.length ? wantNameTokens : tokens;
+  if (!larger.containsAll(smaller)) return false;
+  // Equal token sets always match; otherwise the shorter name needs at
+  // least two tokens, so one shared word can't join two shops.
+  return smaller.length >= 2 || tokens.length == wantNameTokens.length;
+}

@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.22",
+      "version": "2.7.23",
       "versionDate": "2026-12-03",
-      "versionDescription": "Old vendor payment edits now find their record (PO lookup verifies identity: key first, then id field).",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.22/ssmartpos.ipa",
+      "versionDescription": "Old vendor payment edits now find the record even when duplicate PO copies exist (lookup scans for the node holding the exact record id).",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.23/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.23 Released!",
+      "identifier": "release-v2.7.23",
+      "caption": "SSmart POS v2.7.23 Update — Old vendor payment edits now find the record even when duplicate PO copies exist",
+      "date": "2026-12-03",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.22 Released!",
       "identifier": "release-v2.7.22",

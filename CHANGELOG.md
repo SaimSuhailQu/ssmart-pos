@@ -4,6 +4,26 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.23] — 2026-12-03
+
+### Old vendor payment edits now find the record on duplicate PO copies
+
+Editing the old 17,525 payment on PO #18 still failed on 2.7.22, and the
+new diagnostic error proved why: the lookup returned a node holding zero
+payments — an empty duplicate copy of the order — while the row lived on
+a sibling node. Duplicate order copies exist in this data (the desktop
+pushes keyed by its own ids; mobile merges leave key and id out of line),
+so key addressing alone can't be trusted. When the node the lookup
+returns doesn't hold the record, the app now scans the whole orders
+collection for the node whose payments or bills contain that exact
+record id, on the same vendor, and operates on that node — for edits
+and deletes of payments and bills alike. The scan matches the record id
+exactly, never amount or date; if several copies hold it, the one whose
+key or id matches wins, and anything still ambiguous is refused with
+the diagnostic error instead of touching the wrong node. Nothing else
+changes: totals, Daily Cash, the password gate, Quick Entry, and bulk
+import are untouched.
+
 ## [2.7.22] — 2026-12-03
 
 ### Old vendor payment edits now find their record

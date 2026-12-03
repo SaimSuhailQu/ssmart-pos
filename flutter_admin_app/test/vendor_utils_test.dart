@@ -213,4 +213,267 @@ void main() {
       expect(resolvePoChildKey('nope', '18'), isNull);
     });
   });
+
+  group('findPoKeyHoldingRecord', () {
+    test('direct node empty, record lives on a same-vendor duplicate node', () {
+      // The live v2.7.22 diagnostic: key addressing returned a node with
+      // 0 payments while the record (id 1031756) lived on a sibling copy.
+      // Vendor rows differ (id 25 vs 34, name with a suffix) — the token
+      // containment rule must still see one supplier.
+      final collection = {
+        '18': {
+          'id': 18,
+          'vendor_id': 25,
+          'vendor_name': 'Coca Cola',
+          'payments': [],
+        },
+        '-push1': {
+          'id': 18,
+          'vendor_id': 34,
+          'vendor_name': 'Coca Cola Falak Naz Bahi',
+          'payments': [
+            {'id': 1031756, 'amount': 17525},
+          ],
+        },
+      };
+      expect(
+        findPoKeyHoldingRecord(collection, 'payments', 1031756, '18',
+            vendorId: '25', vendorName: 'Coca Cola'),
+        '-push1',
+      );
+    });
+
+    test('vendor matched by id when names differ', () {
+      final collection = {
+        '18': {'id': 18, 'vendor_id': 25, 'vendor_name': 'Coca Cola', 'payments': []},
+        '-push1': {
+          'id': 18,
+          'vendor_id': 25,
+          'vendor_name': 'Totally Different Name',
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+      };
+      expect(
+        findPoKeyHoldingRecord(collection, 'payments', 1031756, '18',
+            vendorId: '25', vendorName: 'Coca Cola'),
+        '-push1',
+      );
+    });
+
+    test('record on a different vendor node is never selected', () {
+      final collection = {
+        '18': {'id': 18, 'vendor_id': 25, 'vendor_name': 'Coca Cola', 'payments': []},
+        '-push1': {
+          'id': 99,
+          'vendor_id': 7,
+          'vendor_name': 'Pepsi',
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+      };
+      expect(
+        findPoKeyHoldingRecord(collection, 'payments', 1031756, '18',
+            vendorId: '25', vendorName: 'Coca Cola'),
+        isNull,
+      );
+    });
+
+    test('no node holds the record', () {
+      final collection = {
+        '18': {'id': 18, 'vendor_id': 25, 'vendor_name': 'Coca Cola', 'payments': []},
+        '-push1': {
+          'id': 18,
+          'vendor_id': 34,
+          'vendor_name': 'Coca Cola Falak Naz Bahi',
+          'payments': [
+            {'id': 1, 'amount': 100}
+          ],
+        },
+      };
+      expect(
+        findPoKeyHoldingRecord(collection, 'payments', 1031756, '18',
+            vendorId: '25', vendorName: 'Coca Cola'),
+        isNull,
+      );
+    });
+
+    test('key match wins when several same-vendor nodes hold the record', () {
+      final collection = {
+        '18': {
+          'id': 28,
+          'vendor_id': 34,
+          'vendor_name': 'Coca Cola Falak Naz Bahi',
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+        '-push1': {
+          'id': 18,
+          'vendor_id': 34,
+          'vendor_name': 'Coca Cola Falak Naz Bahi',
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+      };
+      expect(
+        findPoKeyHoldingRecord(collection, 'payments', 1031756, '18',
+            vendorId: '34', vendorName: 'Coca Cola Falak Naz Bahi'),
+        '18',
+      );
+    });
+
+    test('id-field match wins when no key matches', () {
+      final collection = {
+        '-push1': {
+          'id': 18,
+          'vendor_id': 34,
+          'vendor_name': 'Coca Cola Falak Naz Bahi',
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+        '-push2': {
+          'id': 28,
+          'vendor_id': 34,
+          'vendor_name': 'Coca Cola Falak Naz Bahi',
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+      };
+      expect(
+        findPoKeyHoldingRecord(collection, 'payments', 1031756, '18',
+            vendorId: '34', vendorName: 'Coca Cola Falak Naz Bahi'),
+        '-push1',
+      );
+    });
+
+    test('ambiguous holders with no key or id match are null', () {
+      final collection = {
+        '-push1': {
+          'id': 28,
+          'vendor_id': 34,
+          'vendor_name': 'Coca Cola Falak Naz Bahi',
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+        '-push2': {
+          'id': 29,
+          'vendor_id': 34,
+          'vendor_name': 'Coca Cola Falak Naz Bahi',
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+      };
+      expect(
+        findPoKeyHoldingRecord(collection, 'payments', 1031756, '18',
+            vendorId: '34', vendorName: 'Coca Cola Falak Naz Bahi'),
+        isNull,
+      );
+    });
+
+    test('list collection: record found by index key', () {
+      final collection = [
+        {'id': 11, 'vendor_id': 18, 'vendor_name': 'Coca Cola', 'payments': []},
+        {'id': 18, 'vendor_id': 25, 'vendor_name': 'Coca Cola', 'payments': []},
+        {
+          'id': 28,
+          'vendor_id': 34,
+          'vendor_name': 'Coca Cola Falak Naz Bahi',
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+      ];
+      expect(
+        findPoKeyHoldingRecord(collection, 'payments', 1031756, '18',
+            vendorId: '25', vendorName: 'Coca Cola'),
+        '2',
+      );
+    });
+
+    test('unknown vendor identity: unique holder wins, ambiguous is null', () {
+      final single = {
+        '-push1': {
+          'id': 18,
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+      };
+      expect(
+        findPoKeyHoldingRecord(single, 'payments', 1031756, '18'),
+        '-push1',
+      );
+      final two = {
+        '-push1': {
+          'id': 28,
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+        '-push2': {
+          'id': 29,
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+      };
+      expect(findPoKeyHoldingRecord(two, 'payments', 1031756, '18'), isNull);
+    });
+
+    test('id is string-compared and the list field is honored', () {
+      final collection = {
+        '-push1': {
+          'id': 18,
+          'vendor_id': 34,
+          'vendor_name': 'Coca Cola Falak Naz Bahi',
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+          'order_entries': [],
+        },
+      };
+      // String target matches the int id.
+      expect(
+        findPoKeyHoldingRecord(collection, 'payments', '1031756', '18',
+            vendorId: '34', vendorName: 'Coca Cola Falak Naz Bahi'),
+        '-push1',
+      );
+      // Same id is not in order_entries.
+      expect(
+        findPoKeyHoldingRecord(collection, 'order_entries', 1031756, '18',
+            vendorId: '34', vendorName: 'Coca Cola Falak Naz Bahi'),
+        isNull,
+      );
+      // Single shared word can't join two different shops.
+      final karyana = {
+        '-push1': {
+          'id': 5,
+          'vendor_id': 9,
+          'vendor_name': 'City Karyana',
+          'payments': [
+            {'id': 7, 'amount': 100}
+          ],
+        },
+      };
+      expect(
+        findPoKeyHoldingRecord(karyana, 'payments', 7, '5',
+            vendorId: '8', vendorName: 'Karyana'),
+        isNull,
+      );
+    });
+
+    test('non-collection and empty input is null', () {
+      expect(findPoKeyHoldingRecord(null, 'payments', 1, '18'), isNull);
+      expect(findPoKeyHoldingRecord('nope', 'payments', 1, '18'), isNull);
+      expect(findPoKeyHoldingRecord({}, 'payments', 1, '18'), isNull);
+    });
+  });
 }
