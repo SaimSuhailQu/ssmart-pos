@@ -2855,22 +2855,48 @@ class FirebaseService {
   List<dynamic> _poList(dynamic v) => vendor_utils.poList(v);
   int _resolveVendorRecordIndex(List<dynamic> rows, dynamic target) =>
       vendor_utils.resolveVendorRecordIndex(rows, target);
+
+  /// Diagnostic detail for a record-not-found error: what was looked
+  /// for, how many rows the resolved PO actually holds, and how many
+  /// of them carry an id. Counts only — no amounts, no record dumps —
+  /// so a user screenshot of the error is enough to tell a wrong PO
+  /// (unexpected row count) from an id-shape problem.
+  String _recordNotFoundDetail(List<dynamic> rows, dynamic target) {
+    var withId = 0;
+    for (final row in rows) {
+      if (row is Map && row['id'] != null) withId++;
+    }
+    return '(looked for $target among ${rows.length} records, '
+        '$withId with IDs)';
+  }
   String _poPaymentStatus(double totalCost, double paidAmount) =>
       vendor_utils.poPaymentStatus(totalCost, paidAmount);
 
-  /// Resolve the real Firebase node key for a PO (the direct key can miss when
-  /// the node was written under a different key shape).
+  /// Resolve the real Firebase node for a PO. The UI addresses nodes by
+  /// child KEY (`po.key`), the ledger flow by the `id` field (`po.id`),
+  /// and the two can differ (desktop pushes keyed by its SQLite id;
+  /// mobile merges can leave key and `id` field out of line). So: the
+  /// direct child (key addressing) wins when it holds a PO map; otherwise
+  /// the collection is scanned for a key or `id`-field match and the ref
+  /// is built from the matched ENTRY KEY — never from the `id` field,
+  /// which addresses the wrong node whenever key != id. No vendor
+  /// fallback: writing to a PO matched only by vendor could hit a
+  /// different PO of the same vendor. Unresolvable here means the
+  /// caller's direct ref, which surfaces a clear not-found error
+  /// instead of silently touching the wrong node.
   Future<DatabaseReference> _resolvePoRef(String poId, {int? vendorId}) async {
     final poRef = _database.ref('${FirebasePaths.purchaseOrders}/$poId');
     final snapshot = await poRef.get();
-    if (snapshot.exists && snapshot.value != null) return poRef;
+    if (snapshot.exists && snapshot.value != null && snapshot.value is Map) {
+      return poRef;
+    }
     final allSnap = await _database.ref(FirebasePaths.purchaseOrders).get();
     if (allSnap.exists && allSnap.value != null) {
-      final extracted =
-          _safeExtractPO(allSnap.value, poId: poId, vendorId: vendorId);
-      if (extracted != null) {
-        final String resolvedKey = extracted['id']?.toString() ?? poId;
-        return _database.ref('${FirebasePaths.purchaseOrders}/$resolvedKey');
+      final resolvedKey =
+          vendor_utils.resolvePoChildKey(allSnap.value, poId);
+      if (resolvedKey != null) {
+        return _database.ref(
+            '${FirebasePaths.purchaseOrders}/$resolvedKey');
       }
     }
     return poRef;
@@ -3031,7 +3057,8 @@ class FirebaseService {
     final prePayments = _poList(preData['payments']);
     final preIdx = _resolveVendorRecordIndex(prePayments, paymentId);
     if (preIdx == -1) {
-      throw Exception('Payment record not found on PO #$poId');
+      throw Exception('Payment record not found on PO #$poId '
+          '${_recordNotFoundDetail(prePayments, paymentId)}');
     }
     if (!bypassTimeCheck) {
       final Map<String, dynamic> prePay = prePayments[preIdx] is Map
@@ -3103,7 +3130,8 @@ class FirebaseService {
     final prePayments = _poList(preData['payments']);
     final preIdx = _resolveVendorRecordIndex(prePayments, paymentId);
     if (preIdx == -1) {
-      throw Exception('Payment record not found on PO #$poId');
+      throw Exception('Payment record not found on PO #$poId '
+          '${_recordNotFoundDetail(prePayments, paymentId)}');
     }
     if (!bypassTimeCheck) {
       final Map<String, dynamic> prePay = prePayments[preIdx] is Map
@@ -3174,7 +3202,8 @@ class FirebaseService {
     final preEntries = _poList(preData['order_entries']);
     final preIdx = _resolveVendorRecordIndex(preEntries, entryId);
     if (preIdx == -1) {
-      throw Exception('Order entry record not found on PO #$poId');
+      throw Exception('Order entry record not found on PO #$poId '
+          '${_recordNotFoundDetail(preEntries, entryId)}');
     }
     if (!bypassTimeCheck) {
       final Map<String, dynamic> preEntry = preEntries[preIdx] is Map
@@ -3338,18 +3367,24 @@ class FirebaseService {
       return Map<String, dynamic>.from(rawValue);
     }
     if (rawValue is List) {
-      // 1. Try matching integer index if poId is an integer
-      final int? index = poId != null ? int.tryParse(poId) : null;
-      if (index != null && index >= 0 && index < rawValue.length && rawValue[index] is Map) {
-        return Map<String, dynamic>.from(rawValue[index] as Map);
-      }
-      // 2. Search items for matching id
+      // 1. Search items for matching id FIRST: list position is not
+      // identity — holes from deletions shift positions away from ids,
+      // so an unverified index can return a different PO.
       for (final item in rawValue) {
         if (item is Map) {
           final itemId = item['id']?.toString();
           if (poId != null && itemId == poId) {
             return Map<String, dynamic>.from(item);
           }
+        }
+      }
+      // 2. Integer index, only when the element there carries no
+      // conflicting id field (absent id, or the id matches poId).
+      final int? index = poId != null ? int.tryParse(poId) : null;
+      if (index != null && index >= 0 && index < rawValue.length && rawValue[index] is Map) {
+        final idField = (rawValue[index] as Map)['id']?.toString();
+        if (idField == null || idField == poId) {
+          return Map<String, dynamic>.from(rawValue[index] as Map);
         }
       }
       // 3. Search items for matching vendorId
@@ -3365,12 +3400,8 @@ class FirebaseService {
           }
         }
       }
-      // 4. Return first non-null map as fallback
-      for (final item in rawValue) {
-        if (item is Map) {
-          return Map<String, dynamic>.from(item);
-        }
-      }
+      // No blind fallback: returning the first map here once handed a
+      // caller the wrong PO. No match means null and a clear error.
     }
     return null;
   }

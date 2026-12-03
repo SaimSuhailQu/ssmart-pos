@@ -4,6 +4,24 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.22] — 2026-12-03
+
+### Old vendor payment edits now find their record
+
+Editing an old vendor payment (or deleting an old payment or bill) could
+still fail with "record not found" even though the row was on screen. The
+cause was in how the app located the purchase order in the cloud: when
+the direct lookup missed, the fallback could pick a different order —
+list position was trusted before the order's own id, and the replacement
+address was built from the id field instead of the order's key. The
+lookup now verifies identity: key match first, then id-field match, and
+the address always uses the matched entry's key, never a guessed one.
+List positions only count when the row there carries no conflicting id.
+If a record still can't be found, the error now says what was looked for
+and how many records the order actually holds, so the cause is visible
+from the message itself. Nothing else changes: totals, Daily Cash, the
+password gate, Quick Entry, and bulk import are untouched.
+
 ## [2.7.21] — 2026-12-03
 
 ### Command row removed from the vendor sheet

@@ -131,4 +131,86 @@ void main() {
       expect(resolveVendorRecordIndex(rows, 999), -1);
     });
   });
+
+  group('resolvePoChildKey', () {
+    test('map collection: key match wins over id field', () {
+      // Node keyed "18" whose id field says 28 (merge history): the UI
+      // addresses it by key, so "18" must resolve to key "18".
+      final collection = {
+        '18': {'id': 28, 'vendor_name': 'Coca Cola'},
+        '-push1': {'id': 18, 'vendor_name': 'Other'},
+      };
+      expect(resolvePoChildKey(collection, '18'), '18');
+    });
+
+    test('map collection: id-field match returns the entry key, never the id', () {
+      // Push-keyed node whose id field is 18: the ref must use the key.
+      final collection = {
+        '-push1': {'id': 18, 'vendor_name': 'Coca Cola Falak Naz'},
+        '-push2': {'id': 19, 'vendor_name': 'Other'},
+      };
+      expect(resolvePoChildKey(collection, '18'), '-push1');
+      expect(resolvePoChildKey(collection, '19'), '-push2');
+    });
+
+    test('map collection: no match is null', () {
+      expect(
+          resolvePoChildKey({
+            'a': {'id': 1},
+          }, '99'),
+          isNull);
+      expect(resolvePoChildKey({}, '18'), isNull);
+    });
+
+    test('list collection: contiguous ids resolve by id scan', () {
+      final collection = [
+        {'id': 11},
+        {'id': 18},
+        {'id': 28},
+      ];
+      expect(resolvePoChildKey(collection, '18'), '1');
+      expect(resolvePoChildKey(collection, '28'), '2');
+    });
+
+    test('list collection: holes shift positions, index must not win over id', () {
+      // Deletions left ids 11, 18, 28 at positions 0, 1, 2. Asking for
+      // "18" must find the node whose id field is 18 (index 1). Asking
+      // for "2" must NOT return index 2: that element's id is 28, a
+      // different PO, so there is no match.
+      final collection = [
+        {'id': 11},
+        {'id': 18},
+        {'id': 28},
+      ];
+      expect(resolvePoChildKey(collection, '18'), '1');
+      expect(resolvePoChildKey(collection, '2'), isNull);
+      expect(resolvePoChildKey(collection, '28'), '2');
+    });
+
+    test('list collection: conflicting id at the index refuses index addressing', () {
+      // Index 1 holds the PO with id 28. Asking for "1" (as an id) must
+      // NOT return index 1, and no node carries id 1, so null.
+      final collection = [
+        {'id': 11},
+        {'id': 28},
+      ];
+      expect(resolvePoChildKey(collection, '1'), isNull);
+    });
+
+    test('list collection: id-less element at the index resolves by index', () {
+      final collection = [
+        {'id': 11},
+        {'vendor_name': 'No id yet'},
+      ];
+      expect(resolvePoChildKey(collection, '1'), '1');
+    });
+
+    test('list collection: out-of-range and non-collection input is null', () {
+      expect(resolvePoChildKey([{'id': 11}], '5'), isNull);
+      expect(resolvePoChildKey([{'id': 11}], '-1'), isNull);
+      expect(resolvePoChildKey([{'id': 11}], 'abc'), isNull);
+      expect(resolvePoChildKey(null, '18'), isNull);
+      expect(resolvePoChildKey('nope', '18'), isNull);
+    });
+  });
 }

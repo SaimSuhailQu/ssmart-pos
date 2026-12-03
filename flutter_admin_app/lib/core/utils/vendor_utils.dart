@@ -97,3 +97,55 @@ double dueAfterEntryCorrection(
   final correctedTotal = totalCost - oldAmount + newAmount;
   return (correctedTotal - paidAmount).clamp(0.0, double.infinity);
 }
+
+/// Resolve the Firebase child key of the purchase order identified by
+/// [poId] inside a whole-collection snapshot value, or null when no
+/// child matches.
+///
+/// [poId] may be the child KEY (what the UI passes: `po.key`) or the
+/// PO's `id` field (what the ledger flow passes: `po.id`). The two can
+/// differ — the desktop pushes keyed by its SQLite id, while mobile
+/// merges can create nodes where key and `id` field don't line up — so
+/// a key match wins, then an `id`-field match, and the returned value
+/// is ALWAYS the entry key, never the id field: building a ref from
+/// the id field addresses the wrong node whenever key != id.
+///
+/// List collections: an integer [poId] counts as an index ONLY when the
+/// element at that index carries no conflicting `id` field. A
+/// conflicting id means that index addresses a different PO (holes from
+/// deletions shift positions away from ids), so the id scan decides
+/// instead. Never returns a guess: no match means null.
+String? resolvePoChildKey(dynamic collectionValue, String poId) {
+  if (collectionValue is Map) {
+    for (final entry in collectionValue.entries) {
+      if (entry.key.toString() == poId) return entry.key.toString();
+    }
+    for (final entry in collectionValue.entries) {
+      final value = entry.value;
+      if (value is Map && value['id']?.toString() == poId) {
+        return entry.key.toString();
+      }
+    }
+    return null;
+  }
+  if (collectionValue is List) {
+    // Id-field scan first: list position is not identity.
+    for (var i = 0; i < collectionValue.length; i++) {
+      final value = collectionValue[i];
+      if (value is Map && value['id']?.toString() == poId) {
+        return i.toString();
+      }
+    }
+    // Verified index addressing only.
+    final index = int.tryParse(poId);
+    if (index != null && index >= 0 && index < collectionValue.length) {
+      final value = collectionValue[index];
+      if (value is Map) {
+        final idField = value['id']?.toString();
+        if (idField == null || idField == poId) return index.toString();
+      }
+    }
+    return null;
+  }
+  return null;
+}
