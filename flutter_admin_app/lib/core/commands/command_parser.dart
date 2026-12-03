@@ -103,16 +103,12 @@ class CommandParser {
   /// Parse [raw] against known [customers] and [vendors].
   ///
   /// If [actionHint] is given (e.g. from a widget button) and the text
-  /// contains no action keyword of its own, the hint wins. If
-  /// [fixedVendor] is given (e.g. the command row inside a PO sheet), the
-  /// vendor is already known: no name is needed and 'bill' always means a
-  /// bill on that vendor's PO.
+  /// contains no action keyword of its own, the hint wins.
   ParsedCommand parse(
     String raw, {
     List<NameEntry> customers = const [],
     List<NameEntry> vendors = const [],
     CommandAction? actionHint,
-    NameEntry? fixedVendor,
   }) {
     final text = raw.trim();
     if (text.isEmpty) {
@@ -204,7 +200,7 @@ class CommandParser {
     rest = _stripKeywords(rest);
 
     // 5. entity name via fuzzy match (customers for khata, vendors for
-    // vendor actions). A fixed vendor skips matching entirely.
+    // vendor actions).
     final pool = action == CommandAction.vendorOrder ||
             action == CommandAction.vendorPayment ||
             action == CommandAction.vendorBill
@@ -217,18 +213,12 @@ class CommandParser {
     final billPending = hasBill && action == CommandAction.unknown;
     if (namePart.isEmpty &&
         action != CommandAction.expense &&
-        fixedVendor == null &&
         !billPending) {
       return ParsedCommand.unknown('Who is this for? Add a name.');
     }
     NameEntry? match;
     List<String> candidates = [];
-    if (fixedVendor != null &&
-        (action == CommandAction.vendorOrder ||
-            action == CommandAction.vendorPayment ||
-            action == CommandAction.vendorBill)) {
-      match = fixedVendor;
-    } else if (!billPending &&
+    if (!billPending &&
         action != CommandAction.expense &&
         action != CommandAction.unknown &&
         pool.isNotEmpty) {
@@ -245,10 +235,7 @@ class CommandParser {
     // a vendor, expense otherwise ("electricity bill 2500" stays an
     // expense; "coca cola bill 8520" becomes a vendor bill).
     if (hasBill && action == CommandAction.unknown) {
-      if (fixedVendor != null) {
-        action = CommandAction.vendorBill;
-        match = fixedVendor;
-      } else if (vendors.isNotEmpty) {
+      if (vendors.isNotEmpty) {
         // Rank against the vendor list (not the pool above, which is
         // the customer list while the bill action is still unresolved).
         final scored = _rankMatches(namePart, vendors);

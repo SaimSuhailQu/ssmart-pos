@@ -4,6 +4,17 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.21] — 2026-12-03
+
+### Command row removed from the vendor sheet
+
+The "Type a command…" row is gone from the vendor PO details sheet: the
+command bar lives only behind the lightning (Quick Entry) button in the
+dashboard dock, as before. Everything the command bar does — vendor
+payments and bills, duplicate warnings, Gemini fallback — is unchanged
+there. The vendor sheet keeps its whole-sheet scrolling, bulk import,
+and all existing actions.
+
 ## [2.7.20] — 2026-12-03
 
 ### Full AI command bar: vendor payments, vendor bills, duplicate warnings

@@ -200,23 +200,6 @@ void main() {
     expect(p.confident, false);
   });
 
-  test('fixed vendor needs no name for pay', () {
-    const fixed = NameEntry('v3', 'Coca cola falak naz bhai');
-    final p = parser.parse('pay 3000 cash', fixedVendor: fixed);
-    expect(p.action, CommandAction.vendorPayment);
-    expect(p.entityName, 'Coca cola falak naz bhai');
-    expect(p.method, 'Cash');
-    expect(p.confident, true);
-  });
-
-  test('fixed vendor bill needs no name', () {
-    const fixed = NameEntry('v3', 'Coca cola falak naz bhai');
-    final p = parser.parse('bill 8520', fixedVendor: fixed);
-    expect(p.action, CommandAction.vendorBill);
-    expect(p.entityName, 'Coca cola falak naz bhai');
-    expect(p.confident, true);
-  });
-
   test('payment received phrase is still wasool, not a vendor payment', () {
     final p = parser.parse('payment received jamshad mamu 700',
         customers: customers, vendors: vendors);
