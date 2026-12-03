@@ -4,6 +4,22 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.27] — 2026-12-03
+
+### Laptop Daily Cash now matches the phone on Cash (Tomorrow)
+
+Version 2.7.26 changed the phone so a vendor payment marked
+"Cash (Tomorrow)" counts on the day it was paid, but the laptop was
+missed and still moved such payments to the next day, so the phone
+and the laptop disagreed on the same payment. The laptop now uses
+the same rule: "Cash (Tomorrow)" counts on its own day, exactly like
+plain Cash, in the laptop Daily Cash and its opening chain. The
+"Cash (Tomorrow)" choice itself is unchanged. Because past
+"Cash (Tomorrow)" payments move to the days they were paid on, the
+laptop's earlier days' expected and opening figures change
+accordingly. That is the intended effect. Install the new laptop
+build for the figures to match the phone.
+
 ## [2.7.26] — 2026-12-03
 
 ### Cash (Tomorrow) payments now count on the day they were paid

@@ -1541,14 +1541,14 @@ export const VendorManager: React.FC = () => {
                   className="w-full px-4 py-3 glass-input rounded-xl text-white font-bold text-sm bg-canvas-card"
                 >
                   <option value="Cash" className="bg-canvas-card text-white">Cash — today's sale cash</option>
-                  <option value="Cash (Tomorrow)" className="bg-canvas-card text-white">Cash — tomorrow's sale cash</option>
+                  <option value="Cash (Tomorrow)" className="bg-canvas-card text-white">Cash (Tomorrow) — counts on the day paid</option>
                   <option value="Bank Transfer" className="bg-canvas-card text-white">Bank Transfer / Online</option>
                   <option value="Cheque" className="bg-canvas-card text-white">Cheque</option>
                   <option value="JazzCash / EasyPaisa" className="bg-canvas-card text-white">JazzCash / EasyPaisa</option>
                 </select>
                 <p className="text-[11px] text-gray-400 mt-1.5">
                   {payMethod === 'Cash (Tomorrow)'
-                    ? "Paid from tomorrow's sale cash: today's drawer is untouched; tomorrow's Daily Cash is reduced."
+                    ? "Counts on the day it was paid, like Cash: today's Daily Cash is reduced at once."
                     : payMethod === 'Cash'
                       ? "Paid from today's sale cash: today's Daily Cash is reduced at once."
                       : 'Online / bank / wallet payments never touch the drawer.'}

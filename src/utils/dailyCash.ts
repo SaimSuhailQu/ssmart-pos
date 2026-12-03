@@ -63,18 +63,13 @@ export interface DailyCashSummary {
   countedDifference: number | null;
 }
 
+/** Whether a payment-method string means drawer cash. Empty / missing
+ * counts as cash: every writer defaults to 'Cash' and pre-method records
+ * were all cash. 'Cash (Tomorrow)' is drawer cash too — it counts on
+ * the day it was paid, like plain Cash (no next-day shift). */
 export function isCashMethod(method: string | null | undefined): boolean {
   const m = (method ?? '').trim().toLowerCase();
   return m === '' || m === 'cash' || m === 'cash (tomorrow)';
-}
-
-/** Whether the cash counts against tomorrow's sale cash instead of
- * today's: a vendor paid from tomorrow's takings. */
-export function isTomorrowCashMethod(
-  method: string | null | undefined,
-): boolean {
-  const m = (method ?? '').trim().toLowerCase();
-  return m === 'cash (tomorrow)';
 }
 
 function isExplicitNonCashMethod(
@@ -118,13 +113,6 @@ export function khataEntryMovesCash(entry: {
   if (m === '' || m === 'cash' || m === 'credit / loan') return true;
   if ((entry.notes ?? '').includes('Store POS Order #')) return false;
   return false;
-}
-
-/** Next local day key (YYYY-MM-DD + 1 day). */
-export function nextDayKey(day: string): string {
-  const d = new Date(`${day}T12:00:00`);
-  d.setDate(d.getDate() + 1);
-  return localDayKey(d);
 }
 
 /** The drawer-cash part of a sale: split payments contribute only their
@@ -235,11 +223,8 @@ export function buildCashFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
 
   for (const p of rows.vendorPayments) {
     if (!isCashMethod(p.payment_method ?? 'Cash')) continue;
-    let day = dayKey(p.timestamp);
+    const day = dayKey(p.timestamp);
     if (day === null) continue;
-    // 'Cash (Tomorrow)' = paid from tomorrow's sale cash: counts
-    // against tomorrow's drawer, never today's.
-    if (isTomorrowCashMethod(p.payment_method)) day = nextDayKey(day);
     if (p.amount <= 0) continue;
     events.push({
       kind: 'vendorPayment',

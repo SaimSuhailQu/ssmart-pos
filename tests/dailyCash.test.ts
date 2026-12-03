@@ -5,7 +5,6 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isCashMethod,
-  isTomorrowCashMethod,
   khataEntryMovesCash,
   cashFromSale,
   dayKey,
@@ -129,15 +128,15 @@ test("today's detail list is newest first", () => {
   assert.deepEqual(times, [...times].sort((a, b) => b - a));
 });
 
-test('Cash (Tomorrow) vendor payment counts tomorrow, never today', () => {
+test('Cash (Tomorrow) vendor payment counts on the day it was paid', () => {
   const r = rows();
   r.vendorPayments.push({ vendor_name: 'Zia', po_id: 7, amount: 1500, payment_method: 'Cash (Tomorrow)', timestamp: '2026-11-28T19:00:00' });
   const today = summarizeDailyCash(day1, buildCashFlowEvents(r), []);
-  assert.equal(today.vendorPayments, 2000);
-  assert.equal(today.closingCash, 5700);
+  assert.equal(today.vendorPayments, 3500);
+  assert.equal(today.closingCash, 4200);
   const tomorrow = summarizeDailyCash(day2, buildCashFlowEvents(r), []);
-  assert.equal(tomorrow.openingCash, 5700);
-  assert.equal(tomorrow.vendorPayments, 1500);
+  assert.equal(tomorrow.openingCash, 4200);
+  assert.equal(tomorrow.vendorPayments, 0);
   assert.equal(tomorrow.closingCash, 4200);
 });
 
