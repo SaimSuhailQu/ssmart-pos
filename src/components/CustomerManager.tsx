@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Customer, CustomerKhataEntry } from '../types';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { toast } from '../state/toast';
+import { displayPaymentMethod } from '../utils/dailyCash';
 import { Search, Edit2, Trash2, Award, UserPlus, Phone, Mail, BookOpen, Send, History, ArrowUpRight, ArrowDownLeft, UserCheck, Clock } from 'lucide-react';
 
 export const CustomerManager: React.FC = () => {
@@ -592,7 +593,7 @@ export const CustomerManager: React.FC = () => {
                         </div>
                         <div className="text-gray-300 mt-1 font-medium">
                           {entry.notes || (entry.type === 'LOAN' ? 'Goods taken on credit' : 'Loan repayment')}
-                          {entry.payment_method && <span className="text-gray-500 text-[11px]"> • Via {entry.payment_method}</span>}
+                          {entry.payment_method && <span className="text-gray-500 text-[11px]"> • Via {displayPaymentMethod(entry.payment_method)}</span>}
                         </div>
                       </div>
                       <div className="flex items-center gap-3">

@@ -4,6 +4,23 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.28] — 2026-12-03
+
+### "Cash (Tomorrow)" is now "Cash (Previous Day)" — it counts on the previous day
+
+Correction to the last two updates: versions 2.7.26 and 2.7.27 changed
+"Cash (Tomorrow)" to count on the day the payment was entered. That was
+the wrong reading. "Tomorrow" here means the day that went away — the
+previous day. A vendor payment marked with this method counts on the day
+before the day it was entered: entered on the 3rd, it counts on the 2nd.
+The choice is renamed to "Cash (Previous Day)" everywhere — phone and
+laptop, pickers, lists, and statements — and payments already saved as
+"Cash (Tomorrow)" now count and show as previous-day payments without
+anything being re-entered. Nothing stored in the records was rewritten.
+Because past payments move to their previous days, earlier days'
+expected and opening figures change accordingly. That is the intended
+effect.
+
 ## [2.7.27] — 2026-12-03
 
 ### Laptop Daily Cash now matches the phone on Cash (Tomorrow)

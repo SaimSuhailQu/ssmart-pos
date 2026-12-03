@@ -60,7 +60,17 @@ void main() {
       );
       final row = result.rows.single;
       expect(row.isValid, isTrue);
-      expect(row.method, 'Cash (Tomorrow)');
+      // Legacy spelling canonicalises to the renamed label.
+      expect(row.method, 'Cash (Previous Day)');
+    });
+
+    test('new previous-day spelling is accepted', () {
+      final result = parseBulkImportText(
+        '2026-12-02, payment, 3000, Cash (Previous Day),',
+        now: _today,
+      );
+      expect(result.rows.single.isValid, isTrue);
+      expect(result.rows.single.method, 'Cash (Previous Day)');
     });
 
     test("today's date is allowed", () {

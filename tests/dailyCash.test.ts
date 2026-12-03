@@ -5,6 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   isCashMethod,
+  isPreviousDayCashMethod,
+  displayPaymentMethod,
+  prevDayKey,
   khataEntryMovesCash,
   cashFromSale,
   dayKey,
@@ -54,9 +57,31 @@ test('isCashMethod: only empty and Cash count', () => {
   assert.equal(isCashMethod(' cash '), true);
   assert.equal(isCashMethod(''), true);
   assert.equal(isCashMethod(null), true);
+  assert.equal(isCashMethod('Cash (Previous Day)'), true);
+  assert.equal(isCashMethod('Cash (Tomorrow)'), true);
   assert.equal(isCashMethod('Card'), false);
   assert.equal(isCashMethod('JazzCash'), false);
   assert.equal(isCashMethod('Khata (Udhaar)'), false);
+});
+
+test('isPreviousDayCashMethod matches both the new and legacy labels', () => {
+  assert.equal(isPreviousDayCashMethod('Cash (Previous Day)'), true);
+  assert.equal(isPreviousDayCashMethod('Cash (Tomorrow)'), true);
+  assert.equal(isPreviousDayCashMethod(' cash (previous day) '), true);
+  assert.equal(isPreviousDayCashMethod('Cash'), false);
+  assert.equal(isPreviousDayCashMethod('Bank Transfer'), false);
+  assert.equal(prevDayKey('2026-12-03'), '2026-12-02');
+  assert.equal(prevDayKey('2026-12-01'), '2026-11-30');
+  assert.equal(prevDayKey('2026-03-01'), '2026-02-28');
+});
+
+test('displayPaymentMethod renders the legacy value as the new label', () => {
+  assert.equal(displayPaymentMethod('Cash (Tomorrow)'), 'Cash (Previous Day)');
+  assert.equal(displayPaymentMethod(' cash (tomorrow) '), 'Cash (Previous Day)');
+  assert.equal(displayPaymentMethod('Cash (Previous Day)'), 'Cash (Previous Day)');
+  assert.equal(displayPaymentMethod('Cash'), 'Cash');
+  assert.equal(displayPaymentMethod('JazzCash'), 'JazzCash');
+  assert.equal(displayPaymentMethod(null), '');
 });
 
 test('cashFromSale: split payments count only the cash part', () => {
@@ -128,16 +153,40 @@ test("today's detail list is newest first", () => {
   assert.deepEqual(times, [...times].sort((a, b) => b - a));
 });
 
-test('Cash (Tomorrow) vendor payment counts on the day it was paid', () => {
+test('Cash (Previous Day) vendor payment counts on the previous day', () => {
   const r = rows();
-  r.vendorPayments.push({ vendor_name: 'Zia', po_id: 7, amount: 1500, payment_method: 'Cash (Tomorrow)', timestamp: '2026-11-28T19:00:00' });
+  r.vendorPayments.push({ vendor_name: 'Zia', po_id: 7, amount: 1500, payment_method: 'Cash (Previous Day)', timestamp: '2026-11-28T19:00:00' });
+  const prevDay = summarizeDailyCash('2026-11-27', buildCashFlowEvents(r), []);
+  assert.equal(prevDay.vendorPayments, 1500);
+  assert.equal(prevDay.closingCash, -1500);
   const today = summarizeDailyCash(day1, buildCashFlowEvents(r), []);
-  assert.equal(today.vendorPayments, 3500);
+  assert.equal(today.vendorPayments, 2000);
+  // The payment reaches day 1 only through the chain: day 1 opens at
+  // -1500 (the previous day's closing), so its closing is still 4200.
+  assert.equal(today.openingCash, -1500);
   assert.equal(today.closingCash, 4200);
   const tomorrow = summarizeDailyCash(day2, buildCashFlowEvents(r), []);
   assert.equal(tomorrow.openingCash, 4200);
   assert.equal(tomorrow.vendorPayments, 0);
   assert.equal(tomorrow.closingCash, 4200);
+});
+
+test('legacy Cash (Tomorrow) records shift the same way', () => {
+  const r = rows();
+  r.vendorPayments.push({ vendor_name: 'Zia', po_id: 7, amount: 1500, payment_method: 'Cash (Tomorrow)', timestamp: '2026-11-28T19:00:00' });
+  const prevDay = summarizeDailyCash('2026-11-27', buildCashFlowEvents(r), []);
+  assert.equal(prevDay.vendorPayments, 1500);
+  const today = summarizeDailyCash(day1, buildCashFlowEvents(r), []);
+  assert.equal(today.vendorPayments, 2000);
+});
+
+test('previous-day shift into the prior month never enters the new month', () => {
+  const r = rows();
+  r.vendorPayments.push({ vendor_name: 'Zia', po_id: 7, amount: 1500, payment_method: 'Cash (Previous Day)', timestamp: '2026-12-01T19:00:00' });
+  const nov30 = summarizeDailyCash('2026-11-30', buildCashFlowEvents(r), []);
+  assert.equal(nov30.vendorPayments, 1500);
+  const dec1 = summarizeDailyCash('2026-12-01', buildCashFlowEvents(r), []);
+  assert.equal(dec1.vendorPayments, 0);
 });
 
 test('manual khata loan (no linked sale) deducts; sale-linked credit loan does not', () => {

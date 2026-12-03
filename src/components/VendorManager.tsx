@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Vendor, PurchaseOrder, Product, VendorPayment, VendorOrderEntry } from '../types';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { toast } from '../state/toast';
+import { displayPaymentMethod } from '../utils/dailyCash';
 import { Search, Plus, Edit2, Trash2, Truck, FileText, CheckCircle, Calendar, Package, ArrowLeft, PlusCircle, CreditCard, History, Clock, FileSpreadsheet, Eye, Send, Upload, Image as ImageIcon, Printer, ZoomIn, ZoomOut, RotateCw, Download, X, Paperclip } from 'lucide-react';
 
 export const VendorManager: React.FC = () => {
@@ -193,7 +194,14 @@ export const VendorManager: React.FC = () => {
     const po = purchaseOrders.find(p => p.id === pay.po_id) || null;
     setSelectedPOForPayment(po);
     setPayAmount(pay.amount.toString());
-    setPayMethod(pay.payment_method || 'Cash');
+    setPayMethod(
+      // Old stored value 'Cash (Tomorrow)' opens as the renamed method, so
+      // editing an old record upgrades its stored label on save — no
+      // migration, and the method is never silently reset to Cash.
+      (pay.payment_method || 'Cash').trim().toLowerCase() === 'cash (tomorrow)'
+        ? 'Cash (Previous Day)'
+        : pay.payment_method || 'Cash',
+    );
     setPayNotes(pay.notes || '');
     setPayReceiptImage(pay.receipt_url || '');
     setIsPaymentModalOpen(true);
@@ -1233,7 +1241,7 @@ export const VendorManager: React.FC = () => {
                               </td>
                               <td className="py-4 px-4">
                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 bg-white/10 rounded-full text-xs font-bold text-gray-300">
-                                  <CreditCard size={12} /> {pay.payment_method}
+                                  <CreditCard size={12} /> {displayPaymentMethod(pay.payment_method)}
                                 </span>
                               </td>
                               <td className="py-4 px-4 text-xs text-gray-400 italic">
@@ -1244,7 +1252,7 @@ export const VendorManager: React.FC = () => {
                                     onClick={() => setViewingReceipt({
                                       url: pay.receipt_url!,
                                       title: `Payment Installment #${pay.id} Receipt`,
-                                      subtitle: `Vendor: ${pay.vendor_name} • Paid: Rs. ${pay.amount.toLocaleString()} via ${pay.payment_method}`
+                                      subtitle: `Vendor: ${pay.vendor_name} • Paid: Rs. ${pay.amount.toLocaleString()} via ${displayPaymentMethod(pay.payment_method)}`
                                     })}
                                     className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 bg-status-emerald/20 hover:bg-status-emerald/30 text-status-emerald border border-status-emerald/40 rounded-full text-[10px] font-bold transition cursor-pointer"
                                   >
@@ -1541,14 +1549,14 @@ export const VendorManager: React.FC = () => {
                   className="w-full px-4 py-3 glass-input rounded-xl text-white font-bold text-sm bg-canvas-card"
                 >
                   <option value="Cash" className="bg-canvas-card text-white">Cash — today's sale cash</option>
-                  <option value="Cash (Tomorrow)" className="bg-canvas-card text-white">Cash (Tomorrow) — counts on the day paid</option>
+                  <option value="Cash (Previous Day)" className="bg-canvas-card text-white">Cash (Previous Day) — counts on the previous day</option>
                   <option value="Bank Transfer" className="bg-canvas-card text-white">Bank Transfer / Online</option>
                   <option value="Cheque" className="bg-canvas-card text-white">Cheque</option>
                   <option value="JazzCash / EasyPaisa" className="bg-canvas-card text-white">JazzCash / EasyPaisa</option>
                 </select>
                 <p className="text-[11px] text-gray-400 mt-1.5">
-                  {payMethod === 'Cash (Tomorrow)'
-                    ? "Counts on the day it was paid, like Cash: today's Daily Cash is reduced at once."
+                  {payMethod === 'Cash (Previous Day)'
+                    ? "Cash from the previous day: entered today, it counts on yesterday's Daily Cash."
                     : payMethod === 'Cash'
                       ? "Paid from today's sale cash: today's Daily Cash is reduced at once."
                       : 'Online / bank / wallet payments never touch the drawer.'}
@@ -1810,7 +1818,7 @@ export const VendorManager: React.FC = () => {
                     if (selectedPOForDetails.payments && selectedPOForDetails.payments.length > 0) {
                       message += `💰 *Payment Installments:*\n`;
                       selectedPOForDetails.payments.forEach((pay) => {
-                        message += `• ${pay.payment_method}: Rs. ${pay.amount.toLocaleString()} (${new Date(pay.timestamp).toLocaleDateString()})\n`;
+                        message += `• ${displayPaymentMethod(pay.payment_method)}: Rs. ${pay.amount.toLocaleString()} (${new Date(pay.timestamp).toLocaleDateString()})\n`;
                       });
                       message += `\n`;
                     }
@@ -2006,7 +2014,7 @@ export const VendorManager: React.FC = () => {
                         <div key={pay.id || idx} className="p-3 bg-status-emerald/10 rounded-xl border border-status-emerald/20 flex justify-between items-center text-xs">
                           <div>
                             <div className="font-bold text-white flex items-center gap-2">
-                              <span className="text-status-emerald">{pay.payment_method} Payment</span>
+                              <span className="text-status-emerald">{displayPaymentMethod(pay.payment_method)} Payment</span>
                               <span className="text-[10px] text-gray-400">• {new Date(pay.timestamp).toLocaleString()}</span>
                               {pay.receipt_url && (
                                 <button
@@ -2014,7 +2022,7 @@ export const VendorManager: React.FC = () => {
                                   onClick={() => setViewingReceipt({
                                     url: pay.receipt_url!,
                                     title: `Payment Installment #${pay.id} Receipt`,
-                                    subtitle: `Paid: Rs. ${pay.amount.toLocaleString()} via ${pay.payment_method}`
+                                    subtitle: `Paid: Rs. ${pay.amount.toLocaleString()} via ${displayPaymentMethod(pay.payment_method)}`
                                   })}
                                   className="inline-flex items-center gap-1 px-2 py-0.5 bg-status-emerald/20 hover:bg-status-emerald/30 text-status-emerald border border-status-emerald/40 rounded-full text-[10px] font-bold transition cursor-pointer"
                                   title="View payment slip receipt"
@@ -2099,7 +2107,7 @@ export const VendorManager: React.FC = () => {
                   if (selectedPOForDetails.payments && selectedPOForDetails.payments.length > 0) {
                     message += `💰 *Payment Installments:*\n`;
                     selectedPOForDetails.payments.forEach((pay) => {
-                      message += `• ${pay.payment_method}: Rs. ${pay.amount.toLocaleString()} (${new Date(pay.timestamp).toLocaleDateString()})\n`;
+                      message += `• ${displayPaymentMethod(pay.payment_method)}: Rs. ${pay.amount.toLocaleString()} (${new Date(pay.timestamp).toLocaleDateString()})\n`;
                     });
                     message += `\n`;
                   }

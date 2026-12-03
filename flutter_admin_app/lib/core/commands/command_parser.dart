@@ -34,7 +34,7 @@ enum CommandAction {
 /// canonicalises to exactly these strings so Daily Cash predicates agree.
 const vendorPaymentMethods = [
   'Cash',
-  'Cash (Tomorrow)',
+  'Cash (Previous Day)',
   'Bank Transfer',
   'JazzCash',
   'EasyPaisa',
@@ -139,7 +139,7 @@ class CommandParser {
     working = working.replaceAll(
         RegExp(r'\byesterday\b', caseSensitive: false), ' ');
 
-    // 1b. trailing method words ("… 3000 cash", "… 3000 cash tomorrow")
+    // 1b. trailing method words ("… 3000 cash", "… 3000 previous day")
     // sit AFTER the amount, so strip them before the amount regex runs
     // and remember the first (rightmost) one as the payment method.
     // Middle-of-text method words are still picked up in step 4.
@@ -358,8 +358,10 @@ class CommandParser {
   /// Trailing method phrases, longest first. Only the rightmost one
   /// decides the method; the rest are stripped as noise.
   static const _tailMethodPhrases = [
-    ('cash tomorrow', 'Cash (Tomorrow)'),
-    ('tomorrow', 'Cash (Tomorrow)'),
+    ('cash tomorrow', 'Cash (Previous Day)'),
+    ('tomorrow', 'Cash (Previous Day)'),
+    ('cash previous day', 'Cash (Previous Day)'),
+    ('previous day', 'Cash (Previous Day)'),
     ('bank transfer', 'Bank Transfer'),
     ('jazz cash', 'JazzCash'),
     ('easy paisa', 'EasyPaisa'),
@@ -373,11 +375,20 @@ class CommandParser {
   ];
 
   /// Canonical vendor payment method from method words in [rest].
-  /// 'tomorrow' alone means Cash (Tomorrow); default is Cash.
+  /// 'tomorrow' alone means Cash (Previous Day) (the "kal" word: the
+  /// previous day, the day that went away); 'previous day' likewise.
+  /// Default is Cash. 'yesterday' is NOT handled here — step 1 already
+  /// consumed it as the entry DATE (booking the entry yesterday), so
+  /// mapping it to the method as well would shift the entry twice.
   String _detectMethod(String rest) {
     bool has(String phrase) =>
         RegExp(r'\b' + RegExp.escape(phrase) + r'\b').hasMatch(rest);
-    if (has('cash tomorrow') || has('tomorrow')) return 'Cash (Tomorrow)';
+    if (has('cash tomorrow') ||
+        has('tomorrow') ||
+        has('cash previous day') ||
+        has('previous day')) {
+      return 'Cash (Previous Day)';
+    }
     if (has('bank transfer') || has('bank') || has('online')) {
       return 'Bank Transfer';
     }
@@ -398,9 +409,11 @@ class CommandParser {
       ...billWords,
       ...expenseWords,
       'cash tomorrow',
+      'cash previous day',
       'bank transfer',
       'jazz cash',
       'easy paisa',
+      'previous day',
       'tomorrow',
       'online',
       'bank',

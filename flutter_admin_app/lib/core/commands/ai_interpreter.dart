@@ -103,7 +103,7 @@ Actions:
 - "loan": udhaar diya — customer takes goods on credit (they owe MORE). Keywords: loan, udhaar, udhar, qarza.
 - "wasool": payment RECEIVED from customer (they owe LESS). Keywords: wasool, received, jama.
 - "order": purchase order TO a vendor (shop owes vendor). Keywords: order, maal.
-- "vendorPayment": payment made TO a vendor (shop owes vendor LESS). Keywords: pay, paid, ada. "method" is one of Cash, Cash (Tomorrow), Bank Transfer, JazzCash, EasyPaisa, Cheque — default Cash when the command names none.
+- "vendorPayment": payment made TO a vendor (shop owes vendor LESS). Keywords: pay, paid, ada. "method" is one of Cash, Cash (Previous Day), Bank Transfer, JazzCash, EasyPaisa, Cheque — default Cash when the command names none.
 - "vendorBill": a bill/delivery FROM a vendor, added to what the shop owes. Keywords: bill, invoice — only when the name matches a known vendor below.
 - "expense": shop kharcha (rent, bills, salary, chai). A "bill" for something that is NOT a known vendor is an expense, not a vendorBill.
 

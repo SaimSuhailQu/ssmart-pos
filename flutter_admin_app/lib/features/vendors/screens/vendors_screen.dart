@@ -16,6 +16,7 @@ import 'package:ssmart_pos_admin/core/widgets/shimmer.dart';
 import 'package:ssmart_pos_admin/core/widgets/swipe_to_delete.dart';
 import 'package:ssmart_pos_admin/features/vendors/widgets/vendor_po_details_sheet.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 class VendorsScreen extends StatefulWidget {
@@ -1601,7 +1602,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                         itemBuilder: (context, index) {
                           final pay = allPayments[index];
                           final double amount = (pay['amount'] is num) ? (pay['amount'] as num).toDouble() : (double.tryParse(pay['amount']?.toString() ?? '') ?? 0.0);
-                          final String method = pay['payment_method']?.toString() ?? 'Cash';
+                          final String method = displayPaymentMethod(pay['payment_method']?.toString() ?? 'Cash');
                           final String time = pay['timestamp']?.toString() ?? '';
                           final String notes = pay['notes']?.toString() ?? '';
                           final String vendorName = pay['vendor_name']?.toString() ?? 'Vendor';

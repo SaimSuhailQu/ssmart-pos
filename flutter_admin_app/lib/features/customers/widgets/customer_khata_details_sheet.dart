@@ -9,6 +9,7 @@ import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 /// Full Customer Khata Statement & Details Modal Sheet.
@@ -356,7 +357,7 @@ class _CustomerKhataDetailsSheetState
                                     : (double.tryParse(e['amount']?.toString() ?? '0') ?? 0.0);
                                 final String notes = e['notes']?.toString() ?? '';
                                 final String timestamp = e['timestamp']?.toString() ?? '';
-                                final String paymentMethod = e['payment_method']?.toString() ?? 'Cash';
+                                final String paymentMethod = displayPaymentMethod(e['payment_method']?.toString() ?? 'Cash');
 
                                 final parsedTime = AppDateUtils.parseDateTime(timestamp) ?? DateTime.now();
 

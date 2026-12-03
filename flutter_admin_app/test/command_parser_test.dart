@@ -106,12 +106,31 @@ void main() {
     final p = parser.parse('pay walls merchant 3000 cash tomorrow',
         vendors: vendors);
     expect(p.action, CommandAction.vendorPayment);
-    expect(p.method, 'Cash (Tomorrow)');
+    expect(p.method, 'Cash (Previous Day)');
   });
 
-  test('vendor payment tomorrow alone means Cash (Tomorrow)', () {
+  test('vendor payment tomorrow alone means Cash (Previous Day)', () {
     final p = parser.parse('pay falak naz 3000 tomorrow', vendors: vendors);
-    expect(p.method, 'Cash (Tomorrow)');
+    expect(p.method, 'Cash (Previous Day)');
+  });
+
+  test('vendor payment previous day means Cash (Previous Day)', () {
+    final p =
+        parser.parse('pay falak naz 3000 previous day', vendors: vendors);
+    expect(p.method, 'Cash (Previous Day)');
+    final q = parser.parse('pay falak naz 3000 cash previous day',
+        vendors: vendors);
+    expect(q.method, 'Cash (Previous Day)');
+  });
+
+  test('yesterday stays a date word: entry dated yesterday, method Cash', () {
+    // 'yesterday' is consumed as the entry DATE in step 1 and must NOT
+    // also map to the previous-day method — that would shift twice.
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final p = parser.parse('pay falak naz 3000 yesterday', vendors: vendors);
+    expect(p.method, 'Cash');
+    expect(p.entryDate, today.subtract(const Duration(days: 1)));
   });
 
   test('vendor payment bank transfer', () {

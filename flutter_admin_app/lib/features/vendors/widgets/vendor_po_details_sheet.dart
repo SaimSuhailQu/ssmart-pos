@@ -13,6 +13,7 @@ import 'package:ssmart_pos_admin/core/utils/vendor_bulk_import_parser.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_delete_guard.dart';
 import 'package:ssmart_pos_admin/features/settings/widgets/admin_password_dialogs.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 /// Full Vendor Purchase Order & Bill Details Sheet
@@ -189,7 +190,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
-                    children: ['Cash', 'Cash (Tomorrow)', 'Bank Transfer', 'JazzCash', 'EasyPaisa', 'Cheque'].map((method) {
+                    children: ['Cash', 'Cash (Previous Day)', 'Bank Transfer', 'JazzCash', 'EasyPaisa', 'Cheque'].map((method) {
                       final isSelected = selectedMethod == method;
                       return ChoiceChip(
                         label: Text(method),
@@ -206,11 +207,11 @@ class VendorPODetailsSheet extends StatelessWidget {
                       );
                     }).toList(),
                   ),
-                  if (selectedMethod == 'Cash (Tomorrow)')
+                  if (selectedMethod == 'Cash (Previous Day)')
                     const Padding(
                       padding: EdgeInsets.only(top: 8),
                       child: Text(
-                        "Counts on the day it was paid, like Cash: today's Daily Cash is reduced at once.",
+                        "Cash from the previous day: entered today, it counts on yesterday's Daily Cash.",
                         style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                       ),
                     ),
@@ -488,13 +489,21 @@ class VendorPODetailsSheet extends StatelessWidget {
     final noteCtrl = TextEditingController(text: currentNotes);
     const methods = [
       'Cash',
-      'Cash (Tomorrow)',
+      'Cash (Previous Day)',
       'Bank Transfer',
       'JazzCash',
       'EasyPaisa',
       'Cheque',
     ];
-    String selectedMethod = methods.contains(currentMethod) ? currentMethod : methods.first;
+    // Old stored value 'Cash (Tomorrow)' opens as the renamed method, so
+    // editing an old record upgrades its stored label on save — no
+    // migration, and the method is never silently reset to Cash.
+    final normalizedMethod =
+        currentMethod.trim().toLowerCase() == 'cash (tomorrow)'
+            ? 'Cash (Previous Day)'
+            : currentMethod;
+    String selectedMethod =
+        methods.contains(normalizedMethod) ? normalizedMethod : methods.first;
 
     showModalBottomSheet(
       context: context,
@@ -1162,7 +1171,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                     'One row per line: date, kind, amount, method, note. '
                     'Dates as YYYY-MM-DD or DD-MM-YYYY, never in the future. '
                     'Kind is bill or payment. Method is required for payments '
-                    '(Cash, Cash (Tomorrow), Bank Transfer, JazzCash, '
+                    '(Cash, Cash (Previous Day), Bank Transfer, JazzCash, '
                     'EasyPaisa, Cheque) and ignored for bills. '
                     'Notes cannot contain commas.',
                     style: TextStyle(
@@ -1836,7 +1845,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                         : (double.tryParse(m['amount']?.toString() ?? '') ?? 0.0);
                                     paymentRows.add({
                                       'date': m['timestamp']?.toString() ?? '',
-                                      'method': m['payment_method']?.toString() ?? 'Cash',
+                                      'method': displayPaymentMethod(m['payment_method']?.toString() ?? 'Cash'),
                                       'notes': (m['notes']?.toString() ?? '').isEmpty ? '-' : m['notes'].toString(),
                                       'amount': amt.toStringAsFixed(2),
                                     });
@@ -2304,7 +2313,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                     final int idx = payItem.key;
                     final p = payItem.value;
                     final double amount = (p['amount'] is num) ? (p['amount'] as num).toDouble() : (double.tryParse(p['amount']?.toString() ?? '') ?? 0.0);
-                    final String method = p['payment_method']?.toString() ?? 'Cash';
+                    final String method = displayPaymentMethod(p['payment_method']?.toString() ?? 'Cash');
                     final String time = p['timestamp']?.toString() ?? '';
                     final String notes = p['notes']?.toString() ?? '';
                     final String? receiptUrl = p['receipt_url']?.toString();

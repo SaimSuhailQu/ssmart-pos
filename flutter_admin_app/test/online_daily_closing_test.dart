@@ -111,6 +111,7 @@ void main() {
     test('cash, credit and empty methods are not online', () {
       expect(isOnlineMethod('Cash'), isFalse);
       expect(isOnlineMethod('Cash (Tomorrow)'), isFalse);
+      expect(isOnlineMethod('Cash (Previous Day)'), isFalse);
       expect(isOnlineMethod(''), isFalse);
       expect(isOnlineMethod(null), isFalse);
       expect(isOnlineMethod('Khata (Udhaar)'), isFalse);
@@ -121,6 +122,7 @@ void main() {
       const methods = [
         'Cash',
         'Cash (Tomorrow)',
+        'Cash (Previous Day)',
         '',
         'Bank Transfer',
         'JazzCash',
@@ -159,7 +161,7 @@ void main() {
       expect(cashFromSale(s), 400);
     });
 
-    test('credit sales and tomorrow legs contribute nothing online', () {
+    test('credit sales and previous-day legs contribute nothing online', () {
       expect(onlineFromSale(_sale(paymentMethod: 'Khata (Udhaar)')), 0);
       final s = _sale(
         total: 1000,
@@ -169,6 +171,14 @@ void main() {
       );
       expect(onlineFromSale(s), 0);
       expect(cashFromSale(s), 1000);
+      final renamed = _sale(
+        total: 1000,
+        payments: [
+          PaymentDetail(method: 'Cash (Previous Day)', amount: 1000),
+        ],
+      );
+      expect(onlineFromSale(renamed), 0);
+      expect(cashFromSale(renamed), 1000);
     });
   });
 
@@ -327,18 +337,24 @@ void main() {
         customerNames: names,
       );
 
-      // Cash: sales 1000 + 400, vendor 500 + tomorrow 200, wasool 100,
-      // loan 150, expense 300. The tomorrow 200 counts on Dec 2, like
-      // plain Cash — no next-day shift since v2.7.26.
+      // Cash: sales 1000 + 400, vendor 500, wasool 100,
+      // loan 150, expense 300. The previous-day 200 (dated Dec 2)
+      // counts on Dec 1, not Dec 2 (v2.7.28: entered on the 3rd, it
+      // counts on the 2nd).
       final day = DateTime(2026, 12, 2);
       final cashSummary = summarizeDailyCash(day, cashEvents);
       expect(cashSummary.cashSales, 1400);
       expect(cashSummary.khataReceived, 100);
       expect(cashSummary.khataLoans, 150);
-      expect(cashSummary.vendorPayments, 700);
+      expect(cashSummary.vendorPayments, 500);
       expect(cashSummary.expenses, 300);
       expect(cashSummary.onlineSales, 0);
       expect(cashSummary.onlineExpenses, 0);
+      // The previous-day 200 lands on Dec 1.
+      expect(
+        summarizeDailyCash(DateTime(2026, 12, 1), cashEvents).vendorPayments,
+        200,
+      );
 
       // Online: sales 2000 + 600, vendor 900, wasool 250, loan 350,
       // expense 700. No shift for any method: all bucket to Dec 2.
@@ -359,7 +375,8 @@ void main() {
       expect(onlineSummary.cashSales, 1400);
       expect(onlineSummary.expenses, 300);
 
-      // The tomorrow cash payment stays on Dec 2, like plain Cash.
+      // The previous-day cash payment stays off Dec 2 (it counts on
+      // Dec 1) and off Dec 3.
       final nextDay = summarizeDailyCash(DateTime(2026, 12, 3), cashEvents);
       expect(nextDay.vendorPayments, 0);
       // ...while the online vendor payment stays on Dec 2.

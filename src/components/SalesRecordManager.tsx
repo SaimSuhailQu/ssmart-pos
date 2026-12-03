@@ -5,6 +5,7 @@ import { toast } from '../state/toast';
 import { Search, Receipt, Calendar, User, Undo2, CheckCircle, ArrowRightLeft, DollarSign, X, ShoppingBag, Printer, Copy, Sparkles, PlusCircle, Trash2, ChevronLeft, ChevronRight, Download } from 'lucide-react';
 import { rowsToCsv, downloadCsv, exportTimestamp } from '../lib/csv';
 import { money } from '../core/format';
+import { displayPaymentMethod } from '../utils/dailyCash';
 
 export const SalesRecordManager: React.FC = () => {
   const [sales, setSales] = useState<Sale[]>([]);
@@ -469,8 +470,8 @@ export const SalesRecordManager: React.FC = () => {
                     </span>
                   </td>
                   <td className="py-2.5 px-4 max-w-[150px]">
-                    <span className="px-2 py-0.5 bg-canvas-subtle border border-canvas-hover/80 rounded text-[11px] font-medium text-content-secondary uppercase truncate inline-block max-w-full" title={s.payment_method}>
-                      {s.payment_method}
+                    <span className="px-2 py-0.5 bg-canvas-subtle border border-canvas-hover/80 rounded text-[11px] font-medium text-content-secondary uppercase truncate inline-block max-w-full" title={displayPaymentMethod(s.payment_method)}>
+                      {displayPaymentMethod(s.payment_method)}
                     </span>
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums font-bold text-content-primary whitespace-nowrap">Rs. {s.total.toFixed(2)}</td>
@@ -671,7 +672,7 @@ export const SalesRecordManager: React.FC = () => {
                     }`}>
                       {selectedSale.status}
                     </span>
-                    <span className="text-xs text-content-secondary font-mono uppercase">({selectedSale.payment_method})</span>
+                    <span className="text-xs text-content-secondary font-mono uppercase">({displayPaymentMethod(selectedSale.payment_method)})</span>
                   </div>
                 </div>
               </div>

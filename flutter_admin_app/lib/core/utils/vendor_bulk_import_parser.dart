@@ -66,9 +66,11 @@ class BulkImportRow {
 
 /// The six payment methods the Pay dialog offers. Matching is
 /// case-insensitive; the stored value is always the canonical spelling.
+/// The legacy spelling 'Cash (Tomorrow)' is still accepted and
+/// canonicalised to 'Cash (Previous Day)' (v2.7.28 rename).
 const List<String> bulkImportPaymentMethods = [
   'Cash',
-  'Cash (Tomorrow)',
+  'Cash (Previous Day)',
   'Bank Transfer',
   'JazzCash',
   'EasyPaisa',
@@ -170,7 +172,10 @@ BulkImportRow _parseLine(String rawLine, int lineNumber, DateTime todayDay) {
     }
     final match = bulkImportPaymentMethods.firstWhere(
       (m) => m.toLowerCase() == methodText.toLowerCase(),
-      orElse: () => '',
+      // Legacy spelling accepted, canonicalised to the new label.
+      orElse: () => methodText.toLowerCase() == 'cash (tomorrow)'
+          ? 'Cash (Previous Day)'
+          : '',
     );
     if (match.isEmpty) {
       return invalid(

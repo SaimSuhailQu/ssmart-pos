@@ -63,6 +63,18 @@ class DuplicateHit {
   ];
 }
 
+/// Display/canonical method for comparison: the legacy stored value
+/// 'Cash (Tomorrow)' and the renamed 'Cash (Previous Day)' are the same
+/// method (v2.7.28 rename), so a re-typed entry still warns as a
+/// possible duplicate. Mirrors displayPaymentMethod in daily_cash.dart
+/// (kept local: this file must stay dependency-free).
+String _displayMethod(String method) {
+  if (method.trim().toLowerCase() == 'cash (tomorrow)') {
+    return 'Cash (Previous Day)';
+  }
+  return method;
+}
+
 /// Same-day + same-amount + same-method payment on this PO, if any.
 /// [payments] are the PO's stored payment maps ('amount',
 /// 'payment_method', 'timestamp').
@@ -80,12 +92,15 @@ DuplicateHit? findVendorPaymentDuplicate({
     if (recDate == null || !_sameDay(recDate, date)) continue;
     if (!_sameAmount(_asDouble(p['amount']), amount)) continue;
     final recMethod = (p['payment_method']?.toString() ?? 'Cash').trim();
-    if (recMethod.toLowerCase() != method.trim().toLowerCase()) continue;
+    if (_displayMethod(recMethod).toLowerCase() !=
+        _displayMethod(method).toLowerCase()) {
+      continue;
+    }
     return DuplicateHit(
       kind: 'payment',
       amount: _asDouble(p['amount']) ?? amount,
       date: recDate,
-      method: recMethod,
+      method: _displayMethod(recMethod),
       poLabel: poLabel,
     );
   }

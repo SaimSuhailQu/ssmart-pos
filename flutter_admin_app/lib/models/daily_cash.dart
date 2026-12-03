@@ -25,6 +25,10 @@
 ///   Khata LOAN (Udhaar) given in cash REMOVES cash.
 /// - Vendor payments with a cash payment method REMOVE cash; bank/online
 ///   payments do not touch the drawer.
+/// - 'Cash (Previous Day)' (old label 'Cash (Tomorrow)') is cash
+///   belonging to the PREVIOUS day: a payment entered on the 3rd counts
+///   on the 2nd (v2.7.28, the shopkeeper's final rule; v2.7.26/v2.7.27
+///   read it as "counts on the day paid" and are superseded).
 /// - Expenses are cash OUT of the drawer.
 /// - Opening cash for a day = the RECORDED (counted) closing cash of the
 ///   latest earlier day IN THE SAME CALENDAR MONTH that has one, plus
@@ -49,9 +53,10 @@
 /// record that anchors the cash opening (its onlineAmount), plus the
 /// online NETS (in − out) of the days after the anchor, same month
 /// only; with no anchoring record it is 0, never a computed chain.
-/// Online events bucket to their timestamp day. All events bucket to
-/// their timestamp day — there is no 'tomorrow' shift for any method
-/// (the cash +1 shift was removed in v2.7.26). A khata entry, vendor payment,
+/// Online events bucket to their timestamp day. The only day-shift in
+/// either builder is the previous-day cash method (v2.7.28): a vendor
+/// payment with that method counts on the day before its timestamp day
+/// in the cash builder. A khata entry, vendor payment,
 /// or expense is in exactly one bucket: cash and online predicates are
 /// disjoint, and a missing/legacy method is cash. Drawer corrections
 /// (adjustments) have no method and stay cash-only.
@@ -342,13 +347,36 @@ bool _isBeforeDay(DateTime a, DateTime b) {
 
 /// Whether a payment-method string means drawer cash. Empty / missing
 /// counts as cash: every writer defaults to 'Cash' and pre-method records
-/// were all cash. 'Cash (Tomorrow)' is drawer cash too, and counts on the
-/// day it was paid, exactly like plain 'Cash' — there is no next-day
-/// shift (removed in v2.7.26 on the shopkeeper's order: the payment
-/// showing on tomorrow's card belongs to the day it was paid).
+/// were all cash. 'Cash (Previous Day)' is drawer cash too — cash
+/// belonging to the previous day (see [isPreviousDayCashMethod]).
 bool isCashMethod(String? method) {
   final m = (method ?? '').trim().toLowerCase();
-  return m.isEmpty || m == 'cash' || m == 'cash (tomorrow)';
+  return m.isEmpty || m == 'cash' || isPreviousDayCashMethod(method);
+}
+
+/// Whether a payment-method string is the previous-day cash method:
+/// cash belonging to the PREVIOUS day ("kal", the day that went away).
+/// Matches BOTH the old stored string 'Cash (Tomorrow)' and the new
+/// label 'Cash (Previous Day)' (case-insensitive, trimmed), so existing
+/// records re-bucket without any data migration. A payment with this
+/// method counts on the day BEFORE its timestamp day: entered on the
+/// 3rd, it counts on the 2nd (v2.7.28 — the shopkeeper's final rule;
+/// v2.7.26/v2.7.27 implemented "counts on the day paid" and are
+/// superseded).
+bool isPreviousDayCashMethod(String? method) {
+  final m = (method ?? '').trim().toLowerCase();
+  return m == 'cash (tomorrow)' || m == 'cash (previous day)';
+}
+
+/// Display form of a payment-method string: the legacy stored value
+/// 'Cash (Tomorrow)' renders as 'Cash (Previous Day)' (v2.7.28). The
+/// stored value is never rewritten — only recognition and display
+/// change, so no data migration is needed.
+String displayPaymentMethod(String method) {
+  if (method.trim().toLowerCase() == 'cash (tomorrow)') {
+    return 'Cash (Previous Day)';
+  }
+  return method;
 }
 
 /// Whether a payment method is explicitly NOT drawer cash (bank, wallet,
@@ -362,8 +390,9 @@ bool _isExplicitNonCashMethod(String? method) => isOnlineMethod(method);
 /// online (the historical default). 'JazzCash' is online-only here —
 /// the Copy Note's dual cash+online bucket for it is a separate,
 /// deliberately preserved display behavior and is NOT reused.
-/// 'Cash (Tomorrow)' is cash, not online: it counts on the day it was
-/// paid, like plain 'Cash', and never enters the online bucket.
+/// 'Cash (Previous Day)' (old label 'Cash (Tomorrow)') is cash, not
+/// online: it counts on the previous day and never enters the online
+/// bucket.
 bool isOnlineMethod(String? method) {
   final m = (method ?? '').trim().toLowerCase();
   return m.contains('bank') ||
@@ -447,7 +476,7 @@ double cashFromSale(Sale sale) {
 /// The online part of a sale: split payments contribute only their
 /// online legs; otherwise the whole total when the method is online.
 /// Credit ('Khata (Udhaar)') sales contribute nothing to either bucket.
-/// 'Cash (Tomorrow)' legs are cash, never online.
+/// 'Cash (Previous Day)' legs (old label 'Cash (Tomorrow)') are cash, never online.
 double onlineFromSale(Sale sale) {
   final payments = sale.payments;
   if (payments != null && payments.isNotEmpty) {
@@ -836,12 +865,17 @@ List<CashFlowEvent> buildCashFlowEvents({
       if (!isCashMethod(pay['payment_method']?.toString() ?? 'Cash')) {
         continue;
       }
-      // 'Cash (Tomorrow)' counts on the day it was paid, exactly like
-      // plain 'Cash' (v2.7.26: the next-day shift was removed on the
-      // shopkeeper's order — a payment on tomorrow's card belongs to
-      // the day it was paid). The label stays selectable.
-      final d = cashFlowDay(pay['timestamp']);
-      if (d == null) continue;
+      // 'Cash (Previous Day)' (old label 'Cash (Tomorrow)') counts on
+      // the day BEFORE its timestamp day: entered on the 3rd, it counts
+      // on the 2nd (v2.7.28 — the shopkeeper's final rule: "tomorrow"
+      // means the day that went away). The month-boundary chain rule is
+      // unchanged: an event shifted into the previous month never enters
+      // the new month's opening, exactly like any event from that month.
+      final stampDay = cashFlowDay(pay['timestamp']);
+      if (stampDay == null) continue;
+      final d = isPreviousDayCashMethod(pay['payment_method']?.toString())
+          ? stampDay.subtract(const Duration(days: 1))
+          : stampDay;
       final rawAmount = pay['amount'];
       final amount = rawAmount is num
           ? rawAmount.toDouble()
@@ -902,7 +936,8 @@ List<CashFlowEvent> buildCashFlowEvents({
 /// partition the sources exactly — no record is counted twice and
 /// none is dropped. Drawer corrections (adjustments) have no payment
 /// method and never appear here. Online events bucket to their
-/// timestamp day: there is no 'tomorrow' shift for any method.
+/// timestamp day (the previous-day shift applies only to cash-bucket
+/// vendor payments in [buildCashFlowEvents]).
 ///
 /// Only the dashboard's latest-closing stream calls this today (the
 /// Daily Cash drawer view reads cash events only).

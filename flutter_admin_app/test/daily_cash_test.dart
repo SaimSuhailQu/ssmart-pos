@@ -674,12 +674,47 @@ void main() {
     });
   });
 
-  group('tomorrow cash', () {
-    test('Cash (Tomorrow) is drawer cash, bucketed to the day it was paid', () {
+  group('previous-day cash', () {
+    test('Cash (Previous Day) is drawer cash, bucketed to the previous day', () {
+      expect(isCashMethod('Cash (Previous Day)'), isTrue);
+      // Old stored value is the same method (v2.7.28 rename).
       expect(isCashMethod('Cash (Tomorrow)'), isTrue);
-      // No next-day shift (v2.7.26): a Cash (Tomorrow) vendor payment
-      // dated Dec 2 counts on Dec 2, not Dec 3.
+      expect(isPreviousDayCashMethod('Cash (Previous Day)'), isTrue);
+      expect(isPreviousDayCashMethod('Cash (Tomorrow)'), isTrue);
+      expect(isPreviousDayCashMethod('Cash'), isFalse);
+      // A previous-day vendor payment dated Dec 2 counts on Dec 1, not
+      // Dec 2 or Dec 3 (the user example: entered on the 3rd, it counts
+      // on the 2nd).
       final events = buildCashFlowEvents(
+        sales: const [],
+        expenses: const [],
+        orders: [
+          _po(payments: [
+            {
+              'payment_method': 'Cash (Previous Day)',
+              'timestamp': '2026-12-02T09:45:00',
+              'amount': 200,
+            },
+          ]),
+        ],
+        khata: const [],
+        customerNames: const {},
+        adjustments: const [],
+      );
+      expect(
+        summarizeDailyCash(DateTime(2026, 12, 1), events).vendorPayments,
+        200,
+      );
+      expect(
+        summarizeDailyCash(DateTime(2026, 12, 2), events).vendorPayments,
+        0,
+      );
+      expect(
+        summarizeDailyCash(DateTime(2026, 12, 3), events).vendorPayments,
+        0,
+      );
+      // The old stored label buckets identically — no data migration.
+      final legacyEvents = buildCashFlowEvents(
         sales: const [],
         expenses: const [],
         orders: [
@@ -696,32 +731,88 @@ void main() {
         adjustments: const [],
       );
       expect(
-        summarizeDailyCash(DateTime(2026, 12, 2), events).vendorPayments,
+        summarizeDailyCash(DateTime(2026, 12, 1), legacyEvents)
+            .vendorPayments,
         200,
       );
       expect(
-        summarizeDailyCash(DateTime(2026, 12, 3), events).vendorPayments,
+        summarizeDailyCash(DateTime(2026, 12, 2), legacyEvents)
+            .vendorPayments,
         0,
       );
     });
 
-    test('opening chain recomputes: the payment lowers its own day, and the next day opens from that closing', () {
-      // Day 1: 5000 cash sale, 2000 Cash (Tomorrow) vendor payment.
-      // Day 1's closing is 3000; with no counted closing, day 2 opens
-      // at 3000 — the payment reaches day 2 only through day 1's
-      // closing, never by landing on day 2 directly.
+    test('opening chain recomputes: the payment lowers the previous day, and the next day opens from that closing', () {
+      // Day 1: 5000 cash sale. A 2000 previous-day vendor payment dated
+      // day 2 counts on day 1: day 1's closing is 3000; day 2 opens at
+      // 3000 with 0 on its own row — the payment reaches day 2 only
+      // through day 1's closing, never by landing on day 2 directly.
       final day1 = DateTime(2026, 11, 28);
       final day2 = DateTime(2026, 11, 29);
-      final events = [
-        _event(CashFlowKind.cashSale, day1, 5000,
-            timestamp: DateTime(2026, 11, 28, 10)),
-        _event(CashFlowKind.vendorPayment, day1, 2000,
-            timestamp: DateTime(2026, 11, 28, 13)),
-      ];
+      final events = buildCashFlowEvents(
+        sales: [_sale(total: 5000)],
+        expenses: const [],
+        orders: [
+          _po(payments: [
+            {
+              'payment_method': 'Cash (Previous Day)',
+              'timestamp': '2026-11-29T13:00:00',
+              'amount': 2000,
+            },
+          ]),
+        ],
+        khata: const [],
+        customerNames: const {},
+        adjustments: const [],
+      );
       expect(summarizeDailyCash(day1, events).vendorPayments, 2000);
       expect(summarizeDailyCash(day1, events).closingCash, 3000);
       expect(summarizeDailyCash(day2, events).openingCash, 3000);
       expect(summarizeDailyCash(day2, events).vendorPayments, 0);
+    });
+
+    test('previous-day shift into the prior month never enters the new month', () {
+      // Payment dated Dec 1 with the previous-day method counts on
+      // Nov 30; December views never see it (existing month-boundary
+      // chain rule, unchanged by v2.7.28).
+      final events = buildCashFlowEvents(
+        sales: const [],
+        expenses: const [],
+        orders: [
+          _po(payments: [
+            {
+              'payment_method': 'Cash (Previous Day)',
+              'timestamp': '2026-12-01T09:45:00',
+              'amount': 200,
+            },
+          ]),
+        ],
+        khata: const [],
+        customerNames: const {},
+        adjustments: const [],
+      );
+      expect(
+        summarizeDailyCash(DateTime(2026, 11, 30), events).vendorPayments,
+        200,
+      );
+      expect(
+        summarizeDailyCash(DateTime(2026, 12, 1), events).vendorPayments,
+        0,
+      );
+    });
+
+    test('legacy stored value renders as the new label', () {
+      expect(displayPaymentMethod('Cash (Tomorrow)'), 'Cash (Previous Day)');
+      expect(
+        displayPaymentMethod(' cash (tomorrow) '),
+        'Cash (Previous Day)',
+      );
+      expect(
+        displayPaymentMethod('Cash (Previous Day)'),
+        'Cash (Previous Day)',
+      );
+      expect(displayPaymentMethod('Cash'), 'Cash');
+      expect(displayPaymentMethod('JazzCash'), 'JazzCash');
     });
   });
 

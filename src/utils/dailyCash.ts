@@ -65,11 +65,52 @@ export interface DailyCashSummary {
 
 /** Whether a payment-method string means drawer cash. Empty / missing
  * counts as cash: every writer defaults to 'Cash' and pre-method records
- * were all cash. 'Cash (Tomorrow)' is drawer cash too — it counts on
- * the day it was paid, like plain Cash (no next-day shift). */
+ * were all cash. 'Cash (Previous Day)' is drawer cash too — cash
+ * belonging to the previous day (see `isPreviousDayCashMethod`). */
 export function isCashMethod(method: string | null | undefined): boolean {
   const m = (method ?? '').trim().toLowerCase();
-  return m === '' || m === 'cash' || m === 'cash (tomorrow)';
+  return m === '' || m === 'cash' || isPreviousDayCashMethod(method);
+}
+
+/** Whether a method string is the previous-day cash method: cash
+ * belonging to the PREVIOUS day ("kal", the day that went away).
+ * Matches BOTH the old stored string 'Cash (Tomorrow)' and the new
+ * label 'Cash (Previous Day)', so existing records re-bucket without
+ * any data migration. A payment with this method counts on the day
+ * BEFORE its timestamp day: entered on the 3rd, it counts on the 2nd
+ * (v2.7.28 — the shopkeeper's final rule; v2.7.26/v2.7.27 implemented
+ * "counts on the day paid" and are superseded). */
+export function isPreviousDayCashMethod(
+  method: string | null | undefined,
+): boolean {
+  const m = (method ?? '').trim().toLowerCase();
+  return m === 'cash (tomorrow)' || m === 'cash (previous day)';
+}
+
+/** Display form of a payment-method string: the legacy stored value
+ * 'Cash (Tomorrow)' renders as 'Cash (Previous Day)' (v2.7.28). The
+ * stored value is never rewritten — only recognition and display
+ * change, so no data migration is needed. */
+export function displayPaymentMethod(
+  method: string | null | undefined,
+): string {
+  const m = (method ?? '').trim();
+  if (m.toLowerCase() === 'cash (tomorrow)') return 'Cash (Previous Day)';
+  return m;
+}
+
+/** Day key one calendar day before [day] (YYYY-MM-DD). UTC math so DST
+ * never shifts the date. */
+export function prevDayKey(day: string): string {
+  const ms =
+    Date.UTC(
+      Number(day.slice(0, 4)),
+      Number(day.slice(5, 7)) - 1,
+      Number(day.slice(8, 10)),
+    ) - 86400000;
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`;
 }
 
 function isExplicitNonCashMethod(
@@ -223,8 +264,16 @@ export function buildCashFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
 
   for (const p of rows.vendorPayments) {
     if (!isCashMethod(p.payment_method ?? 'Cash')) continue;
-    const day = dayKey(p.timestamp);
-    if (day === null) continue;
+    const stampDay = dayKey(p.timestamp);
+    if (stampDay === null) continue;
+    // 'Cash (Previous Day)' (old label 'Cash (Tomorrow)') counts on the
+    // day BEFORE its timestamp day: entered on the 3rd, it counts on
+    // the 2nd (v2.7.28). The month-boundary chain rule is unchanged: an
+    // event shifted into the previous month never enters the new
+    // month's opening (see summarizeDailyCash).
+    const day = isPreviousDayCashMethod(p.payment_method)
+      ? prevDayKey(stampDay)
+      : stampDay;
     if (p.amount <= 0) continue;
     events.push({
       kind: 'vendorPayment',
