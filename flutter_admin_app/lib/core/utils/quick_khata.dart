@@ -74,6 +74,37 @@ class QuickKhata {
   }
 }
 
+  /// Merge the `customers/` stream rows with the enumerated quick ledgers
+  /// into the rows the Khata list renders: exactly one row per dbKey.
+  ///
+  /// A stray `customers/<quickKey>` record — written when another writer
+  /// ingested a quick key as a customer row — shares its dbKey with the
+  /// real quick ledger, and the stray carries no name, so
+  /// [CustomerModel.fromJson] falls back to `'Customer'`. Without this
+  /// merge the same person renders twice: the nameless record and the
+  /// ledger, and the headline total counts both balances. The ledger's
+  /// synthetic row wins: the real display name from the newest entry's
+  /// `quick_name` and the live tombstone-filtered balance. The stray
+  /// record itself is NOT deleted here — it only stops rendering; its
+  /// removal is a separate live-data decision.
+  ///
+  /// Rows with no ledger counterpart keep their position and values,
+  /// including a quick-keyed row whose ledger currently has no entries
+  /// (the enumeration skips empty ledgers). Order is preserved:
+  /// customers in stream order, then ledgers in ledger order.
+  static List<CustomerModel> mergeRows({
+    required List<CustomerModel> customers,
+    required List<QuickKhataLedger> ledgers,
+  }) {
+    final ledgerKeys = <String>{for (final l in ledgers) l.key};
+    return <CustomerModel>[
+      for (final c in customers)
+        if (!ledgerKeys.contains(c.dbKey)) c,
+      for (final l in ledgers) l.asCustomer,
+    ];
+  }
+}
+
 /// One quick ledger, as enumerated from the `customer_khata` tree: the
 /// key, the name as first typed (from the newest entry's `quick_name`),
 /// the tombstone-filtered balance, and the newest entry timestamp.

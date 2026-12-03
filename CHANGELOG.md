@@ -4,6 +4,20 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.24] — 2026-12-03
+
+### Same person no longer shows twice in Customer Khata
+
+The Customer Khata list showed some people twice: once under their
+real name and once as a nameless "Customer" card with the same
+balance. Both cards were the same person — a stray record under the
+quick-khata key alongside the real quick ledger — and the headline
+total counted the balance twice. The list now shows one card per
+person, named from the ledger, and the total counts each person once.
+No records were deleted: the stray rows are simply hidden, and
+removing them is a separate decision. Search, sort order, promotion
+to a full customer, and both delete flows work as before.
+
 ## [2.7.23] — 2026-12-03
 
 ### Old vendor payment edits now find the record on duplicate PO copies

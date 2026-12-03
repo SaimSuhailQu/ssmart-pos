@@ -203,13 +203,15 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
               final quickByKey = <String, QuickKhataLedger>{
                 for (final l in quickLedgers) l.key: l,
               };
-              final rows = <CustomerModel>[
-                ...customers,
-                ...quickLedgers.map((l) => l.asCustomer),
-              ];
-              final totalKhata = _totalUdhaar(customers) +
-                  quickLedgers.fold<double>(
-                      0, (sum, l) => sum + (l.balance > 0 ? l.balance : 0));
+              // One row per person: a stray `customers/<quickKey>` record
+              // shares its key with the real quick ledger and would
+              // otherwise render a second, nameless "Customer" card and
+              // double-count the headline total. The ledger row wins.
+              final rows = QuickKhata.mergeRows(
+                customers: customers,
+                ledgers: quickLedgers,
+              );
+              final totalKhata = _totalUdhaar(rows);
 
               final q = _searchQuery.trim().toLowerCase();
               final digitsQuery = _digitsOnly(q);
