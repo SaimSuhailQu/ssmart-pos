@@ -4,6 +4,21 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.26] — 2026-12-03
+
+### Cash (Tomorrow) payments now count on the day they were paid
+
+A vendor payment marked "Cash (Tomorrow)" used to count against the
+next day's Daily Cash instead of the day it was paid, so a payment
+made today showed up on tomorrow's card. That was wrong: the payment
+belongs to the day it was paid. From this update, "Cash (Tomorrow)"
+counts on its own day, exactly like plain Cash, everywhere — the
+Daily Closing card, the Daily Cash screen, and the opening chain.
+The "Cash (Tomorrow)" choice itself is unchanged and still shown.
+Because past "Cash (Tomorrow)" payments move to the days they were
+paid on, earlier days' expected and opening figures change
+accordingly. That is the intended effect.
+
 ## [2.7.25] — 2026-12-03
 
 ### Online section on the Daily Closing card

@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
+import 'package:ssmart_pos_admin/models/vendor.dart';
 
 Sale _sale({
   double total = 1000,
@@ -34,6 +35,28 @@ CashFlowEvent _event(
     amount: amount,
     label: kind.name,
     timestamp: timestamp,
+  );
+}
+
+PurchaseOrderModel _po({
+  required List<Map<String, dynamic>> payments,
+}) {
+  return PurchaseOrderModel(
+    id: 18,
+    vendorId: 34,
+    vendorName: 'Test Vendor',
+    contactPerson: '',
+    phone: '',
+    email: '',
+    notes: '',
+    status: 'open',
+    totalCost: 10000,
+    paidAmount: 0,
+    paymentStatus: 'unpaid',
+    timestamp: '2026-12-02T09:00:00',
+    items: const [],
+    payments: payments,
+    orderEntries: const [],
   );
 }
 
@@ -652,20 +675,53 @@ void main() {
   });
 
   group('tomorrow cash', () {
-    test('Cash (Tomorrow) is drawer cash, bucketed to the next day', () {
+    test('Cash (Tomorrow) is drawer cash, bucketed to the day it was paid', () {
       expect(isCashMethod('Cash (Tomorrow)'), isTrue);
-      expect(isTomorrowCashMethod('Cash (Tomorrow)'), isTrue);
-      expect(isTomorrowCashMethod('Cash'), isFalse);
-      expect(isTomorrowCashMethod('Bank Transfer'), isFalse);
-      // A tomorrow payment on day 1 leaves day 1 untouched and lands
-      // in day 2's summary when its event day is shifted by one.
+      // No next-day shift (v2.7.26): a Cash (Tomorrow) vendor payment
+      // dated Dec 2 counts on Dec 2, not Dec 3.
+      final events = buildCashFlowEvents(
+        sales: const [],
+        expenses: const [],
+        orders: [
+          _po(payments: [
+            {
+              'payment_method': 'Cash (Tomorrow)',
+              'timestamp': '2026-12-02T09:45:00',
+              'amount': 200,
+            },
+          ]),
+        ],
+        khata: const [],
+        customerNames: const {},
+        adjustments: const [],
+      );
+      expect(
+        summarizeDailyCash(DateTime(2026, 12, 2), events).vendorPayments,
+        200,
+      );
+      expect(
+        summarizeDailyCash(DateTime(2026, 12, 3), events).vendorPayments,
+        0,
+      );
+    });
+
+    test('opening chain recomputes: the payment lowers its own day, and the next day opens from that closing', () {
+      // Day 1: 5000 cash sale, 2000 Cash (Tomorrow) vendor payment.
+      // Day 1's closing is 3000; with no counted closing, day 2 opens
+      // at 3000 — the payment reaches day 2 only through day 1's
+      // closing, never by landing on day 2 directly.
       final day1 = DateTime(2026, 11, 28);
       final day2 = DateTime(2026, 11, 29);
       final events = [
-        _event(CashFlowKind.vendorPayment, day2, 1500),
+        _event(CashFlowKind.cashSale, day1, 5000,
+            timestamp: DateTime(2026, 11, 28, 10)),
+        _event(CashFlowKind.vendorPayment, day1, 2000,
+            timestamp: DateTime(2026, 11, 28, 13)),
       ];
-      expect(summarizeDailyCash(day1, events).vendorPayments, 0);
-      expect(summarizeDailyCash(day2, events).vendorPayments, 1500);
+      expect(summarizeDailyCash(day1, events).vendorPayments, 2000);
+      expect(summarizeDailyCash(day1, events).closingCash, 3000);
+      expect(summarizeDailyCash(day2, events).openingCash, 3000);
+      expect(summarizeDailyCash(day2, events).vendorPayments, 0);
     });
   });
 

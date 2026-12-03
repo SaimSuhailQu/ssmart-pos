@@ -327,20 +327,21 @@ void main() {
         customerNames: names,
       );
 
-      // Cash: sales 1000 + 400, vendor 500, wasool 100, loan 150,
-      // expense 300. The tomorrow 200 is shifted to Dec 3.
+      // Cash: sales 1000 + 400, vendor 500 + tomorrow 200, wasool 100,
+      // loan 150, expense 300. The tomorrow 200 counts on Dec 2, like
+      // plain Cash — no next-day shift since v2.7.26.
       final day = DateTime(2026, 12, 2);
       final cashSummary = summarizeDailyCash(day, cashEvents);
       expect(cashSummary.cashSales, 1400);
       expect(cashSummary.khataReceived, 100);
       expect(cashSummary.khataLoans, 150);
-      expect(cashSummary.vendorPayments, 500);
+      expect(cashSummary.vendorPayments, 700);
       expect(cashSummary.expenses, 300);
       expect(cashSummary.onlineSales, 0);
       expect(cashSummary.onlineExpenses, 0);
 
       // Online: sales 2000 + 600, vendor 900, wasool 250, loan 350,
-      // expense 700. No tomorrow shift: all bucket to Dec 2.
+      // expense 700. No shift for any method: all bucket to Dec 2.
       final onlineSummary = summarizeDailyCash(
         day,
         cashEvents,
@@ -358,9 +359,9 @@ void main() {
       expect(onlineSummary.cashSales, 1400);
       expect(onlineSummary.expenses, 300);
 
-      // The tomorrow cash payment lands on Dec 3, not Dec 2.
+      // The tomorrow cash payment stays on Dec 2, like plain Cash.
       final nextDay = summarizeDailyCash(DateTime(2026, 12, 3), cashEvents);
-      expect(nextDay.vendorPayments, 200);
+      expect(nextDay.vendorPayments, 0);
       // ...while the online vendor payment stays on Dec 2.
       expect(
         summarizeDailyCash(DateTime(2026, 12, 3), cashEvents,

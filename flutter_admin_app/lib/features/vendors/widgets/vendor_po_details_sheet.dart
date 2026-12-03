@@ -210,7 +210,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                     const Padding(
                       padding: EdgeInsets.only(top: 8),
                       child: Text(
-                        "Paid from tomorrow's sale cash: today's drawer is untouched; tomorrow's Daily Cash is reduced.",
+                        "Counts on the day it was paid, like Cash: today's Daily Cash is reduced at once.",
                         style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                       ),
                     ),
