@@ -72,7 +72,6 @@ class QuickKhata {
       balance: balance,
     );
   }
-}
 
   /// Merge the `customers/` stream rows with the enumerated quick ledgers
   /// into the rows the Khata list renders: exactly one row per dbKey.
