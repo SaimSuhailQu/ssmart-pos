@@ -18,6 +18,16 @@ No records were deleted: the stray rows are simply hidden, and
 removing them is a separate decision. Search, sort order, promotion
 to a full customer, and both delete flows work as before.
 
+### A stalled vendor Undo now reports instead of hanging silently
+
+Undo on an old vendor bill or payment could stall forever with no
+message — the confirm box closed, the row stayed, and nothing said
+why. The delete now stops waiting after a generous bounded wait and
+says the server couldn't be reached, so the connection can be
+checked and the delete retried. Nothing about a successful delete
+changes, and the write itself is never cancelled or retried by the
+timeout — only the wait ends.
+
 ## [2.7.23] — 2026-12-03
 
 ### Old vendor payment edits now find the record on duplicate PO copies

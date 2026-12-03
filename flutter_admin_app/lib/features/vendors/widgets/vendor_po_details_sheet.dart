@@ -10,6 +10,7 @@ import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_bulk_import_parser.dart';
+import 'package:ssmart_pos_admin/core/utils/vendor_delete_guard.dart';
 import 'package:ssmart_pos_admin/features/settings/widgets/admin_password_dialogs.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
@@ -2244,10 +2245,14 @@ class VendorPODetailsSheet extends StatelessWidget {
                                   );
                                   if (confirm == true) {
                                     try {
-                                      await fb.deleteVendorOrderEntry(
-                                        poId: po.key.isNotEmpty ? po.key : po.id.toString(),
-                                        entryId: entryId,
-                                        bypassTimeCheck: isOld,
+                                      // Bounded wait: a stalled delete must
+                                      // report instead of hanging silently.
+                                      await awaitVendorDelete(
+                                        fb.deleteVendorOrderEntry(
+                                          poId: po.key.isNotEmpty ? po.key : po.id.toString(),
+                                          entryId: entryId,
+                                          bypassTimeCheck: isOld,
+                                        ),
                                       );
                                       if (context.mounted) {
                                         Navigator.pop(context); // close sheet
@@ -2457,10 +2462,14 @@ class VendorPODetailsSheet extends StatelessWidget {
                                   );
                                   if (confirm == true) {
                                     try {
-                                      await fb.deleteVendorPayment(
-                                        poId: po.key.isNotEmpty ? po.key : po.id.toString(),
-                                        paymentId: paymentId,
-                                        bypassTimeCheck: isOld,
+                                      // Bounded wait: a stalled delete must
+                                      // report instead of hanging silently.
+                                      await awaitVendorDelete(
+                                        fb.deleteVendorPayment(
+                                          poId: po.key.isNotEmpty ? po.key : po.id.toString(),
+                                          paymentId: paymentId,
+                                          bypassTimeCheck: isOld,
+                                        ),
                                       );
                                       if (context.mounted) {
                                         Navigator.pop(context); // close sheet
