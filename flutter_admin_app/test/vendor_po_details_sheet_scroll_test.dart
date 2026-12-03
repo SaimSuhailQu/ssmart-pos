@@ -46,14 +46,18 @@ Future<void> _pumpSheet(
 }) {
   return tester.pumpWidget(
     MaterialApp(
-      home: MediaQuery(
-        data: MediaQueryData(
-          size: const Size(400, 800),
-          viewInsets: EdgeInsets.only(bottom: keyboardHeight),
-        ),
-        child: VendorPODetailsSheet(
-          po: _po(entryCount: entryCount),
-          onEdit: ({bool passwordGated = false}) {},
+      // Scaffold supplies the Material ancestor the sheet's ink
+      // buttons need (in production the bottom-sheet route does).
+      home: Scaffold(
+        body: MediaQuery(
+          data: MediaQueryData(
+            size: const Size(400, 800),
+            viewInsets: EdgeInsets.only(bottom: keyboardHeight),
+          ),
+          child: VendorPODetailsSheet(
+            po: _po(entryCount: entryCount),
+            onEdit: ({bool passwordGated = false}) {},
+          ),
         ),
       ),
     ),
