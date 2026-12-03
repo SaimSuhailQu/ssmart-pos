@@ -446,6 +446,4 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
       margin: const EdgeInsets.symmetric(horizontal: 12),
     );
   }
-
-  }
 }
