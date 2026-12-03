@@ -21,6 +21,7 @@ import 'package:ssmart_pos_admin/core/widgets/shimmer.dart';
 import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/daily_cash_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/daily_closings_screen.dart';
+import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_online_section.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_hero_card.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_metric_card.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_sales_chart.dart';
@@ -1471,7 +1472,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: _cashColumn(
+              child: ClosingColumn(
                 'CASH IN',
                 [
                   ('Cash sales', s.cashSales),
@@ -1484,7 +1485,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
             const SizedBox(width: 14),
             Expanded(
-              child: _cashColumn(
+              child: ClosingColumn(
                 'CASH OUT',
                 [
                   ('Vendor payments', s.vendorPayments),
@@ -1530,6 +1531,18 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
           ),
         ],
+        // Online mirror of the cash block above (v2.7.25): online
+        // payments reduce the online balance, never the drawer.
+        ClosingOnlineSection(
+          onlineSales: s.onlineSales,
+          onlineKhataReceived: s.onlineKhataReceived,
+          onlineVendorPayments: s.onlineVendorPayments,
+          onlineExpenses: s.onlineExpenses,
+          onlineKhataLoans: s.onlineKhataLoans,
+          onlineTotalIn: s.onlineTotalIn,
+          onlineTotalOut: s.onlineTotalOut,
+          expectedOnline: s.onlineClosing,
+        ),
       ],
     );
   }
@@ -1557,79 +1570,6 @@ class _DashboardScreenState extends State<DashboardScreen>
             fontWeight: FontWeight.w700,
             color: GraphiteTheme.ink,
           ),
-        ),
-      ],
-    );
-  }
-
-  Widget _cashColumn(
-    String head,
-    List<(String, double)> rows,
-    String totalLabel,
-    double total,
-  ) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(head, style: GraphiteTheme.metricLabel),
-        for (final row in rows) ...[
-          const SizedBox(height: 7),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  row.$1,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w500,
-                    color: GraphiteTheme.platinum.withValues(alpha: 0.72),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                _wholeRs(row.$2),
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                  color: GraphiteTheme.ink,
-                ),
-              ),
-            ],
-          ),
-        ],
-        const SizedBox(height: 9),
-        Container(
-          height: 1,
-          color: GraphiteTheme.platinum.withValues(alpha: 0.08),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                totalLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: GraphiteTheme.ink,
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Text(
-              'Rs. ${_wholeRs(total)}',
-              style: const TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w800,
-                color: GraphiteTheme.ink,
-              ),
-            ),
-          ],
         ),
       ],
     );

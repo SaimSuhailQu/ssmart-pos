@@ -39,6 +39,21 @@
 ///   count, taken after the payment, supersedes it.
 /// - A missing/legacy payment method counts as cash, matching the
 ///   historical default ('Cash') used by the sale, khata and vendor writers.
+///
+/// Online-flow rules (v2.7.25, the Daily Closing card's ONLINE section):
+/// the same sources, bucketed the other way. Online sales, khata Wasool
+/// received online, and the online leg of split bills ADD to the online
+/// balance; vendor payments, expenses, and khata Udhaar given online
+/// REMOVE from it. Expected online = opening online + online in −
+/// online out. Opening online is anchored by the SAME Daily Closing
+/// record that anchors the cash opening (its onlineAmount), plus the
+/// online NETS (in − out) of the days after the anchor, same month
+/// only; with no anchoring record it is 0, never a computed chain.
+/// Online events bucket to their timestamp day — there is no
+/// 'tomorrow' shift for online methods. A khata entry, vendor payment,
+/// or expense is in exactly one bucket: cash and online predicates are
+/// disjoint, and a missing/legacy method is cash. Drawer corrections
+/// (adjustments) have no method and stay cash-only.
 
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
@@ -75,6 +90,19 @@ enum CashFlowKind {
   vendorPayment,
   expense,
 
+  /// Online-bucket counterparts of the cash kinds above: money that
+  /// moves the ONLINE balance, never the drawer. They live in the
+  /// separate online event list built by [buildOnlineFlowEvents] —
+  /// never in the cash list [buildCashFlowEvents] emits — so the
+  /// Daily Cash drawer view and the month totals (which read cash
+  /// events only) are untouched. [isIn] covers the online in-kinds
+  /// too, for the online net walk in [summarizeDailyCash].
+  onlineSale,
+  onlineKhataReceived,
+  onlineKhataLoan,
+  onlineVendorPayment,
+  onlineExpense,
+
   /// A manual drawer correction, saved by the shopkeeper. The amount is
   /// SIGNED: positive adds cash to the drawer, negative removes it.
   /// Never treat it as a pure in/out kind — see summarizeDailyCash.
@@ -82,9 +110,23 @@ enum CashFlowKind {
 }
 
 extension CashFlowKindX on CashFlowKind {
-  /// True for money coming INTO the drawer. Adjustments are signed and
-  /// are deliberately neither: callers must look at the amount's sign.
-  bool get isIn => this == CashFlowKind.cashSale || this == CashFlowKind.khataReceived;
+  /// True for money coming INTO its bucket (drawer or online).
+  /// Adjustments are signed and are deliberately neither: callers must
+  /// look at the amount's sign.
+  bool get isIn =>
+      this == CashFlowKind.cashSale ||
+      this == CashFlowKind.khataReceived ||
+      this == CashFlowKind.onlineSale ||
+      this == CashFlowKind.onlineKhataReceived;
+
+  /// True for the online-bucket kinds: money moving the online
+  /// balance, never the drawer.
+  bool get isOnline =>
+      this == CashFlowKind.onlineSale ||
+      this == CashFlowKind.onlineKhataReceived ||
+      this == CashFlowKind.onlineKhataLoan ||
+      this == CashFlowKind.onlineVendorPayment ||
+      this == CashFlowKind.onlineExpense;
 }
 
 /// One manual drawer correction, as stored under
@@ -152,14 +194,14 @@ class DailyCashSummary {
   final DateTime day;
   final double openingCash;
 
-  /// Display-only context for the dashboard Daily Closing card: the
-  /// online money the day opens with, mirroring the [openingCash]
+  /// The online money the day opens with, mirroring the [openingCash]
   /// chain — the onlineAmount of the SAME closing record that
-  /// anchors the cash opening, plus the online-split sales of the
+  /// anchors the cash opening, plus the online NETS (in − out) of the
   /// days after the anchor and before this day (same month). Zero
   /// when no closing record anchors the chain. It is NEVER added
   /// into [closingCash]/Expected: online money lives outside the
-  /// drawer, and this row only makes it visible.
+  /// drawer. [onlineClosing] (Expected online) is the online
+  /// counterpart of [closingCash].
   final double openingOnline;
   final double cashSales;
   final int cashSaleCount;
@@ -175,6 +217,21 @@ class DailyCashSummary {
   final int adjustmentInCount;
   final double adjustmentsOut;
   final int adjustmentOutCount;
+
+  /// Today's ONLINE movements (v2.7.25), from the separate online
+  /// event list — see [buildOnlineFlowEvents]. Zero when the caller
+  /// did not pass online events (the Daily Cash drawer view, which
+  /// reads cash only). The card's ONLINE section reads these.
+  final double onlineSales;
+  final int onlineSaleCount;
+  final double onlineKhataReceived;
+  final int onlineKhataReceivedCount;
+  final double onlineKhataLoans;
+  final int onlineKhataLoanCount;
+  final double onlineVendorPayments;
+  final int onlineVendorPaymentCount;
+  final double onlineExpenses;
+  final int onlineExpenseCount;
 
   /// The shopkeeper's counted figure from a Daily Closing record, when one
   /// exists for this day. For THIS day it is comparison-only (see
@@ -208,6 +265,16 @@ class DailyCashSummary {
     required this.adjustmentInCount,
     required this.adjustmentsOut,
     required this.adjustmentOutCount,
+    this.onlineSales = 0.0,
+    this.onlineSaleCount = 0,
+    this.onlineKhataReceived = 0.0,
+    this.onlineKhataReceivedCount = 0,
+    this.onlineKhataLoans = 0.0,
+    this.onlineKhataLoanCount = 0,
+    this.onlineVendorPayments = 0.0,
+    this.onlineVendorPaymentCount = 0,
+    this.onlineExpenses = 0.0,
+    this.onlineExpenseCount = 0,
     required this.countedClosing,
     required this.todaysEvents,
     required this.hasHistory,
@@ -217,6 +284,17 @@ class DailyCashSummary {
   double get totalOut => khataLoans + vendorPayments + expenses + adjustmentsOut;
   double get net => totalIn - totalOut;
   double get closingCash => openingCash + net;
+
+  /// Online counterparts of [totalIn]/[totalOut]/[net]/[closingCash]:
+  /// Expected online = opening online + online in − online out. There
+  /// is no counted online figure: online balances are not physically
+  /// counted, and the closing record's saved onlineAmount anchors the
+  /// chain instead (see [summarizeDailyCash]).
+  double get onlineTotalIn => onlineSales + onlineKhataReceived;
+  double get onlineTotalOut =>
+      onlineKhataLoans + onlineVendorPayments + onlineExpenses;
+  double get onlineNet => onlineTotalIn - onlineTotalOut;
+  double get onlineClosing => openingOnline + onlineNet;
 
   /// Tomorrow's opening cash is today's closing cash: the recorded
   /// (counted) figure when the mart was counted closed, else the
@@ -280,13 +358,24 @@ bool isTomorrowCashMethod(String? method) {
 /// Whether a payment method is explicitly NOT drawer cash (bank, wallet,
 /// card, cheque) — as opposed to a credit/loan marker, which says nothing
 /// about cash movement on its own.
-bool _isExplicitNonCashMethod(String? method) {
+bool _isExplicitNonCashMethod(String? method) => isOnlineMethod(method);
+
+/// Whether a payment method means online money: bank, wallet, card,
+/// cheque, or an explicit 'online' label. Disjoint from [isCashMethod]:
+/// no method string is both, and an empty/missing method is cash, never
+/// online (the historical default). 'JazzCash' is online-only here —
+/// the Copy Note's dual cash+online bucket for it is a separate,
+/// deliberately preserved display behavior and is NOT reused.
+/// 'Cash (Tomorrow)' is cash, not online: it shifts one day in the cash
+/// chain and never enters the online bucket.
+bool isOnlineMethod(String? method) {
   final m = (method ?? '').trim().toLowerCase();
   return m.contains('bank') ||
       m.contains('jazzcash') ||
       m.contains('easypaisa') ||
       m.contains('card') ||
-      m.contains('cheque');
+      m.contains('cheque') ||
+      m.contains('online');
 }
 
 /// Whether a khata ledger entry moves drawer cash, and therefore belongs
@@ -320,6 +409,31 @@ bool khataEntryMovesCash({
   return false;
 }
 
+/// Whether a khata ledger entry moves the ONLINE balance, and therefore
+/// belongs in the online flow for its day. The exact mirror of
+/// [khataEntryMovesCash] with the method test flipped:
+/// - Wasool (PAYMENT): only when the money came in online.
+/// - Udhaar (LOAN): only a manual loan handed over online (no linked
+///   sale, no 'Khata Bill #…' marker, no 'Store POS Order #' note).
+///   A loan stored with the 'Credit / Loan' marker says nothing about
+///   the medium, so — as with cash — it is NOT online: it stays in the
+///   cash bucket by the historical default. Sale-linked loans move no
+///   money in either bucket.
+bool khataEntryMovesOnline({
+  required String type,
+  required String? paymentMethod,
+  required dynamic saleId,
+  String? notes,
+}) {
+  final m = (paymentMethod ?? '').trim().toLowerCase();
+  if (m.startsWith('khata bill')) return false;
+  final hasSale =
+      saleId != null && saleId.toString().isNotEmpty && saleId.toString() != '0';
+  if (hasSale) return false;
+  if ((notes ?? '').contains('Store POS Order #')) return false;
+  return isOnlineMethod(paymentMethod);
+}
+
 /// The drawer-cash part of a sale: split payments contribute only their
 /// cash part; otherwise the whole total when the method is cash.
 double cashFromSale(Sale sale) {
@@ -334,10 +448,31 @@ double cashFromSale(Sale sale) {
   return isCashMethod(sale.paymentMethod) ? sale.total : 0.0;
 }
 
+/// The online part of a sale: split payments contribute only their
+/// online legs; otherwise the whole total when the method is online.
+/// Credit ('Khata (Udhaar)') sales contribute nothing to either bucket.
+/// 'Cash (Tomorrow)' legs are cash, never online.
+double onlineFromSale(Sale sale) {
+  final payments = sale.payments;
+  if (payments != null && payments.isNotEmpty) {
+    var online = 0.0;
+    for (final p in payments) {
+      if (isOnlineMethod(p.method)) online += p.amount;
+    }
+    return online;
+  }
+  return isOnlineMethod(sale.paymentMethod) ? sale.total : 0.0;
+}
+
 /// Summarizes one day from the full event history. Events from earlier days
 /// in the SAME calendar month build the opening chain; events from
 /// later days are ignored, and events from earlier MONTHS never count:
 /// the running balance restarts at 0 on the 1st of every month.
+///
+/// [allEvents] must be the CASH event list from [buildCashFlowEvents]
+/// only: the kind dispatch below counts anything unrecognized as an
+/// expense, so online events must never be mixed in — pass them
+/// separately as [onlineEvents].
 ///
 /// The opening chain is anchored by RECORDED closings: when
 /// [countedClosingsByDay] holds a counted closing for an earlier day in
@@ -348,17 +483,23 @@ double cashFromSale(Sale sale) {
 /// the net cash of every earlier day in the month. [countedClosing]
 /// (the target day's own display figure) is taken from the map when
 /// not passed explicitly.
+///
+/// The online opening uses the SAME anchor day: the anchor record's
+/// onlineAmount plus the online NETS (in − out) of the days after the
+/// anchor and before this day (same month). With no anchoring record
+/// there is nothing to carry, so the figure is 0 — unlike the cash
+/// opening, it never falls back to a computed chain. Callers that do
+/// not pass [onlineEvents] get zero online figures.
 DailyCashSummary summarizeDailyCash(
   DateTime day,
   List<CashFlowEvent> allEvents, {
   double? countedClosing,
   Map<DateTime, double>? countedClosingsByDay,
-  // Online-bucket revenue per local calendar day (the Cash/Online
-  // rows' computation — onlineBucketRevenue over
-  // DashboardMetrics.fromSales), used only for the
-  // [DailyCashSummary.openingOnline] walk. Callers that do not need
-  // the online opening pass nothing and get 0.
-  Map<DateTime, double>? onlineRevenueByDay,
+  // The online event list from [buildOnlineFlowEvents], or null when
+  // the caller does not need the online section (the Daily Cash
+  // drawer view). Online nets feed the [DailyCashSummary.openingOnline]
+  // walk and the day's online totals.
+  List<CashFlowEvent>? onlineEvents,
   // Online amount of the latest closing record per day (see
   // [onlineAmountsByDay]); the anchor day's entry is the online leg
   // of the SAME record that anchors the cash opening.
@@ -382,6 +523,16 @@ DailyCashSummary summarizeDailyCash(
   var adjustmentInCount = 0;
   var adjustmentsOut = 0.0;
   var adjustmentOutCount = 0;
+  var onlineSales = 0.0;
+  var onlineSaleCount = 0;
+  var onlineKhataReceived = 0.0;
+  var onlineKhataReceivedCount = 0;
+  var onlineKhataLoans = 0.0;
+  var onlineKhataLoanCount = 0;
+  var onlineVendorPayments = 0.0;
+  var onlineVendorPaymentCount = 0;
+  var onlineExpenses = 0.0;
+  var onlineExpenseCount = 0;
   final todays = <CashFlowEvent>[];
 
   double signed(CashFlowEvent e) =>
@@ -429,6 +580,38 @@ DailyCashSummary summarizeDailyCash(
     }
   }
 
+  // Online nets per earlier day in this month, and today's online
+  // totals: the same walk over the separate online event list. Only
+  // online kinds are counted; anything else in the list is ignored,
+  // so a mixed list can never leak cash figures into the online
+  // section (and vice versa — the cash walk above never sees these).
+  final onlineNetsByDay = <DateTime, double>{};
+  for (final e in onlineEvents ?? const <CashFlowEvent>[]) {
+    if (!e.kind.isOnline) continue;
+    if (_isBeforeDay(e.day, dayStart)) {
+      if (_isBeforeDay(e.day, monthStart)) continue;
+      final d = DateTime(e.day.year, e.day.month, e.day.day);
+      onlineNetsByDay[d] = (onlineNetsByDay[d] ?? 0.0) + signed(e);
+    } else if (_isSameDay(e.day, dayStart)) {
+      if (e.kind == CashFlowKind.onlineSale) {
+        onlineSales += e.amount;
+        onlineSaleCount++;
+      } else if (e.kind == CashFlowKind.onlineKhataReceived) {
+        onlineKhataReceived += e.amount;
+        onlineKhataReceivedCount++;
+      } else if (e.kind == CashFlowKind.onlineKhataLoan) {
+        onlineKhataLoans += e.amount;
+        onlineKhataLoanCount++;
+      } else if (e.kind == CashFlowKind.onlineVendorPayment) {
+        onlineVendorPayments += e.amount;
+        onlineVendorPaymentCount++;
+      } else if (e.kind == CashFlowKind.onlineExpense) {
+        onlineExpenses += e.amount;
+        onlineExpenseCount++;
+      }
+    }
+  }
+
   todays.sort((a, b) {
     final ta = a.timestamp;
     final tb = b.timestamp;
@@ -470,28 +653,18 @@ DailyCashSummary summarizeDailyCash(
     }
   }
 
-  // Opening online mirrors the cash chain, display only: the anchor
-  // record's online amount, plus the online-split sales of the days
-  // after the anchor and before this day (same month — the anchor is
-  // always in-month, so "after anchor, before today" stays in-month
-  // too; the month guard is belt-and-braces). With no anchoring
-  // record there is nothing to carry, so the figure is 0 — unlike
-  // the cash opening, it never falls back to a computed chain.
-  // Days after the anchor have no counted closing by definition of
-  // "latest", so their bills split is the only online source, just
-  // as their computed nets are the only cash source above.
+  // Opening online mirrors the cash chain: the anchor record's online
+  // amount, plus the online NETS (in − out) of the days after the
+  // anchor and before this day (same month — the anchor is always
+  // in-month, so "after anchor, before today" stays in-month too; the
+  // month guard is belt-and-braces). With no anchoring record there
+  // is nothing to carry, so the figure is 0 — unlike the cash
+  // opening, it never falls back to a computed chain.
   var openingOnline = 0.0;
   if (anchor != null) {
     openingOnline = onlineClosingAmountsByDay?[anchor] ?? 0.0;
-    if (onlineRevenueByDay != null) {
-      for (final entry in onlineRevenueByDay.entries) {
-        final d = DateTime(entry.key.year, entry.key.month, entry.key.day);
-        if (d.isAfter(anchor) &&
-            _isBeforeDay(d, dayStart) &&
-            !_isBeforeDay(d, monthStart)) {
-          openingOnline += entry.value;
-        }
-      }
+    for (final entry in onlineNetsByDay.entries) {
+      if (entry.key.isAfter(anchor)) openingOnline += entry.value;
     }
   }
 
@@ -513,6 +686,16 @@ DailyCashSummary summarizeDailyCash(
     adjustmentInCount: adjustmentInCount,
     adjustmentsOut: adjustmentsOut,
     adjustmentOutCount: adjustmentOutCount,
+    onlineSales: onlineSales,
+    onlineSaleCount: onlineSaleCount,
+    onlineKhataReceived: onlineKhataReceived,
+    onlineKhataReceivedCount: onlineKhataReceivedCount,
+    onlineKhataLoans: onlineKhataLoans,
+    onlineKhataLoanCount: onlineKhataLoanCount,
+    onlineVendorPayments: onlineVendorPayments,
+    onlineVendorPaymentCount: onlineVendorPaymentCount,
+    onlineExpenses: onlineExpenses,
+    onlineExpenseCount: onlineExpenseCount,
     countedClosing: countedClosing ?? anchors[dayStart],
     todaysEvents: todays,
     hasHistory: hasHistory,
@@ -602,9 +785,11 @@ String cashFlowTimeLabel(dynamic timestamp) {
 }
 
 /// Builds the full drawer-movement history from the nodes the shop
-/// already writes. This is the ONE place the event mapping lives:
+/// already writes. This is the ONE place the cash event mapping lives:
 /// the Daily Cash page stream and the dashboard's latest-closing
 /// stream both call it, so the two views can never drift apart.
+/// Online movements live in the parallel [buildOnlineFlowEvents];
+/// the two lists partition the sources exactly (see its doc).
 ///
 /// [customerNames] maps both a customer's numeric id and its database
 /// key to the display name (the caller owns the customer list).
@@ -634,6 +819,11 @@ List<CashFlowEvent> buildCashFlowEvents({
   for (final e in expenses) {
     final d = cashFlowDay(e.timestamp);
     if (d == null) continue;
+    // Online-method expenses move the online balance, not the
+    // drawer: they belong to [buildOnlineFlowEvents]. Legacy rows
+    // carry no method and read as 'Cash', so they stay here exactly
+    // as before.
+    if (isOnlineMethod(e.paymentMethod)) continue;
     events.add(CashFlowEvent(
       kind: CashFlowKind.expense,
       day: d,
@@ -706,6 +896,104 @@ List<CashFlowEvent> buildCashFlowEvents({
       label: a.reason.isEmpty ? 'Drawer correction' : a.reason,
       detail: cashFlowTimeLabel(a.timestamp),
       timestamp: AppDateUtils.parseDateTime(a.timestamp),
+    ));
+  }
+  return events;
+}
+
+/// Builds the full ONLINE-movement history from the same nodes
+/// [buildCashFlowEvents] reads: the online-bucket counterpart of the
+/// drawer list. Every event here moves the online balance, never the
+/// drawer; every cash-moving record is excluded, so the two lists
+/// partition the sources exactly — no record is counted twice and
+/// none is dropped. Drawer corrections (adjustments) have no payment
+/// method and never appear here. Online events bucket to their
+/// timestamp day: there is no 'tomorrow' shift for online methods.
+///
+/// Only the dashboard's latest-closing stream calls this today (the
+/// Daily Cash drawer view reads cash events only).
+List<CashFlowEvent> buildOnlineFlowEvents({
+  required List<Sale> sales,
+  required List<ExpenseModel> expenses,
+  required List<PurchaseOrderModel> orders,
+  required List<KhataCashEntry> khata,
+  required Map<String, String> customerNames,
+}) {
+  final events = <CashFlowEvent>[];
+  for (final s in sales) {
+    final d = cashFlowDay(s.timestamp);
+    if (d == null) continue;
+    final online = onlineFromSale(s);
+    if (online <= 0) continue;
+    events.add(CashFlowEvent(
+      kind: CashFlowKind.onlineSale,
+      day: d,
+      amount: online,
+      label: 'Sale ${s.id}',
+      detail: cashFlowTimeLabel(s.timestamp),
+      timestamp: AppDateUtils.parseDateTime(s.timestamp),
+    ));
+  }
+  for (final e in expenses) {
+    final d = cashFlowDay(e.timestamp);
+    if (d == null) continue;
+    if (!isOnlineMethod(e.paymentMethod)) continue;
+    events.add(CashFlowEvent(
+      kind: CashFlowKind.onlineExpense,
+      day: d,
+      amount: e.amount,
+      label: e.description.isEmpty ? 'Expense' : e.description,
+      detail: '${cashFlowTimeLabel(e.timestamp)} · ${e.category}',
+      timestamp: AppDateUtils.parseDateTime(e.timestamp),
+    ));
+  }
+  for (final po in orders) {
+    for (final raw in po.payments) {
+      if (raw is! Map) continue;
+      final pay = Map<String, dynamic>.from(raw);
+      if (!isOnlineMethod(pay['payment_method']?.toString())) {
+        continue;
+      }
+      final d = cashFlowDay(pay['timestamp']);
+      if (d == null) continue;
+      final rawAmount = pay['amount'];
+      final amount = rawAmount is num
+          ? rawAmount.toDouble()
+          : (double.tryParse(rawAmount?.toString() ?? '') ?? 0.0);
+      if (amount <= 0) continue;
+      events.add(CashFlowEvent(
+        kind: CashFlowKind.onlineVendorPayment,
+        day: d,
+        amount: amount,
+        label: po.vendorName.isEmpty ? 'Vendor payment' : po.vendorName,
+        detail: '${cashFlowTimeLabel(pay['timestamp'])} · PO #${po.id}',
+        timestamp: AppDateUtils.parseDateTime(pay['timestamp']),
+      ));
+    }
+  }
+  for (final k in khata) {
+    // Mirror of the cash loop: online Wasool adds to the online
+    // balance the moment it is recorded; a manual loan handed over
+    // online deducts from it. Sale-linked credit loans move no money
+    // in either bucket — see khataEntryMovesOnline.
+    if (!khataEntryMovesOnline(
+      type: k.type,
+      paymentMethod: k.paymentMethod,
+      saleId: k.saleId,
+    )) {
+      continue;
+    }
+    final d = cashFlowDay(k.timestamp);
+    if (d == null) continue;
+    events.add(CashFlowEvent(
+      kind: k.isPayment
+          ? CashFlowKind.onlineKhataReceived
+          : CashFlowKind.onlineKhataLoan,
+      day: d,
+      amount: k.amount,
+      label: customerNames[k.customerId] ?? 'Customer ${k.customerId}',
+      detail: cashFlowTimeLabel(k.timestamp),
+      timestamp: AppDateUtils.parseDateTime(k.timestamp),
     ));
   }
   return events;

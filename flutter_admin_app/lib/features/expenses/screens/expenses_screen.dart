@@ -408,6 +408,20 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     final catCtrl =
         TextEditingController(text: isEdit ? expense.category : 'General');
     final shakeCtrl = ShakeController();
+    // Payment method (v2.7.25): how the expense was paid. Cash
+    // reduces the drawer; an online method reduces the online
+    // balance instead. Legacy rows carry no method and read as Cash.
+    const methods = [
+      'Cash',
+      'Bank Transfer',
+      'JazzCash',
+      'EasyPaisa',
+      'Card',
+      'Cheque',
+    ];
+    var method = isEdit && methods.contains(expense.paymentMethod)
+        ? expense.paymentMethod
+        : 'Cash';
 
     showModalBottomSheet(
       context: context,
@@ -426,7 +440,8 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           right: 20,
         ),
         child: SingleChildScrollView(
-          child: Column(
+          child: StatefulBuilder(
+            builder: (ctx, setState) => Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -464,6 +479,22 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                 style: const TextStyle(color: AppTheme.textPrimary),
                 decoration: const InputDecoration(labelText: 'Category (e.g. Rent, Utilities, Refreshments)', prefixIcon: Icon(CupertinoIcons.folder)),
               ),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: method,
+                style: const TextStyle(color: AppTheme.textPrimary),
+                dropdownColor: AppTheme.surfaceDark,
+                decoration: const InputDecoration(
+                  labelText: 'Paid via',
+                  prefixIcon: Icon(CupertinoIcons.creditcard),
+                ),
+                items: methods
+                    .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                    .toList(),
+                onChanged: (value) {
+                  if (value != null) setState(() => method = value);
+                },
+              ),
               const SizedBox(height: 24),
               Container(
                 width: double.infinity,
@@ -499,6 +530,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                             amount: amount,
                             description: desc,
                             category: cat,
+                            paymentMethod: method,
                           );
                         } else {
                           await fb.addExpense(
@@ -506,6 +538,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                             description: desc,
                             category: cat,
                             loggedBy: 'Mobile Admin',
+                            paymentMethod: method,
                           );
                         }
                       } catch (e) {
@@ -535,6 +568,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                 ),
               ),
             ],
+            ),
           ),
         ),
       ),

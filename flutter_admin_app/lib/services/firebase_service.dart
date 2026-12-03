@@ -1703,10 +1703,22 @@ class FirebaseService {
         customerNames: names,
         adjustments: adjustments!,
       );
+      // The online event list partitions the same sources (see
+      // buildOnlineFlowEvents): it feeds the card's ONLINE section and
+      // the opening-online chain, and joins the cash events only for
+      // picking the card's day — an online-only day is a real activity
+      // day for the card now.
+      final onlineEvents = buildOnlineFlowEvents(
+        sales: sales!,
+        expenses: expenses!,
+        orders: orders!,
+        khata: khata!,
+        customerNames: names,
+      );
       // In a new month with no activity yet, the card shows the
       // month-start baseline instead of last month's closing.
       final latestDay = dashboardClosingDay(
-        events,
+        [...events, ...onlineEvents],
         closings!,
         DateTime.now(),
       );
@@ -1726,24 +1738,6 @@ class FirebaseService {
           daySales.add(s);
         }
       }
-      // Per-day online-bucket revenue, for the card's Opening online
-      // row: the anchor walk in summarizeDailyCash adds the online
-      // sales of the days after the anchor day. Same computation as
-      // the card's Cash/Online rows (DashboardMetrics.fromSales +
-      // onlineBucketRevenue), grouped by local calendar day.
-      final onlineRevenueByDay = <DateTime, double>{};
-      final salesByDay = <DateTime, List<Sale>>{};
-      for (final s in sales!) {
-        final d = cashFlowDay(s.timestamp);
-        if (d == null) continue;
-        (salesByDay[d] ??= <Sale>[]).add(s);
-      }
-      for (final entry in salesByDay.entries) {
-        onlineRevenueByDay[entry.key] = onlineBucketRevenue(
-          DashboardMetrics.fromSales(entry.value, daysHistory: 1)
-              .revenueByPaymentMethod,
-        );
-      }
       controller.add(
         LatestClosingSnapshot(
           day: latestDay,
@@ -1751,7 +1745,7 @@ class FirebaseService {
             latestDay,
             events,
             countedClosingsByDay: countedClosingsByDay(closings!),
-            onlineRevenueByDay: onlineRevenueByDay,
+            onlineEvents: onlineEvents,
             onlineClosingAmountsByDay: onlineAmountsByDay(closings!),
           ),
           netSales: netSales,
@@ -2501,6 +2495,7 @@ class FirebaseService {
     required String description,
     required String category,
     String loggedBy = 'Mobile Admin',
+    String paymentMethod = 'Cash',
   }) async {
     final String expId = DateTime.now().millisecondsSinceEpoch.toString();
     final expenseRef = _database.ref('${FirebasePaths.expenses}/$expId');
@@ -2511,6 +2506,7 @@ class FirebaseService {
       'category': category,
       'logged_by': loggedBy,
       'timestamp': DateTime.now().toIso8601String(),
+      'payment_method': paymentMethod,
     });
   }
 
@@ -2518,20 +2514,25 @@ class FirebaseService {
     await _database.ref('${FirebasePaths.expenses}/$id').remove();
   }
 
-  /// Edit an expense in place: amount, description and category only.
-  /// The id, timestamp and logged-by stay untouched, so an edit never
-  /// rewrites the expense's history.
+  /// Edit an expense in place: amount, description, category and
+  /// payment method. The id, timestamp and logged-by stay untouched, so
+  /// an edit never rewrites the expense's history. [paymentMethod] is
+  /// only written when passed, so older callers leave legacy rows
+  /// method-less (read as 'Cash').
   Future<void> updateExpense({
     required String id,
     required double amount,
     required String description,
     required String category,
+    String? paymentMethod,
   }) async {
-    await _database.ref('${FirebasePaths.expenses}/$id').update({
+    final update = <String, dynamic>{
       'amount': amount,
       'description': description,
       'category': category,
-    });
+    };
+    if (paymentMethod != null) update['payment_method'] = paymentMethod;
+    await _database.ref('${FirebasePaths.expenses}/$id').update(update);
   }
 
   /// Vendor CRUD

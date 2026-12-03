@@ -374,11 +374,11 @@ void main() {
   });
 
   group('opening online mirrors the cash chain (display only)', () {
-    // v2.7.16: the card's Opening online row shows the onlineAmount
+    // v2.7.25: the card's Opening online row shows the onlineAmount
     // of the SAME closing record that anchors Opening cash, plus the
-    // online-split sales of the days after the anchor and before the
-    // day. It never feeds Expected — closingCash uses openingCash
-    // only — and with no anchoring record it is 0.
+    // online NETS (in − out) of the days after the anchor and before
+    // the day. It never feeds Expected cash — closingCash uses
+    // openingCash only — and with no anchoring record it is 0.
     final dec1 = DateTime(2026, 12, 1);
     final dec2 = DateTime(2026, 12, 2);
     final dec3 = DateTime(2026, 12, 3);
@@ -389,7 +389,7 @@ void main() {
         <CashFlowEvent>[],
         countedClosingsByDay: {dec1: 13600.0},
         onlineClosingAmountsByDay: {dec1: 700.0},
-        onlineRevenueByDay: <DateTime, double>{},
+        onlineEvents: <CashFlowEvent>[],
       );
       expect(s.openingCash, 13600);
       expect(s.openingOnline, 700);
@@ -397,22 +397,33 @@ void main() {
       expect(s.closingCash, 13600);
     });
 
-    test('anchor plus intervening online sales accumulate', () {
+    test('anchor plus intervening online nets accumulate', () {
       final events = [
         _event(CashFlowKind.cashSale, dec2, 1000,
             timestamp: DateTime(2026, 12, 2, 10)),
+      ];
+      final onlineEvents = [
+        // The anchor day's and the target day's own online movements
+        // must not count — only the days between them.
+        _event(CashFlowKind.onlineSale, dec1, 999,
+            timestamp: DateTime(2026, 12, 1, 10)),
+        _event(CashFlowKind.onlineSale, dec2, 400,
+            timestamp: DateTime(2026, 12, 2, 11)),
+        _event(CashFlowKind.onlineVendorPayment, dec2, 150,
+            timestamp: DateTime(2026, 12, 2, 12)),
+        _event(CashFlowKind.onlineSale, dec3, 999,
+            timestamp: DateTime(2026, 12, 3, 10)),
       ];
       final s = summarizeDailyCash(
         dec3,
         events,
         countedClosingsByDay: {dec1: 13600.0},
         onlineClosingAmountsByDay: {dec1: 700.0},
-        // The anchor day's and the target day's own online sales
-        // must not count — only the days between them.
-        onlineRevenueByDay: {dec1: 999.0, dec2: 400.0, dec3: 999.0},
+        onlineEvents: onlineEvents,
       );
       expect(s.openingCash, 13600 + 1000);
-      expect(s.openingOnline, 1100);
+      // Nets, not sales only: 700 + 400 − 150.
+      expect(s.openingOnline, 950);
     });
 
     test('no anchoring record gives opening online 0', () {
@@ -421,7 +432,10 @@ void main() {
         <CashFlowEvent>[],
         countedClosingsByDay: <DateTime, double>{},
         onlineClosingAmountsByDay: {dec1: 700.0},
-        onlineRevenueByDay: {dec1: 700.0},
+        onlineEvents: [
+          _event(CashFlowKind.onlineSale, dec1, 700,
+              timestamp: DateTime(2026, 12, 1, 10)),
+        ],
       );
       expect(s.openingOnline, 0);
     });
@@ -436,13 +450,13 @@ void main() {
       expect(s.openingOnline, 0);
     });
 
-    test('anchor with no online take shows 0 plus intervening sales', () {
+    test('anchor with no online take shows 0 plus intervening nets', () {
       final s = summarizeDailyCash(
         dec2,
         <CashFlowEvent>[],
         countedClosingsByDay: {dec1: 5000.0},
         onlineClosingAmountsByDay: {dec1: 0.0},
-        onlineRevenueByDay: <DateTime, double>{},
+        onlineEvents: <CashFlowEvent>[],
       );
       expect(s.openingCash, 5000);
       expect(s.openingOnline, 0);
@@ -451,7 +465,10 @@ void main() {
         <CashFlowEvent>[],
         countedClosingsByDay: {dec1: 5000.0},
         onlineClosingAmountsByDay: {dec1: 0.0},
-        onlineRevenueByDay: {dec2: 250.0},
+        onlineEvents: [
+          _event(CashFlowKind.onlineSale, dec2, 250,
+              timestamp: DateTime(2026, 12, 2, 10)),
+        ],
       );
       expect(s2.openingOnline, 250);
     });
@@ -463,7 +480,10 @@ void main() {
         <CashFlowEvent>[],
         countedClosingsByDay: {nov30: 5000.0},
         onlineClosingAmountsByDay: {nov30: 700.0},
-        onlineRevenueByDay: {nov30: 700.0},
+        onlineEvents: [
+          _event(CashFlowKind.onlineSale, nov30, 700,
+              timestamp: DateTime(2026, 11, 30, 10)),
+        ],
       );
       expect(s.openingCash, 0);
       expect(s.openingOnline, 0);

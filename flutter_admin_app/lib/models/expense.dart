@@ -13,6 +13,14 @@ class ExpenseModel {
   final String loggedBy;
   final String timestamp;
 
+  /// How the expense was paid ('Cash', 'Bank Transfer', 'JazzCash',
+  /// 'EasyPaisa', 'Card', 'Cheque'). Additive (v2.7.25): rows written
+  /// before the field existed carry no value and read as 'Cash' — the
+  /// historical default — so legacy expenses keep reducing drawer
+  /// cash exactly as before. Daily Cash buckets by it: cash methods
+  /// reduce the drawer, online methods reduce the online balance.
+  final String paymentMethod;
+
   String get date => timestamp;
 
   /// The DB path segment to use for mutations.
@@ -26,6 +34,7 @@ class ExpenseModel {
     required this.category,
     required this.loggedBy,
     required this.timestamp,
+    this.paymentMethod = 'Cash',
   }) : key = (key != null && key.isNotEmpty) ? key : id.toString();
 
   factory ExpenseModel.fromJson(String id, Map<dynamic, dynamic> json) {
@@ -37,6 +46,9 @@ class ExpenseModel {
       category: json['category']?.toString() ?? 'Others',
       loggedBy: json['logged_by']?.toString() ?? json['loggedBy']?.toString() ?? 'Staff',
       timestamp: json['timestamp']?.toString() ?? DateTime.now().toIso8601String(),
+      paymentMethod: json['payment_method']?.toString() ??
+          json['paymentMethod']?.toString() ??
+          'Cash',
     );
   }
 }

@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.24",
+      "version": "2.7.25",
       "versionDate": "2026-12-03",
       "versionDescription": "Same person no longer shows twice in Customer Khata; the headline total counts each person once.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.24/ssmartpos.ipa",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.25/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.25 Released!",
+      "identifier": "release-v2.7.25",
+      "caption": "SSmart POS v2.7.25 Update — Daily Closing card gains an online in/out section; online payments now reduce the online balance",
+      "date": "2026-12-03",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.24 Released!",
       "identifier": "release-v2.7.24",

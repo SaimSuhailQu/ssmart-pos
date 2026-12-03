@@ -4,6 +4,32 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.25] — 2026-12-03
+
+### Online section on the Daily Closing card
+
+The Daily Closing card tracked cash in and out but showed the online
+side as one opening figure only, so paying someone online changed
+nothing visible: the online balance never went down. The card now has
+an ONLINE IN / ONLINE OUT / EXPECTED ONLINE section mirroring the
+cash block. Online sales and khata money received online add to it;
+vendor payments, expenses, and khata money given online take from it.
+Expected online is the opening online figure plus in minus out, and
+the opening carries forward day to day from the closing record's
+online amount plus the online ins and outs since, in the same month.
+There is no counted-online figure: online money is not physically
+counted. The cash side is unchanged, including the rule that an
+empty payment method counts as cash.
+
+### Expenses can now be marked cash or online
+
+An expense had no payment method saved, so every expense reduced the
+drawer cash — even one paid online. The expense form now has a "Paid
+via" choice (Cash, Bank Transfer, JazzCash, EasyPaisa, Card, Cheque).
+An expense paid online reduces the online balance instead of the
+drawer. Expenses recorded before this update have no method saved and
+keep counting as cash, exactly as before.
+
 ## [2.7.24] — 2026-12-03
 
 ### Same person no longer shows twice in Customer Khata
