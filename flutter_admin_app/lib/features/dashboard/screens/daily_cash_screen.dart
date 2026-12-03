@@ -687,6 +687,18 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
         return 'Expense';
       case CashFlowKind.adjustment:
         return 'Correction';
+      // Online kinds never reach this drawer list (it renders cash
+      // events only), but the switch must stay exhaustive.
+      case CashFlowKind.onlineSale:
+        return 'Online sale';
+      case CashFlowKind.onlineKhataReceived:
+        return 'Wasool (online)';
+      case CashFlowKind.onlineKhataLoan:
+        return 'Udhaar (online)';
+      case CashFlowKind.onlineVendorPayment:
+        return 'Vendor payment (online)';
+      case CashFlowKind.onlineExpense:
+        return 'Expense (online)';
     }
   }
 
