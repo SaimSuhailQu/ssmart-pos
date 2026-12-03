@@ -4,6 +4,23 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.29] — 2026-12-03
+
+### Online opening now sums every earlier day — a closing record holds only its own day
+
+Correction to version 2.7.25's design: the online opening was taken
+from the latest Daily Closing record, so earlier days' online money
+was dropped. That was wrong. Each closing entry holds only that
+day's amounts — the day's own online take, never a running balance —
+so the app must sum and subtract. Opening online is now the sum of
+the computed online nets (online money in minus online money out)
+of all earlier days in the same month, from the 1st. December 1
+opens at 0. A closing record's online split is now display-only for
+that day's own card row; editing it never changes any opening.
+Nothing stored in the records was rewritten. The cash chain is
+unchanged in this update: the counted-closing drawer anchor and the
+Cash (Previous Day) rule from 2.7.28 work exactly as before.
+
 ## [2.7.28] — 2026-12-03
 
 ### "Cash (Tomorrow)" is now "Cash (Previous Day)" — it counts on the previous day

@@ -1746,7 +1746,6 @@ class FirebaseService {
             events,
             countedClosingsByDay: countedClosingsByDay(closings!),
             onlineEvents: onlineEvents,
-            onlineClosingAmountsByDay: onlineAmountsByDay(closings!),
           ),
           netSales: netSales,
           // Same day's sales, same attribution as the Copy Note's

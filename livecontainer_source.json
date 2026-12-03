@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.28",
+      "version": "2.7.29",
       "versionDate": "2026-12-03",
-      "versionDescription": "Cash (Tomorrow) is now Cash (Previous Day): it counts on the previous day, entered on the 3rd it counts on the 2nd.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.28/ssmartpos.ipa",
+      "versionDescription": "Online opening now sums every earlier day: a closing record holds only its own day, so opening online is the sum of all earlier days' computed online nets in the month.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.29/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.29 Released!",
+      "identifier": "release-v2.7.29",
+      "caption": "SSmart POS v2.7.29 Update — Online opening now sums every earlier day in the month; a closing record holds only its own day",
+      "date": "2026-12-03",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.28 Released!",
       "identifier": "release-v2.7.28",

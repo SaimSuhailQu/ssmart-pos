@@ -44,19 +44,21 @@
 /// - A missing/legacy payment method counts as cash, matching the
 ///   historical default ('Cash') used by the sale, khata and vendor writers.
 ///
-/// Online-flow rules (v2.7.25, the Daily Closing card's ONLINE section):
+/// Online-flow rules (v2.7.29, superseding the v2.7.25 anchor design):
 /// the same sources, bucketed the other way. Online sales, khata Wasool
 /// received online, and the online leg of split bills ADD to the online
 /// balance; vendor payments, expenses, and khata Udhaar given online
 /// REMOVE from it. Expected online = opening online + online in −
-/// online out. Opening online is anchored by the SAME Daily Closing
-/// record that anchors the cash opening (its onlineAmount), plus the
-/// online NETS (in − out) of the days after the anchor, same month
-/// only; with no anchoring record it is 0, never a computed chain.
-/// Online events bucket to their timestamp day. The only day-shift in
-/// either builder is the previous-day cash method (v2.7.28): a vendor
-/// payment with that method counts on the day before its timestamp day
-/// in the cash builder. A khata entry, vendor payment,
+/// online out. A Daily Closing record holds ONLY that day's amounts
+/// (its onlineAmount is that day's online take, a flow, never a
+/// balance), so closing records never anchor the online opening: the
+/// opening online for a day is the SUM of the computed online NETS
+/// (in − out) of ALL earlier days in the same month, from the 1st —
+/// the app sums the days and subtracts the outflows. Dec 1 opens at
+/// 0. Online events bucket to their timestamp day. The only day-shift
+/// in either builder is the previous-day cash method (v2.7.28): a
+/// vendor payment with that method counts on the day before its
+/// timestamp day in the cash builder. A khata entry, vendor payment,
 /// or expense is in exactly one bucket: cash and online predicates are
 /// disjoint, and a missing/legacy method is cash. Drawer corrections
 /// (adjustments) have no method and stay cash-only.
@@ -200,14 +202,14 @@ class DailyCashSummary {
   final DateTime day;
   final double openingCash;
 
-  /// The online money the day opens with, mirroring the [openingCash]
-  /// chain — the onlineAmount of the SAME closing record that
-  /// anchors the cash opening, plus the online NETS (in − out) of the
-  /// days after the anchor and before this day (same month). Zero
-  /// when no closing record anchors the chain. It is NEVER added
-  /// into [closingCash]/Expected: online money lives outside the
-  /// drawer. [onlineClosing] (Expected online) is the online
-  /// counterpart of [closingCash].
+  /// The online money the day opens with: the SUM of the computed
+  /// online NETS (in − out) of all earlier days in the same month,
+  /// from the 1st (v2.7.29). Closing records never anchor it — a
+  /// record's onlineAmount is only that day's online take, and the
+  /// app sums the days and subtracts the outflows. Zero on the 1st.
+  /// It is NEVER added into [closingCash]/Expected: online money
+  /// lives outside the drawer. [onlineClosing] (Expected online) is
+  /// the online counterpart of [closingCash].
   final double openingOnline;
   final double cashSales;
   final int cashSaleCount;
@@ -294,8 +296,8 @@ class DailyCashSummary {
   /// Online counterparts of [totalIn]/[totalOut]/[net]/[closingCash]:
   /// Expected online = opening online + online in − online out. There
   /// is no counted online figure: online balances are not physically
-  /// counted, and the closing record's saved onlineAmount anchors the
-  /// chain instead (see [summarizeDailyCash]).
+  /// counted; the opening is the computed chain of earlier days'
+  /// online nets (see [openingOnline]).
   double get onlineTotalIn => onlineSales + onlineKhataReceived;
   double get onlineTotalOut =>
       onlineKhataLoans + onlineVendorPayments + onlineExpenses;
@@ -509,12 +511,14 @@ double onlineFromSale(Sale sale) {
 /// (the target day's own display figure) is taken from the map when
 /// not passed explicitly.
 ///
-/// The online opening uses the SAME anchor day: the anchor record's
-/// onlineAmount plus the online NETS (in − out) of the days after the
-/// anchor and before this day (same month). With no anchoring record
-/// there is nothing to carry, so the figure is 0 — unlike the cash
-/// opening, it never falls back to a computed chain. Callers that do
-/// not pass [onlineEvents] get zero online figures.
+/// The online opening is a pure computed chain (v2.7.29): the SUM of
+/// the online NETS (in − out) of every earlier day in the same month.
+/// Closing records play no part — a record's onlineAmount is only
+/// that day's online take, so it must never anchor or supersede
+/// earlier days; the shopkeeper writes each day's closing only once,
+/// and the app sums the days and subtracts the outflows. With no
+/// earlier days (the 1st) the figure is 0. Callers that do not pass
+/// [onlineEvents] get zero online figures.
 DailyCashSummary summarizeDailyCash(
   DateTime day,
   List<CashFlowEvent> allEvents, {
@@ -525,10 +529,6 @@ DailyCashSummary summarizeDailyCash(
   // drawer view). Online nets feed the [DailyCashSummary.openingOnline]
   // walk and the day's online totals.
   List<CashFlowEvent>? onlineEvents,
-  // Online amount of the latest closing record per day (see
-  // [onlineAmountsByDay]); the anchor day's entry is the online leg
-  // of the SAME record that anchors the cash opening.
-  Map<DateTime, double>? onlineClosingAmountsByDay,
 }) {
   final dayStart = DateTime(day.year, day.month, day.day);
   final monthStart = DateTime(day.year, day.month, 1);
@@ -678,19 +678,15 @@ DailyCashSummary summarizeDailyCash(
     }
   }
 
-  // Opening online mirrors the cash chain: the anchor record's online
-  // amount, plus the online NETS (in − out) of the days after the
-  // anchor and before this day (same month — the anchor is always
-  // in-month, so "after anchor, before today" stays in-month too; the
-  // month guard is belt-and-braces). With no anchoring record there
-  // is nothing to carry, so the figure is 0 — unlike the cash
-  // opening, it never falls back to a computed chain.
+  // Opening online is the computed chain, never an anchor (v2.7.29):
+  // the SUM of the online NETS of every earlier day in this month.
+  // Closing records hold only their own day's take, so no record
+  // anchors or supersedes any earlier day; the days are summed and
+  // the outflows subtracted. The 1st has no earlier days, so it
+  // opens at 0.
   var openingOnline = 0.0;
-  if (anchor != null) {
-    openingOnline = onlineClosingAmountsByDay?[anchor] ?? 0.0;
-    for (final entry in onlineNetsByDay.entries) {
-      if (entry.key.isAfter(anchor)) openingOnline += entry.value;
-    }
+  for (final net in onlineNetsByDay.values) {
+    openingOnline += net;
   }
 
   return DailyCashSummary(
@@ -761,22 +757,6 @@ Map<DateTime, double> countedClosingsByDay(
     final v =
         entry.value.cashAmount > 0 ? entry.value.cashAmount : entry.value.total;
     if (v > 0) map[entry.key] = v;
-  }
-  return map;
-}
-
-/// The online amount of the latest Daily Closing record per day,
-/// keyed by local calendar day. Same latest-record rule as
-/// [countedClosingsByDay] ([latestClosingsByDay]), so the online
-/// figure for a day always comes from the SAME record the cash
-/// anchor is built from. A day's value may be 0 — the record simply
-/// recorded no online take.
-Map<DateTime, double> onlineAmountsByDay(
-  List<DailyClosingModel> closings,
-) {
-  final map = <DateTime, double>{};
-  for (final entry in latestClosingsByDay(closings).entries) {
-    map[entry.key] = entry.value.onlineAmount;
   }
   return map;
 }

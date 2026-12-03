@@ -456,12 +456,11 @@ void main() {
   });
 
   group('online summary arithmetic and chain', () {
-    test('expected online = opening + in - out', () {
+    test('expected online = opening + in - out; no record seeds the opening', () {
       final s = summarizeDailyCash(
         DateTime(2026, 12, 2),
         <CashFlowEvent>[],
         countedClosingsByDay: {DateTime(2026, 12, 1): 5000.0},
-        onlineClosingAmountsByDay: {DateTime(2026, 12, 1): 2000.0},
         onlineEvents: [
           _event(CashFlowKind.onlineSale, DateTime(2026, 12, 2), 800,
               timestamp: DateTime(2026, 12, 2, 10)),
@@ -470,22 +469,24 @@ void main() {
               timestamp: DateTime(2026, 12, 2, 11)),
         ],
       );
-      expect(s.openingOnline, 2000);
+      // v2.7.29: Dec 1's closing record no longer seeds the online
+      // opening — only earlier days' computed nets do, and there are
+      // none here. The cash anchor is untouched.
+      expect(s.openingOnline, 0);
       expect(s.onlineTotalIn, 800);
       expect(s.onlineTotalOut, 300);
-      expect(s.onlineClosing, 2500);
+      expect(s.onlineClosing, 500);
       // Cash Expected is untouched by online movement.
       expect(s.closingCash, 5000);
     });
 
-    test('online nets after the anchor carry forward; prior month does not', () {
+    test('earlier days online nets carry forward; prior month does not', () {
       final dec1 = DateTime(2026, 12, 1);
       final dec3 = DateTime(2026, 12, 3);
       final s = summarizeDailyCash(
         dec3,
         <CashFlowEvent>[],
         countedClosingsByDay: {dec1: 5000.0},
-        onlineClosingAmountsByDay: {dec1: 1000.0},
         onlineEvents: [
           _event(CashFlowKind.onlineSale, DateTime(2026, 11, 30), 999,
               timestamp: DateTime(2026, 11, 30, 10)),
@@ -495,7 +496,9 @@ void main() {
               timestamp: DateTime(2026, 12, 2, 11)),
         ],
       );
-      expect(s.openingOnline, 1400);
+      // Only in-month earlier nets: 600 − 200. November's 999 stays
+      // in November, and no closing record contributes anything.
+      expect(s.openingOnline, 400);
     });
   });
 }
