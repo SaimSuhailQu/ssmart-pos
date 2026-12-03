@@ -149,26 +149,26 @@ class ClosingOnlineSection extends StatelessWidget {
           children: [
             Expanded(
               child: ClosingColumn(
-                'ONLINE IN',
-                [
+                head: 'ONLINE IN',
+                rows: [
                   ('Online sales', onlineSales),
                   ('Khata Wasool', onlineKhataReceived),
                 ],
-                'Total in',
-                onlineTotalIn,
+                totalLabel: 'Total in',
+                total: onlineTotalIn,
               ),
             ),
             const SizedBox(width: 14),
             Expanded(
               child: ClosingColumn(
-                'ONLINE OUT',
-                [
+                head: 'ONLINE OUT',
+                rows: [
                   ('Vendor payments', onlineVendorPayments),
                   ('Expenses', onlineExpenses),
                   ('Udhaar out', onlineKhataLoans),
                 ],
-                'Total out',
-                onlineTotalOut,
+                totalLabel: 'Total out',
+                total: onlineTotalOut,
               ),
             ),
           ],

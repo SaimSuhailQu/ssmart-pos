@@ -1473,29 +1473,29 @@ class _DashboardScreenState extends State<DashboardScreen>
           children: [
             Expanded(
               child: ClosingColumn(
-                'CASH IN',
-                [
+                head: 'CASH IN',
+                rows: [
                   ('Cash sales', s.cashSales),
                   ('Khata Wasool', s.khataReceived),
                   if (s.adjustmentsIn > 0) ('Corrections', s.adjustmentsIn),
                 ],
-                'Total in',
-                s.totalIn,
+                totalLabel: 'Total in',
+                total: s.totalIn,
               ),
             ),
             const SizedBox(width: 14),
             Expanded(
               child: ClosingColumn(
-                'CASH OUT',
-                [
+                head: 'CASH OUT',
+                rows: [
                   ('Vendor payments', s.vendorPayments),
                   ('Expenses', s.expenses),
                   ('Udhaar out', s.khataLoans),
                   if (s.adjustmentsOut > 0)
                     ('Corrections', s.adjustmentsOut),
                 ],
-                'Total out',
-                s.totalOut,
+                totalLabel: 'Total out',
+                total: s.totalOut,
               ),
             ),
           ],
