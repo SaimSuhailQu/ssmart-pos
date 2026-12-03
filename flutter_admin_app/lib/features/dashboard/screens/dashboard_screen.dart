@@ -112,6 +112,11 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// stream emits, the card shows its net-sales-only shape.
   late final Stream<LatestClosingSnapshot?> _latestClosingStream;
 
+  /// Dashboard inputs stream (expenses, purchase orders, khata
+  /// entries, closing records) for the five plain numbers: one
+  /// instance, created once, same reason as above.
+  late final Stream<DashboardInputs> _dashboardInputsStream;
+
   @override
   void initState() {
     super.initState();
@@ -149,6 +154,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         context.read<FirebaseService>().getItemsToBringStream();
     _latestClosingStream =
         context.read<FirebaseService>().getLatestDailyCashStream();
+    _dashboardInputsStream =
+        context.read<FirebaseService>().getDashboardInputsStream();
     // Restart the print relay server when sharing is switched on
     // (Android only; the host no-ops on iOS and when sharing is off).
     // Without this, sharing would die with the app process and only
@@ -453,18 +460,15 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  /// Shared by the hero long-press and the Copy Note button.
-  Future<void> _copyDailySummary(DashboardMetrics m) async {
+  /// Shared by the hero long-press and the Copy Note button. Uses the
+  /// dashboard's five plain numbers (v2.7.30 labels), so the note can
+  /// never disagree with the cards on screen.
+  Future<void> _copyDailySummary(DashboardDayTotals totals) async {
     final now = DateTime.now();
     final dateFormatted = '${now.day}/${now.month}/${now.year}';
     final timeFormatted =
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-
-    // Buckets are the shared predicates in dashboard_metrics.dart —
-    // the same ones the Daily Closing card rows use.
-    final cashRev = cashBucketRevenue(m.revenueByPaymentMethod);
-    final onlineRev = onlineBucketRevenue(m.revenueByPaymentMethod);
-    final khataRev = khataBucketRevenue(m.revenueByPaymentMethod);
+    final fmt = AppDateUtils.formatCurrency;
 
     final text = '🏪 *SS MART*\n'
         '📅 *DAILY CLOSING SALES NOTE*\n'
@@ -472,13 +476,17 @@ class _DashboardScreenState extends State<DashboardScreen>
         '🗓️ *Date:* $dateFormatted\n'
         '⏰ *Time Recorded:* $timeFormatted\n'
         '──────────────────────\n'
-        '📦 *Total Orders Completed:* ${m.transactionCount}\n'
-        '✨ *NET DAILY SALES:* ${AppDateUtils.formatCurrency(m.totalRevenue)}\n'
+        '✨ *TOTAL SALE:* ${fmt(totals.totalSale)}\n'
+        '• Closing sale (online + offline): ${fmt(totals.closingSale)}\n'
+        '• Udhaar from today\'s sales: ${fmt(totals.saleLinkedUdhaar)}\n'
+        '• Expenses: ${fmt(totals.expensesTotal)}\n'
+        '• Vendor payments: ${fmt(totals.vendorPaymentsTotal)}\n'
         '──────────────────────\n'
-        '💳 *PAYMENT BREAKDOWN:*\n'
-        '• Cash in Drawer: ${AppDateUtils.formatCurrency(cashRev)}\n'
-        '• Online / Bank / Card: ${AppDateUtils.formatCurrency(onlineRev)}\n'
-        '• Khata / Credit: ${AppDateUtils.formatCurrency(khataRev)}\n'
+        '💳 *TODAY\'S TOTALS:*\n'
+        '• Total Online: ${fmt(totals.totalOnline)}\n'
+        '• Total Offline: ${fmt(totals.totalOffline)}\n'
+        '• Total Udhaar Khata: ${fmt(totals.saleLinkedUdhaar)}\n'
+        '• Total Expenses: ${fmt(totals.expensesTotal)}\n'
         '──────────────────────\n'
         '✅ *Generated via SS MART Admin Mobile*';
 
@@ -549,37 +557,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       (!snapshot.hasData || snapshot.data == null)) {
                     // Skeleton placeholders shaped like the hero + metric
                     // grid — calmer than a spinner while metrics load.
-                    return ListView(
-                      physics: const NeverScrollableScrollPhysics(),
-                      padding: const EdgeInsets.all(AppTheme.spacingM),
-                      children: const [
-                        ShimmerPlaceholder(height: 320, borderRadius: 20),
-                        SizedBox(height: AppTheme.spacingL),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: ShimmerPlaceholder(height: 150),
-                            ),
-                            SizedBox(width: 10),
-                            Expanded(
-                              child: ShimmerPlaceholder(height: 150),
-                            ),
-                          ],
-                        ),
-                        SizedBox(height: 10),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: ShimmerPlaceholder(height: 150),
-                            ),
-                            SizedBox(width: 10),
-                            Expanded(
-                              child: ShimmerPlaceholder(height: 150),
-                            ),
-                          ],
-                        ),
-                      ],
-                    );
+                    return _buildLoadingSkeleton();
                   }
                   if (snapshot.hasError &&
                       (!snapshot.hasData || snapshot.data == null)) {
@@ -594,20 +572,53 @@ class _DashboardScreenState extends State<DashboardScreen>
                   }
 
                   final allSales = snapshot.data!;
-                  final todaysMetrics =
-                      DashboardMetrics.todayFromSales(allSales);
-                  final weekMetrics = DashboardMetrics.fromSales(
-                    allSales,
-                    daysHistory: AppConstants.chartDaysHistory,
-                  );
-                  final dayStats = _dayStats(allSales);
-
-                  return _buildDashboardContent(
-                    todaysMetrics: todaysMetrics,
-                    weekMetrics: weekMetrics,
-                    yesterdayRevenue: dayStats.yesterday,
-                    hourlyRevenue: dayStats.hourly,
-                    allSales: allSales,
+                  // The five plain numbers need the non-sales inputs
+                  // too; until they arrive, keep the skeleton up
+                  // rather than flashing sales-only figures.
+                  return StreamBuilder<DashboardInputs>(
+                    stream: _dashboardInputsStream,
+                    builder: (context, inputsSnapshot) {
+                      if (!inputsSnapshot.hasData) {
+                        return _buildLoadingSkeleton();
+                      }
+                      final inputs = inputsSnapshot.data!;
+                      final todaysMetrics =
+                          DashboardMetrics.todayFromSales(allSales);
+                      final weekMetrics = DashboardMetrics.fromSales(
+                        allSales,
+                        daysHistory: AppConstants.chartDaysHistory,
+                      );
+                      final dayStats = _dayStats(allSales);
+                      final now = DateTime.now();
+                      final today = DateTime(now.year, now.month, now.day);
+                      final yesterday = today.subtract(
+                        const Duration(days: 1),
+                      );
+                      final todayTotals = dashboardDayTotals(
+                        day: today,
+                        sales: allSales,
+                        expenses: inputs.expenses,
+                        orders: inputs.orders,
+                        khata: inputs.khata,
+                        closings: inputs.closings,
+                      );
+                      final yesterdayTotals = dashboardDayTotals(
+                        day: yesterday,
+                        sales: allSales,
+                        expenses: inputs.expenses,
+                        orders: inputs.orders,
+                        khata: inputs.khata,
+                        closings: inputs.closings,
+                      );
+                      return _buildDashboardContent(
+                        todaysMetrics: todaysMetrics,
+                        weekMetrics: weekMetrics,
+                        hourlyRevenue: dayStats.hourly,
+                        allSales: allSales,
+                        todayTotals: todayTotals,
+                        yesterdayTotals: yesterdayTotals,
+                      );
+                    },
                   );
                 },
               ),
@@ -831,16 +842,32 @@ class _DashboardScreenState extends State<DashboardScreen>
     graphitePush(context, screen);
   }
 
+  /// Percent change of [today] against [yesterday]; 0.0 when
+  /// yesterday is 0 so a first day never shows a surge.
+  double _pct(double today, double yesterday) =>
+      yesterday > 0 ? (today - yesterday) / yesterday * 100 : 0.0;
+
+  DeltaDirection _deltaDirection(double today, double yesterday) {
+    final pct = _pct(today, yesterday);
+    if (pct > 0) return DeltaDirection.up;
+    if (pct < 0) return DeltaDirection.down;
+    return DeltaDirection.flat;
+  }
+
   Widget _buildDashboardContent({
     required DashboardMetrics todaysMetrics,
     required DashboardMetrics weekMetrics,
-    required double yesterdayRevenue,
     required List<double> hourlyRevenue,
     required List<Sale> allSales,
+    required DashboardDayTotals todayTotals,
+    required DashboardDayTotals yesterdayTotals,
   }) {
-    final deltaPct = yesterdayRevenue > 0
-        ? (todaysMetrics.totalRevenue - yesterdayRevenue) /
-            yesterdayRevenue *
+    // Like-for-like: today's Total Sale against yesterday's Total
+    // Sale, same formula both days. A quiet yesterday (0) shows a
+    // flat 0.0% rather than a misleading surge.
+    final deltaPct = yesterdayTotals.totalSale > 0
+        ? (todayTotals.totalSale - yesterdayTotals.totalSale) /
+            yesterdayTotals.totalSale *
             100
         : 0.0;
     final now = DateTime.now();
@@ -1010,14 +1037,17 @@ class _DashboardScreenState extends State<DashboardScreen>
               delay: const Duration(milliseconds: 70),
               repeatKey: _refreshCycle,
               child: GraphiteHeroCard(
-                revenue: todaysMetrics.totalRevenue,
+                revenue: todayTotals.totalSale,
                 orderCount: todaysMetrics.transactionCount,
                 averageOrder: todaysMetrics.averageTransactionValue,
                 deltaPct: deltaPct,
                 dateLabel: dateLabel,
                 hourlyRevenue: hourlyRevenue,
-                yesterdayRevenue: yesterdayRevenue,
-                onCopySummary: () => _copyDailySummary(todaysMetrics),
+                yesterdayRevenue: yesterdayTotals.totalSale,
+                onCopySummary: () => _copyDailySummary(todayTotals),
+                breakdown: todayTotals.breakdownLine(
+                  AppDateUtils.formatAmount,
+                ),
               ),
             ),
           ),
@@ -1054,47 +1084,58 @@ class _DashboardScreenState extends State<DashboardScreen>
                       // delta string here carries the text only. The ledger
                       // itself opens from a long-press, not a tap.
                       GraphiteMetricCard(
-                        label: 'Revenue',
+                        label: 'Total Online',
                         value: AppDateUtils.formatCurrency(
-                          todaysMetrics.totalRevenue,
+                          todayTotals.totalOnline,
                         ),
-                        animatedValue: todaysMetrics.totalRevenue,
+                        animatedValue: todayTotals.totalOnline,
                         valueFormat: AppDateUtils.formatCurrency,
                         delta:
-                            '${deltaPct.abs().toStringAsFixed(1)}% vs yesterday',
-                        deltaDirection: deltaPct > 0
-                            ? DeltaDirection.up
-                            : deltaPct < 0
-                                ? DeltaDirection.down
-                                : DeltaDirection.flat,
+                            '${_pct(todayTotals.totalOnline, yesterdayTotals.totalOnline).abs().toStringAsFixed(1)}% vs yesterday',
+                        deltaDirection: _deltaDirection(
+                          todayTotals.totalOnline,
+                          yesterdayTotals.totalOnline,
+                        ),
+                        valueColor: GraphiteTheme.success,
                         icon: CupertinoIcons.money_dollar_circle_fill,
                         onLongPress: () => _go(const TransactionsScreen()),
                       ),
                       GraphiteMetricCard(
-                        label: 'Orders',
-                        value: '${todaysMetrics.transactionCount}',
-                        animatedValue:
-                            todaysMetrics.transactionCount.toDouble(),
-                        valueFormat: (v) => v.toStringAsFixed(0),
-                        delta: 'completed today',
+                        label: 'Total Offline',
+                        value: AppDateUtils.formatCurrency(
+                          todayTotals.totalOffline,
+                        ),
+                        animatedValue: todayTotals.totalOffline,
+                        valueFormat: AppDateUtils.formatCurrency,
+                        delta:
+                            '${_pct(todayTotals.totalOffline, yesterdayTotals.totalOffline).abs().toStringAsFixed(1)}% vs yesterday',
+                        deltaDirection: _deltaDirection(
+                          todayTotals.totalOffline,
+                          yesterdayTotals.totalOffline,
+                        ),
                         icon: CupertinoIcons.doc_text_fill,
                         onLongPress: () => _go(const TransactionsScreen()),
                       ),
                       GraphiteMetricCard(
-                        label: 'Avg order',
+                        label: 'Total Udhaar Khata',
                         value: AppDateUtils.formatCurrency(
-                          todaysMetrics.averageTransactionValue,
+                          todayTotals.saleLinkedUdhaar,
                         ),
-                        animatedValue:
-                            todaysMetrics.averageTransactionValue,
+                        animatedValue: todayTotals.saleLinkedUdhaar,
                         valueFormat: AppDateUtils.formatCurrency,
-                        delta: 'per transaction',
+                        delta: 'goods on credit',
+                        valueColor: GraphiteTheme.danger,
                         icon: CupertinoIcons.chart_bar_fill,
                       ),
                       GraphiteMetricCard(
-                        label: 'Top method',
-                        value: todaysMetrics.mostPopularPaymentMethod,
-                        delta: 'payment method',
+                        label: 'Total Expenses',
+                        value: AppDateUtils.formatCurrency(
+                          todayTotals.expensesTotal,
+                        ),
+                        animatedValue: todayTotals.expensesTotal,
+                        valueFormat: AppDateUtils.formatCurrency,
+                        delta: 'spent today',
+                        valueColor: GraphiteTheme.danger,
                         icon: CupertinoIcons.creditcard_fill,
                       ),
                     ],
@@ -1113,6 +1154,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               repeatKey: _refreshCycle,
               child: GraphiteSalesChart(
                 dailyRevenue: weekMetrics.dailyRevenue,
+                summaryLine: weekSummaryLine(allSales, now),
               ),
             ),
           ),
@@ -1129,7 +1171,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 children: [
                   GraphiteTheme.sectionHeader('Daily Closing'),
                   const SizedBox(height: 10),
-                  _closingCard(todaysMetrics),
+                  _closingCard(todaysMetrics, todayTotals),
                 ],
               ),
             ),
@@ -1147,7 +1189,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// record at all it says so instead of inventing numbers. The card
   /// uses plain GraphiteTheme.cardDecoration like every other
   /// dashboard card — no special border or glow.
-  Widget _closingCard(DashboardMetrics m) {
+  Widget _closingCard(DashboardMetrics m, DashboardDayTotals totals) {
     return StreamBuilder<LatestClosingSnapshot?>(
       stream: _latestClosingStream,
       builder: (context, snapshot) {
@@ -1223,7 +1265,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   GestureDetector(
                     onTap: () async {
                       await Haptics.medium();
-                      _copyDailySummary(m);
+                      _copyDailySummary(totals);
                     },
                     child: Container(
                       padding: const EdgeInsets.symmetric(
@@ -1817,6 +1859,42 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
         ),
       ),
+    );
+  }
+
+  /// Skeleton placeholders shaped like the hero + metric grid —
+  /// calmer than a spinner while the dashboard loads.
+  Widget _buildLoadingSkeleton() {
+    return ListView(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(AppTheme.spacingM),
+      children: const [
+        ShimmerPlaceholder(height: 320, borderRadius: 20),
+        SizedBox(height: AppTheme.spacingL),
+        Row(
+          children: [
+            Expanded(
+              child: ShimmerPlaceholder(height: 150),
+            ),
+            SizedBox(width: 10),
+            Expanded(
+              child: ShimmerPlaceholder(height: 150),
+            ),
+          ],
+        ),
+        SizedBox(height: 10),
+        Row(
+          children: [
+            Expanded(
+              child: ShimmerPlaceholder(height: 150),
+            ),
+            SizedBox(width: 10),
+            Expanded(
+              child: ShimmerPlaceholder(height: 150),
+            ),
+          ],
+        ),
+      ],
     );
   }
 

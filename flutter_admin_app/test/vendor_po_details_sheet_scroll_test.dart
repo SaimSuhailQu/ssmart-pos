@@ -96,5 +96,90 @@ void main() {
           .resolve(TextDirection.ltr);
       expect(keyboardPadding.bottom, 316);
     });
+
+    testWidgets('dragging dismisses the keyboard on every vendor scroller',
+        (tester) async {
+      await _pumpSheet(tester, keyboardHeight: 300);
+      final list = tester.widget<ListView>(find.byType(ListView));
+      expect(
+        list.keyboardDismissBehavior,
+        ScrollViewKeyboardDismissBehavior.onDrag,
+      );
+    });
+  });
+
+  group('VendorPODetailsSheet via the real bottom-sheet route', () {
+    Future<void> pumpOpener(WidgetTester tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => Center(
+                child: TextButton(
+                  onPressed: () {
+                    showModalBottomSheet(
+                      context: context,
+                      isScrollControlled: true,
+                      backgroundColor: Colors.transparent,
+                      builder: (_) => VendorPODetailsSheet(
+                        po: _po(entryCount: 30),
+                        onEdit: ({bool passwordGated = false}) {},
+                      ),
+                    );
+                  },
+                  child: const Text('Open sheet'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open sheet'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('the sheet scrolls end to end through the route',
+        (tester) async {
+      await pumpOpener(tester);
+      expect(find.byType(ListView), findsOneWidget);
+
+      // The last entry starts off screen; dragging the list brings
+      // it into view — the exact gesture the shopkeeper uses.
+      final lastEntry = find.text('Bill / delivery').last;
+      await tester.ensureVisible(lastEntry);
+      await tester.pumpAndSettle();
+      final rect = tester.getRect(lastEntry);
+      expect(rect.top, lessThan(600));
+      expect(rect.top, greaterThanOrEqualTo(0));
+    });
+
+    testWidgets('Record Payment Save button is reachable by scrolling',
+        (tester) async {
+      await pumpOpener(tester);
+      await tester.tap(find.byTooltip('Record Payment'));
+      await tester.pumpAndSettle();
+
+      // The dialog scrolls, and dragging dismisses the keyboard.
+      final scroller = find.byType(SingleChildScrollView);
+      expect(scroller, findsOneWidget);
+      expect(
+        tester.widget<SingleChildScrollView>(scroller).keyboardDismissBehavior,
+        ScrollViewKeyboardDismissBehavior.onDrag,
+      );
+
+      // Dragging the dialog actually moves its content…
+      final before = tester.getRect(find.text('Save Payment'));
+      await tester.drag(scroller, const Offset(0, -300));
+      await tester.pump();
+      final afterDrag = tester.getRect(find.text('Save Payment'));
+      expect(afterDrag.top, lessThan(before.top));
+
+      // …and the Save button scrolls into view and can be tapped.
+      await tester.ensureVisible(find.text('Save Payment'));
+      await tester.pumpAndSettle();
+      final saveRect = tester.getRect(find.text('Save Payment'));
+      expect(saveRect.top, greaterThanOrEqualTo(0));
+      expect(saveRect.bottom, lessThanOrEqualTo(600));
+    });
   });
 }

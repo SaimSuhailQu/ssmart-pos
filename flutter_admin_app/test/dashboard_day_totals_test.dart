@@ -1,0 +1,327 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
+import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
+import 'package:ssmart_pos_admin/models/expense.dart';
+import 'package:ssmart_pos_admin/models/sale.dart';
+import 'package:ssmart_pos_admin/models/vendor.dart';
+
+final _day = DateTime(2026, 12, 2);
+
+Sale _sale({
+  double total = 1000,
+  String paymentMethod = 'Cash',
+  List<PaymentDetail>? payments,
+  String timestamp = '2026-12-02T10:00:00',
+}) {
+  return Sale(
+    id: '1764000000000',
+    subtotal: total,
+    tax: 0,
+    discount: 0,
+    total: total,
+    paymentMethod: paymentMethod,
+    amountTendered: total,
+    changeGiven: 0,
+    timestamp: timestamp,
+    payments: payments,
+  );
+}
+
+ExpenseModel _expense({
+  double amount = 500,
+  String paymentMethod = 'Cash',
+  String timestamp = '2026-12-02T11:00:00',
+}) {
+  return ExpenseModel(
+    id: 1,
+    amount: amount,
+    description: 'Test expense',
+    category: 'General',
+    loggedBy: 'Test',
+    timestamp: timestamp,
+    paymentMethod: paymentMethod,
+  );
+}
+
+PurchaseOrderModel _po({
+  required List<Map<String, dynamic>> payments,
+}) {
+  return PurchaseOrderModel(
+    id: 18,
+    vendorId: 34,
+    vendorName: 'Test Vendor',
+    contactPerson: '',
+    phone: '',
+    email: '',
+    notes: '',
+    status: 'open',
+    totalCost: 10000,
+    paidAmount: 0,
+    paymentStatus: 'unpaid',
+    timestamp: '2026-12-02T09:00:00',
+    items: const [],
+    payments: payments,
+    orderEntries: const [],
+  );
+}
+
+KhataCashEntry _khata({
+  required String type,
+  required String paymentMethod,
+  double amount = 800,
+  dynamic saleId,
+  String timestamp = '2026-12-02T12:00:00',
+}) {
+  return KhataCashEntry(
+    customerId: '1',
+    key: 'k1',
+    type: type,
+    amount: amount,
+    paymentMethod: paymentMethod,
+    timestamp: timestamp,
+    saleId: saleId,
+  );
+}
+
+DailyClosingModel _closing({
+  required double cash,
+  required double online,
+  String date = '2026-12-02',
+}) {
+  return DailyClosingModel(
+    id: 'c1',
+    date: date,
+    total: cash + online,
+    cashAmount: cash,
+    onlineAmount: online,
+    timestamp: '${date}T21:00:00',
+  );
+}
+
+DashboardDayTotals _totals({
+  List<Sale> sales = const [],
+  List<ExpenseModel> expenses = const [],
+  List<PurchaseOrderModel> orders = const [],
+  List<KhataCashEntry> khata = const [],
+  List<DailyClosingModel> closings = const [],
+}) {
+  return dashboardDayTotals(
+    day: _day,
+    sales: sales,
+    expenses: expenses,
+    orders: orders,
+    khata: khata,
+    closings: closings,
+  );
+}
+
+void main() {
+  group('dashboardDayTotals Total Sale formula', () {
+    test('closing split + sale-linked udhaar + expenses + vendor payments', () {
+      final t = _totals(
+        closings: [_closing(cash: 15030, online: 2070)],
+        khata: [
+          _khata(type: 'LOAN', paymentMethod: 'Khata Bill #7', amount: 3800),
+        ],
+        expenses: [_expense(amount: 2500)],
+        orders: [
+          _po(payments: [
+            {
+              'amount': 2900,
+              'payment_method': 'Bank Transfer',
+              'timestamp': '2026-12-02T15:00:00',
+            },
+          ]),
+        ],
+      );
+      expect(t.closingSale, 17100);
+      expect(t.usedClosingRecord, isTrue);
+      expect(t.saleLinkedUdhaar, 3800);
+      expect(t.expensesTotal, 2500);
+      expect(t.vendorPaymentsTotal, 2900);
+      expect(t.totalSale, 26300);
+      expect(
+        t.breakdownLine((v) => v.toStringAsFixed(0)),
+        'Closing 17100 + Udhaar 3800 + Expenses 2500 + Vendor 2900',
+      );
+    });
+
+    test('manual cash loans are excluded from udhaar, sale-linked only', () {
+      final t = _totals(
+        khata: [
+          // Manual cash loan: no linked sale, no marker.
+          _khata(type: 'LOAN', paymentMethod: 'Cash', amount: 5000),
+          // Sale-linked by id.
+          _khata(
+            type: 'LOAN',
+            paymentMethod: 'Credit / Loan',
+            amount: 1200,
+            saleId: '991',
+          ),
+          // Sale-linked by marker.
+          _khata(
+            type: 'LOAN',
+            paymentMethod: 'Khata Bill #3',
+            amount: 800,
+          ),
+          // Wasool is never udhaar, even with a sale id.
+          _khata(
+            type: 'PAYMENT',
+            paymentMethod: 'Cash',
+            amount: 700,
+            saleId: '992',
+          ),
+        ],
+      );
+      expect(t.saleLinkedUdhaar, 2000);
+    });
+
+    test('no closing record falls back to the computed day sales total', () {
+      final t = _totals(
+        sales: [
+          _sale(total: 4000),
+          _sale(total: 1500, paymentMethod: 'JazzCash'),
+        ],
+      );
+      expect(t.usedClosingRecord, isFalse);
+      expect(t.closingSale, 5500);
+      expect(t.totalSale, 5500);
+    });
+
+    test('a closing record with an empty split falls back too', () {
+      final t = _totals(
+        sales: [_sale(total: 4000)],
+        closings: [_closing(cash: 0, online: 0)],
+      );
+      expect(t.usedClosingRecord, isFalse);
+      expect(t.closingSale, 4000);
+    });
+
+    test('entries from other days do not count', () {
+      final t = _totals(
+        sales: [
+          _sale(total: 4000),
+          _sale(total: 9000, timestamp: '2026-12-01T10:00:00'),
+          _sale(total: 7000, timestamp: '2026-12-03T10:00:00'),
+        ],
+        expenses: [
+          _expense(amount: 500),
+          _expense(amount: 600, timestamp: '2026-12-01T11:00:00'),
+        ],
+      );
+      expect(t.closingSale, 4000);
+      expect(t.expensesTotal, 500);
+    });
+  });
+
+  group('dashboardDayTotals online / offline money in', () {
+    test('split sale legs land in their own buckets', () {
+      final t = _totals(
+        sales: [
+          _sale(
+            total: 1000,
+            paymentMethod: 'Split',
+            payments: [
+              PaymentDetail(method: 'Cash', amount: 600),
+              PaymentDetail(method: 'Card', amount: 400),
+            ],
+          ),
+        ],
+      );
+      expect(t.totalOffline, 600);
+      expect(t.totalOnline, 400);
+    });
+
+    test('JazzCash sale is online only, khata-credit sale is neither', () {
+      final t = _totals(
+        sales: [
+          _sale(total: 2000, paymentMethod: 'JazzCash'),
+          _sale(total: 3000, paymentMethod: 'Khata (Udhaar)'),
+        ],
+      );
+      expect(t.totalOnline, 2000);
+      expect(t.totalOffline, 0);
+    });
+
+    test('wasool buckets by its own method', () {
+      final t = _totals(
+        khata: [
+          _khata(type: 'PAYMENT', paymentMethod: 'JazzCash', amount: 250),
+          _khata(type: 'PAYMENT', paymentMethod: 'Cash', amount: 100),
+        ],
+      );
+      expect(t.totalOnline, 250);
+      expect(t.totalOffline, 100);
+    });
+  });
+
+  group('dashboardDayTotals vendor payments', () {
+    test('all methods count, previous-day shift matches Daily Cash', () {
+      final t = _totals(
+        orders: [
+          _po(payments: [
+            {
+              'amount': 1000,
+              'payment_method': 'Cash',
+              'timestamp': '2026-12-02T10:00:00',
+            },
+            {
+              'amount': 2000,
+              'payment_method': 'Bank Transfer',
+              'timestamp': '2026-12-02T11:00:00',
+            },
+            // Entered on the 3rd as previous-day cash: counts on the 2nd.
+            {
+              'amount': 500,
+              'payment_method': 'Cash (Previous Day)',
+              'timestamp': '2026-12-03T09:00:00',
+            },
+            // Entered on the 2nd as previous-day cash: counts on the 1st.
+            {
+              'amount': 700,
+              'payment_method': 'Cash (Previous Day)',
+              'timestamp': '2026-12-02T09:00:00',
+            },
+          ]),
+        ],
+      );
+      expect(t.vendorPaymentsTotal, 3500);
+    });
+  });
+
+  group('weekSummaryLine', () {
+    test('compares the last 7 days with the 7 before', () {
+      final now = DateTime(2026, 12, 3, 12);
+      final line = weekSummaryLine(
+        [
+          _sale(total: 10000, timestamp: '2026-12-03T10:00:00'),
+          _sale(total: 7000, timestamp: '2026-11-28T10:00:00'),
+          _sale(total: 5000, timestamp: '2026-11-25T10:00:00'),
+        ],
+        now,
+      );
+      expect(
+        line,
+        'In the last 7 days you sold Rs. 17,000.00, '
+        'Rs. 12,000.00 more than the 7 days before.',
+      );
+    });
+
+    test('no older window states the 7-day total only', () {
+      final now = DateTime(2026, 12, 3, 12);
+      final line = weekSummaryLine(
+        [_sale(total: 4000, timestamp: '2026-12-03T10:00:00')],
+        now,
+      );
+      expect(line, 'In the last 7 days you sold Rs. 4,000.00.');
+    });
+
+    test('empty week says so plainly', () {
+      expect(
+        weekSummaryLine([], DateTime(2026, 12, 3, 12)),
+        'No sales in the last 7 days.',
+      );
+    });
+  });
+}

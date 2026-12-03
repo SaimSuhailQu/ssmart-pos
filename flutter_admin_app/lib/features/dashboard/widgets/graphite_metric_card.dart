@@ -25,6 +25,10 @@ class GraphiteMetricCard extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
+  /// Semantic value color: green for money in, red for money out.
+  /// Null keeps the default platinum numeral.
+  final Color? valueColor;
+
   const GraphiteMetricCard({
     super.key,
     required this.label,
@@ -36,6 +40,7 @@ class GraphiteMetricCard extends StatelessWidget {
     required this.icon,
     this.onTap,
     this.onLongPress,
+    this.valueColor,
   });
 
   @override
@@ -98,11 +103,15 @@ class GraphiteMetricCard extends StatelessWidget {
                   ? CountUp(
                       value: animatedValue!,
                       format: valueFormat!,
-                      style: GraphiteTheme.metricValue,
+                      style: GraphiteTheme.metricValue.copyWith(
+                        color: valueColor,
+                      ),
                     )
                   : Text(
                       value,
-                      style: GraphiteTheme.metricValue,
+                      style: GraphiteTheme.metricValue.copyWith(
+                        color: valueColor,
+                      ),
                       maxLines: 1,
                     ),
             ),

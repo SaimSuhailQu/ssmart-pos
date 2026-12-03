@@ -7,13 +7,17 @@ import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/pressable.dart';
 import 'package:ssmart_pos_admin/core/widgets/sparkline.dart';
 
-/// The signature Noir Graphite hero: today's collection in big bold
+/// The signature Noir Graphite hero: today's Total Sale in big bold
 /// grotesque-sans (Inter ExtraBold — the professional Arial-style numeral),
 /// counting up on appearance, with a delta pill and an intraday sparkline.
+/// The hero shows ONE number (v2.7.30): Total Sale — the closing sale
+/// plus sale-linked udhaar, expenses and vendor payments (see
+/// DashboardDayTotals). The [breakdown] line spells out the four
+/// addends under the numeral, always.
 ///
-/// Structure: eyebrow badge → numeral → delta pill → sparkline →
-/// metric trio (bills / avg / date) → long-press hint. Long-press copies
-/// the closing summary (haptic + callback).
+/// Structure: eyebrow badge → numeral → breakdown → delta pill →
+/// sparkline → metric trio (bills / avg / date) → long-press hint.
+/// Long-press copies the closing summary (haptic + callback).
 class GraphiteHeroCard extends StatefulWidget {
   final double revenue;
   final int orderCount;
@@ -23,6 +27,10 @@ class GraphiteHeroCard extends StatefulWidget {
   final List<double> hourlyRevenue; // intraday buckets for the sparkline
   final double yesterdayRevenue; // for the calm no-sales-day line
   final VoidCallback onCopySummary;
+
+  /// The Total Sale addends, e.g. "Closing 17,100 + Udhaar 3,800 +
+  /// Expenses 2,500 + Vendor 2,900". Shown under the numeral.
+  final String breakdown;
 
   const GraphiteHeroCard({
     super.key,
@@ -34,6 +42,7 @@ class GraphiteHeroCard extends StatefulWidget {
     this.hourlyRevenue = const [],
     this.yesterdayRevenue = 0,
     required this.onCopySummary,
+    this.breakdown = '',
   });
 
   @override
@@ -42,9 +51,6 @@ class GraphiteHeroCard extends StatefulWidget {
 
 class _GraphiteHeroCardState extends State<GraphiteHeroCard>
     with SingleTickerProviderStateMixin {
-  /// Which primary number the hero shows: 0 = revenue, 1 = order count,
-  /// 2 = average order value. Cycled by double-tap.
-  int _heroMode = 0;
   double _from = 0;
   double _to = 0;
   late final AnimationController _shimmer;
@@ -71,47 +77,18 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
   @override
   void didUpdateWidget(GraphiteHeroCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final newValue = _modeValue(widget, _heroMode);
-    if (newValue != _modeValue(oldWidget, _heroMode)) {
+    if (widget.revenue != oldWidget.revenue) {
       setState(() {
         _from = _to;
-        _to = newValue;
+        _to = widget.revenue;
       });
     }
   }
 
-  /// Double-tap cycles the hero's primary number: revenue → orders → avg.
-  void _cycleHeroMode() {
-    Haptics.select();
-    setState(() {
-      _from = _to;
-      _heroMode = (_heroMode + 1) % 3;
-      _to = _modeValue(widget, _heroMode);
-    });
-  }
-
-  static double _modeValue(GraphiteHeroCard w, int mode) => switch (mode) {
-        0 => w.revenue,
-        1 => w.orderCount.toDouble(),
-        _ => w.averageOrder,
-      };
-
-  String get _modeEyebrow => switch (_heroMode) {
-        0 => 'TODAY\'S COLLECTION',
-        1 => 'ORDERS TODAY',
-        _ => 'AVERAGE ORDER',
-      };
-
-  /// Semantic numeral color: money-in is green, order count stays platinum.
-  Color _heroNumberColor() => switch (_heroMode) {
-        0 => widget.revenue > 0
-            ? GraphiteTheme.success
-            : GraphiteTheme.platinumLight,
-        1 => GraphiteTheme.platinumLight,
-        _ => widget.averageOrder > 0
-            ? GraphiteTheme.success
-            : GraphiteTheme.platinumLight,
-      };
+  /// Semantic numeral color: money-in is green, an empty day stays platinum.
+  Color _heroNumberColor() => widget.revenue > 0
+      ? GraphiteTheme.success
+      : GraphiteTheme.platinumLight;
 
   @override
   Widget build(BuildContext context) {
@@ -123,9 +100,7 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
             : DeltaDirection.flat;
     final sparkColor =
         widget.revenue > 0 ? GraphiteTheme.success : GraphiteTheme.slateDim;
-    return GestureDetector(
-      onDoubleTap: _cycleHeroMode,
-      child: Pressable(
+    return Pressable(
       haptic: false,
       onLongPress: () async {
         await Haptics.medium();
@@ -243,7 +218,7 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                         ),
                         const SizedBox(width: 6),
                         Text(
-                          _modeEyebrow,
+                          'TOTAL SALE',
                           style: GraphiteTheme.eyebrow.copyWith(
                             letterSpacing: 2.4,
                           ),
@@ -259,7 +234,6 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                     duration: const Duration(milliseconds: 1100),
                     curve: Curves.easeOutCubic,
                     builder: (context, value, _) {
-                      final isMoney = _heroMode != 1;
                       return FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
@@ -267,20 +241,16 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                           text: TextSpan(
                             style: GraphiteTheme.heroAmount,
                             children: [
-                              if (isMoney)
-                                TextSpan(
-                                  text: 'Rs.  ',
-                                  style: GraphiteTheme.heroCurrency.copyWith(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: 0.5,
-                                  ),
-                                ),
                               TextSpan(
-                                text: isMoney
-                                    ? AppDateUtils.formatAmount(value)
-                                    : _formatCompact(value),
-                                // Money in = good → green; count stays platinum.
+                                text: 'Rs.  ',
+                                style: GraphiteTheme.heroCurrency.copyWith(
+                                  fontSize: 20,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                              TextSpan(
+                                text: AppDateUtils.formatAmount(value),
                                 style: GraphiteTheme.heroAmount.copyWith(
                                   color: _heroNumberColor(),
                                 ),
@@ -292,6 +262,22 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                     },
                   ),
                   const SizedBox(height: 10),
+                  // The four addends behind the Total Sale, always
+                  // shown so the big number can be checked at a glance.
+                  if (widget.breakdown.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Text(
+                        widget.breakdown,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: GraphiteTheme.slate,
+                        ),
+                      ),
+                    ),
                   // No sales yet: a calm line instead of a red -100%
                   // delta pill. A quiet day is not a bad day.
                   if (widget.revenue == 0)
@@ -347,7 +333,7 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                       const SizedBox(width: 5),
                       Flexible(
                         child: Text(
-                          'Long-press copies summary · Double-tap switches metric',
+                          'Long-press copies summary',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: AppTheme.labelSmall.copyWith(
@@ -363,7 +349,6 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
             ),
           ],
         ),
-      ),
       ),
     );
   }
@@ -462,14 +447,5 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
     );
   }
 
-  String _formatCompact(double value) {
-    final whole = value.round();
-    final s = whole.toString();
-    final buf = StringBuffer();
-    for (var i = 0; i < s.length; i++) {
-      if (i > 0 && (s.length - i) % 3 == 0) buf.write(',');
-      buf.write(s[i]);
-    }
-    return buf.toString();
   }
 }

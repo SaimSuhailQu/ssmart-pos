@@ -13,7 +13,17 @@ import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
 class GraphiteSalesChart extends StatefulWidget {
   final List<DailyRevenue> dailyRevenue;
 
-  const GraphiteSalesChart({super.key, required this.dailyRevenue});
+  /// One plain-English line under the chart, computed by the caller
+  /// from the sales on the wire (see weekSummaryLine) — e.g. "In the
+  /// last 7 days you sold Rs. X, Rs. Y more than the 7 days before."
+  /// Empty hides the line.
+  final String summaryLine;
+
+  const GraphiteSalesChart({
+    super.key,
+    required this.dailyRevenue,
+    this.summaryLine = '',
+  });
 
   @override
   State<GraphiteSalesChart> createState() => _GraphiteSalesChartState();
@@ -163,6 +173,18 @@ class _GraphiteSalesChartState extends State<GraphiteSalesChart> {
               ),
             ),
           ),
+          if (widget.summaryLine.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(
+              widget.summaryLine,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: GraphiteTheme.body.copyWith(
+                fontSize: 12.5,
+                color: GraphiteTheme.slate,
+              ),
+            ),
+          ],
         ],
       ),
     );

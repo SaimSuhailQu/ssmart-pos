@@ -1659,6 +1659,105 @@ class FirebaseService {
     return controller.stream;
   }
 
+  /// Dashboard inputs stream (v2.7.30): the non-sales sources the
+  /// dashboard's five plain numbers need (expenses, purchase orders,
+  /// khata entries, closing records), combined the same way as
+  /// [getLatestDailyCashStream] — one emission once every source has
+  /// delivered, re-emitted on any change, degraded to empty lists
+  /// (never a hung stream) when a source errors. Sales come from the
+  /// dashboard's own sales stream, not from here.
+  Stream<DashboardInputs> getDashboardInputsStream() {
+    final controller = StreamController<DashboardInputs>.broadcast();
+    List<ExpenseModel>? expenses;
+    List<PurchaseOrderModel>? orders;
+    List<KhataCashEntry>? khata;
+    List<DailyClosingModel>? closings;
+    var started = false;
+    final subscriptions = <StreamSubscription>[];
+
+    void emitIfReady() {
+      if (expenses == null ||
+          orders == null ||
+          khata == null ||
+          closings == null ||
+          controller.isClosed) {
+        return;
+      }
+      controller.add(
+        DashboardInputs(
+          expenses: expenses!,
+          orders: orders!,
+          khata: khata!,
+          closings: closings!,
+        ),
+      );
+    }
+
+    controller.onListen = () {
+      if (started) return;
+      started = true;
+      subscriptions.addAll([
+        getExpensesStream().listen(
+          (v) {
+            expenses = v;
+            emitIfReady();
+          },
+          onError: (e) {
+            print('Dashboard inputs expenses stream error: $e');
+            expenses = <ExpenseModel>[];
+            emitIfReady();
+          },
+        ),
+        getPurchaseOrdersStream().listen(
+          (v) {
+            orders = v;
+            emitIfReady();
+          },
+          onError: (e) {
+            print('Dashboard inputs orders stream error: $e');
+            orders = <PurchaseOrderModel>[];
+            emitIfReady();
+          },
+        ),
+        getAllKhataEntriesStream().listen(
+          (v) {
+            khata = v;
+            emitIfReady();
+          },
+          onError: (e) {
+            print('Dashboard inputs khata stream error: $e');
+            khata = <KhataCashEntry>[];
+            emitIfReady();
+          },
+        ),
+        getDailyClosingsStream().listen(
+          (v) {
+            closings = v;
+            emitIfReady();
+          },
+          onError: (e) {
+            print('Dashboard inputs closings stream error: $e');
+            closings = <DailyClosingModel>[];
+            emitIfReady();
+          },
+        ),
+      ]);
+    };
+    controller.onCancel = () async {
+      started = false;
+      expenses = null;
+      orders = null;
+      khata = null;
+      closings = null;
+      final toCancel = subscriptions.toList();
+      subscriptions.clear();
+      for (final s in toCancel) {
+        await s.cancel();
+      }
+    };
+    return controller.stream;
+  }
+
   /// Dashboard latest-closing stream: the same sources as
   /// [getDailyCashStream], summarized for the day [dashboardClosingDay]
   /// picks: the latest day with drawer activity, or the month-start

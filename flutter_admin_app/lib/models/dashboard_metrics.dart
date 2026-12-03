@@ -1,5 +1,9 @@
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
+import 'package:ssmart_pos_admin/models/expense.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
+import 'package:ssmart_pos_admin/models/vendor.dart';
 
 /// Payment-method revenue buckets shared by the Copy Note
 /// (_copyDailySummary) and the Daily Closing card rows: one predicate
@@ -39,7 +43,227 @@ double khataBucketRevenue(Map<String, double> revenueByPaymentMethod) {
       .fold<double>(0.0, (sum, e) => sum + e.value);
 }
 
-/// The Daily Closing card's Cash/Online row values.
+/// The day's non-sales inputs the dashboard totals need, combined from
+/// their own streams (see FirebaseService.getDashboardInputsStream).
+class DashboardInputs {
+  final List<ExpenseModel> expenses;
+  final List<PurchaseOrderModel> orders;
+  final List<KhataCashEntry> khata;
+  final List<DailyClosingModel> closings;
+
+  const DashboardInputs({
+    this.expenses = const [],
+    this.orders = const [],
+    this.khata = const [],
+    this.closings = const [],
+  });
+}
+
+/// The five plain numbers on the dashboard (v2.7.30, Option A): the
+/// hero Total Sale and the four Performance-grid cards, for ONE day.
+/// Computed from the same predicates Daily Cash uses (cashFromSale /
+/// onlineFromSale / khataEntryMovesCash / khataEntryMovesOnline), so
+/// the dashboard can never disagree with Daily Cash about a day.
+///
+/// Total Sale = closing sale (the day's closing record split:
+/// cash + online) + sale-linked udhaar from the day's sales + the
+/// day's expenses + the day's vendor payments (all methods). When the
+/// day has no closing record with a usable split, the closing term
+/// falls back to the computed day sales total (totalRevenue logic).
+class DashboardDayTotals {
+  /// Closing sale (online + offline) for the day, or the computed
+  /// day sales total when no closing record exists.
+  final double closingSale;
+
+  /// Goods sold on credit from the day's sales: LOAN khata entries
+  /// linked to a sale. Manual cash loans are excluded.
+  final double saleLinkedUdhaar;
+
+  /// All of the day's expenses, every payment method.
+  final double expensesTotal;
+
+  /// All of the day's vendor payments, every payment method, with the
+  /// previous-day shift applied exactly as Daily Cash applies it.
+  final double vendorPaymentsTotal;
+
+  /// Online money in: online sales + online wasool.
+  final double totalOnline;
+
+  /// Cash money in: cash sales + cash wasool.
+  final double totalOffline;
+
+  /// True when [closingSale] came from the day's closing record.
+  final bool usedClosingRecord;
+
+  const DashboardDayTotals({
+    required this.closingSale,
+    required this.saleLinkedUdhaar,
+    required this.expensesTotal,
+    required this.vendorPaymentsTotal,
+    required this.totalOnline,
+    required this.totalOffline,
+    required this.usedClosingRecord,
+  });
+
+  /// The hero number: one big total of everything today.
+  double get totalSale =>
+      closingSale + saleLinkedUdhaar + expensesTotal + vendorPaymentsTotal;
+
+  /// The hero subtext: the four addends, always shown so the total can
+  /// be checked at a glance. Amounts are plain numbers (no "Rs.").
+  String breakdownLine(String Function(double) formatAmount) {
+    return 'Closing ${formatAmount(closingSale)} + '
+        'Udhaar ${formatAmount(saleLinkedUdhaar)} + '
+        'Expenses ${formatAmount(expensesTotal)} + '
+        'Vendor ${formatAmount(vendorPaymentsTotal)}';
+  }
+}
+
+/// Whether a khata ledger entry is credit FROM A SALE (goods sold on
+/// credit): it carries a linked sale id, or its method is the
+/// 'Khata Bill #…' sale marker. Mirrors the sale-link detection in
+/// [khataEntryMovesCash]/[khataEntryMovesOnline] — manual cash loans
+/// (no linked sale, no marker) are not sale-linked. PAYMENT entries
+/// (wasool) are never udhaar, linked or not.
+bool isSaleLinkedKhataEntry(KhataCashEntry entry) {
+  if (entry.isPayment) return false;
+  final hasSale = entry.saleId != null &&
+      entry.saleId.toString().isNotEmpty &&
+      entry.saleId.toString() != '0';
+  if (hasSale) return true;
+  return entry.paymentMethod.trim().toLowerCase().startsWith('khata bill');
+}
+
+/// The effective Daily Cash day of a vendor payment record: the
+/// previous-day shift applies to 'Cash (Previous Day)' (old label
+/// 'Cash (Tomorrow)') payments exactly as in [buildCashFlowEvents];
+/// every other method buckets to its timestamp day.
+DateTime? vendorPaymentDay(Map<String, dynamic> payment) {
+  final stampDay = cashFlowDay(payment['timestamp']);
+  if (stampDay == null) return null;
+  if (isPreviousDayCashMethod(payment['payment_method']?.toString())) {
+    return stampDay.subtract(const Duration(days: 1));
+  }
+  return stampDay;
+}
+
+double _paymentAmount(Map<String, dynamic> payment) {
+  final rawAmount = payment['amount'];
+  return rawAmount is num
+      ? rawAmount.toDouble()
+      : (double.tryParse(rawAmount?.toString() ?? '') ?? 0.0);
+}
+
+/// The dashboard's five numbers for [day] (a local calendar day).
+/// Pure: no streams, no Firebase, fully unit-testable.
+DashboardDayTotals dashboardDayTotals({
+  required DateTime day,
+  required List<Sale> sales,
+  required List<ExpenseModel> expenses,
+  required List<PurchaseOrderModel> orders,
+  required List<KhataCashEntry> khata,
+  required List<DailyClosingModel> closings,
+}) {
+  final dayKey = DateTime(day.year, day.month, day.day);
+  var computedSalesTotal = 0.0;
+  var totalOnline = 0.0;
+  var totalOffline = 0.0;
+  for (final s in sales) {
+    if (cashFlowDay(s.timestamp) != dayKey) continue;
+    computedSalesTotal += s.total;
+    totalOnline += onlineFromSale(s);
+    totalOffline += cashFromSale(s);
+  }
+  var saleLinkedUdhaar = 0.0;
+  for (final k in khata) {
+    if (cashFlowDay(k.timestamp) != dayKey) continue;
+    if (k.isPayment) {
+      if (khataEntryMovesOnline(
+        type: k.type,
+        paymentMethod: k.paymentMethod,
+        saleId: k.saleId,
+      )) {
+        totalOnline += k.amount;
+      }
+      if (khataEntryMovesCash(
+        type: k.type,
+        paymentMethod: k.paymentMethod,
+        saleId: k.saleId,
+      )) {
+        totalOffline += k.amount;
+      }
+    } else if (isSaleLinkedKhataEntry(k)) {
+      saleLinkedUdhaar += k.amount;
+    }
+  }
+  var expensesTotal = 0.0;
+  for (final e in expenses) {
+    if (cashFlowDay(e.timestamp) != dayKey) continue;
+    expensesTotal += e.amount;
+  }
+  var vendorPaymentsTotal = 0.0;
+  for (final po in orders) {
+    for (final raw in po.payments) {
+      if (raw is! Map) continue;
+      final pay = Map<String, dynamic>.from(raw);
+      if (vendorPaymentDay(pay) != dayKey) continue;
+      final amount = _paymentAmount(pay);
+      if (amount <= 0) continue;
+      vendorPaymentsTotal += amount;
+    }
+  }
+  // The closing record's own split wins when it carries one (same
+  // latest-record rule as countedClosingForDay); otherwise the
+  // computed day sales total is the closing term.
+  final closing = latestClosingForDay(closings, dayKey);
+  final split = (closing?.cashAmount ?? 0.0) + (closing?.onlineAmount ?? 0.0);
+  final usedClosingRecord = closing != null && split > 0;
+  return DashboardDayTotals(
+    closingSale: usedClosingRecord ? split : computedSalesTotal,
+    saleLinkedUdhaar: saleLinkedUdhaar,
+    expensesTotal: expensesTotal,
+    vendorPaymentsTotal: vendorPaymentsTotal,
+    totalOnline: totalOnline,
+    totalOffline: totalOffline,
+    usedClosingRecord: usedClosingRecord,
+  );
+}
+
+/// One plain-English line under the weekly chart, computed from the
+/// sales on the wire — never hardcoded. Compares the last 7 days with
+/// the 7 days before them when that older window has any sales on
+/// record (with the 8-day dashboard window it usually does not, and
+/// the line then simply states the 7-day total).
+String weekSummaryLine(List<Sale> sales, DateTime now) {
+  final today = DateTime(now.year, now.month, now.day);
+  var thisWeek = 0.0;
+  var prevWeek = 0.0;
+  for (final s in sales) {
+    final d = cashFlowDay(s.timestamp);
+    if (d == null) continue;
+    final daysAgo = today.difference(d).inDays;
+    if (daysAgo >= 0 && daysAgo < 7) {
+      thisWeek += s.total;
+    } else if (daysAgo >= 7 && daysAgo < 14) {
+      prevWeek += s.total;
+    }
+  }
+  final week = AppDateUtils.formatCurrency(thisWeek);
+  if (prevWeek <= 0) {
+    if (thisWeek <= 0) return 'No sales in the last 7 days.';
+    return 'In the last 7 days you sold $week.';
+  }
+  final diff = thisWeek - prevWeek;
+  if (diff > 0) {
+    return 'In the last 7 days you sold $week, '
+        '${AppDateUtils.formatCurrency(diff)} more than the 7 days before.';
+  }
+  if (diff < 0) {
+    return 'In the last 7 days you sold $week, '
+        '${AppDateUtils.formatCurrency(-diff)} less than the 7 days before.';
+  }
+  return 'In the last 7 days you sold $week, the same as the 7 days before.';
+}
 class ClosingCardSplit {
   final double cash;
   final double online;

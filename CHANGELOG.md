@@ -4,6 +4,39 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.30] — 2026-12-04
+
+### Dashboard in plain words, vendor scroll fixed, weekly chart explained
+
+The dashboard now says what it means. The big number is Total Sale:
+the closing sale you add (online + offline) plus udhaar from today's
+sales, plus today's expenses, plus today's vendor payments — and the
+four parts are written under the number so it can be checked at a
+glance. The four cards are Total Online (online money in), Total
+Offline (cash money in), Total Udhaar Khata (goods given on credit
+today), and Total Expenses (spent today). Same grid, same theme,
+same layout — only the numbers changed. The old Revenue, Orders,
+average order and top method cards are gone, and double-tapping the
+big number no longer switches it to something else. Under the weekly
+chart there is now one plain line saying what the last 7 days sold
+compared with the 7 days before. The copy summary uses the same new
+labels and numbers as the cards.
+
+Vendor payment screens: dragging now always puts the keyboard away
+first on the purchase-order sheet and on the add-payment, edit-payment
+and add-bill dialogs, so the Save button can always be reached by
+scrolling. The sheet itself, the dialogs and the payment ledger tab
+were audited: each already scrolled as one list, and that is now
+locked in with tests that open the real screens and scroll them.
+
+The online opening fix from 2.7.29 is in this version unchanged:
+opening online sums every earlier day's computed online nets, and a
+closing record holds only its own day. The cash chain, the counted
+drawer and the Cash (Previous Day) rule are unchanged. A known
+separate issue is not fixed here: a payment method spelled with a
+space, like "Jazz Cash", matches neither the cash nor the online
+bucket and is left out of both.
+
 ## [2.7.29] — 2026-12-03
 
 ### Online opening now sums every earlier day — a closing record holds only its own day

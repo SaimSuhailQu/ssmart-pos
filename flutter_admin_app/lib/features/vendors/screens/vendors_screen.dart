@@ -968,6 +968,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
               right: 20,
             ),
             child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1373,6 +1374,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
               right: 20,
             ),
             child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,

@@ -127,6 +127,7 @@ class VendorPODetailsSheet extends StatelessWidget {
               right: 20,
             ),
             child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -522,6 +523,7 @@ class VendorPODetailsSheet extends StatelessWidget {
               right: 20,
             ),
             child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -690,6 +692,7 @@ class VendorPODetailsSheet extends StatelessWidget {
               right: 20,
             ),
             child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1133,6 +1136,7 @@ class VendorPODetailsSheet extends StatelessWidget {
               right: 20,
             ),
             child: SingleChildScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1707,7 +1711,11 @@ class VendorPODetailsSheet extends StatelessWidget {
       // overflow on short screens and the keyboard never traps content
       // at the bottom. The bottom padding grows with the
       // keyboard (viewInsets) so focused content stays reachable.
+      // Dragging the list dismisses the keyboard (v2.7.30): on iOS a
+      // drag that leaves the keyboard up reads as "the sheet will not
+      // scroll", so the drag itself must put the keyboard away.
       child: ListView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         padding: EdgeInsets.only(
           bottom: MediaQuery.of(context).viewInsets.bottom + 16,
         ),
