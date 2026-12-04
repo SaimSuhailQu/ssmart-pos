@@ -4,6 +4,20 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.40] — 2026-12-04
+
+### Pill dock press and tap, each on the piece that works
+
+Version 2.7.39 fixed the taps but broke the press highlight: the
+tap detector's press-down signal does not fire for a held finger
+in the automated tests. This version splits the two jobs: the
+highlight tracks the finger directly, and the tap runs through a
+plain tap detector with the haptic fired without waiting. 2.7.39
+is superseded before install, like 2.7.38 and 2.7.37. Nothing you
+see changes: the same floating pill, the same five icons, the same
+screens, the same collapse grip. All four build checks are green
+on this version.
+
 ## [2.7.39] — 2026-12-04
 
 ### Pill dock taps can no longer stall behind the haptic tick

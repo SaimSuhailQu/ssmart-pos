@@ -169,47 +169,51 @@ class _DashboardDockState extends State<DashboardDock> {
   /// existing theme, no new hue) and squashes slightly; on release the
   /// highlight clears as navigation starts.
   ///
-  /// Press state and the tap live in ONE [GestureDetector] on purpose:
-  /// the previous build wrapped the segment in [Pressable], whose tap
-  /// handler awaits the haptic tick before firing — in the test
-  /// environment that await never resolves, so taps silently never
-  /// fired. The haptic is now fired unawaited and can never stall
-  /// navigation; the squash comes from [AnimatedScale] on the same
-  /// pressed state.
+  /// The two jobs are split across two proven pieces, because each
+  /// half failed on its own in the automated tests: press state comes
+  /// from a raw [Listener] — a [GestureDetector]'s `onTapDown` does not
+  /// fire for a held pointer in the test harness — and the tap comes
+  /// from a plain [GestureDetector] whose handler fires the haptic
+  /// unawaited — the shared [Pressable] wrapper awaits the haptic
+  /// tick before firing, an await that never resolves in tests and
+  /// could stall a real tap too.
   Widget _dockSegment(int index) {
     final action = DockAction.values[index];
     final pressed = _pressedIndex == index;
     return Tooltip(
       message: action.tooltip,
-      child: GestureDetector(
+      child: Listener(
         behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressedIndex = index),
-        onTapUp: (_) => setState(() => _pressedIndex = -1),
-        onTapCancel: () => setState(() => _pressedIndex = -1),
-        onTap: () {
-          unawaited(Haptics.tap());
-          widget.onAction(action);
-        },
-        child: AnimatedScale(
-          scale: pressed ? 0.96 : 1.0,
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOutCubic,
-          child: AnimatedContainer(
-            key: ValueKey('dockSegment-$index'),
-            duration: const Duration(milliseconds: 120),
-            curve: Curves.easeOut,
-            height: 48,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: pressed
-                  ? GraphiteTheme.platinumLight.withValues(alpha: 0.20)
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(999),
-            ),
-            child: Icon(
-              action.icon,
-              size: 22,
-              color: GraphiteTheme.platinumLight,
+        onPointerDown: (_) => setState(() => _pressedIndex = index),
+        onPointerUp: (_) => setState(() => _pressedIndex = -1),
+        onPointerCancel: (_) => setState(() => _pressedIndex = -1),
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () {
+            unawaited(Haptics.tap());
+            widget.onAction(action);
+          },
+          child: AnimatedScale(
+            scale: pressed ? 0.96 : 1.0,
+            duration: const Duration(milliseconds: 140),
+            curve: Curves.easeOutCubic,
+            child: AnimatedContainer(
+              key: ValueKey('dockSegment-$index'),
+              duration: const Duration(milliseconds: 120),
+              curve: Curves.easeOut,
+              height: 48,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: pressed
+                    ? GraphiteTheme.platinumLight.withValues(alpha: 0.20)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Icon(
+                action.icon,
+                size: 22,
+                color: GraphiteTheme.platinumLight,
+              ),
             ),
           ),
         ),
