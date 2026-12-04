@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.51",
+      "version": "2.7.52",
       "versionDate": "2026-12-05",
-      "versionDescription": "Five-phase polish, speed and safety pass on the unified day model: age-aware backup badge and compact sync label, whole-rupee money display, 7-day chart on the same sale engine as the hero; pool transfers and owner draws that never change Total Sale, midnight day rollover and late-closing prompt, closed-day refunds to today's ledger; delta stock sync so phone and laptop sales can't overwrite each other, faster indexed laptop database, Quick Entry links that wait for sign-in; silent Drive backup when a closing is saved and guarded restores; PO cost-update offers with margin warnings, khata age badges with Overdue filter and WhatsApp breakdown, Quick Entry shorthand (2.5k, 500rs) with double-entry prompt. Supersedes 2.7.50 before install (eleven test failures fixed, including the verb-after-amount parser bug). Database rules deploy needed for pool transfers (see changelog).",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.51/ssmartpos.ipa",
+      "versionDescription": "Five-phase polish, speed and safety pass on the unified day model: age-aware backup badge and compact sync label, whole-rupee money display, 7-day chart on the same sale engine as the hero; pool transfers and owner draws that never change Total Sale, midnight day rollover and late-closing prompt, closed-day refunds to today's ledger; delta stock sync so phone and laptop sales can't overwrite each other, faster indexed laptop database, Quick Entry links that wait for sign-in; silent Drive backup when a closing is saved and guarded restores; PO cost-update offers with margin warnings, khata age badges with Overdue filter and WhatsApp breakdown, Quick Entry shorthand (2.5k, 500rs) with double-entry prompt. Supersedes 2.7.51 before install (one compile error fixed: two swapped closing marks in the khata screen). Database rules deploy needed for pool transfers (see changelog).",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.52/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.52 Released!",
+      "identifier": "release-v2.7.52",
+      "caption": "SSmart POS v2.7.52 Update — Same five-phase polish pass, with one compile error fixed in the khata screen. Supersedes 2.7.51 before install.",
+      "date": "2026-12-05",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.51 Released!",
       "identifier": "release-v2.7.51",

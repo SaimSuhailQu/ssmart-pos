@@ -4,6 +4,18 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.52] — 2026-12-05
+
+### Same five-phase pass, one compile error fixed
+
+Version 2.7.51 is superseded before install: its checks failed
+to load one test file — the khata screen had two closing
+marks swapped when the third ledger stream was added, so the
+list section ended with `),` where a `;` belonged and vice
+versa. Two characters changed, nothing else. The app code is
+otherwise the 2.7.51 code; everything in the 2.7.50 and 2.7.51
+entries still applies.
+
 ## [2.7.51] — 2026-12-05
 
 ### Same five-phase pass, eleven test failures fixed
