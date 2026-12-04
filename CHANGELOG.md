@@ -4,6 +4,17 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.45] — 2026-12-05
+
+### Same unified day model, three compile errors fixed
+
+Version 2.7.44 is superseded before install: its build batch failed
+to compile — a type the drawer model referenced lived in the file
+that imports it, a dialog preview used the wrong border type, and a
+test helper missed a parameter. No phone build of 2.7.44 was ever
+published. The app code is the 2.7.44 unified day model plus those
+three fixes; everything in the 2.7.44 entry below still applies.
+
 ## [2.7.44] — 2026-12-05
 
 ### One day model: the closing count now moves the dashboard cards
