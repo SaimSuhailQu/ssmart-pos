@@ -55,7 +55,8 @@ class HeaderStatusCluster extends StatelessWidget {
         // instead of waiting for the next dashboard rebuild.
         return ValueListenableBuilder<int>(
           valueListenable: DriveBackupStatus.statusChanged,
-          builder: (context, _, _) => _statusFuture(status, service),
+          builder: (context, _revision, _child) =>
+              _statusFuture(status, service),
         );
       },
     );
