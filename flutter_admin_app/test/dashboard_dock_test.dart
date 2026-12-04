@@ -58,17 +58,18 @@ void main() {
     expect(decoration.border?.top.color, GraphiteTheme.cardBorder);
     expect(decoration.boxShadow, hasLength(1));
 
-    // Floating gaps: 16px of screen background on each side.
+    // Floating gaps: 16px of screen background on each side. (A second
+    // zero-padding ancestor comes from the scaffold chrome.)
     final paddings = tester.widgetList<Padding>(
       find.ancestor(
         of: find.byKey(const ValueKey('dockPill')),
         matching: find.byType(Padding),
       ),
     );
-    expect(paddings, hasLength(1));
-    final padding = paddings.first;
-    expect(padding.padding.resolve(TextDirection.ltr).left, 16);
-    expect(padding.padding.resolve(TextDirection.ltr).right, 16);
+    expect(
+      paddings.map((p) => p.padding.resolve(TextDirection.ltr)),
+      contains(const EdgeInsets.fromLTRB(16, 10, 16, 8)),
+    );
 
     // No live blur anywhere in the dock.
     expect(find.byType(BackdropFilter), findsNothing);
@@ -96,8 +97,11 @@ void main() {
     for (var i = 0; i < icons.length; i++) {
       expect(find.byIcon(icons[i]), findsOneWidget);
       expect(find.byTooltip(tooltips[i]), findsOneWidget);
-      await tester.tap(find.byIcon(icons[i]));
-      await tester.pump();
+      // Tap the segment (not the bare icon) and settle, so the
+      // Pressable haptic await inside the tap handler has flushed
+      // before the next tap.
+      await tester.tap(find.byKey(ValueKey('dockSegment-$i')));
+      await tester.pumpAndSettle();
     }
     expect(tapped, DockAction.values);
 
@@ -121,9 +125,13 @@ void main() {
 
     expect(segmentDecoration(1).color, Colors.transparent);
 
-    final gesture = await tester.startGesture(
-      tester.getCenter(find.byIcon(CupertinoIcons.bolt_fill)),
-    );
+    // The segment is laid out at full size: a zero rect here would
+    // mean the press missed for layout reasons, not gesture reasons.
+    final segmentRect = tester.getRect(find.byKey(const ValueKey('dockSegment-1')));
+    expect(segmentRect.height, 48);
+    expect(segmentRect.width, greaterThan(0));
+
+    final gesture = await tester.startGesture(segmentRect.center);
     await tester.pump();
     expect(
       segmentDecoration(1).color,

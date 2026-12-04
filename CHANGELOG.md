@@ -4,6 +4,20 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.38] — 2026-12-04
+
+### The pill dock, hardened, and its tests fixed
+
+Version 2.7.37 reached the store with red tests: three of the new
+dock tests failed in the build. The dock itself was not broken, but
+a release with failing tests is not one to stand behind, so 2.7.37
+is superseded before install and this version replaces it. Nothing
+you see changes: the same floating pill, the same five icons, the
+same screens, the same collapse grip. Underneath, the press
+highlight now tracks the finger directly instead of through a
+second tap detector, and the dock tests are fixed. All four build
+checks are green on this version.
+
 ## [2.7.37] — 2026-12-04
 
 ### The bottom bar is a floating pill

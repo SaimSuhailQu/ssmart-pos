@@ -165,18 +165,20 @@ class _DashboardDockState extends State<DashboardDock> {
   /// One pill segment: icon only, no label. While the finger is down
   /// the segment fills with a lighter pill (a platinum wash from the
   /// existing theme, no new hue); on release the highlight clears as
-  /// navigation starts. The existing [Pressable] scale + haptic
-  /// feedback is kept inside the highlight tracking.
+  /// navigation starts. Press tracking uses a raw [Listener] rather
+  /// than a second gesture detector, so it can never lose the pointer
+  /// to gesture-arena competition with the [Pressable] inside it; the
+  /// existing [Pressable] scale + haptic feedback is kept.
   Widget _dockSegment(int index) {
     final action = DockAction.values[index];
     final pressed = _pressedIndex == index;
     return Tooltip(
       message: action.tooltip,
-      child: GestureDetector(
+      child: Listener(
         behavior: HitTestBehavior.opaque,
-        onTapDown: (_) => setState(() => _pressedIndex = index),
-        onTapUp: (_) => setState(() => _pressedIndex = -1),
-        onTapCancel: () => setState(() => _pressedIndex = -1),
+        onPointerDown: (_) => setState(() => _pressedIndex = index),
+        onPointerUp: (_) => setState(() => _pressedIndex = -1),
+        onPointerCancel: (_) => setState(() => _pressedIndex = -1),
         child: Pressable(
           onTap: () => widget.onAction(action),
           child: AnimatedContainer(
