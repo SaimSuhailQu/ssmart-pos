@@ -1,0 +1,335 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
+import 'package:ssmart_pos_admin/models/expense.dart';
+import 'package:ssmart_pos_admin/models/sale.dart';
+import 'package:ssmart_pos_admin/models/vendor.dart';
+
+/// Ledger parity fixtures: the canonical cases in
+/// `fixtures/ledger_parity.json` at the repo root, shared with the
+/// desktop suite (`tests/ledgerParity.test.ts`). Both suites read the
+/// same file, so the phone computation (`lib/models/daily_cash.dart` +
+/// `khata_utils.dart`) and the desktop computation
+/// (`src/core/money.ts` + `src/utils/dailyCash.ts`) cannot drift apart
+/// silently.
+///
+/// The fixture records use the Firebase/snake_case shape the models
+/// already read through their `fromJson` constructors; the only
+/// adaptation here is structural (vendor payments become one
+/// [PurchaseOrderModel] each, khata rows become [KhataCashEntry]).
+/// Money figures are never transformed.
+///
+/// Cases with an `expectedDesktop` override assert `expected` here and
+/// the override on desktop: the desktop has no online bucket, so an
+/// online-method expense lands in cash there (see the fixture meta
+/// `knownDivergences`). The phone additionally asserts
+/// `expectedOnline` whenever the case carries one.
+///
+/// The `utc-stamp-prefix` case is TZ-sensitive (see the fixture note):
+/// it pins the UTC-runner behaviour of both sides. On a PKT device the
+/// phone reads that stamp a day later than desktop does, by design of
+/// the two day-bucketing rules — neither side is changed here.
+
+const _tolerance = 0.005;
+
+Map<String, dynamic> _loadFixture() {
+  // `flutter test` runs with cwd = flutter_admin_app in the Android
+  // workflow; the iOS workflow may run from the repo root. Try both.
+  const candidates = [
+    '../fixtures/ledger_parity.json',
+    'fixtures/ledger_parity.json',
+    'flutter_admin_app/../fixtures/ledger_parity.json',
+  ];
+  for (final candidate in candidates) {
+    final file = File(candidate);
+    if (file.existsSync()) {
+      return jsonDecode(file.readAsStringSync()) as Map<String, dynamic>;
+    }
+  }
+  throw StateError(
+    'ledger_parity.json not found; tried ${candidates.join(', ')} '
+    '(cwd: ${Directory.current.path})',
+  );
+}
+
+void _checkCash(
+  DailyCashSummary summary,
+  Map<String, dynamic> expected,
+  String caseId,
+) {
+  for (final entry in expected.entries) {
+    final key = entry.key;
+    final value = entry.value;
+    double? actual;
+    switch (key) {
+      case 'openingCash':
+        actual = summary.openingCash;
+      case 'cashSales':
+        actual = summary.cashSales;
+      case 'cashSaleCount':
+        actual = summary.cashSaleCount.toDouble();
+      case 'khataReceived':
+        actual = summary.khataReceived;
+      case 'khataReceivedCount':
+        actual = summary.khataReceivedCount.toDouble();
+      case 'khataLoans':
+        actual = summary.khataLoans;
+      case 'khataLoanCount':
+        actual = summary.khataLoanCount.toDouble();
+      case 'vendorPayments':
+        actual = summary.vendorPayments;
+      case 'vendorPaymentCount':
+        actual = summary.vendorPaymentCount.toDouble();
+      case 'expenses':
+        actual = summary.expenses;
+      case 'expenseCount':
+        actual = summary.expenseCount.toDouble();
+      case 'adjustmentsIn':
+        actual = summary.adjustmentsIn;
+      case 'adjustmentInCount':
+        actual = summary.adjustmentInCount.toDouble();
+      case 'adjustmentsOut':
+        actual = summary.adjustmentsOut;
+      case 'adjustmentOutCount':
+        actual = summary.adjustmentOutCount.toDouble();
+      case 'totalIn':
+        actual = summary.totalIn;
+      case 'totalOut':
+        actual = summary.totalOut;
+      case 'net':
+        actual = summary.net;
+      case 'closingCash':
+        actual = summary.closingCash;
+      case 'countedClosing':
+        expect(summary.countedClosing, isNull, reason: '$caseId countedClosing');
+        continue;
+      case 'countedDifference':
+        expect(summary.countedDifference, isNull,
+            reason: '$caseId countedDifference');
+        continue;
+      case 'hasHistory':
+        expect(summary.hasHistory, value, reason: '$caseId hasHistory');
+        continue;
+      default:
+        fail('$caseId: unknown expected key $key');
+    }
+    expect(actual, closeTo((value as num).toDouble(), _tolerance),
+        reason: '$caseId $key');
+  }
+}
+
+void _checkOnline(
+  DailyCashSummary summary,
+  Map<String, dynamic> expected,
+  String caseId,
+) {
+  for (final entry in expected.entries) {
+    final key = entry.key;
+    final value = (entry.value as num).toDouble();
+    double actual;
+    switch (key) {
+      case 'openingOnline':
+        actual = summary.openingOnline;
+      case 'onlineSales':
+        actual = summary.onlineSales;
+      case 'onlineSaleCount':
+        actual = summary.onlineSaleCount.toDouble();
+      case 'onlineKhataReceived':
+        actual = summary.onlineKhataReceived;
+      case 'onlineKhataReceivedCount':
+        actual = summary.onlineKhataReceivedCount.toDouble();
+      case 'onlineKhataLoans':
+        actual = summary.onlineKhataLoans;
+      case 'onlineKhataLoanCount':
+        actual = summary.onlineKhataLoanCount.toDouble();
+      case 'onlineVendorPayments':
+        actual = summary.onlineVendorPayments;
+      case 'onlineVendorPaymentCount':
+        actual = summary.onlineVendorPaymentCount.toDouble();
+      case 'onlineExpenses':
+        actual = summary.onlineExpenses;
+      case 'onlineExpenseCount':
+        actual = summary.onlineExpenseCount.toDouble();
+      case 'onlineTotalIn':
+        actual = summary.onlineTotalIn;
+      case 'onlineTotalOut':
+        actual = summary.onlineTotalOut;
+      case 'onlineNet':
+        actual = summary.onlineNet;
+      case 'onlineClosing':
+        actual = summary.onlineClosing;
+      default:
+        fail('$caseId: unknown expectedOnline key $key');
+    }
+    expect(actual, closeTo(value, _tolerance), reason: '$caseId $key');
+  }
+}
+
+void main() {
+  final fixture = _loadFixture();
+
+  group('ledger parity fixtures', () {
+    for (final rawCase in fixture['dailyCashCases'] as List) {
+      final c = Map<String, dynamic>.from(rawCase as Map);
+      test(c['id'] as String, () {
+        final day = DateTime.parse(c['day'] as String);
+        final sales = (c['sales'] as List)
+            .map((s) => Sale.fromJson(
+                  (s as Map)['id'].toString(),
+                  Map<String, dynamic>.from(s as Map),
+                ))
+            .toList();
+        final expenses = (c['expenses'] as List)
+            .map((e) => ExpenseModel.fromJson(
+                  '0',
+                  Map<String, dynamic>.from(e as Map),
+                ))
+            .toList();
+        final orders = (c['vendorPayments'] as List).map((p) {
+          final pay = Map<String, dynamic>.from(p as Map);
+          return PurchaseOrderModel.fromJson(
+            pay['po_id'].toString(),
+            {
+              'id': pay['po_id'],
+              'vendor_id': 0,
+              'vendor_name': pay['vendor_name'],
+              'payments': [pay],
+              'total_cost': 0,
+              'paid_amount': pay['amount'],
+            },
+          );
+        }).toList();
+        final khata = (c['khata'] as List).map((k) {
+          final entry = Map<String, dynamic>.from(k as Map);
+          return KhataCashEntry(
+            customerId: entry['customer_id'].toString(),
+            key: entry['key']?.toString() ?? '',
+            type: entry['type']?.toString() ?? 'LOAN',
+            amount: (entry['amount'] as num).toDouble(),
+            paymentMethod: entry['payment_method']?.toString() ?? 'Cash',
+            timestamp: entry['timestamp']?.toString() ?? '',
+            saleId: entry['sale_id'],
+            quickName: entry['quick_name']?.toString() ?? '',
+          );
+        }).toList();
+        final adjustments = (c['adjustments'] as List)
+            .map((a) => DailyCashAdjustment.fromMap(
+                  'a',
+                  Map<String, dynamic>.from(a as Map),
+                ))
+            .toList();
+        final closings = (c['closings'] as List)
+            .map((cl) => DailyClosingModel.fromJson(
+                  (cl as Map)['id'].toString(),
+                  Map<String, dynamic>.from(cl as Map),
+                ))
+            .toList();
+
+        final cashEvents = buildCashFlowEvents(
+          sales: sales,
+          expenses: expenses,
+          orders: orders,
+          khata: khata,
+          customerNames: const {},
+          adjustments: adjustments,
+        );
+        final hasOnline = c['expectedOnline'] != null;
+        final onlineEvents = hasOnline
+            ? buildOnlineFlowEvents(
+                sales: sales,
+                expenses: expenses,
+                orders: orders,
+                khata: khata,
+                customerNames: const {},
+              )
+            : null;
+        final summary = summarizeDailyCash(
+          day,
+          cashEvents,
+          countedClosingsByDay: countedClosingsByDay(closings),
+          onlineEvents: onlineEvents,
+          onlineClosingAmountsByDay: onlineClosingAmountsByDay(closings),
+        );
+        _checkCash(
+          summary,
+          Map<String, dynamic>.from(c['expected'] as Map),
+          c['id'] as String,
+        );
+        if (hasOnline) {
+          _checkOnline(
+            summary,
+            Map<String, dynamic>.from(c['expectedOnline'] as Map),
+            c['id'] as String,
+          );
+        } else {
+          // The drawer view's contract: without the online list every
+          // online figure stays zero.
+          expect(summary.openingOnline, 0);
+          expect(summary.onlineSales, 0);
+          expect(summary.onlineExpenses, 0);
+          expect(summary.onlineClosing, 0);
+        }
+      });
+    }
+
+    for (final rawCase in fixture['khataBalanceCases'] as List) {
+      final c = Map<String, dynamic>.from(rawCase as Map);
+      test('khata balance: ${c['id']}', () {
+        final deleted =
+            (c['deletedKeys'] as List).map((k) => k.toString()).toSet();
+        final balance = khataBalanceFromEntries(
+          c['entries'],
+          deletedKeys: deleted,
+        );
+        expect(
+          balance,
+          closeTo((c['expected'] as num).toDouble(), _tolerance),
+        );
+      });
+    }
+
+    for (final rawCase in fixture['roundingCases'] as List) {
+      final c = Map<String, dynamic>.from(rawCase as Map);
+      test('rounding: ${c['id']}', () {
+        // The phone's arithmetic: doubles summed, discount clamped,
+        // tax on the discounted amount, everything rounded to minor
+        // units (paisa) at the end — the same order of operations as
+        // the desktop's integer-minor computeTotals.
+        final lines = c['lines'] as List;
+        var subtotal = 0.0;
+        for (final rawLine in lines) {
+          final line = Map<String, dynamic>.from(rawLine as Map);
+          subtotal += (line['price'] as num).toDouble() *
+              (line['qty'] as num).toDouble();
+        }
+        final discount = (c['discountMinor'] as num) / 100;
+        final discounted = max(0.0, subtotal - discount);
+        final tax =
+            ((discounted * (c['taxRateBps'] as num) / 10000) * 100).round() /
+                100;
+        final total = discounted + tax;
+        // One minor unit of slack: binary floating point makes the
+        // last paisa fuzzy on the double path; the integer path is
+        // exact. A larger gap is a real divergence.
+        expect(
+          ((subtotal * 100).round() - (c['expectedSubtotalMinor'] as num))
+              .abs(),
+          lessThanOrEqualTo(1),
+        );
+        expect(
+          ((tax * 100).round() - (c['expectedTaxMinor'] as num)).abs(),
+          lessThanOrEqualTo(1),
+        );
+        expect(
+          ((total * 100).round() - (c['expectedTotalMinor'] as num)).abs(),
+          lessThanOrEqualTo(1),
+        );
+      });
+    }
+  });
+}

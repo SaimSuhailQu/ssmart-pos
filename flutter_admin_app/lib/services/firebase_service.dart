@@ -5,6 +5,7 @@ import 'package:ssmart_pos_admin/core/backup_trigger_bus.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_utils.dart' as vendor_utils;
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
@@ -18,6 +19,7 @@ import 'package:ssmart_pos_admin/models/vendor.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
+import 'package:ssmart_pos_admin/services/checkout_tx_store.dart';
 import 'package:ssmart_pos_admin/models/item_to_bring.dart';
 
 /// Service class for Firebase Realtime Database operations
@@ -38,6 +40,16 @@ class FirebaseService {
   /// Whether the phone is currently known to be offline.
   bool get isOffline => _currentStatus == ConnectionStatus.offline;
   final _connectionStatusController = StreamController<ConnectionStatus>.broadcast();
+
+  /// Sales already produced by a checkout-attempt id this session, so
+  /// an offline retry (where the RTDB claim cannot run) still returns
+  /// the original sale instead of writing a second one. One entry per
+  /// checkout attempt; the map lives only as long as the session.
+  final Map<String, Sale> _completedTxSales = {};
+
+  /// The checkout-attempt claim store (a fresh adapter per use; it
+  /// holds no state beyond the database handle).
+  CheckoutTxStore get _txStore => RtdbCheckoutTxStore(_database);
 
   // In-memory caches to prevent screen blinking and redundant queries
   List<Sale>? _cachedSales;
@@ -1236,8 +1248,42 @@ class FirebaseService {
     // before. Sale/entry ids stay now-based so backdated rows can
     // never collide.
     DateTime? entryDate,
+    // Checkout-attempt id (v2.7.36): one UUID per checkout attempt,
+    // minted when the payment modal opens. A retried submit carrying
+    // the SAME id must produce exactly one sale; a new checkout gets
+    // a new id. Null/blank = pre-idempotency caller: saves exactly
+    // as before, without retry protection.
+    String? clientTxId,
   }) async {
-    final String saleId = DateTime.now().millisecondsSinceEpoch.toString();
+    String saleId = DateTime.now().millisecondsSinceEpoch.toString();
+
+    // Idempotency, before anything is written: a retried submit with
+    // an already-claimed id returns the sale the first attempt wrote.
+    // Order matters — the session cache first (it also covers the
+    // offline case, where the RTDB claim cannot run), then the RTDB
+    // claim when online. A claim whose sale never landed (the first
+    // attempt died between claim and write) finishes the write under
+    // the CLAIMED sale id, so a third retry still finds one sale.
+    // True concurrency (two in-flight submits with one id) is
+    // excluded by the synchronous submit lock in the checkout UI
+    // plus UUID uniqueness; the claim covers sequential retries,
+    // which is the real double-tap / flaky-reconnect case.
+    final String? txId = isClientTxId(clientTxId) ? clientTxId : null;
+    if (txId != null) {
+      final cached = _completedTxSales[txId];
+      if (cached != null) return (sale: cached, khataError: null);
+      if (!isOffline) {
+        final existingId = await _txStore.claim(txId, saleId);
+        if (existingId != null) {
+          final existing = await getSaleById(existingId);
+          if (existing != null) {
+            _completedTxSales[txId] = existing;
+            return (sale: existing, khataError: null);
+          }
+          saleId = existingId;
+        }
+      }
+    }
     final String timestamp = entryDate == null
         ? DateTime.now().toIso8601String()
         : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
@@ -1262,10 +1308,12 @@ class FirebaseService {
           amount: total,
         ),
       ],
+      clientTxId: txId,
     );
 
     // 1. Push Sale transaction to Firebase
     await _database.ref('${FirebasePaths.sales}/$saleId').set(sale.toJson());
+    if (txId != null) _completedTxSales[txId] = sale;
 
     // 2. Decrement inventory for catalog items — atomic transactions prevent
     // lost updates when desktop POS and mobile sell the same item concurrently.

@@ -19,6 +19,12 @@ class Sale {
   final List<SaleItem>? items;
   final List<PaymentDetail>? payments;
 
+  /// The checkout-attempt id that produced this sale, when the writer
+  /// supplied one (v2.7.36+). Stored as `client_tx_id` so a retried
+  /// submit can be traced to the sale it already made. Null for sales
+  /// written before attempt ids existed.
+  final String? clientTxId;
+
   Sale({
     required this.id,
     required this.subtotal,
@@ -37,6 +43,7 @@ class Sale {
     this.customerPhone,
     this.items,
     this.payments,
+    this.clientTxId,
   });
 
   /// Create Sale from Firebase Realtime Database snapshot safely
@@ -59,6 +66,7 @@ class Sale {
       customerPhone: json['customer_phone'] != null ? _toString(json['customer_phone']) : null,
       items: _parseItems(json['items']),
       payments: _parsePayments(json['payments']),
+      clientTxId: json['client_tx_id']?.toString(),
     );
   }
 
@@ -89,6 +97,7 @@ class Sale {
       if (customerPhone != null) 'customer_phone': customerPhone,
       if (items != null) 'items': items!.map((i) => i.toJson()).toList(),
       if (payments != null) 'payments': payments!.map((p) => p.toJson()).toList(),
+      if (clientTxId != null) 'client_tx_id': clientTxId,
     };
   }
 
@@ -155,6 +164,7 @@ class Sale {
     String? customerPhone,
     List<SaleItem>? items,
     List<PaymentDetail>? payments,
+    String? clientTxId,
   }) {
     return Sale(
       id: id ?? this.id,
@@ -174,6 +184,7 @@ class Sale {
       customerPhone: customerPhone ?? this.customerPhone,
       items: items ?? this.items,
       payments: payments ?? this.payments,
+      clientTxId: clientTxId ?? this.clientTxId,
     );
   }
 }

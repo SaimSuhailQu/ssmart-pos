@@ -86,6 +86,8 @@ export interface PaymentData {
   change: number;
   customerId?: number;
   skipReceipt?: boolean;
+  /** Checkout-attempt id (v2.7.36): one UUID per modal open. A retried submit with the same id returns the original sale instead of a second one. */
+  clientTxId?: string;
 }
 
 export interface CustomerKhataEntry {

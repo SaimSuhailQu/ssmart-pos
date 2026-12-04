@@ -4,6 +4,35 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.36] — 2026-12-04
+
+### Same ledger math on phone and laptop, safer backups, closing warnings, no double billing
+
+Four things from the first batch of the bigger plan, all in plain
+words. First, the phone and the laptop now share one set of test
+cases for the ledger math — currency rounding, khata balances,
+daily closing totals, split payments, backdated entries, voided
+bills, drawer corrections and empty days — so the two sides cannot
+quietly drift apart. Two small differences the cases pinned down are
+left as they are and written in the open: an online-paid expense
+counts as online money on the phone but as cash on the laptop
+(the laptop has no online bucket yet), and a timestamp with a
+time-zone mark lands on different days on the two sides near
+midnight. Second, backups now prove themselves before they are
+trusted: the laptop checks the database before keeping or uploading
+a backup, and the phone checks the exact bytes it is about to
+upload, so a damaged backup is never kept or sent. Third, the Daily
+Closing dialog now warns before you save — a bill sold below cost,
+a discount over a fifth of the bill or the day, and a khata entry
+with no customer behind it. Warnings only: nothing is blocked and
+no figure is changed. Fourth, checkout cannot bill twice: the
+button locks on the first tap and every checkout attempt carries
+its own id, so a double tap or a retry returns the sale that was
+already made instead of a second one. The laptop also records each
+attempt id with its sale, so the same protection holds there. The
+repo stops tracking build output and the two inventory
+spreadsheets; the files stay on disk and their history is kept.
+
 ## [2.7.35] — 2026-12-04
 
 ### Credit sales now count once in Total Sale

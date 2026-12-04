@@ -339,7 +339,14 @@ class DriveBackupService {
 
     final stamp = DateFormat('yyyyMMdd-HHmm').format(DateTime.now());
     final fileName = 'ssmart-pos-backup-$stamp-phone.json';
-    await _upload(token, fileName, jsonEncode(payload));
+    // Integrity gate: validate the exact bytes that will be uploaded,
+    // through the same parser restore uses. A snapshot that fails its
+    // own check throws here, before any upload: the manual path
+    // surfaces the plain-words error and the automatic path records
+    // the failure and returns null, and the history baseline below
+    // does not advance, so the changes are retried on the next run.
+    final json = validatedBackupJson(payload);
+    await _upload(token, fileName, json);
     // Prune is best-effort: a prune failure must not report the
     // backup itself as failed.
     await _prune(token);

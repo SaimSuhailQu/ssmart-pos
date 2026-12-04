@@ -171,6 +171,21 @@ int countBackupRecords(Map<String, dynamic> data) {
   return total;
 }
 
+/// Encodes [payload] to the exact JSON bytes that will be uploaded and
+/// runs the restore-time validator ([parseBackupSnapshot]) over those
+/// bytes FIRST. A snapshot that fails its own check is never uploaded:
+/// throws [DriveBackupException] with a plain-words message instead.
+/// The upload caller records the failure and, for the automatic path,
+/// leaves the history baseline un-advanced so the next run retries
+/// the same changes. No backup-format change — the bytes are
+/// byte-identical to what was uploaded before; only the pre-upload
+/// validation is new.
+String validatedBackupJson(Map<String, dynamic> payload) {
+  final json = jsonEncode(payload);
+  parseBackupSnapshot(json);
+  return json;
+}
+
 /// Parses and validates a downloaded snapshot file. [jsonText] is the
 /// raw file content. Throws [DriveBackupException] with a plain-words
 /// message on any invalid shape — malformed JSON, the wrong app

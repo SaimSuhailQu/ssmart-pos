@@ -297,6 +297,7 @@ ipcMain.handle('checkout', async (_event, data: unknown) => {
       change: vNum(paymentData.change ?? 0, 'change'),
       userId,
       customerId: paymentData.customerId === undefined ? undefined : vInt(paymentData.customerId, 'customerId', { min: 1 }),
+      clientTxId: vOptStr(paymentData.clientTxId, 'clientTxId', 128),
     });
 
     // Receipt: ESC/POS spooler when a network printer is configured,

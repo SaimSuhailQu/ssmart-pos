@@ -3,9 +3,9 @@
 /// balance cache, the post-write recompute, and ad-hoc callers); they drifted
 /// once already, so this is now the single implementation.
 ///
-/// Ledger semantics: a LOAN entry adds to what the customer owes; any other
-/// type (PAYMENT) subtracts. Unknown/missing types default to LOAN, matching
-/// the historical behavior. Amounts may be nums or numeric strings.
+/// Ledger semantics: a literal LOAN entry adds to what the customer owes;
+/// any other type value (PAYMENT or anything else present) subtracts.
+/// A MISSING type reads as LOAN. Amounts may be nums or numeric strings.
 ///
 /// This returns the RAW sum (negative = customer overpaid / shop owes them).
 /// Display clamping (negative shown as 0 for the shop-wide udhaar total) is

@@ -8,6 +8,7 @@ import 'package:ssmart_pos_admin/core/printing/print_relay_client.dart';
 import 'package:ssmart_pos_admin/core/printing/usb_printer_service.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/receipt_printer_helper.dart';
@@ -57,6 +58,14 @@ class MobileCheckoutScreen extends StatefulWidget {
 
 class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
   final List<CartItemModel> _cart = [];
+
+  /// Synchronous submit lock: set on the first tap of Complete Sale,
+  /// before the first await, so a double tap can never start a second
+  /// save. Reset in `finally` — every path, including validation
+  /// failures after the lock and unmounted early-returns. The modal
+  /// closes on the first valid tap, so the lock only ever guards the
+  /// one-frame window between two taps.
+  bool _isFinalizingSale = false;
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   String _selectedCategory = 'ALL';
@@ -393,6 +402,11 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
 
   void _openPaymentModal() {
     String selectedMethod = 'Cash';
+    // One id per modal open = one id per checkout attempt. A retried
+    // submit from this modal (validation fix, failed save, double
+    // tap) carries the same id, so the writer returns the original
+    // sale instead of a second one. A new modal open mints a new id.
+    final clientTxId = newClientTxId();
     final tenderedCtrl = TextEditingController(text: _total.toStringAsFixed(0));
     final discountCtrl = TextEditingController(text: _discount > 0 ? _discount.toStringAsFixed(0) : '');
 
@@ -606,6 +620,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                         paymentMethod: selectedMethod,
                         amountTendered: tendered,
                         changeGiven: change,
+                        clientTxId: clientTxId,
                       ),
                     ),
                   ),
@@ -763,6 +778,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
     required String paymentMethod,
     required double amountTendered,
     required double changeGiven,
+    required String clientTxId,
   }) async {
     if (_cart.isEmpty) return;
 
@@ -840,6 +856,13 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
       );
     }).toList();
 
+    // Synchronous submit lock: set here, before the first await, so a
+    // second tap can never start a second save. Set after validation
+    // (above) so a fixable error never locks the modal. The `finally`
+    // on the try below resets it on every path.
+    if (_isFinalizingSale) return;
+    _isFinalizingSale = true;
+
     try {
       final result = await firebaseService.processMobileSale(
         items: saleItems,
@@ -854,6 +877,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
         customerId: _selectedCustomer?.id.toString(),
         customerName: _selectedCustomer?.name,
         customerPhone: _selectedCustomer?.phone,
+        clientTxId: clientTxId,
       );
       final sale = result.sale;
 
@@ -906,6 +930,8 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Error saving sale: $e'), backgroundColor: AppTheme.errorRed),
       );
+    } finally {
+      _isFinalizingSale = false;
     }
   }
 

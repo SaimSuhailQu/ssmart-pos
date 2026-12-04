@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { PaymentData, Customer } from '../types';
 import { X, CreditCard, Printer, BookOpen, UserCheck, Search, Save } from 'lucide-react';
 import { moneyCompact } from '../core/format';
 import { Money, fromMinor, add, sub } from '../core/money';
+import { newClientTxId } from '../core/saleTx';
 import { CartState } from '../domain/cart';
 import { TenderPadBody, TenderLine, TENDER_METHODS, TenderMethod } from './pos/QuickTenderPad';
 
@@ -42,6 +43,22 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
 
+  // Synchronous submit lock: a ref, not state — state updates are
+  // async, so two clicks (or a click + Enter) in one render tick
+  // would both read `isProcessing` as false and both submit. The ref
+  // flips synchronously on the first submit; `isProcessing` stays as
+  // the visual disabled state for the buttons.
+  const submittingRef = useRef(false);
+
+  // One checkout-attempt id per modal open. A retried submit from
+  // this modal (the save threw, the modal stayed open) carries the
+  // same id, so the writer returns the original sale instead of a
+  // second one. A new modal open mints a new id.
+  const clientTxIdRef = useRef<string | null>(null);
+  if (clientTxIdRef.current === null) {
+    clientTxIdRef.current = newClientTxId();
+  }
+
   // Customer loan / Khata selection
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState<number | null>(null);
@@ -70,7 +87,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   const toMajor = (m: Money): number => m.minor / 100;
 
   const handlePay = async (skipReceipt = false) => {
-    if (!isEnough || isProcessing) return;
+    if (!isEnough || submittingRef.current) return;
+    submittingRef.current = true;
     setIsProcessing(true);
     try {
       await onConfirm({
@@ -82,8 +100,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
         change: toMajor(change),
         customerId: selectedCustomerId || undefined,
         skipReceipt,
+        clientTxId: clientTxIdRef.current ?? undefined,
       });
     } finally {
+      submittingRef.current = false;
       setIsProcessing(false);
     }
   };
@@ -92,7 +112,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   // Re-subscribes every render — cheap for a modal and always uses fresh state.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (isProcessing) return;
+      if (submittingRef.current) return;
       const activeTag = (document.activeElement?.tagName || '').toLowerCase();
       const isInputFocused = activeTag === 'input' || activeTag === 'textarea';
       if (e.key === 'Escape') {

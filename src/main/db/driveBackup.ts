@@ -38,6 +38,7 @@ import {
   resolveGoogleClientId,
 } from '../licensing/googleAuth';
 import { backupsDir } from './backup';
+import { checkSnapshotIntegrity } from './snapshotIntegrity';
 import { selectFilesToDelete } from '../../core/cloudBackup';
 
 const DRIVE_FILES_URL = 'https://www.googleapis.com/drive/v3/files';
@@ -159,6 +160,16 @@ export async function uploadBackupFile(filePath: string): Promise<UploadResult> 
   const name = path.basename(filePath);
   if (isTestProfile) return { ok: false, error: 'test-mode' };
   if (!resolveGoogleClientId()) return { ok: false, error: 'not-configured' };
+  // Integrity gate, before any token fetch or network use: a snapshot
+  // that cannot prove it is clean is never uploaded. The local file
+  // is left alone — the next daily backup replaces it — and the
+  // failure is recorded like any other upload failure.
+  if (!checkSnapshotIntegrity(filePath)) {
+    const error = 'integrity-check-failed';
+    writeStoredStatus({ lastAttemptAt: Date.now(), lastError: error });
+    console.warn(`[CloudBackup] Refusing to upload ${name}: integrity check failed`);
+    return { ok: false, error };
+  }
   const token = await getDriveAccessToken();
   if (!token) {
     const error = cachedGoogleEmail() ? 'needs-resignin' : 'not-signed-in';

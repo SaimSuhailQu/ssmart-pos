@@ -2,7 +2,12 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/closing_anomalies.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/models/customer.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/product.dart';
+import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 class ManualClosingDialog extends StatefulWidget {
@@ -13,6 +18,13 @@ class ManualClosingDialog extends StatefulWidget {
   final double? initialOnline;
   final String? initialNotes;
 
+  /// Pre-loaded anomaly inputs (tests, or a caller that already holds
+  /// the lists). When provided, warnings compute from these lists for
+  /// whatever date is picked. When absent, the dialog loads the lists
+  /// from FirebaseService itself. Either way the warnings are
+  /// read-only: they never block saving and never change a figure.
+  final ClosingAnomalyInputs? anomalyInputs;
+
   const ManualClosingDialog({
     super.key,
     this.closingId,
@@ -21,6 +33,7 @@ class ManualClosingDialog extends StatefulWidget {
     this.initialCash,
     this.initialOnline,
     this.initialNotes,
+    this.anomalyInputs,
   });
 
   static Future<void> show(
@@ -31,6 +44,7 @@ class ManualClosingDialog extends StatefulWidget {
     double? initialCash,
     double? initialOnline,
     String? initialNotes,
+    ClosingAnomalyInputs? anomalyInputs,
   }) {
     return showModalBottomSheet(
       context: context,
@@ -43,6 +57,7 @@ class ManualClosingDialog extends StatefulWidget {
         initialCash: initialCash,
         initialOnline: initialOnline,
         initialNotes: initialNotes,
+        anomalyInputs: anomalyInputs,
       ),
     );
   }
@@ -59,6 +74,11 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
   late final TextEditingController _onlineController;
   late final TextEditingController _notesController;
   bool _isLoading = false;
+
+  /// Warnings for the picked date, loaded from the live streams when
+  /// the caller passed no [ClosingAnomalyInputs]. Empty until the
+  /// load lands (or fails — warnings are advisory and fail open).
+  List<ClosingAnomaly> _loadedAnomalies = const [];
 
   @override
   void initState() {
@@ -80,6 +100,46 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
           : '',
     );
     _notesController = TextEditingController(text: widget.initialNotes ?? '');
+    if (widget.anomalyInputs == null) _loadAnomalies();
+  }
+
+  /// One-shot load of the lists the warnings read, for the currently
+  /// picked date. Fail-open: any error or a 5-second timeout leaves
+  /// the warnings empty and the dialog exactly as it was — saving
+  /// never waits on this.
+  Future<void> _loadAnomalies() async {
+    final forDate = _selectedDate;
+    try {
+      final service = context.read<FirebaseService>();
+      final results = await Future.wait([
+        service.getSalesStream().first,
+        service.getProductsStream().first,
+        service.getAllKhataEntriesStream().first,
+        service.getCustomersStream().first,
+      ]).timeout(const Duration(seconds: 5));
+      if (!mounted || _selectedDate != forDate) return;
+      final sales = results[0] as List<Sale>;
+      final products = results[1] as List<Product>;
+      final khata = results[2] as List<KhataCashEntry>;
+      final customers = results[3] as List<CustomerModel>;
+      final knownIds = <String>{};
+      for (final c in customers) {
+        knownIds.add(c.id.toString());
+        knownIds.add(c.dbKey);
+      }
+      setState(() {
+        _loadedAnomalies = closingAnomalies(
+          day: forDate,
+          sales: sales,
+          costPrices: {for (final p in products) p.id: p.costPrice},
+          khataEntries: khata,
+          knownCustomerIds: knownIds,
+        );
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loadedAnomalies = const []);
+    }
   }
 
   @override
@@ -114,6 +174,7 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
       setState(() {
         _selectedDate = picked;
       });
+      if (widget.anomalyInputs == null) _loadAnomalies();
     }
   }
 
@@ -253,6 +314,20 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
   Widget build(BuildContext context) {
     final formattedDate =
         '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
+
+    // Read-only warnings for the picked date, recomputed whenever the
+    // date changes. They never block saving and never change a
+    // figure — they only ask the shopkeeper to look before saving.
+    final inputs = widget.anomalyInputs;
+    final anomalies = inputs != null
+        ? closingAnomalies(
+            day: _selectedDate,
+            sales: inputs.sales,
+            costPrices: inputs.costPrices,
+            khataEntries: inputs.khataEntries,
+            knownCustomerIds: inputs.knownCustomerIds,
+          )
+        : _loadedAnomalies;
 
     return Container(
       padding: EdgeInsets.only(
@@ -480,6 +555,77 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                 ),
               ),
               const SizedBox(height: AppTheme.spacingL),
+
+              // Warnings for the picked date — read-only, never blocking.
+              if (anomalies.isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.warningOrange.withValues(alpha: 0.12),
+                    borderRadius:
+                        BorderRadius.circular(AppTheme.radiusM),
+                    border: Border.all(
+                      color:
+                          AppTheme.warningOrange.withValues(alpha: 0.5),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(
+                            CupertinoIcons.exclamationmark_triangle_fill,
+                            color: AppTheme.warningOrange,
+                            size: 16,
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              anomalies.length == 1
+                                  ? 'Check before saving — 1 thing looks unusual'
+                                  : 'Check before saving — ${anomalies.length} things look unusual',
+                              style: const TextStyle(
+                                color: AppTheme.textPrimary,
+                                fontWeight: FontWeight.bold,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      for (final anomaly in anomalies) ...[
+                        Text(
+                          anomaly.title,
+                          style: const TextStyle(
+                            color: AppTheme.textPrimary,
+                            fontWeight: FontWeight.bold,
+                            fontSize: 12,
+                          ),
+                        ),
+                        Text(
+                          anomaly.detail,
+                          style: const TextStyle(
+                            color: AppTheme.textSecondary,
+                            fontSize: 12,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                      ],
+                      const Text(
+                        'Warnings only — nothing is blocked and no figure is changed.',
+                        style: TextStyle(
+                          color: AppTheme.textSecondary,
+                          fontSize: 11,
+                          fontStyle: FontStyle.italic,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppTheme.spacingL),
+              ],
 
               // Save Button
               ElevatedButton.icon(

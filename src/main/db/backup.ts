@@ -23,6 +23,7 @@ import { app } from 'electron';
 import path from 'path';
 import fs from 'fs';
 import { db, appDataDir } from '../../db';
+import { checkSnapshotIntegrity } from './snapshotIntegrity';
 
 const BACKUP_KEEP_COUNT = 30;
 const BACKUP_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -46,6 +47,20 @@ export async function createBackup(reason: string): Promise<string | null> {
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `mart-pos-${timestamp()}-${reason}.db`);
     await db.backup(file);
+    // Integrity gate: the snapshot the online backup API just wrote
+    // is checked before it is kept. A corrupt source database would
+    // otherwise leave a corrupt file as the newest backup — the one
+    // a restore would reach for first. A failed check deletes the
+    // file and reports failure, exactly like a failed backup.
+    if (!checkSnapshotIntegrity(file)) {
+      try {
+        fs.unlinkSync(file);
+      } catch {
+        /* best-effort cleanup */
+      }
+      console.error(`[Backup] Snapshot failed integrity check, discarded: ${file}`);
+      return null;
+    }
     console.log(`[Backup] Created ${file}`);
     pruneBackups(dir);
     return file;

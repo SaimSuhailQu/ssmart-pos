@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.35",
+      "version": "2.7.36",
       "versionDate": "2026-12-04",
-      "versionDescription": "Credit sales now count once in Total Sale. The hero added the day's full sales and then the credit part of those same sales a second time; Udhaar is now shown as an \"of which\" line under Closing instead. No other figures changed.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.35/ssmartpos.ipa",
+      "versionDescription": "Shared ledger test cases for phone and laptop, backups that prove themselves before upload, warnings before finalizing a Daily Closing, and checkout that cannot bill twice.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.36/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.36 Released!",
+      "identifier": "release-v2.7.36",
+      "caption": "SSmart POS v2.7.36 Update — Shared ledger checks, safer backups, closing warnings, and no double billing on checkout.",
+      "date": "2026-12-04",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.35 Released!",
       "identifier": "release-v2.7.35",

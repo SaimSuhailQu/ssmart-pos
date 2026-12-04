@@ -5,6 +5,8 @@ import { app } from 'electron';
 import { Product, CartItem, PaymentEntry, Payment, Sale, SaleItem, SaleItemDetails, Customer, CustomerKhataEntry, PurchaseOrder, PurchaseOrderItem, VendorPayment, VendorOrderEntry } from './types';
 import { hashPin, authenticatePin, toSafeUser, isHashed } from './main/security/pinAuth';
 import { validatePin } from './core/validation';
+import { findDuplicateSaleTx, recordSaleTx } from './core/saleTx';
+import type { SaleTxStore } from './core/saleTx';
 import { isRealCustomerPhone } from './core/customerSync';
 import {
   FINANCIALS_SQL,
@@ -94,6 +96,12 @@ export function initDb() {
       method TEXT NOT NULL,
       amount REAL NOT NULL,
       FOREIGN KEY (sale_id) REFERENCES sales(id)
+    );
+
+    CREATE TABLE IF NOT EXISTS sale_tx (
+      tx_id TEXT PRIMARY KEY,
+      sale_id INTEGER NOT NULL,
+      created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     );
 
     CREATE TABLE IF NOT EXISTS customers (
@@ -646,17 +654,40 @@ export function getAllProducts() {
   return db.prepare('SELECT * FROM products').all();
 }
 
-export function saveSale(items: CartItem[], paymentData: { subtotal: number; tax: number; discount: number; total: number; payments: PaymentEntry[]; change: number; userId?: number; customerId?: number }) {
+export function saveSale(items: CartItem[], paymentData: { subtotal: number; tax: number; discount: number; total: number; payments: PaymentEntry[]; change: number; userId?: number; customerId?: number; clientTxId?: string }) {
   const insertSale = db.prepare('INSERT INTO sales (subtotal, tax, discount, total, payment_method, amount_tendered, change_given, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
   const insertSaleItem = db.prepare('INSERT INTO sale_items (sale_id, product_id, qty, price, product_name) VALUES (?, ?, ?, ?, ?)');
   const insertPayment = db.prepare('INSERT INTO payments (sale_id, method, amount) VALUES (?, ?, ?)');
   const updateStock = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?');
   const insertKhata = db.prepare('INSERT INTO customer_khata_entries (customer_id, sale_id, type, amount, notes, payment_method, sync_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
   const updateCustomerBalance = db.prepare('UPDATE customers SET balance = balance + ? WHERE id = ?');
+  const findSaleTx = db.prepare('SELECT sale_id FROM sale_tx WHERE tx_id = ?');
+  const insertSaleTx = db.prepare('INSERT INTO sale_tx (tx_id, sale_id) VALUES (?, ?)');
+
+  // The claim store over the two statements above: the duplicate
+  // check runs inside the transaction below, before any write, and
+  // the claim is recorded in the same transaction, so a retried
+  // submit with the same attempt id returns the original sale id
+  // instead of a second sale. See src/core/saleTx.ts.
+  const txStore: SaleTxStore = {
+    findSaleId: (txId) => {
+      const row = findSaleTx.get(txId) as { sale_id: number } | undefined;
+      return row ? row.sale_id : null;
+    },
+    claim: (txId, saleId) => {
+      insertSaleTx.run(txId, saleId);
+    },
+  };
 
   let saleId = 0;
 
   const transaction = db.transaction(() => {
+    const duplicate = findDuplicateSaleTx(txStore, paymentData.clientTxId);
+    if (duplicate !== null) {
+      saleId = duplicate;
+      return;
+    }
+
     const primaryMethod = paymentData.payments.length > 1 ? 'Split' : paymentData.payments[0]?.method || 'Unknown';
     const totalTendered = paymentData.payments.reduce((sum, p) => sum + p.amount, 0);
 
@@ -678,6 +709,8 @@ export function saveSale(items: CartItem[], paymentData: { subtotal: number; tax
         updateCustomerBalance.run(p.amount, paymentData.customerId);
       }
     }
+
+    recordSaleTx(txStore, paymentData.clientTxId, saleId);
   });
 
   transaction();

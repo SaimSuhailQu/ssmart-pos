@@ -47,6 +47,15 @@ class FirebasePaths {
   /// Tombstones for deleted khata entries.
   static String get deletedKhataEntries => _p('deleted_khata_entries');
 
+  /// Checkout-attempt claims: `sale_tx/<clientTxId>` holds
+  /// `{sale_id, created_at}` for the sale one attempt id produced, so
+  /// a retried submit with the same id returns the original sale
+  /// instead of writing a second one (see `RtdbCheckoutTxStore`).
+  static String get saleTx => _p('sale_tx');
+
+  /// The claim node for one checkout-attempt id.
+  static String saleTxEntry(String clientTxId) => '$saleTx/$clientTxId';
+
   /// [node] under an explicit namespace. Teardown of the namespace being
   /// left behind (keepSynced off, listener cancel) must address the OLD
   /// paths, which the getters above — reflecting the CURRENT flag —

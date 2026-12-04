@@ -109,4 +109,12 @@ license-private.key
 device-uuid.txt
 license-cache.bin
 
+# Build output and generated files (untracked in v2.7.36; history kept)
+dist/
+flutter_admin_app/ios/Flutter/ephemeral/
+
+# Local inventory spreadsheets (untracked in v2.7.36; history kept)
+Mart_Inventory_Sorted_by_Category.xlsx
+Untitled spreadsheet - mart_inventory_bulk_export_2026-08-20 (3).csv
+
 
