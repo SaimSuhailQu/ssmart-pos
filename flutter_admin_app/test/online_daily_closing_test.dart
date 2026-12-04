@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/expense.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
@@ -91,6 +92,23 @@ CashFlowEvent _event(
     day: day,
     amount: amount,
     label: kind.name,
+    timestamp: timestamp,
+  );
+}
+
+DailyClosingModel _closing({
+  required String date,
+  double total = 0,
+  double cash = 0,
+  double online = 0,
+  String timestamp = '2026-12-02T20:00:00',
+}) {
+  return DailyClosingModel(
+    id: 'c-$date-$timestamp',
+    date: date,
+    total: total,
+    cashAmount: cash,
+    onlineAmount: online,
     timestamp: timestamp,
   );
 }
@@ -469,9 +487,11 @@ void main() {
               timestamp: DateTime(2026, 12, 2, 11)),
         ],
       );
-      // v2.7.29: Dec 1's closing record no longer seeds the online
-      // opening — only earlier days' computed nets do, and there are
-      // none here. The cash anchor is untouched.
+      // The cash counted map never seeds the online opening (v2.7.29
+      // removed the anchor; v2.7.31 routes typed takes only through
+      // onlineClosingAmountsByDay, which is not passed here) — only
+      // earlier days' computed nets do, and there are none here. The
+      // cash anchor is untouched.
       expect(s.openingOnline, 0);
       expect(s.onlineTotalIn, 800);
       expect(s.onlineTotalOut, 300);
@@ -499,6 +519,191 @@ void main() {
       // Only in-month earlier nets: 600 − 200. November's 999 stays
       // in November, and no closing record contributes anything.
       expect(s.openingOnline, 400);
+    });
+  });
+
+  group('typed closing takes in the online chain (v2.7.31)', () {
+    // v2.7.31: a day's take is the larger of its typed closing
+    // onlineAmount and its computed online in. The typed split is
+    // the shopkeeper's own statement of the day's online take and
+    // wins when the events undercount it; the computed figure wins
+    // when it exceeds the typed one. Outflows are always subtracted.
+    final dec1 = DateTime(2026, 12, 1);
+    final dec2 = DateTime(2026, 12, 2);
+    final dec3 = DateTime(2026, 12, 3);
+    final dec4 = DateTime(2026, 12, 4);
+
+    Map<DateTime, double> typedTakes() => onlineClosingAmountsByDay([
+          _closing(date: '2026-12-01', online: 700),
+          _closing(date: '2026-12-02', online: 2070),
+          _closing(date: '2026-12-03', online: 0),
+        ]);
+
+    test('shopkeeper case: typed takes win when events undercount', () {
+      // Events see only 200 of Dec 1's take (the rest was recorded
+      // under methods the predicates do not count as online) and
+      // nothing of Dec 2's — the typed splits still carry the days.
+      final s = summarizeDailyCash(
+        dec3,
+        <CashFlowEvent>[],
+        onlineEvents: [
+          _event(CashFlowKind.onlineSale, dec1, 200,
+              timestamp: DateTime(2026, 12, 1, 10)),
+        ],
+        onlineClosingAmountsByDay: typedTakes(),
+      );
+      expect(s.openingOnline, 2770);
+    });
+
+    test('shopkeeper case with no events at all: typed takes stand', () {
+      final s = summarizeDailyCash(
+        dec3,
+        <CashFlowEvent>[],
+        onlineEvents: const <CashFlowEvent>[],
+        onlineClosingAmountsByDay: typedTakes(),
+      );
+      expect(s.openingOnline, 2770);
+    });
+
+    test('Dec 4 opening after Dec 3 take 0 and 2,900 out is -130', () {
+      final dec3Out = [
+        _event(CashFlowKind.onlineVendorPayment, dec3, 2900,
+            timestamp: DateTime(2026, 12, 3, 11)),
+      ];
+      final s = summarizeDailyCash(
+        dec4,
+        <CashFlowEvent>[],
+        onlineEvents: dec3Out,
+        onlineClosingAmountsByDay: typedTakes(),
+      );
+      // 700 + 2,070 + max(0, computed Dec 3 in 0) − 2,900.
+      expect(s.openingOnline, -130);
+      // And Dec 3's own card: opening 2,770, out 2,900.
+      final dec3Summary = summarizeDailyCash(
+        dec3,
+        <CashFlowEvent>[],
+        onlineEvents: dec3Out,
+        onlineClosingAmountsByDay: typedTakes(),
+      );
+      expect(dec3Summary.openingOnline, 2770);
+      expect(dec3Summary.onlineTotalOut, 2900);
+      expect(dec3Summary.onlineClosing, -130);
+    });
+
+    test('online outflow on an earlier day subtracts from the typed take',
+        () {
+      final s = summarizeDailyCash(
+        dec3,
+        <CashFlowEvent>[],
+        onlineEvents: [
+          _event(CashFlowKind.onlineExpense, dec2, 500,
+              timestamp: DateTime(2026, 12, 2, 12)),
+        ],
+        onlineClosingAmountsByDay: typedTakes(),
+      );
+      expect(s.openingOnline, 2270);
+    });
+
+    test('no closing records: pure computed chain, unchanged', () {
+      final s = summarizeDailyCash(
+        dec3,
+        <CashFlowEvent>[],
+        onlineEvents: [
+          _event(CashFlowKind.onlineSale, dec1, 700,
+              timestamp: DateTime(2026, 12, 1, 10)),
+          _event(CashFlowKind.onlineSale, dec2, 2070,
+              timestamp: DateTime(2026, 12, 2, 11)),
+        ],
+      );
+      expect(s.openingOnline, 2770);
+    });
+
+    test('computed in wins when it exceeds the typed take', () {
+      final s = summarizeDailyCash(
+        dec2,
+        <CashFlowEvent>[],
+        onlineEvents: [
+          _event(CashFlowKind.onlineSale, dec1, 700,
+              timestamp: DateTime(2026, 12, 1, 10)),
+          _event(CashFlowKind.onlineKhataReceived, dec1, 250,
+              timestamp: DateTime(2026, 12, 1, 11)),
+        ],
+        onlineClosingAmountsByDay: onlineClosingAmountsByDay(
+            [_closing(date: '2026-12-01', online: 100)]),
+      );
+      // Computed in 950 beats the typed 100.
+      expect(s.openingOnline, 950);
+    });
+
+    test('month boundary: November takes and events never enter', () {
+      final s = summarizeDailyCash(
+        dec3,
+        <CashFlowEvent>[],
+        onlineEvents: [
+          _event(CashFlowKind.onlineSale, DateTime(2026, 11, 30), 999,
+              timestamp: DateTime(2026, 11, 30, 10)),
+        ],
+        onlineClosingAmountsByDay: onlineClosingAmountsByDay([
+          _closing(date: '2026-11-30', online: 999),
+          _closing(date: '2026-12-01', online: 700),
+          _closing(date: '2026-12-02', online: 2070),
+        ]),
+      );
+      expect(s.openingOnline, 2770);
+      // Dec 1 itself opens at 0: no earlier days in the month.
+      final first = summarizeDailyCash(
+        dec1,
+        <CashFlowEvent>[],
+        onlineEvents: [
+          _event(CashFlowKind.onlineSale, DateTime(2026, 11, 30), 999,
+              timestamp: DateTime(2026, 11, 30, 10)),
+        ],
+        onlineClosingAmountsByDay: onlineClosingAmountsByDay([
+          _closing(date: '2026-11-30', online: 999),
+        ]),
+      );
+      expect(first.openingOnline, 0);
+    });
+
+    test('no events and no takes: opening online is 0', () {
+      final s = summarizeDailyCash(
+        dec3,
+        <CashFlowEvent>[],
+        onlineEvents: const <CashFlowEvent>[],
+      );
+      expect(s.openingOnline, 0);
+    });
+
+    test('typed takes ignored when no online event list is passed', () {
+      // The drawer view's contract: without the event list the online
+      // figures stay zero, even with closing records on file.
+      final s = summarizeDailyCash(
+        dec3,
+        <CashFlowEvent>[],
+        onlineClosingAmountsByDay: typedTakes(),
+      );
+      expect(s.openingOnline, 0);
+    });
+
+    test(
+        'onlineClosingAmountsByDay: latest wins, malformed skipped, zero kept',
+        () {
+      final map = onlineClosingAmountsByDay([
+        _closing(
+            date: '2026-12-01',
+            online: 111,
+            timestamp: '2026-12-01T19:00:00'),
+        _closing(
+            date: '2026-12-01',
+            online: 700,
+            timestamp: '2026-12-01T21:00:00'),
+        _closing(date: '2026-12-02', online: 0),
+        _closing(date: 'not-a-date', online: 9999),
+      ]);
+      expect(map[DateTime(2026, 12, 1)], 700);
+      expect(map[DateTime(2026, 12, 2)], 0);
+      expect(map.containsKey(DateTime(2026, 12, 2)), isTrue);
+      expect(map.length, 2);
     });
   });
 }

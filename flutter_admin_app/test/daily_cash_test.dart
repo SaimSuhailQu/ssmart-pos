@@ -396,15 +396,20 @@ void main() {
     });
   });
 
-  group('opening online is the computed chain, never an anchor (v2.7.29)',
+  group('opening online sums each earlier day: take minus outflows (v2.7.31)',
       () {
-    // v2.7.29 (supersedes the v2.7.25 anchor design): a Daily Closing
-    // record holds ONLY its own day's amounts, so its onlineAmount
-    // must never anchor or supersede earlier days. Opening online is
-    // the SUM of the computed online NETS of all earlier days in the
-    // month, from the 1st — the app sums the days and subtracts the
-    // outflows. Closing records change nothing here; the cash chain
-    // keeps its own counted-closing anchor untouched.
+    // v2.7.31 (supersedes the v2.7.29 events-only sum and the v2.7.25
+    // anchor design): a Daily Closing record holds ONLY its own day's
+    // amounts, so no record anchors or supersedes earlier days.
+    // Opening online is the SUM over all earlier days in the month,
+    // from the 1st, of [that day's take − that day's online outflows]
+    // — the app sums the days and subtracts the outflows. A day's
+    // take is the larger of its typed closing onlineAmount (via
+    // onlineClosingAmountsByDay) and its computed online in. The
+    // tests below pass no typed takes, so they pin the computed-in
+    // leg; the typed-take leg is covered in
+    // online_daily_closing_test.dart. The cash chain keeps its own
+    // counted-closing anchor untouched.
     final dec1 = DateTime(2026, 12, 1);
     final dec2 = DateTime(2026, 12, 2);
     final dec3 = DateTime(2026, 12, 3);
@@ -479,8 +484,10 @@ void main() {
         <CashFlowEvent>[],
         onlineEvents: onlineEvents,
       );
-      // A closing record's split is display-only for the legacy row:
-      // editing it or deleting it must never change any opening.
+      // The cash counted map never seeds the online opening: with or
+      // without it the computed chain is identical. Typed online
+      // takes arrive only via onlineClosingAmountsByDay (covered in
+      // online_daily_closing_test.dart).
       expect(withRecords.openingOnline, 700);
       expect(withoutRecords.openingOnline, 700);
     });
@@ -522,6 +529,21 @@ void main() {
       );
       expect(s.openingCash, 0);
       expect(s.openingOnline, 0);
+    });
+
+    test('typed online takes never move the cash chain', () {
+      final s = summarizeDailyCash(
+        dec2,
+        <CashFlowEvent>[],
+        countedClosingsByDay: {dec1: 5000.0},
+        onlineEvents: const <CashFlowEvent>[],
+        onlineClosingAmountsByDay: {dec1: 700.0},
+      );
+      // Cash still follows its counted-closing anchor; the typed
+      // online take feeds only the online opening.
+      expect(s.openingCash, 5000);
+      expect(s.openingOnline, 700);
+      expect(s.closingCash, 5000);
     });
   });
 

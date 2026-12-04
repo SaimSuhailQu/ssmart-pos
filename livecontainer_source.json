@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.30",
+      "version": "2.7.31",
       "versionDate": "2026-12-04",
-      "versionDescription": "Dashboard in plain words: Total Sale with its four parts shown, Total Online, Total Offline, Total Udhaar Khata and Total Expenses. Vendor screens scroll with the keyboard out of the way. Weekly chart now says in plain words what the last 7 days sold.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.30/ssmartpos.ipa",
+      "versionDescription": "Online opening now uses your closing numbers: each earlier day gives its online take, the larger of your typed closing figure and the counted online money, minus what went out online. Dec 3 now opens at Rs. 2,770 with no online outflows on Dec 1 and 2.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.31/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.31 Released!",
+      "identifier": "release-v2.7.31",
+      "caption": "SSmart POS v2.7.31 Update — Online opening now uses your closing numbers: each earlier day's take minus what went out online. Dec 3 opens at Rs. 2,770.",
+      "date": "2026-12-04",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.30 Released!",
       "identifier": "release-v2.7.30",

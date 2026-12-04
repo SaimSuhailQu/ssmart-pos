@@ -4,6 +4,25 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.31] — 2026-12-04
+
+### Online opening now uses your closing numbers
+
+The opening online figure now uses the closing numbers you type.
+Each earlier day in the month gives its online take minus what went
+out online that day, and the days are added up. A day's take is the
+larger of the online figure you typed in that day's closing and the
+online money the app counted from the day's sales and wasool — so
+when the events miss some of your online take, your typed number
+carries the day, and when the app counted more, the counted number
+wins. Online vendor payments, expenses and udhaar given online are
+always subtracted. This replaces the v2.7.29 events-only sum, which
+gave Dec 3 an opening online of Rs. -2,520 because the events did
+not match the typed takes of Rs. 700 (Dec 1) and Rs. 2,070 (Dec 2).
+With no online outflows on those two days, Dec 3 now opens at
+Rs. 2,770. The cash chain, the counted-closing anchor and the Cash
+(Previous Day) rule are untouched.
+
 ## [2.7.30] — 2026-12-04
 
 ### Dashboard in plain words, vendor scroll fixed, weekly chart explained

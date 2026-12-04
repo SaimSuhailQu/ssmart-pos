@@ -1477,6 +1477,7 @@ class FirebaseService {
           dayStart,
           events,
           countedClosingsByDay: countedClosingsByDay(closings!),
+          onlineClosingAmountsByDay: onlineClosingAmountsByDay(closings!),
         ),
       );
     }
@@ -1845,6 +1846,7 @@ class FirebaseService {
             events,
             countedClosingsByDay: countedClosingsByDay(closings!),
             onlineEvents: onlineEvents,
+            onlineClosingAmountsByDay: onlineClosingAmountsByDay(closings!),
           ),
           netSales: netSales,
           // Same day's sales, same attribution as the Copy Note's
