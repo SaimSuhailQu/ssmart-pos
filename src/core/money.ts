@@ -89,14 +89,17 @@ export function compare(a: Money, b: Money): -1 | 0 | 1 {
   return a.minor < b.minor ? -1 : a.minor > b.minor ? 1 : 0;
 }
 
-/** Render for the cashier: "1,499.99". Delegates to the shared formatter. */
+/** Render for the cashier: "1,499" (whole rupees) or "1,499.99" when paisa are present. Delegates to the shared formatter. */
 export function formatMoney(m: Money, opts: { decimals?: number } = {}): string {
   return formatNumber(toMajor(m), opts);
 }
 
-/** Render with currency prefix for receipts/messages: "Rs. 1,499.99". */
+/** Render with currency prefix for receipts/messages: "Rs. 1,499", "-Rs. 1,499" for a negative amount (minus before the prefix). */
 export function formatMoneyWithPrefix(m: Money, prefix = 'Rs. '): string {
-  return `${prefix}${formatMoney(m)}`;
+  const body = formatMoney(m);
+  return body.startsWith('-')
+    ? `-${prefix}${body.slice(1)}`
+    : `${prefix}${body}`;
 }
 
 /** Sum a list of amounts. */
