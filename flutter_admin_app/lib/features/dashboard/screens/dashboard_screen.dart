@@ -90,12 +90,6 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// visible opacity, and the toggle-back restores it by the same path.
   late final Animation<double> _statusClusterAnimation;
 
-  /// Bottom dock (Option A "Slide out"): collapsed to a slim grip strip by
-  /// default; the dock slides up out of the strip on tap. Local state only.
-  bool _dockExpanded = false;
-  late final AnimationController _dockController;
-  late final Animation<double> _dockAnimation;
-
   /// One stable stream instance. getDashboardSalesStream() builds a new
   /// query stream per call, and StreamBuilder resubscribes (re-download)
   /// whenever its stream instance changes — so the stream must NOT be
@@ -144,14 +138,6 @@ class _DashboardScreenState extends State<DashboardScreen>
       parent: _headerController,
       curve: const Interval(0.0, 0.5, curve: Curves.easeOut),
     );
-    _dockController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 250),
-    );
-    _dockAnimation = CurvedAnimation(
-      parent: _dockController,
-      curve: Curves.easeOut,
-    );
     _salesStream = context.read<FirebaseService>().getDashboardSalesStream();
     _itemsBadgeStream =
         context.read<FirebaseService>().getItemsToBringStream();
@@ -190,7 +176,6 @@ class _DashboardScreenState extends State<DashboardScreen>
     WidgetsBinding.instance.removeObserver(this);
     DriveBackupScheduler.unbind();
     _headerController.dispose();
-    _dockController.dispose();
     super.dispose();
   }
 
@@ -234,20 +219,6 @@ class _DashboardScreenState extends State<DashboardScreen>
         _headerController.forward();
       } else {
         _headerController.reverse();
-      }
-    });
-  }
-
-  /// Bottom dock toggle: tapping the grip strip slides the dock up out of
-  /// it (or back down into it). Manual toggle only.
-  void _toggleDock() {
-    unawaited(Haptics.tap());
-    setState(() {
-      _dockExpanded = !_dockExpanded;
-      if (_dockExpanded) {
-        _dockController.forward();
-      } else {
-        _dockController.reverse();
       }
     });
   }
@@ -1734,15 +1705,11 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   /// Bottom-docked action bar: the five icon-only shortcuts (Make Bill /
   /// POS, Quick Entry, Khata, Expenses, Vendors) as a floating pill dock
-  /// ([DashboardDock]), always within thumb reach and never overlapping
-  /// dashboard content — the bar stays in Scaffold layout flow.
+  /// ([DashboardDock]), always visible, always within thumb reach and
+  /// never overlapping dashboard content — the bar stays in Scaffold
+  /// layout flow.
   Widget _buildBottomActionBar() {
-    return DashboardDock(
-      animation: _dockAnimation,
-      expanded: _dockExpanded,
-      onToggle: _toggleDock,
-      onAction: _onDockAction,
-    );
+    return DashboardDock(onAction: _onDockAction);
   }
 
   /// Dock taps navigate away from the dashboard; the pill itself keeps

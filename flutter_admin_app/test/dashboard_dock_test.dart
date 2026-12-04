@@ -5,23 +5,18 @@ import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/dashboard_dock.dart';
 
 /// The floating pill dock, tested in isolation: the dashboard screen
-/// itself needs live Firebase streams, so the dock takes its animation
-/// and callbacks as inputs and is pumped on its own here.
+/// itself needs live Firebase streams, so the dock takes its callback
+/// as an input and is pumped on its own here. The pill is always
+/// visible — there is no collapse mechanism (removed in v2.7.41).
 
 Future<void> _pumpDock(
   WidgetTester tester, {
-  required AnimationController controller,
-  bool expanded = true,
   List<DockAction>? tapped,
-  VoidCallback? onToggle,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
         bottomNavigationBar: DashboardDock(
-          animation: controller.view,
-          expanded: expanded,
-          onToggle: onToggle ?? () {},
           onAction: (action) => tapped?.add(action),
         ),
       ),
@@ -31,23 +26,9 @@ Future<void> _pumpDock(
 }
 
 void main() {
-  late AnimationController controller;
-
-  setUp(() {
-    controller = AnimationController(
-      vsync: const TestVSync(),
-      duration: const Duration(milliseconds: 250),
-    );
-    controller.value = 1.0;
-  });
-
-  tearDown(() {
-    controller.dispose();
-  });
-
   testWidgets('dock renders as a floating pill with side margins',
       (tester) async {
-    await _pumpDock(tester, controller: controller);
+    await _pumpDock(tester);
 
     // The capsule: fully rounded, graphite surface, hairline border,
     // soft drop shadow.
@@ -78,7 +59,7 @@ void main() {
   testWidgets('five actions in order, tapping each fires its action',
       (tester) async {
     final tapped = <DockAction>[];
-    await _pumpDock(tester, controller: controller, tapped: tapped);
+    await _pumpDock(tester, tapped: tapped);
 
     const icons = [
       CupertinoIcons.cart_fill,
@@ -113,7 +94,7 @@ void main() {
 
   testWidgets('press shows the lighter pill, release clears it',
       (tester) async {
-    await _pumpDock(tester, controller: controller);
+    await _pumpDock(tester);
 
     BoxDecoration segmentDecoration(int index) {
       final animated = tester.widget<AnimatedContainer>(
@@ -142,50 +123,26 @@ void main() {
     expect(segmentDecoration(1).color, Colors.transparent);
   });
 
-  testWidgets('collapsed dock ignores taps and grip toggles it',
+  testWidgets('dock is always visible with no collapse affordance',
       (tester) async {
-    var toggles = 0;
-    controller.value = 0.0;
-    await _pumpDock(
-      tester,
-      controller: controller,
-      expanded: false,
-      onToggle: () => toggles++,
-    );
+    final tapped = <DockAction>[];
+    await _pumpDock(tester, tapped: tapped);
 
-    expect(find.text('TAP TO EXPAND'), findsOneWidget);
-    final sizeTransition = tester.widget<SizeTransition>(
-      find.descendant(
-        of: find.byType(DashboardDock),
-        matching: find.byType(SizeTransition),
-      ),
-    );
-    expect(sizeTransition.sizeFactor.value, 0.0);
-    final ignorePointer = tester.widget<IgnorePointer>(
-      find.descendant(
-        of: find.byType(DashboardDock),
-        matching: find.byType(IgnorePointer),
-      ),
-    );
-    expect(ignorePointer.ignoring, isTrue);
+    // No grip, chevron, or collapse/expand label anywhere.
+    expect(find.text('TAP TO COLLAPSE'), findsNothing);
+    expect(find.text('TAP TO EXPAND'), findsNothing);
+    expect(find.byIcon(CupertinoIcons.chevron_up), findsNothing);
+    // No collapse machinery: nothing animates or ignores the dock.
+    expect(find.byType(SizeTransition), findsNothing);
+    expect(find.byType(IgnorePointer), findsNothing);
+    expect(find.byType(FadeTransition), findsNothing);
+    expect(find.byType(SlideTransition), findsNothing);
 
-    await tester.tap(find.text('TAP TO EXPAND'));
-    await tester.pump();
-    expect(toggles, 1);
-  });
-
-  testWidgets('expanded dock shows collapse label and accepts taps',
-      (tester) async {
-    await _pumpDock(tester, controller: controller, expanded: true);
-
-    expect(find.text('TAP TO COLLAPSE'), findsOneWidget);
-    final ignorePointer = tester.widget<IgnorePointer>(
-      find.descendant(
-        of: find.byType(DashboardDock),
-        matching: find.byType(IgnorePointer),
-      ),
-    );
-    expect(ignorePointer.ignoring, isFalse);
+    // The pill and all five actions are present and tappable.
+    expect(find.byKey(const ValueKey('dockPill')), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('dockSegment-0')));
+    await tester.pumpAndSettle();
+    expect(tapped, [DockAction.checkout]);
   });
 
   testWidgets('no overflow at a small viewport', (tester) async {
@@ -196,7 +153,7 @@ void main() {
       tester.view.resetDevicePixelRatio();
     });
 
-    await _pumpDock(tester, controller: controller);
+    await _pumpDock(tester);
     expect(tester.takeException(), isNull);
     expect(find.byIcon(CupertinoIcons.cart_fill), findsOneWidget);
     expect(find.byIcon(CupertinoIcons.cube_box_fill), findsOneWidget);

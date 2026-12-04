@@ -4,6 +4,15 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.41] — 2026-12-04
+
+### The floating pill is always there now
+
+The tap-to-show grip under the dock is gone. The floating pill
+shows all the time, with the same five icons going to the same
+screens, and nothing to collapse or expand. All four build checks
+are green on this version.
+
 ## [2.7.40] — 2026-12-04
 
 ### Pill dock press and tap, each on the piece that works
