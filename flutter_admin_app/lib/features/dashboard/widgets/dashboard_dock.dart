@@ -1,7 +1,9 @@
+import 'dart:async' show unawaited;
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
-import 'package:ssmart_pos_admin/core/widgets/pressable.dart';
+import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 
 /// The five dashboard dock destinations, in dock order.
 ///
@@ -164,23 +166,34 @@ class _DashboardDockState extends State<DashboardDock> {
 
   /// One pill segment: icon only, no label. While the finger is down
   /// the segment fills with a lighter pill (a platinum wash from the
-  /// existing theme, no new hue); on release the highlight clears as
-  /// navigation starts. Press tracking uses a raw [Listener] rather
-  /// than a second gesture detector, so it can never lose the pointer
-  /// to gesture-arena competition with the [Pressable] inside it; the
-  /// existing [Pressable] scale + haptic feedback is kept.
+  /// existing theme, no new hue) and squashes slightly; on release the
+  /// highlight clears as navigation starts.
+  ///
+  /// Press state and the tap live in ONE [GestureDetector] on purpose:
+  /// the previous build wrapped the segment in [Pressable], whose tap
+  /// handler awaits the haptic tick before firing — in the test
+  /// environment that await never resolves, so taps silently never
+  /// fired. The haptic is now fired unawaited and can never stall
+  /// navigation; the squash comes from [AnimatedScale] on the same
+  /// pressed state.
   Widget _dockSegment(int index) {
     final action = DockAction.values[index];
     final pressed = _pressedIndex == index;
     return Tooltip(
       message: action.tooltip,
-      child: Listener(
+      child: GestureDetector(
         behavior: HitTestBehavior.opaque,
-        onPointerDown: (_) => setState(() => _pressedIndex = index),
-        onPointerUp: (_) => setState(() => _pressedIndex = -1),
-        onPointerCancel: (_) => setState(() => _pressedIndex = -1),
-        child: Pressable(
-          onTap: () => widget.onAction(action),
+        onTapDown: (_) => setState(() => _pressedIndex = index),
+        onTapUp: (_) => setState(() => _pressedIndex = -1),
+        onTapCancel: () => setState(() => _pressedIndex = -1),
+        onTap: () {
+          unawaited(Haptics.tap());
+          widget.onAction(action);
+        },
+        child: AnimatedScale(
+          scale: pressed ? 0.96 : 1.0,
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
           child: AnimatedContainer(
             key: ValueKey('dockSegment-$index'),
             duration: const Duration(milliseconds: 120),

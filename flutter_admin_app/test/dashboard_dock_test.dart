@@ -97,9 +97,8 @@ void main() {
     for (var i = 0; i < icons.length; i++) {
       expect(find.byIcon(icons[i]), findsOneWidget);
       expect(find.byTooltip(tooltips[i]), findsOneWidget);
-      // Tap the segment (not the bare icon) and settle, so the
-      // Pressable haptic await inside the tap handler has flushed
-      // before the next tap.
+      // Tap the segment (not the bare icon) and settle, so the press
+      // animations have flushed before the next tap.
       await tester.tap(find.byKey(ValueKey('dockSegment-$i')));
       await tester.pumpAndSettle();
     }
