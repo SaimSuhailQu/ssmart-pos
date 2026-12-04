@@ -36,6 +36,7 @@ class FirebasePaths {
   static String get printRequests => _p('print_requests');
   static String get dailyClosings => _p('daily_closings');
   static String get dailyCashAdjustments => _p('daily_cash_adjustments');
+  static String get cashMovements => _p('cash_movements');
   static String get itemsToBring => _p('items_to_bring');
   // Delete markers: a device deleting a customer writes here first so
   // other devices honor the delete instead of re-uploading a stale copy.

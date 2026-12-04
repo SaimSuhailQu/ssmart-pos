@@ -186,7 +186,190 @@ class DailyCashAdjustment {
   }
 }
 
-/// A single khata ledger entry, as read from `customer_khata/<customerId>`.
+/// A pool transfer or owner draw (Phase 2): money moving BETWEEN the
+/// cash and online pools, or OUT of a pool to the owner. Stored under
+/// `cash_movements` (same shape as `daily_cash_adjustments`: a push-id
+/// node the phone writes and the desktop ingests). [amount] is always
+/// positive; the direction comes from [kind] + [sourcePool].
+///
+/// - [deposit]: Cash → Online. Cash Pool −amount, Online Pool +amount.
+///   (Cash taken to the bank / JazzCash account.)
+/// - [withdrawal]: Online → Cash. Online Pool −amount, Cash Pool +amount.
+/// - [ownerDraw]: money taken by the owner from [sourcePool] ('cash'
+///   or 'online'). That pool −amount, the other untouched.
+///
+/// INVARIANT: a movement NEVER affects totalSale, extraCashSales or
+/// extraOnlineSales. [DayAccounting] is built without movements and
+/// [summarizeDailyCash] folds movement deltas into the carried-forward
+/// balances only — after the day model is built, exactly like drawer
+/// corrections. A movement is not a sale, not Wasool, not an expense.
+enum CashMovementKind { deposit, withdrawal, ownerDraw }
+
+/// Parses a stored movement kind: 'deposit', 'withdrawal',
+/// 'owner_draw' / 'ownerDraw' / 'draw'. Null when unrecognised — the
+/// caller skips the record instead of inventing a direction.
+CashMovementKind? tryParseCashMovementKind(String? raw) {
+  final v = (raw ?? '').trim().toLowerCase();
+  if (v == 'deposit' || v == 'cash_to_online') return CashMovementKind.deposit;
+  if (v == 'withdrawal' || v == 'online_to_cash') {
+    return CashMovementKind.withdrawal;
+  }
+  if (v == 'owner_draw' || v == 'ownerdraw' || v == 'draw') {
+    return CashMovementKind.ownerDraw;
+  }
+  return null;
+}
+
+class CashMovement {
+  final String id;
+  final CashMovementKind kind;
+
+  /// Owner-draw source pool: 'cash' or 'online'. Meaningful only for
+  /// [CashMovementKind.ownerDraw]; deposits always leave cash and
+  /// withdrawals always leave online.
+  final String sourcePool;
+  final double amount;
+  final String note;
+  final String timestamp;
+
+  const CashMovement({
+    required this.id,
+    required this.kind,
+    required this.sourcePool,
+    required this.amount,
+    required this.note,
+    required this.timestamp,
+  });
+
+  /// Null when the stored kind is unrecognised, the amount is not
+  /// positive, or the timestamp cannot be parsed — the stream skips
+  /// such a record rather than guessing its direction.
+  static CashMovement? tryFromMap(
+    String id,
+    Map<dynamic, dynamic> json,
+  ) {
+    final kind = tryParseCashMovementKind(json['kind']?.toString() ??
+        json['type']?.toString());
+    if (kind == null) return null;
+    final raw = json['amount'];
+    final amount = raw is num
+        ? raw.toDouble()
+        : (double.tryParse(raw?.toString() ?? '') ?? 0.0);
+    if (amount <= 0) return null;
+    final timestamp = json['timestamp']?.toString() ?? '';
+    if (cashFlowDay(timestamp) == null) return null;
+    final pool = (json['source_pool']?.toString() ??
+            json['pool']?.toString() ??
+            'cash')
+        .trim()
+        .toLowerCase();
+    return CashMovement(
+      id: id,
+      kind: kind,
+      sourcePool: pool == 'online' ? 'online' : 'cash',
+      amount: amount,
+      note: json['note']?.toString() ?? json['reason']?.toString() ?? '',
+      timestamp: timestamp,
+    );
+  }
+
+  DateTime? get day => cashFlowDay(timestamp);
+}
+
+/// Signed Cash Pool delta of a movement: negative when cash leaves
+/// the drawer (deposit, cash owner draw), positive when cash arrives
+/// (withdrawal), zero for an online owner draw.
+double movementCashDelta(CashMovement m) {
+  switch (m.kind) {
+    case CashMovementKind.deposit:
+      return -m.amount;
+    case CashMovementKind.withdrawal:
+      return m.amount;
+    case CashMovementKind.ownerDraw:
+      return m.sourcePool == 'cash' ? -m.amount : 0.0;
+  }
+}
+
+/// Signed Online Pool delta of a movement: the mirror of
+/// [movementCashDelta]. Zero for a cash owner draw.
+double movementOnlineDelta(CashMovement m) {
+  switch (m.kind) {
+    case CashMovementKind.deposit:
+      return m.amount;
+    case CashMovementKind.withdrawal:
+      return -m.amount;
+    case CashMovementKind.ownerDraw:
+      return m.sourcePool == 'online' ? -m.amount : 0.0;
+  }
+}
+
+/// Plain-English direction label for a movement, for the Daily Cash
+/// "Pool transfers" list.
+String cashMovementDescription(CashMovement m) {
+  switch (m.kind) {
+    case CashMovementKind.deposit:
+      return 'Cash → Online deposit';
+    case CashMovementKind.withdrawal:
+      return 'Online → Cash withdrawal';
+    case CashMovementKind.ownerDraw:
+      return m.sourcePool == 'online'
+          ? 'Owner draw (online)'
+          : 'Owner draw (cash)';
+  }
+}
+
+/// A refund outflow posted onto TODAY's ledger for a bill sold on an
+/// already-closed previous day (Phase 2, item 3a). The refund is
+/// dated the day the money is handed back — never the sale's day —
+/// so the closed day's counted closing figures are never rewritten.
+/// [paymentMethod] is the refunded leg's method ('Cash', 'Bank
+/// Transfer', …): it decides the pool, exactly like a sale leg.
+/// A khata/credit leg moves no pool money and is skipped by the pool
+/// walk (see [refundMovesCash]/[refundMovesOnline]); the goods return
+/// still restocks, and the credit itself is settled on the khata.
+class SaleRefundOutflow {
+  final String saleId;
+  final double amount;
+  final String paymentMethod;
+  final String timestamp;
+  final String note;
+
+  const SaleRefundOutflow({
+    required this.saleId,
+    required this.amount,
+    required this.paymentMethod,
+    required this.timestamp,
+    this.note = '',
+  });
+
+  DateTime? get day => cashFlowDay(timestamp);
+}
+
+/// Whether a refund outflow moves drawer cash (its leg was cash).
+bool refundMovesCash(String? paymentMethod) =>
+    isCashMethod(paymentMethod);
+
+/// Whether a refund outflow moves the online balance (its leg was
+/// online). Disjoint from [refundMovesCash]: no method is both.
+bool refundMovesOnline(String? paymentMethod) =>
+    isOnlineMethod(paymentMethod);
+
+/// Whether refunding/voiding a bill sold on [saleDay] must post onto
+/// TODAY's ledger: the sale day is strictly before [today] and that
+/// day already has a usable Daily Closing record ([closedDays]).
+/// Same-day refunds keep current behaviour (they are NOT
+/// closed-day refunds); a prior day with no closing record is not
+/// a closed day either.
+bool closedDayRefundPostsToToday({
+  required DateTime saleDay,
+  required DateTime today,
+  required Set<DateTime> closedDays,
+}) {
+  final s = DateTime(saleDay.year, saleDay.month, saleDay.day);
+  final t = DateTime(today.year, today.month, today.day);
+  if (!s.isBefore(t)) return false;
+  return closedDays.contains(s);
+}
 /// [saleId] is set only for entries written by a sale (desktop rows carry
 /// the sale id; phone sale entries carry none but are marked by their
 /// 'Khata Bill #…' payment method instead — see [khataEntryMovesCash]).
@@ -311,6 +494,25 @@ class DailyCashSummary {
   final double closingCashBalance;
   final double closingOnlineBalance;
 
+  /// Phase 2 pool movements for this day (see [CashMovement]): the
+  /// signed pool deltas, the count, and the day's movements, newest
+  /// first. Movements fold into the carried-forward balances only —
+  /// never into [DayAccounting], so totalSale is untouched.
+  final double movementCashNet;
+  final double movementOnlineNet;
+  final int movementCount;
+  final List<CashMovement> movementsToday;
+
+  /// Phase 2 closed-day refund outflows posted onto this day (see
+  /// [SaleRefundOutflow]): money handed back today for bills sold on
+  /// already-closed days. They reduce the carried-forward balances
+  /// and [totalOut], never the day model's till check or totalSale.
+  final double refundCashOut;
+  final int refundCashCount;
+  final double refundOnlineOut;
+  final int refundOnlineCount;
+  final List<SaleRefundOutflow> refundsToday;
+
   /// Today's movements, newest first, for the detail list.
   final List<CashFlowEvent> todaysEvents;
 
@@ -376,10 +578,20 @@ class DailyCashSummary {
     this.expectedTillOnline = 0.0,
     this.closingCashBalance = 0.0,
     this.closingOnlineBalance = 0.0,
+    this.movementCashNet = 0.0,
+    this.movementOnlineNet = 0.0,
+    this.movementCount = 0,
+    this.movementsToday = const [],
+    this.refundCashOut = 0.0,
+    this.refundCashCount = 0,
+    this.refundOnlineOut = 0.0,
+    this.refundOnlineCount = 0,
+    this.refundsToday = const [],
   });
 
   double get totalIn => cashSales + khataReceived + adjustmentsIn;
-  double get totalOut => khataLoans + vendorPayments + expenses + adjustmentsOut;
+  double get totalOut =>
+      khataLoans + vendorPayments + expenses + adjustmentsOut + refundCashOut;
   double get net => totalIn - totalOut;
 
   /// The carried-forward cash balance: opening + effective in −
@@ -419,9 +631,13 @@ class DailyCashSummary {
   /// record exists, else the computed carried-forward balance — so a
   /// vendor payment made today automatically reduces tomorrow's cash
   /// unless today's count, taken after the payment, supersedes it.
+  /// Pool movements and closed-day refunds posted today move the
+  /// pools too, so they enter the closed-day figure the same way
+  /// the pool chain does (see [summarizeDailyCash]).
   DateTime get tomorrow => DateTime(day.year, day.month, day.day + 1);
-  double get tomorrowOpeningCash =>
-      hasClosingRecord ? closingCashTake - savedCashOut : closingCashBalance;
+  double get tomorrowOpeningCash => hasClosingRecord
+      ? closingCashTake - savedCashOut + movementCashNet - refundCashOut
+      : closingCashBalance;
 
   /// The TODAY-SCOPED till gap: counted take minus what today's
   /// recorded flows say the till should hold (bills + Wasool −
@@ -724,6 +940,13 @@ DailyCashSummary summarizeDailyCash(
   // Preferred source for the typed takes; the legacy maps above are
   // the fallback when it is absent.
   Map<DateTime, DailyClosingModel>? closingRecordsByDay,
+  // Phase 2 pool movements ([CashMovement]) and closed-day refund
+  // outflows ([SaleRefundOutflow]). They fold into the pool chain
+  // and the carried-forward balances ONLY — [DayAccounting] is built
+  // without them, so totalSale / extra sales can never move. Empty
+  // by default: callers that do not load them get the old figures.
+  List<CashMovement> movements = const [],
+  List<SaleRefundOutflow> refunds = const [],
 }) {
   final dayStart = DateTime(day.year, day.month, day.day);
   final monthStart = DateTime(day.year, day.month, 1);
@@ -892,6 +1115,71 @@ DailyCashSummary summarizeDailyCash(
     return tb.compareTo(ta);
   });
 
+  // Phase 2 pool deltas, per day: movements (signed per pool) and
+  // closed-day refund outflows (cash/online amounts handed back).
+  // Movements and refunds dated in an earlier month never enter
+  // this month's chain, and later days are ignored — the same
+  // month-boundary rule as the event walks above. Today's figures
+  // are kept apart for the carried-forward balances below.
+  final movementCashByDay = <DateTime, double>{};
+  final movementOnlineByDay = <DateTime, double>{};
+  final refundCashByDay = <DateTime, double>{};
+  final refundOnlineByDay = <DateTime, double>{};
+  final movementsToday = <CashMovement>[];
+  final refundsToday = <SaleRefundOutflow>[];
+  var movementCashNet = 0.0;
+  var movementOnlineNet = 0.0;
+  var refundCashOut = 0.0;
+  var refundCashCount = 0;
+  var refundOnlineOut = 0.0;
+  var refundOnlineCount = 0;
+  for (final m in movements) {
+    final d = m.day;
+    if (d == null || _isBeforeDay(d, monthStart)) continue;
+    final cashDelta = movementCashDelta(m);
+    final onlineDelta = movementOnlineDelta(m);
+    if (_isSameDay(d, dayStart)) {
+      movementsToday.add(m);
+      movementCashNet += cashDelta;
+      movementOnlineNet += onlineDelta;
+    } else if (_isBeforeDay(d, dayStart)) {
+      hasHistory = true;
+      movementCashByDay[d] =
+          (movementCashByDay[d] ?? 0.0) + cashDelta;
+      movementOnlineByDay[d] =
+          (movementOnlineByDay[d] ?? 0.0) + onlineDelta;
+    }
+  }
+  for (final r in refunds) {
+    final d = r.day;
+    if (d == null || r.amount <= 0 || _isBeforeDay(d, monthStart)) {
+      continue;
+    }
+    final movesCash = refundMovesCash(r.paymentMethod);
+    final movesOnline = refundMovesOnline(r.paymentMethod);
+    if (_isSameDay(d, dayStart)) {
+      refundsToday.add(r);
+      if (movesCash) {
+        refundCashOut += r.amount;
+        refundCashCount++;
+      }
+      if (movesOnline) {
+        refundOnlineOut += r.amount;
+        refundOnlineCount++;
+      }
+    } else if (_isBeforeDay(d, dayStart)) {
+      hasHistory = true;
+      if (movesCash) {
+        refundCashByDay[d] = (refundCashByDay[d] ?? 0.0) + r.amount;
+      }
+      if (movesOnline) {
+        refundOnlineByDay[d] = (refundOnlineByDay[d] ?? 0.0) + r.amount;
+      }
+    }
+  }
+  movementsToday.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+  refundsToday.sort((a, b) => b.timestamp.compareTo(a.timestamp));
+
   // Typed takes per day: the latest Daily Closing record for the
   // day, via the records map when provided, else the legacy take
   // maps. A day is closed only when its record carries a usable
@@ -928,9 +1216,18 @@ DailyCashSummary summarizeDailyCash(
   // The pool chain: every earlier day in this month contributes —
   // a closed day its typed take minus its saved-cash outflows, an
   // unclosed day its computed net. An earlier closing record is
-  // history even when the day has no events.
+  // history even when the day has no events. Pool movements and
+  // closed-day refunds dated on an earlier day move the pools
+  // whether or not that day is closed: a typed take anchors the
+  // day's SALES, not money moved after the count, so the deltas are
+  // added on top of the take (never folded into it, never lost).
   var opening = 0.0;
-  final poolDays = <DateTime>{...netsByDay.keys, ...savedOutByDay.keys};
+  final poolDays = <DateTime>{
+    ...netsByDay.keys,
+    ...savedOutByDay.keys,
+    ...movementCashByDay.keys,
+    ...refundCashByDay.keys,
+  };
   for (final entry in takesByDay.entries) {
     if (_isBeforeDay(entry.key, dayStart) &&
         !_isBeforeDay(entry.key, monthStart)) {
@@ -940,10 +1237,13 @@ DailyCashSummary summarizeDailyCash(
   }
   for (final d in poolDays) {
     final take = takesByDay[d];
+    final moveDelta = movementCashByDay[d] ?? 0.0;
+    final refundDelta = refundCashByDay[d] ?? 0.0;
     if (take != null) {
-      opening += take.cash - (savedOutByDay[d] ?? 0.0);
+      opening +=
+          take.cash - (savedOutByDay[d] ?? 0.0) + moveDelta - refundDelta;
     } else {
-      opening += netsByDay[d] ?? 0.0;
+      opening += (netsByDay[d] ?? 0.0) + moveDelta - refundDelta;
     }
   }
 
@@ -952,24 +1252,33 @@ DailyCashSummary summarizeDailyCash(
   // outflows, an unclosed day its computed online in minus its
   // outflows. The walk runs only when the caller provided the online
   // event list; without it the online figures stay zero (the drawer
-  // view's contract).
+  // view's contract). Movement and refund deltas enter the same way
+  // as on the cash side, so a deposit made on an earlier day is
+  // already in today's opening online.
   var openingOnline = 0.0;
   if (onlineEvents != null) {
     final days = <DateTime>{
       ...onlineInByDay.keys,
       ...onlineOutByDay.keys,
       ...takesByDay.keys,
+      ...movementOnlineByDay.keys,
+      ...refundOnlineByDay.keys,
     };
     for (final d in days) {
       if (!_isBeforeDay(d, dayStart) || _isBeforeDay(d, monthStart)) {
         continue;
       }
       final take = takesByDay[d];
+      final moveDelta = movementOnlineByDay[d] ?? 0.0;
+      final refundDelta = refundOnlineByDay[d] ?? 0.0;
       if (take != null) {
-        openingOnline += take.online - (onlineOutByDay[d] ?? 0.0);
-      } else {
         openingOnline +=
-            (onlineInByDay[d] ?? 0.0) - (onlineOutByDay[d] ?? 0.0);
+            take.online - (onlineOutByDay[d] ?? 0.0) + moveDelta - refundDelta;
+      } else {
+        openingOnline += (onlineInByDay[d] ?? 0.0) -
+            (onlineOutByDay[d] ?? 0.0) +
+            moveDelta -
+            refundDelta;
       }
     }
   }
@@ -1055,10 +1364,26 @@ DailyCashSummary summarizeDailyCash(
     expectedTillOnline: accounting.expectedTillOnline,
     // Drawer corrections are count adjustments, not flows: they move
     // the carried-forward balance but never the till check or the
-    // pool identity.
-    closingCashBalance:
-        accounting.closingCashBalance + adjustmentsIn - adjustmentsOut,
-    closingOnlineBalance: accounting.closingOnlineBalance,
+    // pool identity. Pool movements and closed-day refunds are the
+    // same kind of post-model balance movement: they move the pools
+    // without ever entering [DayAccounting], so totalSale and the
+    // extra-sales recovery cannot move.
+    closingCashBalance: accounting.closingCashBalance +
+        adjustmentsIn -
+        adjustmentsOut +
+        movementCashNet -
+        refundCashOut,
+    closingOnlineBalance:
+        accounting.closingOnlineBalance + movementOnlineNet - refundOnlineOut,
+    movementCashNet: movementCashNet,
+    movementOnlineNet: movementOnlineNet,
+    movementCount: movementsToday.length,
+    movementsToday: movementsToday,
+    refundCashOut: refundCashOut,
+    refundCashCount: refundCashCount,
+    refundOnlineOut: refundOnlineOut,
+    refundOnlineCount: refundOnlineCount,
+    refundsToday: refundsToday,
   );
 }
 
@@ -1404,6 +1729,68 @@ DateTime? closingDateKeyDay(String dateKey) {
   return DateTime(y, m, d);
 }
 
+/// Asia/Karachi is UTC+05:00 year-round (Pakistan has no daylight
+/// saving), so the PKT business day is a fixed offset from UTC —
+/// never the device's local zone, which may be set anywhere. All
+/// helpers here take a UTC instant and return PKT wall-clock
+/// values (a [DateTime] whose fields ARE the PKT date/time, in the
+/// local constructor's sense). Pure: no clock reads, fully
+/// unit-testable.
+const Duration pktUtcOffset = Duration(hours: 5);
+
+/// The PKT wall clock for a UTC instant.
+DateTime pktWallClock(DateTime utcNow) =>
+    utcNow.toUtc().add(pktUtcOffset);
+
+/// The PKT business day (local calendar day) containing [utcNow].
+DateTime pktBusinessDay(DateTime utcNow) {
+  final pkt = pktWallClock(utcNow);
+  return DateTime(pkt.year, pkt.month, pkt.day);
+}
+
+/// How long until the next PKT midnight, from [utcNow]. The
+/// dashboard's rollover timer sleeps for this long, then re-derives
+/// the business day and re-arms itself for the following midnight.
+Duration durationUntilNextPktMidnight(DateTime utcNow) {
+  final today = pktBusinessDay(utcNow);
+  final nextMidnightPkt = today.add(const Duration(days: 1));
+  final nextMidnightUtc = DateTime.utc(
+    nextMidnightPkt.year,
+    nextMidnightPkt.month,
+    nextMidnightPkt.day,
+  ).subtract(pktUtcOffset);
+  final wait = nextMidnightUtc.difference(utcNow.toUtc());
+  // Never arm a zero/negative timer: a clock that jumped past
+  // midnight re-fires immediately and re-derives the day.
+  return wait.isNegative || wait == Duration.zero
+      ? const Duration(seconds: 1)
+      : wait;
+}
+
+/// True between 00:00 (inclusive) and 03:00 (exclusive) PKT: the
+/// late-closing window, when a closing saved "tonight" usually
+/// belongs to yesterday.
+bool isLateClosingWindowPkt(DateTime pktNow) => pktNow.hour < 3;
+
+/// The day a fresh "+ Add" Daily Closing should offer when opened
+/// late at night: YESTERDAY (PKT), but only when the shop is in the
+/// late-closing window AND yesterday has no usable Daily Closing
+/// record yet. Null in every other case — at/after 03:00, or when
+/// yesterday is already closed — so the prompt can never steer a
+/// closing onto a date that already has one. Callers pass
+/// [DateTime.now().toUtc()]; the decision itself is pure.
+DateTime? lateClosingPromptDay({
+  required DateTime nowUtc,
+  required List<DailyClosingModel> closings,
+}) {
+  final pkt = pktWallClock(nowUtc);
+  if (!isLateClosingWindowPkt(pkt)) return null;
+  final yesterday =
+      DateTime(pkt.year, pkt.month, pkt.day).subtract(const Duration(days: 1));
+  if (closedDays(closings).contains(yesterday)) return null;
+  return yesterday;
+}
+
 /// The latest day with any drawer activity: the newest cash-flow event
 /// day or Daily Closing date, whichever is later. Null when there is
 /// nothing at all (fresh shop, no records yet).
@@ -1488,8 +1875,14 @@ class MonthCashSummary {
 MonthCashSummary summarizeMonthCash(
   DateTime month,
   List<CashFlowEvent> allEvents,
-  List<DailyClosingModel> closings,
-) {
+  List<DailyClosingModel> closings, {
+  // Phase 2: the cash-pool leg of movements and closed-day refunds
+  // folds into the month's cash in/out (a deposit is cash out of the
+  // month's drawer, a withdrawal is cash in). Online legs never
+  // enter this cash-only summary.
+  List<CashMovement> movements = const [],
+  List<SaleRefundOutflow> refunds = const [],
+}) {
   final monthStart = DateTime(month.year, month.month, 1);
   final nextMonth = month.month == 12
       ? DateTime(month.year + 1, 1, 1)
@@ -1514,6 +1907,32 @@ MonthCashSummary summarizeMonthCash(
     } else {
       cashOut += -s;
     }
+  }
+
+  for (final m in movements) {
+    final d = m.day;
+    if (d == null) continue;
+    if (_isBeforeDay(d, monthStart) || !_isBeforeDay(d, nextMonth)) {
+      continue;
+    }
+    hasActivity = true;
+    final delta = movementCashDelta(m);
+    if (delta >= 0) {
+      cashIn += delta;
+    } else {
+      cashOut += -delta;
+    }
+  }
+
+  for (final r in refunds) {
+    final d = r.day;
+    if (d == null || r.amount <= 0) continue;
+    if (_isBeforeDay(d, monthStart) || !_isBeforeDay(d, nextMonth)) {
+      continue;
+    }
+    if (!refundMovesCash(r.paymentMethod)) continue;
+    hasActivity = true;
+    cashOut += r.amount;
   }
 
   DailyClosingModel? latest;

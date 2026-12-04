@@ -1462,6 +1462,68 @@ class FirebaseService {
     });
   }
 
+  /// Live stream of pool transfers / owner draws (see daily_cash.dart).
+  /// An empty node yields an empty list, never an error. Records with
+  /// an unrecognised kind or a non-positive amount are skipped — the
+  /// direction must never be guessed. Until the `cash_movements`
+  /// rules line is deployed the read is refused and callers degrade
+  /// to "no movements", exactly like the corrections node.
+  Stream<List<CashMovement>> getCashMovementsStream() {
+    return _database.ref(FirebasePaths.cashMovements).onValue.map((event) {
+      final data = event.snapshot.value;
+      if (data == null) return <CashMovement>[];
+      final out = <CashMovement>[];
+      if (data is Map) {
+        data.forEach((key, value) {
+          if (value is Map) {
+            final m = CashMovement.tryFromMap(
+              key.toString(),
+              Map<dynamic, dynamic>.from(value),
+            );
+            if (m != null) out.add(m);
+          }
+        });
+      } else if (data is List) {
+        for (var i = 0; i < data.length; i++) {
+          final value = data[i];
+          if (value is Map) {
+            final m = CashMovement.tryFromMap(
+              i.toString(),
+              Map<dynamic, dynamic>.from(value),
+            );
+            if (m != null) out.add(m);
+          }
+        }
+      }
+      return out;
+    });
+  }
+
+  /// Save a pool transfer / owner draw for [day]. [amount] must be
+  /// positive. The timestamp is noon local on [day], so the movement
+  /// buckets to that day under the UTC-to-local rule every other
+  /// writer uses. [sourcePool] is 'cash' or 'online' and is only
+  /// meaningful for owner draws. Throws when the write is refused
+  /// (e.g. the database rules for the new node have not been
+  /// deployed yet) — the caller surfaces it.
+  Future<void> addCashMovement({
+    required DateTime day,
+    required CashMovementKind kind,
+    required String sourcePool,
+    required double amount,
+    required String note,
+  }) async {
+    final at = DateTime(day.year, day.month, day.day, 12);
+    await _database.ref(FirebasePaths.cashMovements).push().set({
+      'kind': kind.name,
+      'source_pool': sourcePool,
+      'amount': amount,
+      'note': note,
+      'timestamp': at.toIso8601String(),
+      'logged_by': 'Mobile Admin',
+    });
+  }
+
   /// One-shot snapshot of the business collections for a full-data
   /// backup export. Licensing, user and session nodes are deliberately
   /// NOT included: a backup file gets shared around, and those nodes
@@ -1480,6 +1542,7 @@ class FirebaseService {
       'daily_closings': FirebasePaths.dailyClosings,
       'items_to_bring': FirebasePaths.itemsToBring,
       'daily_cash_adjustments': FirebasePaths.dailyCashAdjustments,
+      'cash_movements': FirebasePaths.cashMovements,
       // Delete markers: without them a restored snapshot could bring
       // back customers and khata entries that were deleted on purpose.
       'deleted_customers': FirebasePaths.deletedCustomers,
@@ -1506,6 +1569,7 @@ class FirebaseService {
     List<CustomerModel>? customers;
     List<DailyClosingModel>? closings;
     List<DailyCashAdjustment>? adjustments;
+    List<CashMovement>? movements;
     var started = false;
     final subscriptions = <StreamSubscription>[];
 
@@ -1552,6 +1616,7 @@ class FirebaseService {
           onlineEvents: onlineEvents,
           onlineClosingAmountsByDay: onlineClosingAmountsByDay(closings!),
           closingRecordsByDay: latestClosingsByDay(closings!),
+          movements: movements!,
         ),
       );
     }
@@ -1564,6 +1629,7 @@ class FirebaseService {
           customers == null ||
           closings == null ||
           adjustments == null ||
+          movements == null ||
           controller.isClosed) {
         return;
       }
@@ -1707,6 +1773,20 @@ class FirebaseService {
             emitIfReady();
           },
         ),
+        getCashMovementsStream().listen(
+          (v) {
+            movements = v;
+            emitIfReady();
+          },
+          // Same degrade as the corrections node: a refused
+          // cash_movements node (rules not deployed yet) means "no
+          // movements", never a hung stream.
+          onError: (e) {
+            print('Daily cash movements stream error: $e');
+            movements = [];
+            emitIfReady();
+          },
+        ),
       ]);
     };
     controller.onCancel = () async {
@@ -1725,6 +1805,7 @@ class FirebaseService {
       customers = null;
       closings = null;
       adjustments = null;
+      movements = null;
       final toCancel = subscriptions.toList();
       subscriptions.clear();
       for (final s in toCancel) {
@@ -1755,6 +1836,7 @@ class FirebaseService {
     List<CustomerModel>? customers;
     List<DailyClosingModel>? closings;
     List<DailyCashAdjustment>? adjustments;
+    List<CashMovement>? movements;
     var started = false;
     final subscriptions = <StreamSubscription>[];
 
@@ -1795,6 +1877,7 @@ class FirebaseService {
           onlineEvents: onlineEvents,
           onlineClosingAmountsByDay: onlineClosingAmountsByDay(closings!),
           closingRecordsByDay: latestClosingsByDay(closings!),
+          movements: movements!,
         ),
       );
     }
@@ -1807,6 +1890,7 @@ class FirebaseService {
           customers == null ||
           closings == null ||
           adjustments == null ||
+          movements == null ||
           controller.isClosed) {
         return;
       }
@@ -1929,6 +2013,20 @@ class FirebaseService {
             emitIfReady();
           },
         ),
+        getCashMovementsStream().listen(
+          (v) {
+            movements = v;
+            emitIfReady();
+          },
+          // Same degrade as the corrections node: a refused
+          // cash_movements node (rules not deployed yet) means "no
+          // movements", never a hung stream.
+          onError: (e) {
+            print('Daily cash detail movements stream error: $e');
+            movements = [];
+            emitIfReady();
+          },
+        ),
       ]);
     };
     controller.onCancel = () async {
@@ -1942,6 +2040,7 @@ class FirebaseService {
       customers = null;
       closings = null;
       adjustments = null;
+      movements = null;
       final toCancel = subscriptions.toList();
       subscriptions.clear();
       for (final s in toCancel) {
@@ -2069,6 +2168,7 @@ class FirebaseService {
     List<CustomerModel>? customers;
     List<DailyClosingModel>? closings;
     List<DailyCashAdjustment>? adjustments;
+    List<CashMovement>? movements;
     var started = false;
     final subscriptions = <StreamSubscription>[];
 
@@ -2139,6 +2239,7 @@ class FirebaseService {
             onlineEvents: onlineEvents,
             onlineClosingAmountsByDay: onlineClosingAmountsByDay(closings!),
             closingRecordsByDay: latestClosingsByDay(closings!),
+          movements: movements!,
           ),
           netSales: netSales,
           // Same day's sales, same attribution as the Copy Note's
@@ -2179,6 +2280,7 @@ class FirebaseService {
           customers == null ||
           closings == null ||
           adjustments == null ||
+          movements == null ||
           controller.isClosed) {
         return;
       }
@@ -2298,6 +2400,20 @@ class FirebaseService {
             emitIfReady();
           },
         ),
+        getCashMovementsStream().listen(
+          (v) {
+            movements = v;
+            emitIfReady();
+          },
+          // Same degrade as the corrections node: a refused
+          // cash_movements node (rules not deployed yet) means "no
+          // movements", never a hung stream.
+          onError: (e) {
+            print('Latest closing movements stream error: $e');
+            movements = [];
+            emitIfReady();
+          },
+        ),
       ]);
     };
     controller.onCancel = () async {
@@ -2313,6 +2429,7 @@ class FirebaseService {
       customers = null;
       closings = null;
       adjustments = null;
+      movements = null;
       final toCancel = subscriptions.toList();
       subscriptions.clear();
       for (final s in toCancel) {
@@ -2336,6 +2453,7 @@ class FirebaseService {
     List<CustomerModel>? customers;
     List<DailyClosingModel>? closings;
     List<DailyCashAdjustment>? adjustments;
+    List<CashMovement>? movements;
     var started = false;
     final subscriptions = <StreamSubscription>[];
 
@@ -2361,7 +2479,12 @@ class FirebaseService {
         customerNames: names,
         adjustments: adjustments!,
       );
-      final summary = summarizeMonthCash(monthStart, events, closings!);
+      final summary = summarizeMonthCash(
+        monthStart,
+        events,
+        closings!,
+        movements: movements!,
+      );
       controller.add(summary.hasActivity ? summary : null);
     }
 
@@ -2373,6 +2496,7 @@ class FirebaseService {
           customers == null ||
           closings == null ||
           adjustments == null ||
+          movements == null ||
           controller.isClosed) {
         return;
       }
@@ -2492,6 +2616,20 @@ class FirebaseService {
             emitIfReady();
           },
         ),
+        getCashMovementsStream().listen(
+          (v) {
+            movements = v;
+            emitIfReady();
+          },
+          // Same degrade as the corrections node: a refused
+          // cash_movements node (rules not deployed yet) means "no
+          // movements", never a hung stream.
+          onError: (e) {
+            print('Month cash movements stream error: $e');
+            movements = [];
+            emitIfReady();
+          },
+        ),
       ]);
     };
     controller.onCancel = () async {
@@ -2510,6 +2648,7 @@ class FirebaseService {
       customers = null;
       closings = null;
       adjustments = null;
+      movements = null;
       final toCancel = subscriptions.toList();
       subscriptions.clear();
       for (final s in toCancel) {

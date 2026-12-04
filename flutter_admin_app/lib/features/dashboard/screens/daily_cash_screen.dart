@@ -128,6 +128,11 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
         backgroundColor: GraphiteTheme.screenBase,
         actions: [
           IconButton(
+            icon: const Icon(CupertinoIcons.repeat),
+            tooltip: 'Pool transfer / owner draw',
+            onPressed: _showMovementDialog,
+          ),
+          IconButton(
             icon: const Icon(CupertinoIcons.plus_circle),
             tooltip: 'Adjust drawer cash',
             onPressed: _showAdjustDialog,
@@ -399,6 +404,15 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                     countLabel: 'entries',
                     out: true,
                   ),
+                if (s.refundCashCount > 0)
+                  _flowRow(
+                    'Refunds (closed-day bills)',
+                    s.refundCashOut,
+                    count: s.refundCashCount,
+                    countLabel: 'refunds',
+                    subtitle: 'Handed back today — yesterday\'s closing untouched',
+                    out: true,
+                  ),
                 const Divider(color: GraphiteTheme.cardBorder),
                 _flowRow('Total out', s.totalOut, bold: true, out: true),
               ],
@@ -470,6 +484,16 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                   countLabel: 'entries',
                   out: true,
                 ),
+                if (s.refundOnlineCount > 0)
+                  _flowRow(
+                    'Refunds (closed-day bills)',
+                    s.refundOnlineOut,
+                    count: s.refundOnlineCount,
+                    countLabel: 'refunds',
+                    subtitle:
+                        'Handed back today — yesterday\'s closing untouched',
+                    out: true,
+                  ),
                 const Divider(color: GraphiteTheme.cardBorder),
                 _flowRow(
                   'Total out',
@@ -506,6 +530,10 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
               ],
             ),
           ),
+          if (s.movementCount > 0 || s.refundsToday.isNotEmpty) ...[
+            const SizedBox(height: AppTheme.spacingM),
+            _buildMovementsCard(s),
+          ],
           if (s.countedClosing != null) ...[
             const SizedBox(height: AppTheme.spacingM),
             _buildCountedCard(s),
@@ -602,6 +630,162 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
           ),
         ],
       ],
+    );
+  }
+
+  /// Pool transfers / owner draws for this day, plus any closed-day
+  /// refunds posted onto it. Movements move money between the pools
+  /// (or out to the owner) and never change the day's Total Sale;
+  /// refunds hand money back for bills sold on already-closed days
+  /// without rewriting those days' counted closings.
+  Widget _buildMovementsCard(DailyCashSummary s) {
+    String signed(double v) =>
+        '${v >= 0 ? '+' : '−'}${_money(v.abs())}';
+    return _card(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (s.movementCount > 0) ...[
+            Text(
+              'POOL TRANSFERS · THIS DAY',
+              style: GraphiteTheme.metricLabel,
+            ),
+            const SizedBox(height: 8),
+            ...s.movementsToday.map((m) {
+              final cashDelta = movementCashDelta(m);
+              final onlineDelta = movementOnlineDelta(m);
+              final note = m.note;
+              final time = cashFlowTimeLabel(m.timestamp);
+              final detail = [
+                if (time.isNotEmpty) time,
+                if (note.isNotEmpty) note,
+              ].join(' · ');
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    const Icon(
+                      CupertinoIcons.repeat,
+                      color: AppTheme.primaryCyan,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            cashMovementDescription(m),
+                            style: const TextStyle(
+                              color: GraphiteTheme.platinumLight,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (detail.isNotEmpty)
+                            Text(
+                              detail,
+                              style: const TextStyle(
+                                color: GraphiteTheme.slate,
+                                fontSize: 11,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                      children: [
+                        if (cashDelta != 0)
+                          Text(
+                            'Cash ${signed(cashDelta)}',
+                            style: TextStyle(
+                              color: cashDelta >= 0
+                                  ? AppTheme.successGreen
+                                  : GraphiteTheme.redAccent,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                        if (onlineDelta != 0)
+                          Text(
+                            'Online ${signed(onlineDelta)}',
+                            style: TextStyle(
+                              color: onlineDelta >= 0
+                                  ? AppTheme.successGreen
+                                  : GraphiteTheme.redAccent,
+                              fontWeight: FontWeight.bold,
+                              fontSize: 12.5,
+                            ),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            }),
+            const Divider(color: GraphiteTheme.cardBorder),
+            _flowRow('Cash pool net', s.movementCashNet, signed: true),
+            _flowRow('Online pool net', s.movementOnlineNet, signed: true),
+          ],
+          if (s.refundsToday.isNotEmpty) ...[
+            if (s.movementCount > 0) const SizedBox(height: 12),
+            Text(
+              'CLOSED-DAY REFUNDS · POSTED TODAY',
+              style: GraphiteTheme.metricLabel,
+            ),
+            const SizedBox(height: 8),
+            ...s.refundsToday.map((r) {
+              final time = cashFlowTimeLabel(r.timestamp);
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Row(
+                  children: [
+                    const Icon(
+                      CupertinoIcons.arrow_uturn_left,
+                      color: GraphiteTheme.redAccent,
+                      size: 16,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Refund · Sale #${r.saleId}',
+                            style: const TextStyle(
+                              color: GraphiteTheme.platinumLight,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            '${displayPaymentMethod(r.paymentMethod)}'
+                            '${time.isNotEmpty ? ' · $time' : ''}'
+                            '${r.note.isNotEmpty ? ' · ${r.note}' : ''}',
+                            style: const TextStyle(
+                              color: GraphiteTheme.slate,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Text(
+                      '−${_money(r.amount)}',
+                      style: const TextStyle(
+                        color: GraphiteTheme.redAccent,
+                        fontWeight: FontWeight.bold,
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }),
+          ],
+        ],
+      ),
     );
   }
 
@@ -918,6 +1102,248 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
     );
   }
 
+
+  /// Pool transfer / owner draw: moves money between the Cash and
+  /// Online pools, or out of one pool to the owner. The movement
+  /// lands on the selected day, carries forward into every later
+  /// day's pool balances, and NEVER changes the day's Total Sale.
+  Future<void> _showMovementDialog() async {
+    final amountCtrl = TextEditingController();
+    final noteCtrl = TextEditingController();
+    var kind = CashMovementKind.deposit;
+    var sourcePool = 'cash';
+
+    String effectText(double amount) {
+      final money = _money(amount);
+      switch (kind) {
+        case CashMovementKind.deposit:
+          return 'Move $money from the Cash Pool to the Online Pool.';
+        case CashMovementKind.withdrawal:
+          return 'Move $money from the Online Pool to the Cash Pool.';
+        case CashMovementKind.ownerDraw:
+          return sourcePool == 'online'
+              ? 'Take $money out of the Online Pool (owner draw).'
+              : 'Take $money out of the Cash Pool (owner draw).';
+      }
+    }
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surfaceDark,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => Padding(
+          padding: EdgeInsets.only(
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
+            top: 20,
+            left: 20,
+            right: 20,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Pool transfer · ${_dateLabel(_selectedDate)}',
+                      style: GraphiteTheme.bodyStrong.copyWith(fontSize: 16),
+                    ),
+                    IconButton(
+                      icon: const Icon(CupertinoIcons.xmark_circle,
+                          color: GraphiteTheme.slate),
+                      onPressed: () => Navigator.pop(ctx, false),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  'Move money between the cash drawer and online accounts, or take an owner draw. The movement applies to this day, carries forward into later days\' pool balances, and never changes the day\'s Total Sale.',
+                  style: TextStyle(color: GraphiteTheme.slate, fontSize: 12.5),
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Cash → Online deposit'),
+                      selected: kind == CashMovementKind.deposit,
+                      selectedColor:
+                          AppTheme.primaryCyan.withValues(alpha: 0.3),
+                      onSelected: (_) =>
+                          setSheetState(() => kind = CashMovementKind.deposit),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Online → Cash withdrawal'),
+                      selected: kind == CashMovementKind.withdrawal,
+                      selectedColor:
+                          AppTheme.primaryCyan.withValues(alpha: 0.3),
+                      onSelected: (_) => setSheetState(
+                          () => kind = CashMovementKind.withdrawal),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Owner draw'),
+                      selected: kind == CashMovementKind.ownerDraw,
+                      selectedColor:
+                          GraphiteTheme.errorRed.withValues(alpha: 0.3),
+                      onSelected: (_) => setSheetState(
+                          () => kind = CashMovementKind.ownerDraw),
+                    ),
+                  ],
+                ),
+                if (kind == CashMovementKind.ownerDraw) ...[
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      ChoiceChip(
+                        label: const Text('From cash'),
+                        selected: sourcePool == 'cash',
+                        selectedColor:
+                            AppTheme.successGreen.withValues(alpha: 0.3),
+                        onSelected: (_) =>
+                            setSheetState(() => sourcePool = 'cash'),
+                      ),
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        label: const Text('From online'),
+                        selected: sourcePool == 'online',
+                        selectedColor:
+                            AppTheme.successGreen.withValues(alpha: 0.3),
+                        onSelected: (_) =>
+                            setSheetState(() => sourcePool = 'online'),
+                      ),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: amountCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  style: const TextStyle(color: AppTheme.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Amount (Rs.)',
+                    prefixIcon: Icon(CupertinoIcons.money_dollar),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: noteCtrl,
+                  textCapitalization: TextCapitalization.sentences,
+                  style: const TextStyle(color: AppTheme.textPrimary),
+                  decoration: const InputDecoration(
+                    labelText: 'Note (e.g. bank deposit, owner draw)',
+                    prefixIcon: Icon(CupertinoIcons.pencil),
+                  ),
+                ),
+                const SizedBox(height: 24),
+                SizedBox(
+                  width: double.infinity,
+                  height: 48,
+                  child: ElevatedButton(
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: AppTheme.primaryCyan,
+                      foregroundColor: Colors.black,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                    ),
+                    onPressed: () async {
+                      final amount =
+                          double.tryParse(amountCtrl.text.trim()) ?? 0;
+                      if (amount <= 0) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Enter an amount greater than zero.'),
+                            backgroundColor: AppTheme.errorRed,
+                          ),
+                        );
+                        return;
+                      }
+                      final note = noteCtrl.text.trim();
+                      final confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (dialogCtx) => AlertDialog(
+                          backgroundColor: AppTheme.surfaceDark,
+                          title: const Text('Save this movement?'),
+                          content: Text(
+                            '${effectText(amount)}\n\n'
+                            'Date: ${_dateLabel(_selectedDate)}'
+                            '${note.isNotEmpty ? '\nNote: $note' : ''}\n\n'
+                            'Total Sale is not changed by a transfer or an owner draw.',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () =>
+                                  Navigator.pop(dialogCtx, false),
+                              child: const Text('Go back'),
+                            ),
+                            ElevatedButton(
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: AppTheme.primaryCyan,
+                                foregroundColor: Colors.black,
+                              ),
+                              onPressed: () =>
+                                  Navigator.pop(dialogCtx, true),
+                              child: const Text('Save movement'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirmed != true) return;
+                      try {
+                        await context
+                            .read<FirebaseService>()
+                            .addCashMovement(
+                              day: _selectedDate,
+                              kind: kind,
+                              sourcePool: sourcePool,
+                              amount: amount,
+                              note: note,
+                            );
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                      } catch (e) {
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              'Could not save the movement: $e. If the database rules have not been deployed yet, deploy database.rules.json first.',
+                            ),
+                            backgroundColor: AppTheme.errorRed,
+                            duration: const Duration(seconds: 6),
+                          ),
+                        );
+                      }
+                    },
+                    child: const Text(
+                      'Save movement',
+                      style:
+                          TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Pool movement saved.'),
+          backgroundColor: AppTheme.successGreen,
+        ),
+      );
+    }
+  }
 
   /// Manual drawer correction: trues the computed cash up when the
   /// drawer held float before records began, or cash was taken home

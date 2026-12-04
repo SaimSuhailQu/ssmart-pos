@@ -1,4 +1,4 @@
-import 'dart:async' show unawaited;
+import 'dart:async' show Timer, unawaited;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -116,6 +116,16 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// instance, created once, same reason as above.
   late final Stream<DashboardInputs> _dashboardInputsStream;
 
+  /// The PKT business day the screen is currently showing, and the
+  /// timer that fires at the next PKT midnight. A session left open
+  /// overnight must roll "Today" forward on its own (see
+  /// [_refreshBusinessDayIfChanged]): the sales window and every
+  /// "today" label are derived from the clock at build time, but the
+  /// sales stream instance is created once, so without this refresh
+  /// the hero would keep showing yesterday. Cancelled in [dispose].
+  late DateTime _pktBusinessDay;
+  Timer? _midnightTimer;
+
   @override
   void initState() {
     super.initState();
@@ -160,6 +170,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     WidgetsBinding.instance.addObserver(this);
     DriveBackupScheduler.bind(context.read<FirebaseService>());
     unawaited(DriveBackupScheduler.maybeNightly());
+    _pktBusinessDay = pktBusinessDay(DateTime.now().toUtc());
+    _scheduleMidnightTimer();
 
     // Claim master ownership for the UID-locked database rules
     // (first write wins; a no-op when already claimed). The phone is
@@ -173,6 +185,7 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   @override
   void dispose() {
+    _midnightTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     DriveBackupScheduler.unbind();
     _headerController.dispose();
@@ -183,7 +196,40 @@ class _DashboardScreenState extends State<DashboardScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(DriveBackupScheduler.maybeNightly());
+      // The app may have slept past PKT midnight: re-derive the
+      // business day (and re-arm the timer, which cannot fire while
+      // suspended) so "Today" never stays stuck on yesterday.
+      _refreshBusinessDayIfChanged();
     }
+  }
+
+  /// Arms [_midnightTimer] to fire at the next PKT midnight. Any
+  /// previous timer is cancelled first, so resume + timer-fire can
+  /// never stack two timers.
+  void _scheduleMidnightTimer() {
+    _midnightTimer?.cancel();
+    _midnightTimer = Timer(
+      durationUntilNextPktMidnight(DateTime.now().toUtc()),
+      () {
+        if (!mounted) return;
+        _refreshBusinessDayIfChanged();
+      },
+    );
+  }
+
+  /// Re-derives the PKT business day and, when it changed, rolls the
+  /// dashboard forward: a fresh sales stream (the window is built
+  /// from the clock at creation) plus a rebuild so every "today"
+  /// label and day-scoped computation reads the new day. Always
+  /// re-arms the midnight timer, even when the day did not change
+  /// (a resume after suspension needs a live timer again).
+  void _refreshBusinessDayIfChanged() {
+    _scheduleMidnightTimer();
+    final nowPktDay = pktBusinessDay(DateTime.now().toUtc());
+    if (nowPktDay == _pktBusinessDay) return;
+    _pktBusinessDay = nowPktDay;
+    _salesStream = context.read<FirebaseService>().getDashboardSalesStream();
+    if (mounted) setState(() => _refreshCycle++);
   }
 
   Future<void> _handleRefresh() async {
@@ -199,6 +245,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           .first
           .timeout(const Duration(seconds: 4));
       _salesStream = firebaseService.getDashboardSalesStream();
+      _pktBusinessDay = pktBusinessDay(DateTime.now().toUtc());
       await Haptics.success();
       if (mounted) setState(() => _refreshCycle++);
     } catch (_) {

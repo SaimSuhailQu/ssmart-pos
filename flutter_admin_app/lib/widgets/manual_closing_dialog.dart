@@ -91,6 +91,14 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
   List<PurchaseOrderModel>? _previewOrders;
   List<KhataCashEntry>? _previewKhata;
 
+  /// Phase 2 late-closing prompt: yesterday (PKT) when the dialog was
+  /// opened between 00:00 and 03:00 PKT and yesterday has no usable
+  /// closing record yet. Non-null only while the prompt is live; the
+  /// date is pre-selected to yesterday, with today one tap away.
+  DateTime? _lateClosingDay;
+  bool _latePromptDismissed = false;
+  bool _dateManuallyPicked = false;
+
   @override
   void initState() {
     super.initState();
@@ -112,6 +120,40 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
     );
     _notesController = TextEditingController(text: widget.initialNotes ?? '');
     if (widget.anomalyInputs == null) _loadAnomalies();
+    // Fresh "+ Add" only: an edit (closingId) or a caller-chosen date
+    // (initialDate) already knows its day — the prompt must never
+    // steer those. Fail-open: no Firebase, no prompt, dialog as was.
+    if (widget.closingId == null && widget.initialDate == null) {
+      _loadLateClosingPrompt();
+    }
+  }
+
+  /// Late-closing prompt (Phase 2): between 00:00 and 03:00 PKT,
+  /// yesterday's closing is usually the one being saved after
+  /// midnight. Reads the existing closing records to decide; when
+  /// yesterday already has one, there is no prompt and nothing is
+  /// pre-selected. Never blocks saving and never waits on the load.
+  Future<void> _loadLateClosingPrompt() async {
+    try {
+      final service = context.read<FirebaseService>();
+      final closings = await service
+          .getDailyClosingsStream()
+          .first
+          .timeout(const Duration(seconds: 5));
+      if (!mounted || _dateManuallyPicked) return;
+      final yesterday = lateClosingPromptDay(
+        nowUtc: DateTime.now().toUtc(),
+        closings: closings,
+      );
+      if (yesterday == null) return;
+      setState(() {
+        _lateClosingDay = yesterday;
+        _selectedDate = yesterday;
+      });
+      if (widget.anomalyInputs == null) _loadAnomalies();
+    } catch (_) {
+      // Fail open: the dialog keeps today's date and no prompt.
+    }
   }
 
   /// One-shot load of the lists the warnings read, for the currently
@@ -192,9 +234,104 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
     if (picked != null) {
       setState(() {
         _selectedDate = picked;
+        _dateManuallyPicked = true;
+        _latePromptDismissed = true;
       });
       if (widget.anomalyInputs == null) _loadAnomalies();
     }
+  }
+
+  String _formatDay(DateTime day) =>
+      '${day.year}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+
+  /// The late-closing banner: "Save closing for yesterday?" with
+  /// yesterday pre-selected and today one tap away. Choosing a date
+  /// here only changes the dialog's picked date — saving still
+  /// writes one record for the picked date, and the prompt only ever
+  /// pre-selects a yesterday with no closing record.
+  Widget _lateClosingBanner() {
+    final yesterday = _lateClosingDay;
+    if (yesterday == null || _latePromptDismissed) {
+      return const SizedBox.shrink();
+    }
+    final today = pktBusinessDay(DateTime.now().toUtc());
+    final isYesterday = _selectedDate.year == yesterday.year &&
+        _selectedDate.month == yesterday.month &&
+        _selectedDate.day == yesterday.day;
+    final isToday = _selectedDate.year == today.year &&
+        _selectedDate.month == today.month &&
+        _selectedDate.day == today.day;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(AppTheme.radiusM),
+        border: Border.all(
+          color: AppTheme.primaryBlue.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Save closing for yesterday (${_formatDay(yesterday)})?',
+            style: const TextStyle(
+              color: AppTheme.textPrimary,
+              fontWeight: FontWeight.bold,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'It is after midnight and yesterday has no closing yet. Yesterday is selected — tap Today to close today instead.',
+            style: TextStyle(
+              color: AppTheme.textSecondary,
+              fontSize: 12,
+            ),
+          ),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Expanded(
+                child: ChoiceChip(
+                  label: Text('Yesterday · ${_formatDay(yesterday)}'),
+                  selected: isYesterday,
+                  selectedColor:
+                      AppTheme.primaryBlue.withValues(alpha: 0.3),
+                  onSelected: (_) {
+                    setState(() => _selectedDate = yesterday);
+                    if (widget.anomalyInputs == null) _loadAnomalies();
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: ChoiceChip(
+                  label: Text('Today · ${_formatDay(today)}'),
+                  selected: isToday,
+                  selectedColor:
+                      AppTheme.primaryBlue.withValues(alpha: 0.3),
+                  onSelected: (_) {
+                    setState(() => _selectedDate = today);
+                    if (widget.anomalyInputs == null) _loadAnomalies();
+                  },
+                ),
+              ),
+            ],
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: () => setState(() {
+                _latePromptDismissed = true;
+                _selectedDate = today;
+              }),
+              child: const Text('Not now — use today'),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// Live preview of what the typed takes mean for the picked day:
@@ -480,6 +617,10 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                 'Record the day\'s consolidated register sales directly into the ledger.',
                 style: TextStyle(fontSize: 12, color: AppTheme.textSecondary),
               ),
+              if (_lateClosingDay != null && !_latePromptDismissed) ...[
+                const SizedBox(height: AppTheme.spacingM),
+                _lateClosingBanner(),
+              ],
               const SizedBox(height: AppTheme.spacingM),
 
               // Date Picker Field
