@@ -18,6 +18,7 @@ import 'package:ssmart_pos_admin/core/widgets/graphite_empty_state.dart';
 import 'package:ssmart_pos_admin/core/widgets/liquid_scaffold.dart';
 import 'package:ssmart_pos_admin/features/customers/widgets/customer_khata_details_sheet.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
@@ -75,12 +76,24 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
   /// Quick (name-only) ledgers, enumerated from the khata tree.
   late Stream<List<QuickKhataLedger>> _quickStream;
 
+  /// Every khata entry across all customers (tombstone-filtered):
+  /// Phase 5 aging badges, the Overdue filter and the WhatsApp
+  /// breakdown all derive from this one read. Created once, like the
+  /// streams above, for the same resubscribe reason.
+  late Stream<List<KhataCashEntry>> _allKhataStream;
+
+  /// Phase 5 Overdue filter: when on, only 30d+ rows show, longest
+  /// waiting first. Off restores the existing order.
+  bool _overdueOnly = false;
+
   @override
   void initState() {
     super.initState();
     _customersStream = context.read<FirebaseService>().getCustomersStream();
     _quickStream =
         context.read<FirebaseService>().getQuickKhataLedgersStream();
+    _allKhataStream =
+        context.read<FirebaseService>().getAllKhataEntriesStream();
   }
 
   Future<void> _refreshCustomers() async {
@@ -89,6 +102,8 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
           context.read<FirebaseService>().getCustomersStream();
       _quickStream =
           context.read<FirebaseService>().getQuickKhataLedgersStream();
+      _allKhataStream =
+          context.read<FirebaseService>().getAllKhataEntriesStream();
     });
   }
 
@@ -252,7 +267,56 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
           // list, totals card and search included.
           return RefreshIndicator(
             onRefresh: _refreshCustomers,
-            child: CustomScrollView(
+            child: StreamBuilder<List<KhataCashEntry>>(
+              stream: _allKhataStream,
+              builder: (context, khataSnap) {
+                // Phase 5 aging + WhatsApp breakdown, from ONE
+                // tombstone-filtered read of every khata entry. Until
+                // the first event lands the maps are empty: no badges
+                // and no breakdown, never a wrong one. The overdue
+                // filter waits for the same read (an empty map means
+                // "not overdue", so a stale filter can briefly show
+                // no rows on a slow first load).
+                final now = DateTime.now();
+                final byCustomer =
+                    <String, List<Map<String, dynamic>>>{};
+                for (final e
+                    in khataSnap.data ?? const <KhataCashEntry>[]) {
+                  (byCustomer[e.customerId] ??= []).add({
+                    'type': e.type,
+                    'amount': e.amount,
+                    'timestamp': e.timestamp,
+                  });
+                }
+                final lastPaymentByKey = <String, DateTime?>{};
+                final totalsByKey = <String,
+                    ({double totalUdhaar, double totalWasool})>{};
+                for (final entry in byCustomer.entries) {
+                  lastPaymentByKey[entry.key] =
+                      lastKhataPaymentDate(entry.value);
+                  totalsByKey[entry.key] =
+                      khataLedgerTotals(entry.value);
+                }
+                final visible = _overdueOnly
+                    ? overdueKhataRowsFirst<CustomerModel>(
+                        rows: filtered,
+                        lastPaymentByKey: lastPaymentByKey,
+                        keyOf: (c) => c.dbKey,
+                        balanceOf: (c) => c.balance,
+                        nameOf: (c) => c.name,
+                        now: now,
+                      )
+                    : filtered;
+                final overdueCount =
+                    overdueKhataRowsFirst<CustomerModel>(
+                  rows: rows,
+                  lastPaymentByKey: lastPaymentByKey,
+                  keyOf: (c) => c.dbKey,
+                  balanceOf: (c) => c.balance,
+                  nameOf: (c) => c.name,
+                  now: now,
+                ).length;
+                return CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               slivers: [
               // Hero Metric Card — Noir Graphite Signature Styling
@@ -348,8 +412,64 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                   ),
               ),
 
+              // Phase 5 Overdue filter: one tap shows only 30d+
+              // balances, longest waiting first. Scrolls away with
+              // the header, like the search box above it.
+              SliverToBoxAdapter(
+                child: Container(
+                  color: GraphiteTheme.screenBase,
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTheme.spacingM,
+                    0,
+                    AppTheme.spacingM,
+                    AppTheme.spacingS,
+                  ),
+                  child: Row(
+                    children: [
+                      FilterChip(
+                        label: Text(
+                          'Overdue (30d+)'
+                          '${overdueCount > 0 ? ' · $overdueCount' : ''}',
+                        ),
+                        selected: _overdueOnly,
+                        onSelected: (val) {
+                          setState(() => _overdueOnly = val);
+                        },
+                        selectedColor:
+                            AppTheme.errorRed.withValues(alpha: 0.2),
+                        checkmarkColor: AppTheme.errorRed,
+                        labelStyle: TextStyle(
+                          color: _overdueOnly
+                              ? AppTheme.errorRed
+                              : GraphiteTheme.slate,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        side: BorderSide(
+                          color: _overdueOnly
+                              ? AppTheme.errorRed.withValues(alpha: 0.5)
+                              : GraphiteTheme.cardBorder,
+                        ),
+                      ),
+                      if (_overdueOnly) ...[
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Longest waiting first',
+                            style: TextStyle(
+                              color: GraphiteTheme.slate,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+
               // Customers List
-              if (filtered.isEmpty)
+              if (visible.isEmpty)
                 SliverFillRemaining(
                   hasScrollBody: false,
                   child: GraphiteEmptyState(
@@ -358,12 +478,17 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                             : CupertinoIcons.search,
                         title: rows.isEmpty
                             ? 'No Khata Records'
-                            : 'No Matching Customers',
+                            : _overdueOnly
+                                ? 'No Overdue Customers'
+                                : 'No Matching Customers',
                         message: rows.isEmpty
                             ? 'Customers registered at your POS cash counter, added to the ledger, or quick khata names will appear here.'
-                            : 'No customer or quick khata matches your name or phone number search.',
+                            : _overdueOnly
+                                ? 'No customer with a balance has gone 30+ days since their last payment.'
+                                : 'No customer or quick khata matches your name or phone number search.',
                         iconColor: GraphiteTheme.platinum,
-                        actionLabel: rows.isEmpty ? null : 'Clear Search',
+                        actionLabel:
+                            rows.isEmpty ? null : 'Clear Search & Filter',
                         actionIcon: CupertinoIcons.arrow_counterclockwise,
                         onAction: rows.isEmpty
                             ? null
@@ -371,6 +496,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                                 setState(() {
                                   _searchController.clear();
                                   _searchQuery = '';
+                                  _overdueOnly = false;
                                 });
                               },
                       )
@@ -383,15 +509,26 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                     bottom: AppTheme.spacingXL * 2,
                   ),
                   sliver: SliverList.separated(
-                    itemCount: filtered.length,
+                    itemCount: visible.length,
                         separatorBuilder: (_, __) => const SizedBox(height: AppTheme.spacingS),
                         itemBuilder: (context, index) {
-                          final item = filtered[index];
+                          final item = visible[index];
                           final hasDebt = item.balance > 0;
                           final hasCredit = item.balance < 0;
                           final isQuick =
                               quickByKey.containsKey(item.dbKey);
                           final quickLedger = quickByKey[item.dbKey];
+                          // Phase 5 aging: days since the last PAYMENT
+                          // entry on this ledger. No payment date means
+                          // no badge (never a wrong one); zero/credit
+                          // balances never age.
+                          final agingBand = khataAgingBand(
+                            balance: item.balance,
+                            lastPaymentDate: lastPaymentByKey[item.dbKey],
+                            now: now,
+                          );
+                          final agingLabel =
+                              khataAgingBadgeLabel(agingBand);
 
                           return StaggeredEntrance(
                             delay: Duration(milliseconds: (index % 12) * 20),
@@ -517,6 +654,38 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                                               ),
                                             ),
                                           ),
+                                          // Phase 5 aging badge: banded
+                                          // days since last payment.
+                                          // 30d+ is red (overdue).
+                                          if (agingLabel != null) ...[
+                                            const SizedBox(height: 4),
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: (agingBand == KhataAgingBand.thirtyDays
+                                                        ? AppTheme.errorRed
+                                                        : agingBand == KhataAgingBand.fifteenDays
+                                                            ? AppTheme.warningOrange
+                                                            : GraphiteTheme.slate)
+                                                    .withValues(alpha: 0.12),
+                                                borderRadius: BorderRadius.circular(10),
+                                              ),
+                                              child: Text(
+                                                agingBand == KhataAgingBand.thirtyDays
+                                                    ? 'OVERDUE $agingLabel'
+                                                    : '$agingLabel unpaid',
+                                                style: TextStyle(
+                                                  color: agingBand == KhataAgingBand.thirtyDays
+                                                      ? AppTheme.errorRed
+                                                      : agingBand == KhataAgingBand.fifteenDays
+                                                          ? AppTheme.warningOrange
+                                                          : GraphiteTheme.slate,
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              ),
+                                            ),
+                                          ],
                                         ],
                                       ),
                                     ],
@@ -536,7 +705,22 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                                           icon: const Icon(CupertinoIcons.chat_bubble_2_fill, size: 15, color: Color(0xFF25D366)),
                                           label: const Text('WhatsApp', style: TextStyle(color: Color(0xFF25D366), fontSize: 12, fontWeight: FontWeight.bold)),
                                           onPressed: () async {
-                                            final success = await WhatsAppHelper.sendCustomerKhataReminder(customer: item);
+                                            // Phase 5: the reminder
+                                            // carries the formatted
+                                            // balance breakdown (Total
+                                            // Udhaar / Total Wasool /
+                                            // Current balance) when
+                                            // this ledger's entries
+                                            // loaded; without them it
+                                            // falls back to the
+                                            // single-balance message.
+                                            final totals =
+                                                totalsByKey[item.dbKey];
+                                            final success = await WhatsAppHelper.sendCustomerKhataReminder(
+                                              customer: item,
+                                              totalUdhaar: totals?.totalUdhaar,
+                                              totalWasool: totals?.totalWasool,
+                                            );
                                             if (!context.mounted) return;
                                             if (!success) {
                                               ScaffoldMessenger.of(context).showSnackBar(
@@ -591,6 +775,8 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
               ),
             ],
             ),
+              },
+            );
           );
             },
           );

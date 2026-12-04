@@ -47,10 +47,29 @@ class WhatsAppHelper {
     }
   }
 
-  /// Generate & Send Customer Udhaar / Khata Reminder
+  /// Generate & Send Customer Udhaar / Khata Reminder.
+  ///
+  /// Sends via wa.me / whatsapp:// deep link (see [openWhatsApp]) —
+  /// there is no WhatsApp Business / Cloud API here, no credentials
+  /// and no templates; the phone's WhatsApp app opens with the text
+  /// pre-filled and the user sends it.
+  ///
+  /// When [totalUdhaar] and [totalWasool] are given (sums over the
+  /// customer's ledger entries), the message carries the existing
+  /// formatted balance breakdown — Total Udhaar / Total Wasool /
+  /// Current balance, the same three figures the khata statement PDF
+  /// prints — instead of the single balance line. Callers that have
+  /// no ledger totals omit them and the message is exactly as before.
   static Future<bool> sendCustomerKhataReminder({
     required CustomerModel customer,
+    double? totalUdhaar,
+    double? totalWasool,
   }) async {
+    final balanceLine = totalUdhaar != null && totalWasool != null
+        ? '''💰 *Total Udhaar: PKR ${totalUdhaar.toStringAsFixed(0)}*
+✅ *Total Wasool: PKR ${totalWasool.toStringAsFixed(0)}*
+💰 *Current balance: PKR ${customer.balance.toStringAsFixed(0)}*'''
+        : '💰 *Total Udhaar (Loan Due): PKR ${customer.balance.toStringAsFixed(0)}*';
     final message = '''
 🏪 *SS MART*
 ━━━━━━━━━━━━━━━━━━━━━
@@ -58,7 +77,7 @@ Assalam-o-Alaikum *${customer.name}* sahab,
 
 Yeh aapke SS MART account ka summary balance reminder hai:
 
-💰 *Total Udhaar (Loan Due): PKR ${customer.balance.toStringAsFixed(0)}*
+$balanceLine
 ⭐ *Loyalty Points:* ${customer.points}
 
 Baraye meherbani apna baqaya jaat jald az jald clear karwayen. Shukriya!

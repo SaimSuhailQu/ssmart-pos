@@ -143,6 +143,161 @@ DateTime? khataEntryRecordedAt(Map entry, {String? entryKey}) {
   return parseStamp(entry['timestamp']);
 }
 
+/// Khata aging (Phase 5): days since a customer's last PAYMENT
+/// (wasool) entry, shown as bands on non-zero balances only.
+///
+/// RULE (reported, not guessed): the clock runs from the latest
+/// PAYMENT entry on the ledger. A balance with NO payment entry at
+/// all shows NO badge — never a wrong one computed from a loan date
+/// or from "today". Backdated/future payment dates clamp to today
+/// (0 days), never negative.
+///
+/// Bands: under 7 days is fresh (no badge); 7–14 days is '7d+';
+/// 15–29 days is '15d+'; 30+ days is '30d+' and OVERDUE. The overdue
+/// filter shows overdue rows only, longest-waiting first.
+enum KhataAgingBand { none, sevenDays, fifteenDays, thirtyDays }
+
+/// Badge label for a band, or null when no badge shows.
+String? khataAgingBadgeLabel(KhataAgingBand band) => switch (band) {
+      KhataAgingBand.sevenDays => '7d+',
+      KhataAgingBand.fifteenDays => '15d+',
+      KhataAgingBand.thirtyDays => '30d+',
+      KhataAgingBand.none => null,
+    };
+
+/// Whole days from [lastPaymentDate] to [now], date-only (local).
+/// Null when there is no payment date; negative spans clamp to 0.
+int? daysSinceLastKhataPayment({
+  required DateTime? lastPaymentDate,
+  required DateTime now,
+}) {
+  if (lastPaymentDate == null) return null;
+  final from = DateTime(
+    lastPaymentDate.year,
+    lastPaymentDate.month,
+    lastPaymentDate.day,
+  );
+  final to = DateTime(now.year, now.month, now.day);
+  final days = to.difference(from).inDays;
+  return days < 0 ? 0 : days;
+}
+
+/// Aging band for one customer. Zero/credit balances never age —
+/// there is nothing overdue to chase.
+KhataAgingBand khataAgingBand({
+  required double balance,
+  required DateTime? lastPaymentDate,
+  required DateTime now,
+}) {
+  if (balance <= 0) return KhataAgingBand.none;
+  final days = daysSinceLastKhataPayment(
+    lastPaymentDate: lastPaymentDate,
+    now: now,
+  );
+  if (days == null) return KhataAgingBand.none;
+  if (days >= 30) return KhataAgingBand.thirtyDays;
+  if (days >= 15) return KhataAgingBand.fifteenDays;
+  if (days >= 7) return KhataAgingBand.sevenDays;
+  return KhataAgingBand.none;
+}
+
+/// Overdue = non-zero balance whose last payment is 30+ days ago
+/// (or which has no payment date at all? NO — no payment date means
+/// no badge and not overdue: the rule above says no badge rather
+/// than a wrong one, and overdue follows the same rule).
+bool isKhataOverdue({
+  required double balance,
+  required DateTime? lastPaymentDate,
+  required DateTime now,
+}) =>
+    khataAgingBand(
+      balance: balance,
+      lastPaymentDate: lastPaymentDate,
+      now: now,
+    ) ==
+    KhataAgingBand.thirtyDays;
+
+/// Latest PAYMENT timestamp across ledger [entries] (maps with
+/// 'type' and 'timestamp', the stored khata shapes). LOAN entries
+/// never move the clock. Unparseable timestamps are skipped; null
+/// when no usable PAYMENT timestamp exists.
+DateTime? lastKhataPaymentDate(Iterable<Map<String, dynamic>> entries) {
+  DateTime? latest;
+  for (final e in entries) {
+    final type = (e['type']?.toString() ?? '').toUpperCase();
+    if (type != 'PAYMENT') continue;
+    final raw = e['timestamp']?.toString().trim() ?? '';
+    if (raw.isEmpty) continue;
+    final parsed = DateTime.tryParse(raw.replaceAll(' ', 'T'));
+    if (parsed == null) continue;
+    final local = parsed.isUtc ? parsed.toLocal() : parsed;
+    if (latest == null || local.isAfter(latest)) latest = local;
+  }
+  return latest;
+}
+
+/// Ledger totals for the WhatsApp balance breakdown: total Udhaar
+/// (LOAN) and total Wasool (PAYMENT) over [entries], the same two
+/// figures the statement PDF prints. Amounts may be nums or numeric
+/// strings; a missing type reads as LOAN (see khataBalanceFromEntries).
+({double totalUdhaar, double totalWasool}) khataLedgerTotals(
+  Iterable<Map<String, dynamic>> entries,
+) {
+  var udhaar = 0.0;
+  var wasool = 0.0;
+  for (final e in entries) {
+    final type = (e['type']?.toString() ?? 'LOAN').toUpperCase();
+    final amt = (e['amount'] is num)
+        ? (e['amount'] as num).toDouble()
+        : (double.tryParse(e['amount']?.toString() ?? '0') ?? 0.0);
+    if (type == 'LOAN') {
+      udhaar += amt;
+    } else {
+      wasool += amt;
+    }
+  }
+  return (totalUdhaar: udhaar, totalWasool: wasool);
+}
+
+/// Overdue-only view of [rows]: keeps rows whose band is 30d+,
+/// longest-waiting first (most days since last payment), ties broken
+/// by larger balance, then name. [lastPaymentByKey] maps each row's
+/// key to its last PAYMENT date (null = no payment date = not
+/// overdue). Rows are [T] with [balanceOf]/[keyOf]/[nameOf] accessors
+/// so the helper stays UI-free; callers pass their own row type.
+List<T> overdueKhataRowsFirst<T>({
+  required List<T> rows,
+  required Map<String, DateTime?> lastPaymentByKey,
+  required String Function(T) keyOf,
+  required double Function(T) balanceOf,
+  required String Function(T) nameOf,
+  required DateTime now,
+}) {
+  final scored = <(T, int, double)>[];
+  for (final row in rows) {
+    final band = khataAgingBand(
+      balance: balanceOf(row),
+      lastPaymentDate: lastPaymentByKey[keyOf(row)],
+      now: now,
+    );
+    if (band != KhataAgingBand.thirtyDays) continue;
+    final days = daysSinceLastKhataPayment(
+          lastPaymentDate: lastPaymentByKey[keyOf(row)],
+          now: now,
+        ) ??
+        0;
+    scored.add((row, days, balanceOf(row)));
+  }
+  scored.sort((a, b) {
+    final byDays = b.$2.compareTo(a.$2);
+    if (byDays != 0) return byDays;
+    final byBalance = b.$3.compareTo(a.$3);
+    if (byBalance != 0) return byBalance;
+    return nameOf(a.$1).compareTo(nameOf(b.$1));
+  });
+  return scored.map((e) => e.$1).toList();
+}
+
 /// Validation for a GENERAL (non-catalog) line in the Khata Entry
 /// dialog's Items mode (v2.7.34): a free-form name + quantity + rate
 /// with no catalog product behind it. Returns the user-facing error,

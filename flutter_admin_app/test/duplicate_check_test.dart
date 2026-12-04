@@ -225,4 +225,86 @@ void main() {
       );
     });
   });
+
+  group('rolling 2-minute fingerprint (Phase 5)', () {
+    EntryFingerprint khata(String party, double amount, String dir) =>
+        EntryFingerprint(party: party, type: 'khata:$dir', amount: amount);
+
+    test('same party/type/amount within 2 min prompts', () {
+      var now = DateTime(2026, 12, 5, 12, 0);
+      final reg = RecentEntryFingerprints(now: () => now);
+      final fp = khata('Jamshad Mamu', 700, 'LOAN');
+      expect(reg.seenRecently(fp), false);
+      reg.record(fp);
+      expect(reg.seenRecently(khata('Jamshad Mamu', 700, 'LOAN')), true);
+      now = now.add(const Duration(minutes: 1, seconds: 59));
+      expect(reg.seenRecently(khata('Jamshad Mamu', 700, 'LOAN')), true);
+    });
+
+    test('different amount does not prompt', () {
+      final reg = RecentEntryFingerprints();
+      reg.record(khata('Jamshad Mamu', 700, 'LOAN'));
+      expect(reg.seenRecently(khata('Jamshad Mamu', 701, 'LOAN')), false);
+    });
+
+    test('different direction does not prompt (loan vs wasool)', () {
+      final reg = RecentEntryFingerprints();
+      reg.record(khata('Jamshad Mamu', 700, 'LOAN'));
+      expect(reg.seenRecently(khata('Jamshad Mamu', 700, 'PAYMENT')), false);
+    });
+
+    test('different party does not prompt', () {
+      final reg = RecentEntryFingerprints();
+      reg.record(khata('Jamshad Mamu', 700, 'LOAN'));
+      expect(reg.seenRecently(khata('Zia ur Rehman', 700, 'LOAN')), false);
+    });
+
+    test('after 2 min no prompt (window expires)', () {
+      var now = DateTime(2026, 12, 5, 12, 0);
+      final reg = RecentEntryFingerprints(now: () => now);
+      final fp = khata('Jamshad Mamu', 700, 'LOAN');
+      reg.record(fp);
+      now = now.add(const Duration(minutes: 2));
+      expect(reg.seenRecently(fp), false);
+      now = now.add(const Duration(minutes: 30));
+      expect(reg.seenRecently(fp), false);
+    });
+
+    test('normalization: case/spacing/punctuation variants match', () {
+      final reg = RecentEntryFingerprints();
+      reg.record(khata('Jamshad  Mamu', 700, 'LOAN'));
+      expect(reg.seenRecently(khata('jamshad mamu', 700, 'LOAN')), true);
+      expect(reg.seenRecently(khata('Jamshad-Mamu!', 700, 'LOAN')), true);
+      expect(
+        normalizeFingerprintParty('  Electricity   Bill '),
+        'electricity bill',
+      );
+    });
+
+    test('expense fingerprints use label + amount', () {
+      final reg = RecentEntryFingerprints();
+      final fp = EntryFingerprint(
+        party: 'Electricity Bill',
+        type: 'expense',
+        amount: 2500,
+      );
+      reg.record(fp);
+      expect(
+        reg.seenRecently(EntryFingerprint(
+          party: 'electricity bill',
+          type: 'expense',
+          amount: 2500,
+        )),
+        true,
+      );
+      expect(
+        reg.seenRecently(EntryFingerprint(
+          party: 'Electricity Bill',
+          type: 'expense',
+          amount: 2501,
+        )),
+        false,
+      );
+    });
+  });
 }

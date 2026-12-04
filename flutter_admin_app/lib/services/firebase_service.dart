@@ -1148,6 +1148,22 @@ class FirebaseService {
     await _database.ref('${FirebasePaths.products}/$id').remove();
   }
 
+  /// Phase 5 cost guard: update ONLY a product's cost_price, in place.
+  /// Unlike [saveProduct] this never rewrites name/price/stock/category
+  /// (and never re-formats the name) — the weighted-average offer must
+  /// change the cost and nothing else, and must never change the
+  /// selling price. [productKey] is the product's node key
+  /// ([Product.syncKey]). The desktop sync picks the new cost up as a
+  /// normal product update.
+  Future<void> updateProductCostPrice({
+    required String productKey,
+    required double costPrice,
+  }) async {
+    await _database
+        .ref('${FirebasePaths.products}/$productKey')
+        .update({'cost_price': costPrice});
+  }
+
   // ============================================================================
   // ITEMS TO BRING OPERATIONS
   // ============================================================================

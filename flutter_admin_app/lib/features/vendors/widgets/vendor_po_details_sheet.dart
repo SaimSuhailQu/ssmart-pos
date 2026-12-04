@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/admin_password_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/cost_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
@@ -13,6 +14,7 @@ import 'package:ssmart_pos_admin/core/utils/vendor_bulk_import_parser.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_delete_guard.dart';
 import 'package:ssmart_pos_admin/features/settings/widgets/admin_password_dialogs.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
+import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
@@ -2196,6 +2198,11 @@ class VendorPODetailsSheet extends StatelessWidget {
                   const SizedBox(height: 12),
                 ],
 
+                // Phase 5 cost guard: weighted-average cost offers +
+                // margin-erosion highlights for the PO's items. Renders
+                // nothing when the PO has no items or no catalog match.
+                _PoCostGuardSection(po: po),
+
                 // Order Entries / Invoices breakdown
                 if (po.orderEntries.isNotEmpty) ...[
                   const Text(
@@ -2628,5 +2635,289 @@ class _DetailRow extends StatelessWidget {
         ],
       ),
     );
+  }
+}
+
+/// Phase 5 cost guard, shown under Purchased Items on the PO sheet.
+///
+/// For each PO item matched to a catalog product, compares the PO unit
+/// cost with the catalog cost:
+/// - Changed cost -> a one-tap weighted-average cost update offer.
+///   Tapping it asks for an explicit confirm and updates ONLY
+///   cost_price; the selling price is never changed, and nothing is
+///   applied when the PO is marked Received (receiving only flips the
+///   status, as before).
+/// - Selling price at/below the unit cost -> the SKU is highlighted
+///   in red, whether or not its cost changed.
+///
+/// Renders nothing when the PO has no items, no catalog product
+/// matches, or the products stream has not loaded yet (fail-open:
+/// a slow catalog read never blocks the sheet).
+class _PoCostGuardSection extends StatefulWidget {
+  final PurchaseOrderModel po;
+
+  const _PoCostGuardSection({required this.po});
+
+  @override
+  State<_PoCostGuardSection> createState() => _PoCostGuardSectionState();
+}
+
+class _PoCostGuardSectionState extends State<_PoCostGuardSection> {
+  /// Created once: creating it in build() would resubscribe — and
+  /// replay the whole catalog — on every rebuild.
+  late final Stream<List<Product>> _productsStream;
+
+  /// Catalog keys whose cost was updated from this sheet already:
+  /// hidden at once instead of waiting for the stream to refresh.
+  final Set<String> _applied = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _productsStream =
+        context.read<FirebaseService>().getProductsStream();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.po.items.isEmpty) return const SizedBox.shrink();
+    return StreamBuilder<List<Product>>(
+      stream: _productsStream,
+      initialData: context.read<FirebaseService>().cachedProducts,
+      builder: (context, snapshot) {
+        final products = snapshot.data ?? const <Product>[];
+        if (products.isEmpty) return const SizedBox.shrink();
+
+        final offers = costGuardOffers(
+          items: widget.po.items,
+          products: products,
+        ).where((o) => !_applied.contains(o.product.syncKey)).toList();
+
+        // Margin-eroded SKUs whose cost did NOT change: no offer
+        // (there is nothing to update), but the red highlight still
+        // applies. Offer rows already carry their own red warning.
+        final offeredKeys = {
+          for (final o in offers) o.product.syncKey,
+        };
+        final erodedOnly = <Product>[];
+        final erodedCosts = <String, double>{};
+        final erodedSeen = <String>{};
+        for (final raw in widget.po.items) {
+          if (raw is! Map) continue;
+          final item = Map<String, dynamic>.from(raw);
+          final product = findCatalogProductForPoItem(
+            products: products,
+            item: item,
+          );
+          if (product == null) continue;
+          if (offeredKeys.contains(product.syncKey)) continue;
+          if (_applied.contains(product.syncKey)) continue;
+          // One row per SKU even if the PO lists it twice.
+          if (!erodedSeen.add(product.syncKey)) continue;
+          final unitCost = poItemUnitCost(item);
+          if (isMarginEroded(
+            sellingPrice: product.price,
+            unitCost: unitCost,
+          )) {
+            erodedOnly.add(product);
+            erodedCosts[product.syncKey] = unitCost;
+          }
+        }
+
+        if (offers.isEmpty && erodedOnly.isEmpty) {
+          return const SizedBox.shrink();
+        }
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text(
+              'Cost & Margin Check',
+              style: TextStyle(
+                color: GraphiteTheme.ink,
+                fontWeight: FontWeight.bold,
+                fontSize: 13,
+              ),
+            ),
+            const SizedBox(height: 8),
+            for (final offer in offers) ...[
+              _offerRow(offer),
+              const SizedBox(height: 6),
+            ],
+            for (final product in erodedOnly) ...[
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: AppTheme.cardBackground,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(
+                    color: AppTheme.errorRed.withValues(alpha: 0.5),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      product.name,
+                      style: const TextStyle(
+                        color: AppTheme.errorRed,
+                        fontSize: 13,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Selling ${AppDateUtils.formatCurrency(product.price)} is at or below the PO unit cost ${AppDateUtils.formatCurrency(erodedCosts[product.syncKey] ?? product.costPrice)} — no margin left. The cost already matches, so no update is offered.',
+                      style: const TextStyle(
+                        color: AppTheme.errorRed,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
+            const SizedBox(height: 6),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _offerRow(CostGuardOffer offer) {
+    final product = offer.product;
+    final oldCost = product.costPrice;
+    final qtyText = offer.receivedQty.truncateToDouble() == offer.receivedQty
+        ? offer.receivedQty.toStringAsFixed(0)
+        : offer.receivedQty.toString();
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: AppTheme.cardBackground,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: offer.eroded
+              ? AppTheme.errorRed.withValues(alpha: 0.5)
+              : AppTheme.primaryTeal.withValues(alpha: 0.4),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            product.name,
+            style: TextStyle(
+              color: offer.eroded ? AppTheme.errorRed : GraphiteTheme.ink,
+              fontSize: 13,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Cost ${AppDateUtils.formatCurrency(oldCost)} → weighted average ${AppDateUtils.formatCurrency(offer.weightedCost)} '
+            '(${product.stock} in stock @ ${AppDateUtils.formatCurrency(oldCost)} + $qtyText received @ ${AppDateUtils.formatCurrency(offer.newUnitCost)})',
+            style: const TextStyle(
+              color: AppTheme.textSecondary,
+              fontSize: 11,
+            ),
+          ),
+          if (offer.eroded) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Selling ${AppDateUtils.formatCurrency(product.price)} is at or below the new cost — margin eroded. The selling price will not change.',
+              style: const TextStyle(
+                color: AppTheme.errorRed,
+                fontSize: 11,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          SizedBox(
+            height: 36,
+            child: OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppTheme.primaryTeal,
+                side: BorderSide(
+                  color: AppTheme.primaryTeal.withValues(alpha: 0.5),
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+              icon: const Icon(CupertinoIcons.arrow_2_circlepath, size: 14),
+              label: Text(
+                'Update cost to ${AppDateUtils.formatCurrency(offer.weightedCost)}',
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              onPressed: () => _confirmCostUpdate(offer),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// Explicit confirm, then a cost-only write. Never auto-applies:
+  /// declining leaves the catalog cost exactly as it was.
+  Future<void> _confirmCostUpdate(CostGuardOffer offer) async {
+    final product = offer.product;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        backgroundColor: AppTheme.surfaceDark,
+        title: const Text('Update cost price?'),
+        content: Text(
+          'Change ${product.name} cost from '
+          '${AppDateUtils.formatCurrency(product.costPrice)} to '
+          '${AppDateUtils.formatCurrency(offer.weightedCost)} '
+          '(weighted average)?\n\n'
+          'Selling price ${AppDateUtils.formatCurrency(product.price)} stays unchanged. '
+          'Only the catalog cost is updated.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.primaryTeal,
+            ),
+            onPressed: () => Navigator.pop(c, true),
+            child: const Text('Update cost'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await context.read<FirebaseService>().updateProductCostPrice(
+            productKey: product.syncKey,
+            costPrice: offer.weightedCost,
+          );
+      if (!mounted) return;
+      setState(() => _applied.add(product.syncKey));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${product.name} cost updated to ${AppDateUtils.formatCurrency(offer.weightedCost)}.',
+          ),
+          backgroundColor: AppTheme.successGreen,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Cost update failed: $e'),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+    }
   }
 }

@@ -79,6 +79,12 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
   bool _duplicateAck = false;
   int _dupGen = 0;
 
+  /// Phase 5 rolling 2-minute fingerprints of entries THIS screen
+  /// successfully wrote (khata + expense only — never checkout: see
+  /// duplicate_check.dart for the layering). A repeat of the same
+  /// fingerprint prompts "Add anyway?" instead of writing twice.
+  final _fingerprints = RecentEntryFingerprints();
+
   /// POs of the currently parsed vendor, cached per vendor id so the
   /// duplicate check and the write target share one one-shot read.
   List<PurchaseOrderModel> _vendorPOs = [];
@@ -477,6 +483,53 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
     setState(() => _executing = true);
     try {
       final svc = context.read<FirebaseService>();
+
+      // Phase 5 fingerprint check (layer 2 — see duplicate_check.dart):
+      // the v2.7.20 same-day warning above guards against STORED
+      // duplicates; this guards against a double-tap / flaky retry of
+      // a write that JUST landed, before the stored-record read
+      // refreshes. Khata + expense only: vendor writes keep their own
+      // guards, and sale checkout is idempotent via clientTxId and is
+      // never re-gated here. A hit PROMPTS — it never silently drops.
+      EntryFingerprint? fingerprint;
+      if (p.action == CommandAction.khataLoan ||
+          p.action == CommandAction.khataWasool ||
+          p.action == CommandAction.expense) {
+        fingerprint = EntryFingerprint(
+          party: p.entityName ?? _ctrl.text.trim(),
+          type: p.action == CommandAction.expense
+              ? 'expense'
+              : 'khata:${p.action == CommandAction.khataLoan ? 'LOAN' : 'PAYMENT'}',
+          amount: p.amount!,
+        );
+        if (_fingerprints.seenRecently(fingerprint)) {
+          final proceed = await showDialog<bool>(
+            context: context,
+            builder: (c) => AlertDialog(
+              backgroundColor: GraphiteTheme.graphiteCard,
+              title: const Text('Already added just now?'),
+              content: Text(
+                'This exact entry was already saved in the last 2 minutes:\n\n${p.preview}\n\nAdd it again as a separate entry?',
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(c, false),
+                  child: const Text('Cancel'),
+                ),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFFD4AF37),
+                  ),
+                  onPressed: () => Navigator.pop(c, true),
+                  child: const Text('Add anyway'),
+                ),
+              ],
+            ),
+          );
+          if (proceed != true || !mounted) return;
+        }
+      }
+
       switch (p.action) {
         case CommandAction.khataLoan:
         case CommandAction.khataWasool:
@@ -548,6 +601,10 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         case CommandAction.unknown:
           return;
       }
+      // The write landed: record the fingerprint so a retry of the
+      // same entry within 2 minutes prompts instead of duplicating.
+      // Failed writes throw above and are never recorded.
+      if (fingerprint != null) _fingerprints.record(fingerprint);
       if (!mounted) return;
       Haptics.success();
       await showSuccessOverlay(context, message: p.preview);

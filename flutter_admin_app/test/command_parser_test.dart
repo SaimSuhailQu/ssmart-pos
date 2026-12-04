@@ -232,4 +232,107 @@ void main() {
     expect(p.action, CommandAction.unknown);
     expect(p.confident, false);
   });
+
+  group('Phase 5 counter shorthand', () {
+    test('2.5k means 2500', () {
+      final p = parser.parse('jamshad mamu loan 2.5k', customers: customers);
+      expect(p.action, CommandAction.khataLoan);
+      expect(p.amount, 2500);
+      expect(p.entityName, 'Jamshad Mamu');
+    });
+
+    test('2k means 2000, uppercase K too', () {
+      expect(parser.parse('jamshad loan 2k', customers: customers).amount, 2000);
+      expect(parser.parse('jamshad loan 2K', customers: customers).amount, 2000);
+    });
+
+    test('500rs means 500', () {
+      final p = parser.parse('jamshad mamu loan 500rs', customers: customers);
+      expect(p.amount, 500);
+      expect(p.entityName, 'Jamshad Mamu');
+    });
+
+    test('500/- means 500', () {
+      final p = parser.parse('jamshad mamu loan 500/-', customers: customers);
+      expect(p.amount, 500);
+    });
+
+    test('k suffix with trailing method word still parses', () {
+      final p = parser.parse('falak naz pay 2.5k cash',
+          customers: customers, vendors: vendors);
+      expect(p.action, CommandAction.vendorPayment);
+      expect(p.amount, 2500);
+      expect(p.method, 'Cash');
+    });
+
+    test('k suffix with commas: 1.5k after comma amount', () {
+      final p = parser.parse('jamshad loan 1.5k', customers: customers);
+      expect(p.amount, 1500);
+    });
+
+    test('roman urdu: ko + dena loan phrasing', () {
+      final p = parser.parse('jamshad ko 500 dena', customers: customers);
+      expect(p.action, CommandAction.khataLoan);
+      expect(p.entityName, 'Jamshad Mamu');
+      expect(p.amount, 500);
+    });
+
+    test('roman urdu: se + wapas wasool phrasing', () {
+      final p = parser.parse('jamshad se 500rs wapas', customers: customers);
+      expect(p.action, CommandAction.khataWasool);
+      expect(p.entityName, 'Jamshad Mamu');
+      expect(p.amount, 500);
+    });
+
+    test('roman urdu: paisay + hua fillers do not pollute the name', () {
+      final p =
+          parser.parse('jamshad mamu ko paisay diye 700', customers: customers);
+      expect(p.action, CommandAction.khataLoan);
+      expect(p.entityName, 'Jamshad Mamu');
+      expect(p.amount, 700);
+    });
+
+    test('roman urdu: udhaar diya with k amount', () {
+      final p = parser.parse('jamshad ko 2.5k udhaar diya', customers: customers);
+      expect(p.action, CommandAction.khataLoan);
+      expect(p.amount, 2500);
+    });
+
+    test('bijli alone is an expense', () {
+      final p = parser.parse('bijli 2500', customers: customers);
+      expect(p.action, CommandAction.expense);
+      expect(p.amount, 2500);
+    });
+
+    test('regression: plain amounts and phrasings parse identically', () {
+      final loan = parser.parse('jamshad mamu loan 700', customers: customers);
+      expect(loan.amount, 700);
+      expect(loan.preview, contains('Rs 700'));
+      final wasool =
+          parser.parse('wasool jamshad mamu 700', customers: customers);
+      expect(wasool.action, CommandAction.khataWasool);
+      expect(wasool.amount, 700);
+      final comma = parser.parse('zia ur rehman udhaar 1,500', customers: customers);
+      expect(comma.amount, 1500);
+      final bill = parser.parse('coca cola bill 8520',
+          customers: customers, vendors: vendors);
+      expect(bill.action, CommandAction.vendorBill);
+      expect(bill.amount, 8520);
+      final expense = parser.parse('electricity bill kharcha 2500',
+          customers: customers, vendors: vendors);
+      expect(expense.action, CommandAction.expense);
+      expect(expense.amount, 2500);
+    });
+
+    test('ambiguous input falls through: amount with no action stays unknown', () {
+      final p = parser.parse('jamshad mamu 2.5k', customers: customers);
+      expect(p.action, CommandAction.unknown);
+      expect(p.confident, false);
+    });
+
+    test('no amount still unknown, not a mis-parse', () {
+      final p = parser.parse('jamshad mamu loan', customers: customers);
+      expect(p.action, CommandAction.unknown);
+    });
+  });
 }

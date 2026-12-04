@@ -7,6 +7,9 @@
 ///   "falak naz pay 3000 cash"  -> vendor PAYMENT Rs 3,000 (Cash)
 ///   "coca cola bill 8520"      -> vendor BILL Rs 8,520 on the open PO
 ///   "electricity bill kharcha 2500" -> expense Rs 2,500
+///   "jamshad ko 2.5k udhaar"   -> khata LOAN Rs 2,500 (k = thousand)
+///   "jamshad se 500rs wapas"   -> khata PAYMENT Rs 500 (rs suffix)
+///   "bijli 2500"               -> expense Rs 2,500
 ///
 /// Rule-based (not AI): keyword + fuzzy name + trailing amount. English and
 /// Roman-Urdu keywords both work. Pure Dart — no Flutter dependency, so it
@@ -84,11 +87,12 @@ class NameEntry {
 
 class CommandParser {
   static const loanWords = {
-    'loan', 'udhaar', 'udhar', 'qarza', 'qarz', 'diya', 'debit'
+    'loan', 'udhaar', 'udhar', 'qarza', 'qarz', 'karz', 'diya', 'diye',
+    'dia', 'dena', 'deni', 'debit'
   };
   static const wasoolWords = {
-    'wasool', 'wasuli', 'vasool', 'received', 'receive', 'collection',
-    'jama', 'payment received', 'liya'
+    'wasool', 'wasuli', 'wasooli', 'vasool', 'received', 'receive',
+    'collection', 'jama', 'payment received', 'liya', 'wapas'
   };
   static const orderWords = {'order', 'po', 'purchase', 'maal', 'stock'};
   static const payWords = {
@@ -97,7 +101,7 @@ class CommandParser {
   static const billWords = {'bill', 'bills', 'invoice'};
   static const expenseWords = {
     'expense', 'kharcha', 'kharch', 'rent', 'salary',
-    'utilities', 'chaai', 'chai'
+    'utilities', 'chaai', 'chai', 'bijli', 'gas'
   };
 
   /// Parse [raw] against known [customers] and [vendors].
@@ -161,16 +165,27 @@ class CommandParser {
       }
     }
 
-    // 2. amount = last number-like token (supports 700 / 7,000 / 7000.50)
-    final amountMatch =
-        RegExp(r'(\d[\d,]*(\.\d{1,2})?)\s*$').firstMatch(working);
+    // 2. amount = last number-like token (supports 700 / 7,000 /
+    // 7000.50, plus counter shorthand: 2.5k = 2500, 500rs = 500,
+    // 500/- = 500). The amount must start on a word boundary so a
+    // stray digit inside a word can never be read as the amount.
+    // Inputs that previously failed here (e.g. "… 2.5k") now parse;
+    // every input that parsed before parses identically — the suffix
+    // group is empty for plain amounts.
+    final amountMatch = RegExp(
+      r'(?:^|\s)(\d[\d,]*(\.\d{1,2})?)\s*(k|rs|rps|/-)?\s*$',
+      caseSensitive: false,
+    ).firstMatch(working);
     if (amountMatch == null) {
       return ParsedCommand.unknown('No amount found — end with a number, e.g. "… 700"');
     }
-    final amount =
+    var amount =
         double.tryParse(amountMatch.group(1)!.replaceAll(',', ''));
     if (amount == null || amount <= 0) {
       return ParsedCommand.unknown('Could not read the amount.');
+    }
+    if (amountMatch.group(3)?.toLowerCase() == 'k') {
+      amount *= 1000;
     }
     var rest = working.substring(0, amountMatch.start).trim().toLowerCase();
     if (rest.isEmpty) {
@@ -422,6 +437,25 @@ class CommandParser {
       'cheque',
       'check',
       'cash',
+      // Roman Urdu fillers: postpositions and verb tails that carry
+      // no action of their own ("jamshad ko 500 dena", "wasool hua").
+      // Word-boundary matched, so names are never clipped.
+      'paisay',
+      'paisa',
+      'rupees',
+      'rupee',
+      'hua',
+      'hue',
+      'gaya',
+      'gayi',
+      'kiya',
+      'kar',
+      'hai',
+      'ko',
+      'ka',
+      'ki',
+      'se',
+      'ne',
     ]..sort((a, b) => b.length.compareTo(a.length));
     for (final w in phrases) {
       out = out.replaceAll(RegExp(r'\b' + RegExp.escape(w) + r'\b'), ' ');

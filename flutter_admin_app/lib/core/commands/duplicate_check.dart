@@ -211,3 +211,99 @@ String _normLabel(String s) => s
     .replaceAll(RegExp(r'[^a-z0-9 ]'), ' ')
     .replaceAll(RegExp(r'\s+'), ' ')
     .trim();
+
+// ---------------------------------------------------------------------------
+// Rolling 2-minute fingerprint check (Phase 5).
+//
+// LAYERING — read before touching this code:
+//
+// 1. v2.7.20 same-day warning (the find*Duplicate functions above):
+//    DURABLE, compares the typed entry against STORED records from
+//    today and gates Confirm behind an explicit "Add anyway" tick.
+// 2. THIS fingerprint check: IN-MEMORY ONLY, compares against entries
+//    this screen successfully wrote in the last 2 minutes. It exists
+//    for the case layer 1 cannot see: the first write just landed and
+//    the stored-record read has not refreshed yet, so a double-tap /
+//    flaky-cellular retry of the SAME command would sail through
+//    layer 1 twice. A hit is a PROMPT ("Add anyway?"), never a
+//    silent drop, and never a rejection.
+// 3. v2.7.36 checkout idempotency (clientTxId / sale_tx): a SEPARATE
+//    path for SALE checkout only. This fingerprint is never consulted
+//    on checkout and never re-gates it. Khata/expense writes have no
+//    idempotency key, which is exactly why this layer exists for
+//    them — and only for them.
+//
+// The registry lives in the entry screen's state (one instance per
+// screen). An app restart empties it; layer 1 still guards the
+// same-day case. Failed writes are never recorded, so a failed save
+// can be retried without a spurious prompt.
+// ---------------------------------------------------------------------------
+
+/// Normalised party name for fingerprinting: case, spacing and
+/// punctuation ignored, so "Jamshad  Mamu", "jamshad mamu" and
+/// "Jamshad-Mamu" are the same party.
+String normalizeFingerprintParty(String s) => _normLabel(s);
+
+/// One entry-creation fingerprint: normalised party + entry type +
+/// amount. For khata entries [type] must include the direction
+/// ('khata:LOAN' / 'khata:PAYMENT') — a loan and a wasool of the same
+/// amount to the same person are different entries. For expenses
+/// [type] is 'expense' and the party is the expense label.
+class EntryFingerprint {
+  final String party;
+  final String type;
+  final double amount;
+
+  EntryFingerprint({
+    required String party,
+    required this.type,
+    required this.amount,
+  }) : party = normalizeFingerprintParty(party);
+
+  /// Stable key: amount to whole paisa so float dust never splits
+  /// (or merges) two fingerprints of the same amount.
+  String get key =>
+      '$type|$party|${(amount * 100).round()}';
+
+  @override
+  bool operator ==(Object other) =>
+      other is EntryFingerprint && key == other.key;
+
+  @override
+  int get hashCode => key.hashCode;
+}
+
+/// In-memory registry of recently written entry fingerprints.
+/// [now] is injectable so tests can advance time deterministically.
+class RecentEntryFingerprints {
+  static const window = Duration(minutes: 2);
+
+  final DateTime Function() _now;
+  final Map<String, DateTime> _seen = {};
+
+  RecentEntryFingerprints({DateTime Function()? now})
+      : _now = now ?? DateTime.now;
+
+  /// True when the same fingerprint was recorded within the window.
+  /// Expired entries are pruned on every call, so the map never grows
+  /// unboundedly across a long session.
+  bool seenRecently(EntryFingerprint fingerprint) {
+    _prune();
+    final at = _seen[fingerprint.key];
+    if (at == null) return false;
+    return _now().difference(at) < window;
+  }
+
+  /// Record a successfully written entry. Recording the same
+  /// fingerprint again refreshes its timestamp (the window runs from
+  /// the latest write).
+  void record(EntryFingerprint fingerprint) {
+    _prune();
+    _seen[fingerprint.key] = _now();
+  }
+
+  void _prune() {
+    final now = _now();
+    _seen.removeWhere((_, at) => now.difference(at) >= window);
+  }
+}
