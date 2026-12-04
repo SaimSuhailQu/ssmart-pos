@@ -3,6 +3,7 @@ import { Vendor, PurchaseOrder, Product, VendorPayment, VendorOrderEntry } from 
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { toast } from '../state/toast';
 import { displayPaymentMethod } from '../utils/dailyCash';
+import { buildCostGuardOffer, isMarginEroded } from '../utils/costGuard';
 import { Search, Plus, Edit2, Trash2, Truck, FileText, CheckCircle, Calendar, Package, ArrowLeft, PlusCircle, CreditCard, History, Clock, FileSpreadsheet, Eye, Send, Upload, Image as ImageIcon, Printer, ZoomIn, ZoomOut, RotateCw, Download, X, Paperclip } from 'lucide-react';
 
 export const VendorManager: React.FC = () => {
@@ -22,6 +23,14 @@ export const VendorManager: React.FC = () => {
   const [pendingDeleteOrderEntryId, setPendingDeleteOrderEntryId] = useState<number | null>(null);
   const [pendingDeleteVendorId, setPendingDeleteVendorId] = useState<number | null>(null);
   const [pendingReceivePoId, setPendingReceivePoId] = useState<number | null>(null);
+  // Phase 5 cost guard: the pending one-tap weighted-average cost update.
+  const [pendingCostUpdate, setPendingCostUpdate] = useState<{
+    productId: number;
+    productName: string;
+    oldCost: number;
+    newCost: number;
+    sellingPrice: number;
+  } | null>(null);
   const [pendingDeletePoId, setPendingDeletePoId] = useState<number | null>(null);
 
   // Purchase Orders State
@@ -507,6 +516,24 @@ export const VendorManager: React.FC = () => {
       loadCatalogProducts();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Failed to receive purchase order.';
+      setError(msg);
+    }
+  };
+
+  // Phase 5 cost guard: applies the confirmed weighted-average cost
+  // update (cost_price only — the selling price is never changed).
+  // Receiving a PO never calls this: the offer is opt-in, one tap,
+  // behind the confirm dialog below.
+  const handleCostUpdate = async () => {
+    const pending = pendingCostUpdate;
+    if (pending == null) return;
+    setPendingCostUpdate(null);
+    try {
+      await window.api.updateProductCostPrice(pending.productId, pending.newCost);
+      setSuccess(`${pending.productName} cost updated to Rs. ${pending.newCost.toLocaleString()}. Selling price unchanged.`);
+      await loadCatalogProducts();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to update cost price.';
       setError(msg);
     }
   };
@@ -1980,12 +2007,65 @@ export const VendorManager: React.FC = () => {
                   <div className="mt-3 p-3 bg-black/30 rounded-xl border border-white/5">
                     <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-2">Tracked Products ({selectedPOForDetails.items.length})</span>
                     <div className="space-y-1.5 max-h-32 overflow-y-auto scrollbar-none">
-                      {selectedPOForDetails.items.map(item => (
-                        <div key={item.id} className="flex justify-between text-xs text-gray-300 border-b border-white/5 pb-1">
-                          <span>{item.product_name}</span>
-                          <span className="font-bold">x{item.qty} (Rs. {(item.qty * item.cost_price).toLocaleString()})</span>
-                        </div>
-                      ))}
+                      {selectedPOForDetails.items.map(item => {
+                        // Phase 5 cost guard: match the item to the
+                        // catalog product, highlight margin erosion in
+                        // red, and offer the weighted-average cost
+                        // update when the PO unit cost changed. For a
+                        // Received PO the catalog stock already
+                        // includes these units, so the average blends
+                        // against the pre-receive stock.
+                        const product = catalogProducts.find(p => p.id === item.product_id);
+                        const offer = product == null ? null : buildCostGuardOffer({
+                          product,
+                          receivedQty: item.qty,
+                          newUnitCost: item.cost_price,
+                          oldStockOverride: selectedPOForDetails.status === 'Received'
+                            ? Math.max(0, product.stock - item.qty)
+                            : undefined,
+                        });
+                        // Red highlight mirrors the phone guard: with
+                        // an offer, erosion is judged against the
+                        // weighted cost that would be adopted; without
+                        // one, against the PO unit cost itself.
+                        const eroded = product != null && (offer != null
+                          ? offer.eroded
+                          : isMarginEroded(product.price, item.cost_price));
+                        return (
+                          <div key={item.id} className="border-b border-white/5 pb-1">
+                            <div className="flex justify-between text-xs text-gray-300">
+                              <span className={eroded ? 'text-red-400 font-bold' : undefined}>{item.product_name}</span>
+                              <span className="font-bold">x{item.qty} (Rs. {(item.qty * item.cost_price).toLocaleString()})</span>
+                            </div>
+                            {product != null && eroded && (
+                              <div className="text-[10px] text-red-400 font-bold mt-0.5">
+                                Selling Rs. {product.price.toLocaleString()} is at or below the {offer != null ? `new weighted cost Rs. ${offer.weightedCost.toLocaleString()}` : `unit cost Rs. ${item.cost_price.toLocaleString()}`} — no margin left.
+                              </div>
+                            )}
+                            {offer != null && (
+                              <div className="flex items-center justify-between gap-2 mt-1">
+                                <span className="text-[10px] text-gray-400">
+                                  Cost Rs. {offer.oldCost.toLocaleString()} → weighted avg Rs. {offer.weightedCost.toLocaleString()}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => setPendingCostUpdate({
+                                    productId: offer.productId,
+                                    productName: offer.productName,
+                                    oldCost: offer.oldCost,
+                                    newCost: offer.weightedCost,
+                                    sellingPrice: product!.price,
+                                  })}
+                                  className="px-2 py-0.5 bg-teal-500/20 hover:bg-teal-500/30 text-teal-300 border border-teal-500/40 rounded-full text-[10px] font-bold transition cursor-pointer"
+                                  title="Update catalog cost to the weighted average (selling price unchanged)"
+                                >
+                                  Update cost
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
                     </div>
                   </div>
                 )}
@@ -2315,6 +2395,20 @@ export const VendorManager: React.FC = () => {
         title="Receive purchase order"
         message="Receive shipment for this Purchase Order? This will automatically add items to your active inventory stock!"
         confirmLabel="Receive"
+        tone="primary"
+      />
+      {/* Phase 5 cost guard: explicit confirm for the one-tap
+          weighted-average cost update. Only the catalog cost changes;
+          the selling price stays exactly as it is. */}
+      <ConfirmDialog
+        open={pendingCostUpdate !== null}
+        onClose={() => setPendingCostUpdate(null)}
+        onConfirm={handleCostUpdate}
+        title="Update cost price?"
+        message={pendingCostUpdate == null
+          ? ''
+          : `Change ${pendingCostUpdate.productName} cost from Rs. ${pendingCostUpdate.oldCost.toLocaleString()} to Rs. ${pendingCostUpdate.newCost.toLocaleString()} (weighted average)? Selling price Rs. ${pendingCostUpdate.sellingPrice.toLocaleString()} stays unchanged. Only the catalog cost is updated.`}
+        confirmLabel="Update cost"
         tone="primary"
       />
       <ConfirmDialog

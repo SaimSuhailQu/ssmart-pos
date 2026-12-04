@@ -43,6 +43,8 @@ contextBridge.exposeInMainWorld('api', {
   addProduct: (product: Omit<Product, 'id'>) => ipcRenderer.invoke('add-product', product),
   bulkAddProducts: (productsList: Array<Omit<Product, 'id'>>) => ipcRenderer.invoke('bulk-add-products', productsList),
   updateProduct: (id: number, product: Omit<Product, 'id'>) => ipcRenderer.invoke('update-product', id, product),
+  // Phase 5 cost guard: cost-only update for the PO weighted-average offer.
+  updateProductCostPrice: (id: number, costPrice: number) => ipcRenderer.invoke('update-product-cost-price', id, costPrice),
   bulkUpdateProducts: (updates: Array<{ id: number; cost_price: number; price: number; stock: number; category?: string }>) => ipcRenderer.invoke('bulk-update-products', updates),
   deleteProduct: (id: number) => ipcRenderer.invoke('delete-product', id),
   printReceipt: (data: { items: CheckoutItem[]; paymentData: PaymentData; saleId?: number; cashierName?: string }) => ipcRenderer.invoke('print-receipt', data),

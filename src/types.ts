@@ -314,6 +314,8 @@ declare global {
       addProduct: (product: Omit<Product, 'id'>) => Promise<number>;
       bulkAddProducts: (productsList: Array<Omit<Product, 'id'>>) => Promise<number>;
       updateProduct: (id: number, product: Omit<Product, 'id'>) => Promise<boolean>;
+      // Phase 5 cost guard: cost-only update for the PO weighted-average offer.
+      updateProductCostPrice: (id: number, costPrice: number) => Promise<boolean>;
       bulkUpdateProducts: (updates: Array<{ id: number; cost_price: number; price: number; stock: number; category?: string }>) => Promise<boolean>;
       deleteProduct: (id: number) => Promise<boolean>;
       printReceipt: (data: { items: CheckoutItem[]; paymentData: PaymentData; saleId?: number; cashierName?: string }) => Promise<boolean>;

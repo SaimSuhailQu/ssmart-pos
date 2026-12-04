@@ -3,7 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import { CartItem } from './types';
 import { initDb, isTestProfile, getAllProducts, getProductByBarcode, saveSale, getNextSaleId, addProduct, updateProduct, deleteProduct, bulkUpdateProducts, bulkAddProducts,
-  getAllCustomers, getCustomerByPhone, addCustomer, updateCustomer, deleteCustomer,
+  getAllCustomers, getCustomerByPhone, addCustomer, updateCustomer, deleteCustomer, updateProductCostPrice,
   getCustomerKhataEntries, addCustomerLoanPayment, addCustomerLoanEntry, updateCustomerKhataEntry, deleteCustomerKhataEntry,
   verifyUserPin, clockIn, clockOut, getActiveShift, getSalesAnalytics,
   getAllUsers, addUser, updateUser, deleteUser, changeUserPin, getAllSales, getSalesPage, getSalesStats, getSalesExport, deleteSale, returnSaleItems,
@@ -391,6 +391,17 @@ ipcMain.handle('update-product', async (_event, id: unknown, product: unknown) =
 ipcMain.handle('bulk-update-products', async (_event, updates: unknown) => {
   const result = bulkUpdateProducts(vArr(updates, 'updates', 5000));
   syncProductsToCloud().catch(err => console.warn("Cloud product sync failed on bulk update:", err));
+  return result;
+});
+
+// Phase 5 cost guard: cost-only product update for the PO
+// weighted-average offer. Validated like the other product writes;
+// the new cost syncs to the cloud as a normal product update.
+ipcMain.handle('update-product-cost-price', async (_event, id: unknown, costPrice: unknown) => {
+  const cp = vNum(costPrice, 'costPrice');
+  if (cp < 0) throw new Error('Invalid costPrice: below minimum.');
+  const result = updateProductCostPrice(vInt(id, 'id', { min: 1 }), cp);
+  syncProductsToCloud().catch(err => console.warn("Cloud product sync failed on cost update:", err));
   return result;
 });
 

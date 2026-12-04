@@ -910,6 +910,19 @@ export function updateProduct(id: number, product: Omit<Product, 'id'>, opts?: {
   return info.changes > 0;
 }
 
+/**
+ * Phase 5 cost guard: update ONLY a product's cost_price, in place.
+ * Unlike updateProduct this never rewrites name/price/stock/category
+ * (and never re-capitalizes the name) — the weighted-average offer
+ * must change the cost and nothing else, and must never change the
+ * selling price. Returns false when no product has that id.
+ */
+export function updateProductCostPrice(id: number, costPrice: number) {
+  const update = db.prepare('UPDATE products SET cost_price = ? WHERE id = ?');
+  const info = update.run(costPrice, id);
+  return info.changes > 0;
+}
+
 export function deleteProduct(id: number) {
   const deleteSaleItems = db.prepare('DELETE FROM sale_items WHERE product_id = ?');
   const deletePOItems = db.prepare('DELETE FROM purchase_order_items WHERE product_id = ?');
