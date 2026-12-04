@@ -177,9 +177,13 @@ Future<void> _scrollToRow(WidgetTester tester, Finder row) async {
 /// After scrolling, a header must no longer be visible in the
 /// viewport: either still mounted with its top above the viewport,
 /// or unmounted by the sliver cache because it scrolled far away.
+/// Evaluates the finder exactly once: chained finders (.first/.at)
+/// must not be evaluated twice in a row.
 void _expectScrolledAway(WidgetTester tester, Finder finder) {
-  if (finder.evaluate().isNotEmpty) {
-    expect(tester.getRect(finder).top, lessThan(0));
+  final matches = finder.evaluate().toList();
+  if (matches.isNotEmpty) {
+    final box = matches.first.renderObject! as RenderBox;
+    expect(box.localToGlobal(Offset.zero).dy, lessThan(0));
   }
 }
 
