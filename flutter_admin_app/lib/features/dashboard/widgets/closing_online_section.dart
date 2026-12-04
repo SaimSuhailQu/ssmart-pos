@@ -123,40 +123,61 @@ class ClosingColumn extends StatelessWidget {
   }
 }
 
-/// The Daily Closing card's ONLINE section (v2.7.25): the online
-/// mirror of the CASH IN / CASH OUT / EXPECTED block. Online in is
-/// online sales plus khata money received online; online out is
-/// vendor payments, expenses, and khata money given online. Expected
-/// online = opening online + in − out (passed in as [expectedOnline];
-/// the opening row lives in the cash block above). There is no
-/// COUNTED column: online balances are not physically counted — the
-/// closing record's saved onlineAmount anchors the chain instead.
-/// Always rendered, even all zeros: Rs. 0 in an empty bucket is
-/// information, same as the cash block.
+/// The Daily Closing card's ONLINE section (v2.7.25, reworked
+/// v2.7.44): the online mirror of the CASH IN / CASH OUT / TILL
+/// CHECK block. Online in is online bills plus the unbilled online
+/// sales recovered from the closing count plus khata money received
+/// online; online out is vendor payments, expenses, and khata money
+/// given online. The till check compares the typed online take
+/// against TODAY's flows only — never against the opening. The
+/// carried-forward balance (opening + in − out) is shown separately:
+/// it is what tomorrow opens with. There is no physical count for
+/// online money: the closing record's saved onlineAmount IS the
+/// typed take. Always rendered, even all zeros: Rs. 0 in an empty
+/// bucket is information, same as the cash block.
 class ClosingOnlineSection extends StatelessWidget {
   final double onlineSales;
+  final double extraOnlineSales;
   final double onlineKhataReceived;
   final double onlineVendorPayments;
   final double onlineExpenses;
   final double onlineKhataLoans;
   final double onlineTotalIn;
   final double onlineTotalOut;
-  final double expectedOnline;
+
+  /// The typed online take from the closing record, or null when no
+  /// closing was recorded for the day.
+  final double? typedOnlineClosing;
+
+  /// What today's recorded online flows say the online take should
+  /// be: online bills + Wasool − online out.
+  final double expectedTillOnline;
+
+  /// The opening online balance carried into the day.
+  final double openingOnline;
+
+  /// The carried-forward closing online balance.
+  final double closingOnlineBalance;
 
   const ClosingOnlineSection({
     super.key,
     required this.onlineSales,
+    this.extraOnlineSales = 0.0,
     required this.onlineKhataReceived,
     required this.onlineVendorPayments,
     required this.onlineExpenses,
     required this.onlineKhataLoans,
     required this.onlineTotalIn,
     required this.onlineTotalOut,
-    required this.expectedOnline,
+    this.typedOnlineClosing,
+    this.expectedTillOnline = 0.0,
+    this.openingOnline = 0.0,
+    this.closingOnlineBalance = 0.0,
   });
 
   @override
   Widget build(BuildContext context) {
+    final todayNet = onlineTotalIn - onlineTotalOut;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -168,7 +189,8 @@ class ClosingOnlineSection extends StatelessWidget {
               child: ClosingColumn(
                 head: 'ONLINE IN',
                 rows: [
-                  ('Online sales', onlineSales),
+                  ('Online bills', onlineSales),
+                  ('Unbilled online (closing)', extraOnlineSales),
                   ('Khata Wasool', onlineKhataReceived),
                 ],
                 totalLabel: 'Total in',
@@ -193,39 +215,114 @@ class ClosingOnlineSection extends StatelessWidget {
         const SizedBox(height: 5),
         const ClosingCaption(onlineColumnsCaption),
         const ClosingDivider(),
-        Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Text('EXPECTED ONLINE', style: GraphiteTheme.metricLabel),
-            const SizedBox(height: 3),
-            FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'Rs. ${_wholeRs(expectedOnline)}',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w800,
-                  // A negative expected online is shown in red, with
-                  // its minus sign: online spent more than came in.
-                  color: expectedOnline < 0
-                      ? GraphiteTheme.danger
-                      : GraphiteTheme.ink,
-                ),
+            Expanded(
+              child: _tillFigure(
+                'TYPED ONLINE',
+                typedOnlineClosing,
+                typedOnlineClosing != null && typedOnlineClosing! < 0,
               ),
             ),
-            const SizedBox(height: 5),
-            ClosingCaption(
-              expectedArithmeticCaption(online: true),
-            ),
-            if (expectedOnline < 0) ...[
-              const SizedBox(height: 2),
-              ClosingCaption(
-                negativeExpectedCaption(online: true),
-                color: GraphiteTheme.danger,
+            const SizedBox(width: 12),
+            Expanded(
+              child: _tillFigure(
+                'EXPECTED (TODAY)',
+                expectedTillOnline,
+                expectedTillOnline < 0,
               ),
-            ],
+            ),
           ],
+        ),
+        if (typedOnlineClosing == null) ...[
+          const SizedBox(height: 6),
+          const Text(
+            'No online closing typed for this day yet.',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+              color: GraphiteTheme.slate,
+            ),
+          ),
+        ] else ...[
+          const SizedBox(height: 6),
+          ClosingCaption(
+            countedGapCaption(
+              typedOnlineClosing!,
+              expectedTillOnline,
+              subject: 'Typed',
+            ),
+          ),
+        ],
+        const SizedBox(height: 5),
+        ClosingCaption(
+          expectedArithmeticCaption(online: true),
+        ),
+        const ClosingDivider(),
+        _balanceRow('Opening online', openingOnline),
+        const SizedBox(height: 8),
+        _balanceRow('Today net', todayNet),
+        const SizedBox(height: 8),
+        _balanceRow('Closing online balance', closingOnlineBalance),
+        const SizedBox(height: 5),
+        ClosingCaption(balanceArithmeticCaption(online: true)),
+        if (closingOnlineBalance < 0) ...[
+          const SizedBox(height: 2),
+          ClosingCaption(
+            negativeExpectedCaption(online: true),
+            color: GraphiteTheme.danger,
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _tillFigure(String label, double? value, bool negative) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label, style: GraphiteTheme.metricLabel),
+        const SizedBox(height: 3),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            value == null ? '—' : 'Rs. ${_wholeRs(value)}',
+            style: TextStyle(
+              fontSize: 16,
+              fontWeight: FontWeight.w800,
+              color: negative ? GraphiteTheme.danger : GraphiteTheme.ink,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _balanceRow(String label, double value) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: GraphiteTheme.platinum.withValues(alpha: 0.72),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Text(
+          'Rs. ${_wholeRs(value)}',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: value < 0 ? GraphiteTheme.danger : GraphiteTheme.ink,
+          ),
         ),
       ],
     );

@@ -14,7 +14,24 @@ DailyCashSummary _summary({
   double khataLoans = 0,
   double vendorPayments = 0,
   double expenses = 0,
+  double todayCashOut = 0,
+  double savedCashOut = 0,
+  double extraCashSales = 0,
+  double effectiveCashIn = 0,
+  double expectedTillCash = 0,
+  double closingCashBalance = 0,
   double? countedClosing,
+  double onlineSales = 0,
+  double onlineKhataReceived = 0,
+  double onlineKhataLoans = 0,
+  double onlineVendorPayments = 0,
+  double onlineExpenses = 0,
+  double extraOnlineSales = 0,
+  double effectiveOnlineIn = 0,
+  double expectedTillOnline = 0,
+  double closingOnlineBalance = 0,
+  double closingOnlineTake = 0,
+  bool hasClosingRecord = false,
 }) {
   return DailyCashSummary(
     day: DateTime(2026, 12, 3),
@@ -34,19 +51,31 @@ DailyCashSummary _summary({
     adjustmentInCount: 0,
     adjustmentsOut: 0,
     adjustmentOutCount: 0,
-    onlineSales: 0,
+    onlineSales: onlineSales,
     onlineSaleCount: 1,
-    onlineKhataReceived: 0,
+    onlineKhataReceived: onlineKhataReceived,
     onlineKhataReceivedCount: 1,
-    onlineKhataLoans: 0,
+    onlineKhataLoans: onlineKhataLoans,
     onlineKhataLoanCount: 1,
-    onlineVendorPayments: 0,
+    onlineVendorPayments: onlineVendorPayments,
     onlineVendorPaymentCount: 1,
-    onlineExpenses: 0,
+    onlineExpenses: onlineExpenses,
     onlineExpenseCount: 1,
     countedClosing: countedClosing,
     todaysEvents: const [],
     hasHistory: true,
+    hasClosingRecord: hasClosingRecord,
+    closingOnlineTake: closingOnlineTake,
+    extraCashSales: extraCashSales,
+    extraOnlineSales: extraOnlineSales,
+    effectiveCashIn: effectiveCashIn,
+    effectiveOnlineIn: effectiveOnlineIn,
+    todayCashOut: todayCashOut,
+    savedCashOut: savedCashOut,
+    expectedTillCash: expectedTillCash,
+    expectedTillOnline: expectedTillOnline,
+    closingCashBalance: closingCashBalance,
+    closingOnlineBalance: closingOnlineBalance,
   );
 }
 
@@ -72,23 +101,21 @@ void main() {
   });
 
   group('drawer arithmetic', () {
-    test('extra is counted minus bills and wasool plus paid out', () {
+    test('extra is counted minus bills and wasool plus today cash out', () {
       final s = _summary(
         cashSales: 3000,
         khataReceived: 5842,
-        vendorPayments: 5260,
-        expenses: 0,
-        khataLoans: 1950,
+        todayCashOut: 7210,
         countedClosing: 15640,
       );
-      // 15,640 - 3,000 - 5,842 + (5,260 + 0 + 1,950) = 14,008.
+      // 15,640 - 3,000 - 5,842 + 7,210 = 14,008.
       expect(drawerCashUnrecorded(s), 14008);
       expect(drawerCashExtra(s), 14008);
-      expect(totalSaleInclDrawerCash(s, 3020), 17028);
       expect(
         drawerExtraCaption(s),
         'Counted Rs. 15,640 - cash bills Rs. 3,000 - wasool '
-        'Rs. 5,842 + paid out Rs. 7,210 = Rs. 14,008 extra sale.',
+        'Rs. 5,842 + today\'s cash out Rs. 7,210 = '
+        'Rs. 14,008 unbilled cash sale.',
       );
     });
 
@@ -100,25 +127,36 @@ void main() {
       );
       expect(drawerCashUnrecorded(s), -2000);
       expect(drawerCashExtra(s), 0);
-      expect(totalSaleInclDrawerCash(s, 3020), 3020);
       expect(
         drawerExtraCaption(s),
-        contains('Rs. -2,000 - below the recorded cash, so Rs. 0 added.'),
+        contains('Rs. 2,000 short, so Rs. 0 added.'),
       );
+    });
+
+    test('saved-cash out never enters the drawer arithmetic', () {
+      // A 2000 saved-cash payout comes from the pool, not today's
+      // drawer: the drawer extra ignores it entirely.
+      final s = _summary(
+        cashSales: 3000,
+        khataReceived: 0,
+        savedCashOut: 2000,
+        countedClosing: 5000,
+      );
+      expect(drawerCashUnrecorded(s), 2000);
+      expect(drawerCashExtra(s), 2000);
     });
 
     test('no count means no drawer row', () {
       final s = _summary(cashSales: 3000);
       expect(drawerCashExtra(s), isNull);
-      expect(totalSaleInclDrawerCash(s, 3020), isNull);
     });
   });
 
   group('online section captions', () {
-    testWidgets('negative expected online explains itself in red',
+    testWidgets('negative online balance explains itself in red',
         (tester) async {
       await tester.pumpWidget(
-        const MaterialApp(
+        MaterialApp(
           home: Scaffold(
             body: ClosingOnlineSection(
               onlineSales: 0,
@@ -128,47 +166,59 @@ void main() {
               onlineKhataLoans: 0,
               onlineTotalIn: 0,
               onlineTotalOut: 2900,
-              expectedOnline: -130,
+              typedOnlineClosing: 0,
+              expectedTillOnline: -2900,
+              openingOnline: 2770,
+              closingOnlineBalance: -130,
             ),
           ),
         ),
       );
 
-      expect(find.text('Online spent more than came in.'), findsOneWidget);
       expect(
-        find.text(
-          'Expected online = opening online + online in - online out.',
-        ),
+        find.text(negativeExpectedCaption(online: true)),
         findsOneWidget,
       );
+      expect(
+        find.text(expectedArithmeticCaption(online: true)),
+        findsOneWidget,
+      );
+      expect(find.text(onlineColumnsCaption), findsOneWidget);
       final figure = tester.widget<Text>(find.text('Rs. -130'));
       expect(figure.style?.color, GraphiteTheme.danger);
       expect(find.byType(Divider), findsNWidgets(2));
     });
 
-    testWidgets('positive expected online has no spent-more line',
+    testWidgets('positive online balance has no negative line',
         (tester) async {
       await tester.pumpWidget(
-        const MaterialApp(
+        MaterialApp(
           home: Scaffold(
             body: ClosingOnlineSection(
               onlineSales: 5310,
+              extraOnlineSales: 0,
               onlineKhataReceived: 1000,
               onlineVendorPayments: 2000,
               onlineExpenses: 700,
               onlineKhataLoans: 350,
               onlineTotalIn: 6310,
               onlineTotalOut: 3050,
-              expectedOnline: 3260,
+              typedOnlineClosing: 6310,
+              expectedTillOnline: 3260,
+              openingOnline: 0,
+              closingOnlineBalance: 3260,
             ),
           ),
         ),
       );
 
-      expect(find.text('Online spent more than came in.'), findsNothing);
       expect(
-        find.text('Online in: sales and wasool. '
-            'Online out: vendors, expenses, udhaar given.'),
+        find.text(negativeExpectedCaption(online: true)),
+        findsNothing,
+      );
+      expect(find.text(onlineColumnsCaption), findsOneWidget);
+      expect(
+        find.text(balanceArithmeticCaption(online: true)),
         findsOneWidget,
       );
     });
@@ -186,23 +236,30 @@ void main() {
         ),
       );
 
-      expect(find.text(openingOnlineCaption), findsOneWidget);
       expect(find.text(onlineColumnsCaption), findsOneWidget);
       expect(
-        find.text(
-          'Expected online = opening online + online in - online out.',
-        ),
+        find.text(expectedArithmeticCaption(online: true)),
+        findsOneWidget,
+      );
+      expect(
+        find.text(balanceArithmeticCaption(online: true)),
+        findsOneWidget,
+      );
+      expect(
+        find.text('No online closing typed for this day yet.'),
         findsOneWidget,
       );
     });
 
-    testWidgets('cash detail explains a negative expected too',
+    testWidgets('cash detail explains a negative balance in red',
         (tester) async {
       final s = _summary(
         openingCash: 100,
         cashSales: 0,
         vendorPayments: 500,
+        todayCashOut: 500,
         countedClosing: null,
+        closingCashBalance: -400,
       );
       await tester.pumpWidget(
         MaterialApp(
@@ -212,9 +269,15 @@ void main() {
         ),
       );
 
-      expect(find.text('Cash spent more than came in.'), findsOneWidget);
-      expect(find.text(openingCashCaption), findsOneWidget);
+      expect(
+        find.text(negativeExpectedCaption(online: false)),
+        findsOneWidget,
+      );
       expect(find.text(cashColumnsCaption), findsOneWidget);
+      expect(
+        find.text(expectedArithmeticCaption(online: false)),
+        findsOneWidget,
+      );
     });
   });
 }

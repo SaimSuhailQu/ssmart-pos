@@ -13,6 +13,8 @@ import 'package:ssmart_pos_admin/core/widgets/shakable.dart';
 import 'package:ssmart_pos_admin/core/widgets/shimmer.dart';
 import 'package:ssmart_pos_admin/core/widgets/success_overlay.dart';
 import 'package:ssmart_pos_admin/core/widgets/swipe_to_delete.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/expense.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
@@ -410,18 +412,42 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     final shakeCtrl = ShakeController();
     // Payment method (v2.7.25): how the expense was paid. Cash
     // reduces the drawer; an online method reduces the online
-    // balance instead. Legacy rows carry no method and read as Cash.
+    // balance instead. 'Cash (Previous Day)' (v2.7.44) pays from
+    // saved / previous-day cash: it deducts from the Cash Pool and
+    // never affects today's sale. Legacy rows carry no method and
+    // read as Cash.
     const methods = [
       'Cash',
+      'Cash (Previous Day)',
       'Bank Transfer',
       'JazzCash',
       'EasyPaisa',
       'Card',
       'Cheque',
     ];
-    var method = isEdit && methods.contains(expense.paymentMethod)
-        ? expense.paymentMethod
+    // Old stored value 'Cash (Tomorrow)' opens as the saved-cash
+    // method, so editing an old record never silently resets it to
+    // Cash.
+    final storedMethod = isEdit
+        ? (expense.paymentMethod.trim().toLowerCase() == 'cash (tomorrow)'
+            ? 'Cash (Previous Day)'
+            : expense.paymentMethod)
         : 'Cash';
+    var method = isEdit && methods.contains(storedMethod)
+        ? storedMethod
+        : 'Cash';
+    // Today already has a saved Daily Closing: a new payout
+    // defaults to the saved-cash source — never edit the closing.
+    // Fail-open: a slow or failed load leaves the dialog as it was.
+    final closingsFuture = context
+        .read<FirebaseService>()
+        .getDailyClosingsStream()
+        .first
+        .timeout(
+          const Duration(seconds: 5),
+          onTimeout: () => const <DailyClosingModel>[],
+        );
+    var defaultApplied = false;
 
     showModalBottomSheet(
       context: context,
@@ -430,8 +456,20 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => Shakable(
-        controller: shakeCtrl,
+      builder: (ctx) => FutureBuilder<List<DailyClosingModel>>(
+        future: closingsFuture,
+        builder: (ctx, snap) {
+          final closed =
+              snap.hasData ? closedDays(snap.data!) : <DateTime>{};
+          final now = DateTime.now();
+          final todayClosed =
+              closed.contains(DateTime(now.year, now.month, now.day));
+          if (snap.hasData && !defaultApplied) {
+            defaultApplied = true;
+            if (!isEdit && todayClosed) method = 'Cash (Previous Day)';
+          }
+          return Shakable(
+            controller: shakeCtrl,
         child: Padding(
         padding: EdgeInsets.only(
           bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
@@ -489,12 +527,48 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                   prefixIcon: Icon(CupertinoIcons.creditcard),
                 ),
                 items: methods
-                    .map((m) => DropdownMenuItem(value: m, child: Text(m)))
+                    .map((m) => DropdownMenuItem(
+                          value: m,
+                          child: Text(displayPaymentMethod(m)),
+                        ))
                     .toList(),
                 onChanged: (value) {
                   if (value != null) setState(() => method = value);
                 },
               ),
+              if (todayClosed && !isEdit) ...[
+                const SizedBox(height: 8),
+                const Text(
+                  'A Daily Closing is already saved for today. Cash (Saved / Prev. Day) is recommended — never edit the closing.',
+                  style: TextStyle(
+                    color: AppTheme.warningOrange,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+              if (method == 'Cash (Previous Day)')
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    "Paid from previous days' cash or after today's closing — deducts from Cash Pool, does not affect sales.",
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
+              if (method == 'Cash' && todayClosed && !isEdit)
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text(
+                    "Only use if paid before counting today's closing, or reduce today's closing cash by this amount.",
+                    style: TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 12,
+                    ),
+                  ),
+                ),
               const SizedBox(height: 24),
               Container(
                 width: double.infinity,
@@ -572,6 +646,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           ),
         ),
       ),
+        },
       ),
     );
   }

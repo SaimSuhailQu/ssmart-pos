@@ -208,6 +208,10 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
     final tomorrowLabel =
         DateFormat('EEE, d MMM').format(s.tomorrow);
     final closingNegative = s.closingCash < 0;
+    // The day's effective net: what the carried-forward balance moved
+    // by — recorded in plus unbilled sales from the count, minus
+    // today's and saved outflows and corrections.
+    final netToday = s.closingCash - s.openingCash;
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(AppTheme.spacingM),
@@ -243,7 +247,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                 const SizedBox(height: 4),
                 Text(
                   'Opening ${_money(s.openingCash)}  ·  Net today '
-                  '${s.net >= 0 ? '+' : '−'}${_money(s.net.abs())}',
+                  '${netToday >= 0 ? '+' : '−'}${_money(netToday.abs())}',
                   style: const TextStyle(
                     color: GraphiteTheme.slate,
                     fontSize: 13,
@@ -323,6 +327,10 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                   countLabel: 'bills',
                 ),
                 _flowRow(
+                  'Unbilled cash (closing)',
+                  s.extraCashSales,
+                ),
+                _flowRow(
                   'Khata received (Wasool)',
                   s.khataReceived,
                   count: s.khataReceivedCount,
@@ -336,7 +344,11 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                     countLabel: 'entries',
                   ),
                 const Divider(color: GraphiteTheme.cardBorder),
-                _flowRow('Total in', s.totalIn, bold: true),
+                _flowRow(
+                  'Total in',
+                  s.effectiveCashIn + s.adjustmentsIn,
+                  bold: true,
+                ),
               ],
             ),
           ),
@@ -352,25 +364,33 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                 const SizedBox(height: 8),
                 _flowRow(
                   'Udhaar given (Loans)',
-                  s.khataLoans,
-                  count: s.khataLoanCount,
+                  s.todayKhataLoans,
+                  count: s.todayKhataLoanCount,
                   countLabel: 'entries',
                   out: true,
                 ),
                 _flowRow(
                   'Vendor payments (cash)',
-                  s.vendorPayments,
-                  count: s.vendorPaymentCount,
+                  s.todayVendorPayments,
+                  count: s.todayVendorPaymentCount,
                   countLabel: 'payments',
                   out: true,
                 ),
                 _flowRow(
                   'Expenses (Kharcha)',
-                  s.expenses,
-                  count: s.expenseCount,
+                  s.todayExpenses,
+                  count: s.todayExpenseCount,
                   countLabel: 'entries',
                   out: true,
                 ),
+                if (s.savedCashOut > 0)
+                  _flowRow(
+                    'Saved cash out (prev. day)',
+                    s.savedCashOut,
+                    subtitle:
+                        'Paid from previous days\' cash — pool, not today\'s drawer',
+                    out: true,
+                  ),
                 if (s.adjustmentOutCount > 0)
                   _flowRow(
                     'Drawer corrections',
@@ -381,6 +401,108 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                   ),
                 const Divider(color: GraphiteTheme.cardBorder),
                 _flowRow('Total out', s.totalOut, bold: true, out: true),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppTheme.spacingM),
+          _card(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'ONLINE IN',
+                  style: GraphiteTheme.metricLabel,
+                ),
+                const SizedBox(height: 8),
+                _flowRow(
+                  'Online sales',
+                  s.onlineSales,
+                  count: s.onlineSaleCount,
+                  countLabel: 'bills',
+                ),
+                _flowRow(
+                  'Unbilled online (closing)',
+                  s.extraOnlineSales,
+                ),
+                _flowRow(
+                  'Khata received (Wasool)',
+                  s.onlineKhataReceived,
+                  count: s.onlineKhataReceivedCount,
+                  countLabel: 'entries',
+                ),
+                const Divider(color: GraphiteTheme.cardBorder),
+                _flowRow(
+                  'Total in',
+                  s.effectiveOnlineIn,
+                  bold: true,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppTheme.spacingM),
+          _card(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'ONLINE OUT',
+                  style: GraphiteTheme.metricLabel,
+                ),
+                const SizedBox(height: 8),
+                _flowRow(
+                  'Udhaar given (Loans)',
+                  s.onlineKhataLoans,
+                  count: s.onlineKhataLoanCount,
+                  countLabel: 'entries',
+                  out: true,
+                ),
+                _flowRow(
+                  'Vendor payments (online)',
+                  s.onlineVendorPayments,
+                  count: s.onlineVendorPaymentCount,
+                  countLabel: 'payments',
+                  out: true,
+                ),
+                _flowRow(
+                  'Expenses (Kharcha)',
+                  s.onlineExpenses,
+                  count: s.onlineExpenseCount,
+                  countLabel: 'entries',
+                  out: true,
+                ),
+                const Divider(color: GraphiteTheme.cardBorder),
+                _flowRow(
+                  'Total out',
+                  s.onlineTotalOut,
+                  bold: true,
+                  out: true,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppTheme.spacingM),
+          _card(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'ONLINE BALANCE · CARRIED FORWARD',
+                  style: GraphiteTheme.metricLabel,
+                ),
+                const SizedBox(height: 8),
+                _flowRow('Opening online', s.openingOnline, neutral: true),
+                _flowRow(
+                  "Today's net online",
+                  s.effectiveOnlineIn - s.onlineTotalOut,
+                  signed: true,
+                ),
+                const Divider(color: GraphiteTheme.cardBorder),
+                _flowRow(
+                  'Closing online balance',
+                  s.closingOnlineBalance,
+                  bold: true,
+                  signed: true,
+                ),
               ],
             ),
           ),
@@ -402,7 +524,9 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
           const SizedBox(height: AppTheme.spacingM),
           const Text(
             'Picked up automatically: cash sales, khata Wasool and Udhaar, '
-            'vendor cash payments and expenses. Card, JazzCash, EasyPaisa, '
+            'vendor payments and expenses, in cash and online. Payouts '
+            'marked Cash (Saved / Prev. Day) deduct from previous days\' '
+            'cash, not today\'s drawer. Card, JazzCash, EasyPaisa, '
             'bank-transfer and Khata-credit sales never touch the drawer. '
             'Use the + button above to correct the drawer when the counted '
             'cash does not match.',
@@ -483,7 +607,9 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
 
   Widget _buildCountedCard(DailyCashSummary s) {
     // Read once into locals: a missing count shows no card (the call
-    // site guards on countedClosing), never a null-check crash.
+    // site guards on countedClosing), never a null-check crash. The
+    // gap is today-scoped: counted vs today's recorded flows only —
+    // opening cash is not in the till.
     final counted = s.countedClosing;
     final diff = s.countedDifference;
     if (counted == null || diff == null) return const SizedBox.shrink();
@@ -493,17 +619,18 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'COUNTED CLOSING (DAILY CLOSING RECORD)',
+            'TODAY\'S TILL CHECK (DAILY CLOSING RECORD)',
             style: GraphiteTheme.metricLabel,
           ),
           const SizedBox(height: 8),
+          _flowRow('Expected (today)', s.expectedTillCash, neutral: true),
           _flowRow('Counted cash', counted, neutral: true),
           _flowRow(
             'Difference',
             diff,
             subtitle: matches
-                ? 'Drawer matches the count'
-                : 'Computed closing differs from the count',
+                ? 'Drawer matches today\'s till'
+                : 'Counted vs today\'s bills + wasool − today\'s cash out',
             signed: true,
             goodWhenZero: true,
           ),

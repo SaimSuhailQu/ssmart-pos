@@ -1525,7 +1525,10 @@ class FirebaseService {
       }
       // One shared computation: the event mapping lives in
       // buildCashFlowEvents (daily_cash.dart) so the Daily Cash page
-      // and the dashboard closing card can never drift apart.
+      // and the dashboard closing card can never drift apart. The
+      // online list is passed too (v2.7.44): the Daily Cash screen
+      // shows the ONLINE IN section and the carried-forward balances
+      // from the same summary.
       final events = buildCashFlowEvents(
         sales: sales!,
         expenses: expenses!,
@@ -1534,12 +1537,21 @@ class FirebaseService {
         customerNames: names,
         adjustments: adjustments!,
       );
+      final onlineEvents = buildOnlineFlowEvents(
+        sales: sales!,
+        expenses: expenses!,
+        orders: orders!,
+        khata: khata!,
+        customerNames: names,
+      );
       controller.add(
         summarizeDailyCash(
           dayStart,
           events,
           countedClosingsByDay: countedClosingsByDay(closings!),
+          onlineEvents: onlineEvents,
           onlineClosingAmountsByDay: onlineClosingAmountsByDay(closings!),
+          closingRecordsByDay: latestClosingsByDay(closings!),
         ),
       );
     }
@@ -1782,6 +1794,7 @@ class FirebaseService {
           countedClosingsByDay: countedClosingsByDay(closings!),
           onlineEvents: onlineEvents,
           onlineClosingAmountsByDay: onlineClosingAmountsByDay(closings!),
+          closingRecordsByDay: latestClosingsByDay(closings!),
         ),
       );
     }
@@ -2125,6 +2138,7 @@ class FirebaseService {
             countedClosingsByDay: countedClosingsByDay(closings!),
             onlineEvents: onlineEvents,
             onlineClosingAmountsByDay: onlineClosingAmountsByDay(closings!),
+            closingRecordsByDay: latestClosingsByDay(closings!),
           ),
           netSales: netSales,
           // Same day's sales, same attribution as the Copy Note's
@@ -2142,6 +2156,17 @@ class FirebaseService {
               latestClosingForDay(closings!, latestDay)?.cashAmount ?? 0.0,
           closingOnlineAmount:
               latestClosingForDay(closings!, latestDay)?.onlineAmount ?? 0.0,
+          // The closing day's unified day model: the card headline
+          // and breakdown read this, so they match the hero exactly
+          // when the closing is today's.
+          totals: dashboardDayTotals(
+            day: latestDay,
+            sales: sales!,
+            expenses: expenses!,
+            orders: orders!,
+            khata: khata!,
+            closings: closings!,
+          ),
         ),
       );
     }

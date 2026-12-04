@@ -287,9 +287,9 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                         ),
                       ),
                     ),
-                  // The credit part of the closing sale, always shown
+                  // The credit part of the recorded bills, always shown
                   // in the same style so the relationship is visible:
-                  // udhaar is inside Closing, never added to the total.
+                  // udhaar is inside the bills, never added to the total.
                   if (widget.ofWhichUdhaar.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
@@ -329,8 +329,8 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                       _metaDivider(),
                       Flexible(
                         child: _meta(
-                          'avg',
-                          AppDateUtils.formatCurrency(widget.averageOrder),
+                          'avg bill',
+                          'Rs. ${AppDateUtils.formatAmount(widget.averageOrder)}',
                         ),
                       ),
                       _metaDivider(),

@@ -178,7 +178,9 @@ void main() {
       expect(s.countedClosing, 3200);
       expect(s.countedDifference, 0);
       final off = summarizeDailyCash(day1, day1Events(), countedClosing: 3000);
-      expect(off.countedDifference, 200);
+      // Today-scoped till gap: counted − expected (3200). Negative
+      // means short; the old sign (expected − counted) is gone.
+      expect(off.countedDifference, -200);
       final none = summarizeDailyCash(day1, day1Events());
       expect(none.countedClosing, isNull);
       expect(none.countedDifference, isNull);
@@ -251,9 +253,12 @@ void main() {
         countedClosingsByDay: anchors,
       );
       expect(s1.openingCash, 0);
-      expect(s1.closingCash, 3200);
+      // The take recovers the unbilled sales: the carried balance is
+      // the take itself (no corrections in these events).
+      expect(s1.closingCash, 5000);
       expect(s1.countedClosing, 5000);
-      expect(s1.countedDifference, 3200 - 5000);
+      // Till gap: counted 5000 − expected 3200 = +1800 unbilled.
+      expect(s1.countedDifference, 1800);
       expect(s1.tomorrowOpeningCash, 5000);
       final s2 = summarizeDailyCash(
         day2,
@@ -357,9 +362,11 @@ void main() {
       );
       expect(s1.openingCash, 0);
       expect(s1.net, -595);
-      expect(s1.closingCash, -595);
+      // The take recovers the unbilled sales: the carried balance is
+      // the take (14300), not the computed net.
+      expect(s1.closingCash, 14300);
       expect(s1.countedClosing, 14300);
-      expect(s1.countedDifference, -595 - 14300);
+      expect(s1.countedDifference, 14300 - -595);
       expect(s1.tomorrowOpeningCash, 14300);
       final s2 = summarizeDailyCash(
         dec2,
@@ -372,7 +379,7 @@ void main() {
       expect(s2.countedClosing, isNull);
     });
 
-    test('latest counted day anchors; nets after it still count', () {
+    test('closed days net their takes to the pool; nets after the last take still count', () {
       final events = [
         ...day1Events(),
         _event(CashFlowKind.cashSale, day2, 100,
@@ -382,10 +389,13 @@ void main() {
         DateTime(2026, 11, 28): 5000.0,
         DateTime(2026, 11, 29): 9000.0,
       };
+      // Pool rule (v2.7.44): takes are today's cash only, excluding
+      // carried-over cash, so each closed day nets its take: 5000 +
+      // 9000. The old latest-anchor design is superseded.
       expect(
         summarizeDailyCash(day3, events, countedClosingsByDay: both)
             .openingCash,
-        9000,
+        14000,
       );
       final onlyDay1 = {DateTime(2026, 11, 28): 5000.0};
       expect(
@@ -396,56 +406,74 @@ void main() {
     });
   });
 
-  group('opening online sums each earlier day: take minus outflows (v2.7.31)',
-      () {
-    // v2.7.31 (supersedes the v2.7.29 events-only sum and the v2.7.25
-    // anchor design): a Daily Closing record holds ONLY its own day's
-    // amounts, so no record anchors or supersedes earlier days.
-    // Opening online is the SUM over all earlier days in the month,
-    // from the 1st, of [that day's take − that day's online outflows]
-    // — the app sums the days and subtracts the outflows. A day's
-    // take is the larger of its typed closing onlineAmount (via
-    // onlineClosingAmountsByDay) and its computed online in. The
-    // tests below pass no typed takes, so they pin the computed-in
-    // leg; the typed-take leg is covered in
-    // online_daily_closing_test.dart. The cash chain keeps its own
-    // counted-closing anchor untouched.
+  group('opening online follows the pool rule (v2.7.44)', () {
+    // v2.7.44 supersedes the v2.7.31 take-max design: a closed day
+    // contributes its TYPED online take minus its online outflows,
+    // an unclosed day its computed online in minus its outflows.
+    // Takes are typed through onlineClosingAmountsByDay (or the
+    // closing records in production); a cash-only counted map
+    // contributes a zero online take for its days. The cash pool
+    // sums takes the same way: each closed day nets today's cash
+    // only, excluding carried-over cash.
     final dec1 = DateTime(2026, 12, 1);
     final dec2 = DateTime(2026, 12, 2);
     final dec3 = DateTime(2026, 12, 3);
 
-    test('shopkeeper case: Dec 1 online 700 + Dec 2 online 2,070 opens Dec 3 at 2,770',
-        () {
+    Map<DateTime, double> typedOnlineTakes() => {
+          dec1: 700.0,
+          dec2: 2070.0,
+        };
+
+    test('shopkeeper case: typed takes 700 + 2,070 open Dec 3 at 2,770', () {
       final onlineEvents = [
         _event(CashFlowKind.onlineSale, dec1, 700,
             timestamp: DateTime(2026, 12, 1, 10)),
         _event(CashFlowKind.onlineSale, dec2, 2070,
             timestamp: DateTime(2026, 12, 2, 11)),
       ];
-      // Closing records exist for both days, as on the shopkeeper's
-      // phone — they must not anchor or replace the computed chain.
       final s = summarizeDailyCash(
         dec3,
         <CashFlowEvent>[],
         countedClosingsByDay: {dec1: 13600.0, dec2: 15030.0},
         onlineEvents: onlineEvents,
+        onlineClosingAmountsByDay: typedOnlineTakes(),
       );
       expect(s.openingOnline, 2770);
-      // The cash chain still uses its counted-closing anchor.
-      expect(s.openingCash, 15030);
-      // Expected stays drawer-only: online never enters closingCash.
-      expect(s.closingCash, 15030);
-      // Dec 2 opens at Dec 1's net alone.
+      // The cash pool sums the takes: today's cash only each day.
+      expect(s.openingCash, 28630);
+      expect(s.closingCash, 28630);
+      // Dec 2 opens at Dec 1's take alone.
       final s2 = summarizeDailyCash(
         dec2,
         <CashFlowEvent>[],
         countedClosingsByDay: {dec1: 13600.0},
         onlineEvents: onlineEvents,
+        onlineClosingAmountsByDay: typedOnlineTakes(),
       );
       expect(s2.openingOnline, 700);
+      expect(s2.openingCash, 13600);
     });
 
-    test('online outflows on earlier days subtract from the chain', () {
+    test('a cash-only counted map contributes a zero online take', () {
+      // No onlineClosingAmountsByDay: the Dec 1 take carries online
+      // 0, so the computed online in does NOT seed the opening. In
+      // production the records map always carries the typed split.
+      final s = summarizeDailyCash(
+        dec3,
+        <CashFlowEvent>[],
+        countedClosingsByDay: {dec1: 13600.0, dec2: 15030.0},
+        onlineEvents: [
+          _event(CashFlowKind.onlineSale, dec1, 700,
+              timestamp: DateTime(2026, 12, 1, 10)),
+          _event(CashFlowKind.onlineSale, dec2, 2070,
+              timestamp: DateTime(2026, 12, 2, 11)),
+        ],
+      );
+      expect(s.openingOnline, 0);
+      expect(s.openingCash, 28630);
+    });
+
+    test('online outflows on earlier days subtract from the typed take', () {
       final onlineEvents = [
         _event(CashFlowKind.onlineSale, dec1, 700,
             timestamp: DateTime(2026, 12, 1, 10)),
@@ -463,32 +491,22 @@ void main() {
         <CashFlowEvent>[],
         countedClosingsByDay: {dec1: 13600.0, dec2: 15030.0},
         onlineEvents: onlineEvents,
+        onlineClosingAmountsByDay: typedOnlineTakes(),
       );
-      // Nets, not sales only: 700 + 2070 − 500.
+      // 700 + 2070 − 500.
       expect(s.openingOnline, 2270);
     });
 
-    test('no closing records at all: identical computed chain, not 0', () {
+    test('no closing records at all: pure computed chain', () {
       final onlineEvents = [
         _event(CashFlowKind.onlineSale, dec1, 700,
             timestamp: DateTime(2026, 12, 1, 10)),
       ];
-      final withRecords = summarizeDailyCash(
-        dec2,
-        <CashFlowEvent>[],
-        countedClosingsByDay: {dec1: 13600.0},
-        onlineEvents: onlineEvents,
-      );
       final withoutRecords = summarizeDailyCash(
         dec2,
         <CashFlowEvent>[],
         onlineEvents: onlineEvents,
       );
-      // The cash counted map never seeds the online opening: with or
-      // without it the computed chain is identical. Typed online
-      // takes arrive only via onlineClosingAmountsByDay (covered in
-      // online_daily_closing_test.dart).
-      expect(withRecords.openingOnline, 700);
       expect(withoutRecords.openingOnline, 700);
     });
 
@@ -539,8 +557,8 @@ void main() {
         onlineEvents: const <CashFlowEvent>[],
         onlineClosingAmountsByDay: {dec1: 700.0},
       );
-      // Cash still follows its counted-closing anchor; the typed
-      // online take feeds only the online opening.
+      // Cash still follows its pool chain; the typed online take
+      // feeds only the online opening.
       expect(s.openingCash, 5000);
       expect(s.openingOnline, 700);
       expect(s.closingCash, 5000);
@@ -676,17 +694,18 @@ void main() {
     });
   });
 
-  group('previous-day cash', () {
-    test('Cash (Previous Day) is drawer cash, bucketed to the previous day', () {
+  group('saved cash (v2.7.44 no-shift)', () {
+    test('Cash (Previous Day) is drawer cash, bucketed to its entry date as saved cash', () {
       expect(isCashMethod('Cash (Previous Day)'), isTrue);
       // Old stored value is the same method (v2.7.28 rename).
       expect(isCashMethod('Cash (Tomorrow)'), isTrue);
       expect(isPreviousDayCashMethod('Cash (Previous Day)'), isTrue);
       expect(isPreviousDayCashMethod('Cash (Tomorrow)'), isTrue);
       expect(isPreviousDayCashMethod('Cash'), isFalse);
-      // A previous-day vendor payment dated Dec 2 counts on Dec 1, not
-      // Dec 2 or Dec 3 (the user example: entered on the 3rd, it counts
-      // on the 2nd).
+      // A previous-day vendor payment dated Dec 2 stays on Dec 2
+      // (v2.7.44: no day-shift for outflows) as a saved-cash outflow:
+      // it deducts from the Cash Pool on its entry date and never
+      // lands on Dec 1 or Dec 3.
       final events = buildCashFlowEvents(
         sales: const [],
         expenses: const [],
@@ -705,12 +724,12 @@ void main() {
       );
       expect(
         summarizeDailyCash(DateTime(2026, 12, 1), events).vendorPayments,
-        200,
-      );
-      expect(
-        summarizeDailyCash(DateTime(2026, 12, 2), events).vendorPayments,
         0,
       );
+      final dec2 = summarizeDailyCash(DateTime(2026, 12, 2), events);
+      expect(dec2.vendorPayments, 200);
+      expect(dec2.savedCashOut, 200);
+      expect(dec2.todayCashOut, 0);
       expect(
         summarizeDailyCash(DateTime(2026, 12, 3), events).vendorPayments,
         0,
@@ -735,20 +754,24 @@ void main() {
       expect(
         summarizeDailyCash(DateTime(2026, 12, 1), legacyEvents)
             .vendorPayments,
-        200,
+        0,
       );
       expect(
         summarizeDailyCash(DateTime(2026, 12, 2), legacyEvents)
             .vendorPayments,
-        0,
+        200,
+      );
+      expect(
+        summarizeDailyCash(DateTime(2026, 12, 2), legacyEvents)
+            .savedCashOut,
+        200,
       );
     });
 
-    test('opening chain recomputes: the payment lowers the previous day, and the next day opens from that closing', () {
-      // Day 1: 5000 cash sale. A 2000 previous-day vendor payment dated
-      // day 2 counts on day 1: day 1's closing is 3000; day 2 opens at
-      // 3000 with 0 on its own row — the payment reaches day 2 only
-      // through day 1's closing, never by landing on day 2 directly.
+    test('a saved-cash payment lowers the next day through the pool, never by shifting', () {
+      // Day 1: 5000 cash sale. A 2000 saved-cash vendor payment
+      // dated day 2 stays on day 2: day 1 closes at 5000, day 2
+      // opens at 5000 and closes at 3000 after the saved payout.
       final day1 = DateTime(2026, 11, 28);
       final day2 = DateTime(2026, 11, 29);
       final events = buildCashFlowEvents(
@@ -767,16 +790,18 @@ void main() {
         customerNames: const {},
         adjustments: const [],
       );
-      expect(summarizeDailyCash(day1, events).vendorPayments, 2000);
-      expect(summarizeDailyCash(day1, events).closingCash, 3000);
-      expect(summarizeDailyCash(day2, events).openingCash, 3000);
-      expect(summarizeDailyCash(day2, events).vendorPayments, 0);
+      expect(summarizeDailyCash(day1, events).vendorPayments, 0);
+      expect(summarizeDailyCash(day1, events).closingCash, 5000);
+      expect(summarizeDailyCash(day2, events).openingCash, 5000);
+      expect(summarizeDailyCash(day2, events).vendorPayments, 2000);
+      expect(summarizeDailyCash(day2, events).savedCashOut, 2000);
+      expect(summarizeDailyCash(day2, events).closingCash, 3000);
     });
 
-    test('previous-day shift into the prior month never enters the new month', () {
-      // Payment dated Dec 1 with the previous-day method counts on
-      // Nov 30; December views never see it (existing month-boundary
-      // chain rule, unchanged by v2.7.28).
+    test('saved-cash payment on Dec 1 never enters November', () {
+      // Payment dated Dec 1 with the saved-cash method stays on
+      // Dec 1; November views never see it (existing month-boundary
+      // chain rule, unchanged by v2.7.44).
       final events = buildCashFlowEvents(
         sales: const [],
         expenses: const [],
@@ -795,23 +820,57 @@ void main() {
       );
       expect(
         summarizeDailyCash(DateTime(2026, 11, 30), events).vendorPayments,
-        200,
+        0,
       );
       expect(
         summarizeDailyCash(DateTime(2026, 12, 1), events).vendorPayments,
-        0,
+        200,
       );
     });
 
-    test('legacy stored value renders as the new label', () {
-      expect(displayPaymentMethod('Cash (Tomorrow)'), 'Cash (Previous Day)');
+    test('khata entries keep their timestamp-day placement', () {
+      // No read-side day-shift exists for khata entries: a Wasool
+      // recorded with the saved-cash method counts on its timestamp
+      // day. Only vendor/expense/loan OUTFLOWS use the saved bucket.
+      final events = buildCashFlowEvents(
+        sales: const [],
+        expenses: const [],
+        orders: const [],
+        khata: [
+          KhataCashEntry(
+            customerId: '1',
+            key: 'k1',
+            type: 'PAYMENT',
+            amount: 5310,
+            paymentMethod: 'Cash (Previous Day)',
+            timestamp: '2026-12-03T10:00:00',
+          ),
+        ],
+        customerNames: const {},
+        adjustments: const [],
+      );
+      expect(
+        summarizeDailyCash(DateTime(2026, 12, 2), events).khataReceived,
+        0,
+      );
+      expect(
+        summarizeDailyCash(DateTime(2026, 12, 3), events).khataReceived,
+        5310,
+      );
+    });
+
+    test('legacy stored value renders as the saved-cash label', () {
+      expect(
+        displayPaymentMethod('Cash (Tomorrow)'),
+        'Cash (Saved / Prev. Day)',
+      );
       expect(
         displayPaymentMethod(' cash (tomorrow) '),
-        'Cash (Previous Day)',
+        'Cash (Saved / Prev. Day)',
       );
       expect(
         displayPaymentMethod('Cash (Previous Day)'),
-        'Cash (Previous Day)',
+        'Cash (Saved / Prev. Day)',
       );
       expect(displayPaymentMethod('Cash'), 'Cash');
       expect(displayPaymentMethod('JazzCash'), 'JazzCash');
@@ -1057,71 +1116,239 @@ void main() {
     });
   });
 
-  group('totalSaleInclDrawerCash', () {
-    DailyCashSummary summary({
-      double cashSales = 0,
-      double khataReceived = 0,
-      double khataLoans = 0,
-      double vendorPayments = 0,
-      double expenses = 0,
-      double? countedClosing,
+  group('DayAccounting unified model (v2.7.44)', () {
+    DayAccounting parts({
+      double openingCash = 0,
+      double openingOnline = 0,
+      double cashBills = 0,
+      double onlineBills = 0,
+      double udhaarBills = 0,
+      double khataWasoolCash = 0,
+      double khataWasoolOnline = 0,
+      double todayCashOut = 0,
+      double savedCashOut = 0,
+      double onlineOut = 0,
+      double? closingCash,
+      double? closingOnline,
     }) {
-      return DailyCashSummary(
-        day: DateTime(2026, 12, 1),
-        openingCash: 0,
-        cashSales: cashSales,
-        cashSaleCount: 0,
-        khataReceived: khataReceived,
-        khataReceivedCount: 0,
-        khataLoans: khataLoans,
-        khataLoanCount: 0,
-        vendorPayments: vendorPayments,
-        vendorPaymentCount: 0,
-        expenses: expenses,
-        expenseCount: 0,
-        adjustmentsIn: 0,
-        adjustmentInCount: 0,
-        adjustmentsOut: 0,
-        adjustmentOutCount: 0,
-        countedClosing: countedClosing,
-        todaysEvents: const [],
-        hasHistory: false,
+      return DayAccounting.fromParts(
+        day: DateTime(2026, 12, 4),
+        cashBills: cashBills,
+        onlineBills: onlineBills,
+        udhaarBills: udhaarBills,
+        khataWasoolCash: khataWasoolCash,
+        khataWasoolOnline: khataWasoolOnline,
+        todayCashOut: todayCashOut,
+        savedCashOut: savedCashOut,
+        onlineOut: onlineOut,
+        closingCash: closingCash,
+        closingOnline: closingOnline,
+        openingCash: openingCash,
+        openingOnline: openingOnline,
       );
     }
 
-    test('worked example: recorded + counted pile minus cash bills and wasool plus payouts', () {
-      // Recorded 6,510 + counted 14,300 − 0 cash bills − 5 wasool
-      // + 600 out = 21,405.
-      final s = summary(
-        khataReceived: 5,
-        vendorPayments: 600,
-        countedClosing: 14300,
+    test('Dec 4 regression: exact spec figures, hero equals closing headline', () {
+      final a = parts(
+        openingCash: 15640,
+        openingOnline: -2650,
+        udhaarBills: 14750,
+        khataWasoolCash: 12900,
+        onlineOut: 2000,
+        closingCash: 18000,
+        closingOnline: 500,
       );
-      expect(totalSaleInclDrawerCash(s, 6510), 21405);
+      expect(a.hasClosing, isTrue);
+      expect(a.extraCashSales, 5100);
+      expect(a.effectiveCashSales, 5100);
+      expect(a.effectiveCashIn, 18000);
+      expect(a.extraOnlineSales, 500);
+      expect(a.effectiveOnlineSales, 500);
+      expect(a.effectiveOnlineIn, 500);
+      expect(a.totalSale, 20350);
+      expect(a.cashShortage, 0);
+      expect(a.onlineShortage, 0);
+      expect(a.expectedTillCash, 12900);
+      expect(a.expectedTillOnline, 0);
+      expect(a.closingCashBalance, 33640);
+      expect(a.closingOnlineBalance, -4150);
+      expect(a.cashTillIdentityHolds, isTrue);
+      expect(a.onlineTillIdentityHolds, isTrue);
     });
 
-    test('recorded cash bills are deducted to avoid double-counting', () {
-      final s = summary(
-        cashSales: 2000,
-        khataReceived: 500,
-        countedClosing: 10000,
+    test('(a) no-closing fallback: bills only, no vendor/expense double-count', () {
+      final a = parts(
+        openingCash: 1000,
+        cashBills: 5000,
+        onlineBills: 2000,
+        todayCashOut: 2000,
+        onlineOut: 500,
       );
-      // Unrecorded = 10000 − 2000 − 500 + 0 = 7500; total = 3000 + 7500.
-      expect(totalSaleInclDrawerCash(s, 3000), 10500);
+      expect(a.hasClosing, isFalse);
+      expect(a.extraCashSales, 0);
+      expect(a.extraOnlineSales, 0);
+      expect(a.totalSale, 7000);
+      expect(a.effectiveCashIn, 5000);
+      expect(a.closingCashBalance, 4000);
+      expect(a.closingOnlineBalance, 1500);
     });
 
-    test('negative unrecorded cash clamps to zero', () {
-      final s = summary(
-        cashSales: 9000,
-        countedClosing: 1000,
+    test('(b) cash vendor payout recovered via closingCash + cashOut', () {
+      final a = parts(
+        cashBills: 5000,
+        todayCashOut: 2000,
+        closingCash: 3000,
       );
-      // Unrecorded = 1000 − 9000 = −8000 → clamped; total = recorded.
-      expect(totalSaleInclDrawerCash(s, 9000), 9000);
+      expect(a.extraCashSales, 0);
+      expect(a.effectiveCashIn, 5000);
+      expect(a.cashShortage, 0);
+      expect(a.closingCashBalance, 3000);
+      expect(a.cashTillIdentityHolds, isTrue);
     });
 
-    test('no counted closing: null, the card hides the row', () {
-      final s = summary(cashSales: 1000);
-      expect(totalSaleInclDrawerCash(s, 1000), isNull);
+    test('(c) true cash shortage, pool identity holds', () {
+      final a = parts(
+        openingCash: 1000,
+        cashBills: 5000,
+        khataWasoolCash: 1000,
+        closingCash: 4000,
+      );
+      expect(a.extraCashSales, 0);
+      expect(a.cashShortage, 2000);
+      expect(a.effectiveCashIn, 6000);
+      expect(a.cashTillIdentityHolds, isTrue);
+      // The pool gets the counted take, not the computed net.
+      expect(a.closingCashBalance, 7000);
+    });
+
+    test('(c2) true online shortage, pool identity holds', () {
+      final a = parts(
+        openingOnline: 500,
+        onlineBills: 2000,
+        khataWasoolOnline: 500,
+        closingOnline: 1000,
+      );
+      expect(a.extraOnlineSales, 0);
+      expect(a.onlineShortage, 1500);
+      expect(a.onlineTillIdentityHolds, isTrue);
+      expect(a.closingOnlineBalance, 3000);
+    });
+
+    test('(d) saved-cash outflow never enters todayCashOut or totalSale', () {
+      final a = parts(
+        cashBills: 5000,
+        savedCashOut: 2000,
+        closingCash: 5000,
+      );
+      expect(a.todayCashOut, 0);
+      expect(a.savedCashOut, 2000);
+      expect(a.totalSale, 5000);
+      // The take already excludes the saved payout (pool money), so
+      // the extra is zero and the balance carries the deduction.
+      expect(a.extraCashSales, 0);
+      expect(a.closingCashBalance, 3000);
+    });
+
+    test('(e) savedCashOut deducts from the pool on its entry date', () {
+      // Dec 3 closed at take 10000 with a 2000 saved payout the same
+      // day: Dec 4 opens at 8000. Pinned end to end through the
+      // summarize chain below.
+      final dec3 = DateTime(2026, 12, 3);
+      final dec4 = DateTime(2026, 12, 4);
+      final events = [
+        _event(CashFlowKind.vendorPayment, dec3, 2000,
+            timestamp: DateTime(2026, 12, 3, 10), isSavedCash: true),
+      ];
+      final takes = {
+        dec3: 10000.0,
+      };
+      final s = summarizeDailyCash(
+        dec4,
+        events,
+        countedClosingsByDay: takes,
+      );
+      expect(s.openingCash, 8000);
+      expect(s.hasHistory, isTrue);
+    });
+
+    test('(f) pool identity on shortage and non-shortage days', () {
+      final balanced = parts(
+        openingCash: 100,
+        cashBills: 1000,
+        todayCashOut: 200,
+        closingCash: 800,
+      );
+      expect(balanced.cashTillIdentityHolds, isTrue);
+      final short = parts(
+        openingCash: 100,
+        cashBills: 1000,
+        closingCash: 500,
+      );
+      expect(short.cashShortage, 500);
+      expect(short.cashTillIdentityHolds, isTrue);
+      final onlineBalanced = parts(
+        openingOnline: 100,
+        onlineBills: 1000,
+        closingOnline: 1000,
+      );
+      expect(onlineBalanced.onlineTillIdentityHolds, isTrue);
+      final onlineShort = parts(
+        openingOnline: 100,
+        onlineBills: 1000,
+        closingOnline: 400,
+      );
+      expect(onlineShort.onlineShortage, 600);
+      expect(onlineShort.onlineTillIdentityHolds, isTrue);
+    });
+
+    test('(g) post-closing payout guardrail: the take stands, the pool pays', () {
+      // A saved-cash payout on an already-closed day never edits the
+      // closing: the take is unchanged and tomorrow opens at
+      // take − saved.
+      final day1 = DateTime(2026, 12, 4);
+      final day2 = DateTime(2026, 12, 5);
+      final events = [
+        _event(CashFlowKind.vendorPayment, day1, 1500,
+            timestamp: DateTime(2026, 12, 4, 22), isSavedCash: true),
+      ];
+      final takes = {day1: 8000.0};
+      final s1 = summarizeDailyCash(
+        day1,
+        events,
+        countedClosingsByDay: takes,
+      );
+      expect(s1.countedClosing, 8000);
+      expect(s1.tomorrowOpeningCash, 6500);
+      expect(
+        summarizeDailyCash(day2, events, countedClosingsByDay: takes)
+            .openingCash,
+        6500,
+      );
+    });
+
+    test('wasool never inflates totalSale', () {
+      final a = parts(
+        cashBills: 1000,
+        khataWasoolCash: 5000,
+        khataWasoolOnline: 3000,
+        onlineBills: 500,
+      );
+      expect(a.totalSale, 1500);
+      expect(a.effectiveCashIn, 6000);
+      expect(a.effectiveOnlineIn, 3500);
+    });
+
+    test('udhaar is goods on credit only: manual loans never enter totalSale', () {
+      // A manual cash loan lands in todayCashOut (via the builders),
+      // never in udhaarBills — so it can only reduce the balance,
+      // never inflate the sale.
+      final a = parts(
+        cashBills: 1000,
+        todayCashOut: 500,
+        closingCash: 500,
+      );
+      expect(a.totalSale, 1000);
+      expect(a.closingCashBalance, 500);
     });
   });
 }

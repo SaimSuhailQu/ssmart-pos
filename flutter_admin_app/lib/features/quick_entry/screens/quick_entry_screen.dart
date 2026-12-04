@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../../../core/commands/command_parser.dart';
 import '../../../core/commands/ai_interpreter.dart';
 import '../../../core/commands/duplicate_check.dart';
+import '../../../models/daily_cash.dart';
 import '../../../core/theme/graphite_theme.dart';
 import '../../../core/widgets/pressable.dart';
 import '../../../core/widgets/success_overlay.dart';
@@ -757,8 +758,9 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                   style: const TextStyle(color: Colors.white, fontSize: 13),
                   underline: const SizedBox.shrink(),
                   items: vendorPaymentMethods
-                      .map((m) =>
-                          DropdownMenuItem(value: m, child: Text(m)))
+                      .map((m) => DropdownMenuItem(
+                          value: m,
+                          child: Text(displayPaymentMethod(m))))
                       .toList(),
                   onChanged: (val) {
                     if (val == null) return;

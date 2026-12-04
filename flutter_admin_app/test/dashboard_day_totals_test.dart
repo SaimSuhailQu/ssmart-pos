@@ -118,7 +118,7 @@ DashboardDayTotals _totals({
 
 void main() {
   group('dashboardDayTotals Total Sale formula', () {
-    test('closing split + expenses + vendor payments; udhaar is of-which, never added', () {
+    test('closing take + outflows recover gross sales; udhaar is of-which, never double-added', () {
       final t = _totals(
         closings: [_closing(cash: 15030, online: 2070)],
         khata: [
@@ -140,12 +140,17 @@ void main() {
       expect(t.saleLinkedUdhaar, 3800);
       expect(t.expensesTotal, 2500);
       expect(t.vendorPaymentsTotal, 2900);
-      // v2.7.35: udhaar is the credit part of the closing sale, so it
-      // is NOT an addend — the old formula summed it a second time.
-      expect(t.totalSale, 22500);
+      // v2.7.44: the take is today's cash AFTER payouts, so the
+      // payout (2500) is added back to recover gross cash sales:
+      // 15030 + 2500 = 17530 cash + 2070 online + 3800 udhaar.
+      // The v2.7.35 formula (closing + expenses + vendor) is gone:
+      // it inflated the hero with vendor money.
+      expect(t.totalSale, 23400);
+      expect(t.totalOffline, 17530);
+      expect(t.totalOnline, 2070);
       expect(
         t.breakdownLine((v) => v.toStringAsFixed(0)),
-        'Closing 17100 + Expenses 2500 + Vendor 2900',
+        'Bills 3800 + Unbilled cash 17530 + Unbilled online 2070',
       );
       expect(
         t.ofWhichUdhaarLine((v) => v.toStringAsFixed(0)),
@@ -175,11 +180,13 @@ void main() {
       );
       expect(t.closingSale, 10200);
       expect(t.saleLinkedUdhaar, 10200);
-      // Old formula gave 22,400 here (10,200 counted twice).
-      expect(t.totalSale, 12200);
+      // No closing: the vendor payout is never added on top of the
+      // bills. The old formula gave 22,400 here (10,200 twice) and
+      // the v2.7.35 formula 12,200 (bills + vendor).
+      expect(t.totalSale, 10200);
       expect(
         t.breakdownLine((v) => v.toStringAsFixed(0)),
-        'Closing 10200 + Expenses 0 + Vendor 2000',
+        'Bills 10200 + Unbilled cash 0 + Unbilled online 0',
       );
       expect(
         t.ofWhichUdhaarLine((v) => v.toStringAsFixed(0)),
@@ -200,7 +207,9 @@ void main() {
       );
       expect(t.closingSale, 10000);
       expect(t.saleLinkedUdhaar, 4000);
-      expect(t.totalSale, 10500);
+      // 6000 cash + 4000 udhaar; the 500 expense is an outflow,
+      // never an addend.
+      expect(t.totalSale, 10000);
       expect(
         t.ofWhichUdhaarLine((v) => v.toStringAsFixed(0)),
         'of which Udhaar 4000 on credit',
@@ -317,7 +326,7 @@ void main() {
   });
 
   group('dashboardDayTotals vendor payments', () {
-    test('all methods count, previous-day shift matches Daily Cash', () {
+    test('all methods count on their entry date, no day-shift', () {
       final t = _totals(
         orders: [
           _po(payments: [
@@ -331,13 +340,14 @@ void main() {
               'payment_method': 'Bank Transfer',
               'timestamp': '2026-12-02T11:00:00',
             },
-            // Entered on the 3rd as previous-day cash: counts on the 2nd.
+            // Entered on the 3rd as saved cash: counts on the 3rd,
+            // not the 2nd (v2.7.44 no-shift).
             {
               'amount': 500,
               'payment_method': 'Cash (Previous Day)',
               'timestamp': '2026-12-03T09:00:00',
             },
-            // Entered on the 2nd as previous-day cash: counts on the 1st.
+            // Entered on the 2nd as saved cash: counts on the 2nd.
             {
               'amount': 700,
               'payment_method': 'Cash (Previous Day)',
@@ -346,7 +356,7 @@ void main() {
           ]),
         ],
       );
-      expect(t.vendorPaymentsTotal, 3500);
+      expect(t.vendorPaymentsTotal, 3700);
     });
   });
 
@@ -478,7 +488,10 @@ void main() {
           ),
         ],
       );
-      expect(totals.saleLinkedUdhaar, 0);
+      // The stray entry adds nothing (wrong customer, no match) — but
+      // the sale itself is still goods sold on credit: its credit leg
+      // counts once, so the hero is 900, never 1800 and never 0.
+      expect(totals.saleLinkedUdhaar, 900);
       expect(totals.totalSale, 900);
     });
 
@@ -487,8 +500,20 @@ void main() {
         sales: [khataSale(total: 850)],
         khata: [entry(amount: 900)],
       );
-      expect(totals.saleLinkedUdhaar, 0);
+      // Amount mismatch: the entry adds nothing; the sale's own
+      // credit leg (850) counts once.
+      expect(totals.saleLinkedUdhaar, 850);
       expect(totals.totalSale, 850);
+    });
+
+    test('a khata sale with no entry at all still counts once', () {
+      final totals = totalsFor(
+        sales: [khataSale(total: 1200)],
+        khata: const [],
+      );
+      expect(totals.saleLinkedUdhaar, 1200);
+      expect(totals.totalSale, 1200);
+      expect(totals.closingSale, 1200);
     });
   });
 }

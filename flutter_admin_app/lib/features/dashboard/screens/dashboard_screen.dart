@@ -446,6 +446,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
     final fmt = AppDateUtils.formatCurrency;
 
+    final a = totals.accounting;
     final text = '🏪 *SS MART*\n'
         '📅 *DAILY CLOSING SALES NOTE*\n'
         '──────────────────────\n'
@@ -453,16 +454,18 @@ class _DashboardScreenState extends State<DashboardScreen>
         '⏰ *Time Recorded:* $timeFormatted\n'
         '──────────────────────\n'
         '✨ *TOTAL SALE:* ${fmt(totals.totalSale)}\n'
-        '• Closing sale (online + offline): ${fmt(totals.closingSale)}\n'
-        '• of which Udhaar from today\'s sales (already included in Closing sale above): ${fmt(totals.saleLinkedUdhaar)}\n'
-        '• Expenses: ${fmt(totals.expensesTotal)}\n'
-        '• Vendor payments: ${fmt(totals.vendorPaymentsTotal)}\n'
+        '• Recorded POS bills: ${fmt(a.recordedBills)} (cash ${fmt(a.cashBills)} + online ${fmt(a.onlineBills)} + udhaar ${fmt(a.udhaarBills)})\n'
+        '• Unbilled cash sales (from closing): ${fmt(a.extraCashSales)}\n'
+        '• Unbilled online sales (from closing): ${fmt(a.extraOnlineSales)}\n'
+        '• of which Udhaar (already included in bills above): ${fmt(totals.saleLinkedUdhaar)}\n'
         '──────────────────────\n'
-        '💳 *TODAY\'S TOTALS:*\n'
-        '• Total Online: ${fmt(totals.totalOnline)}\n'
-        '• Total Offline: ${fmt(totals.totalOffline)}\n'
-        '• Total Udhaar Khata: ${fmt(totals.saleLinkedUdhaar)}\n'
+        '💵 *CASH IN:* ${fmt(totals.totalOffline)} (bills + unbilled + wasool)\n'
+        '💳 *ONLINE IN:* ${fmt(totals.totalOnline)} (bills + unbilled + wasool)\n'
+        '💸 *CASH OUT:* ${fmt(a.cashOut)} (today\'s drawer ${fmt(a.todayCashOut)} + saved cash ${fmt(a.savedCashOut)})\n'
+        '🌐 *ONLINE OUT:* ${fmt(a.onlineOut)}\n'
         '• Total Expenses: ${fmt(totals.expensesTotal)}\n'
+        '• Vendor payments: ${fmt(totals.vendorPaymentsTotal)}\n'
+        '• Total Udhaar: ${fmt(totals.saleLinkedUdhaar)}\n'
         '──────────────────────\n'
         '✅ *Generated via SS MART Admin Mobile*';
 
@@ -1099,7 +1102,12 @@ class _DashboardScreenState extends State<DashboardScreen>
                           day: today,
                           side: CashDetailSide.online,
                         ),
-                        onLongPress: () => _go(const TransactionsScreen()),
+                        onLongPress: () => showCashDetailSheet(
+                          context,
+                          day: today,
+                          side: CashDetailSide.online,
+                        ),
+                        hint: 'Tap or hold for detail',
                       ),
                       GraphiteMetricCard(
                         label: 'Total Offline',
@@ -1120,10 +1128,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                           day: today,
                           side: CashDetailSide.cash,
                         ),
-                        onLongPress: () => _go(const TransactionsScreen()),
+                        onLongPress: () => showCashDetailSheet(
+                          context,
+                          day: today,
+                          side: CashDetailSide.cash,
+                        ),
+                        hint: 'Tap or hold for detail',
                       ),
                       GraphiteMetricCard(
-                        label: 'Total Udhaar Khata',
+                        label: 'Total Udhaar',
                         value: AppDateUtils.formatCurrency(
                           todayTotals.saleLinkedUdhaar,
                         ),
@@ -1206,25 +1219,13 @@ class _DashboardScreenState extends State<DashboardScreen>
         final loading =
             snapshot.connectionState == ConnectionState.waiting;
         final netSales = closing?.netSales ?? m.totalRevenue;
-        // Display-only total including unrecorded drawer cash; null
-        // when no counted closing exists for the day (row hidden).
-        final totalSale = closing == null
-            ? null
-            : totalSaleInclDrawerCash(closing.summary, closing.netSales);
-        // Payment split for the SAME day the hero shows. The day's
-        // Daily Closing entry split wins when it has one (the same
-        // record Counted is built from); otherwise the closing day's
-        // bills buckets, else today's (the hero falls back to today's
-        // revenue then too). The Copy Note keeps the bills split, so
-        // rows and note may differ on a day with a closing entry.
-        final cardSplit = closingCardSplit(
-          closingCashAmount: closing?.closingCashAmount ?? 0.0,
-          closingOnlineAmount: closing?.closingOnlineAmount ?? 0.0,
-          billsSplit:
-              closing?.revenueByPaymentMethod ?? m.revenueByPaymentMethod,
-        );
-        final cashRev = cardSplit.cash;
-        final onlineRev = cardSplit.online;
+        // ONE primary total: the closing day's unified day model when
+        // the stream built one (the same model the hero reads), else
+        // the day's recorded sales. No second total: the old NET
+        // DAILY SALES vs "Total sale (incl. drawer cash)" pair
+        // disagreed with each other and with the hero.
+        final cardTotals = closing?.totals;
+        final headlineSale = cardTotals?.totalSale ?? netSales;
         return Container(
           decoration: GraphiteTheme.cardDecoration,
           padding: const EdgeInsets.all(AppTheme.spacingM),
@@ -1253,7 +1254,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'NET DAILY SALES',
+                          'TOTAL SALE',
                           style: GraphiteTheme.metricLabel,
                         ),
                         const SizedBox(height: 4),
@@ -1261,7 +1262,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           fit: BoxFit.scaleDown,
                           alignment: Alignment.centerLeft,
                           child: Text(
-                            AppDateUtils.formatCurrency(netSales),
+                            AppDateUtils.formatCurrency(headlineSale),
                             style: GraphiteTheme.metricValue.copyWith(
                               fontSize: 26,
                               color: GraphiteTheme.platinumLight,
@@ -1269,7 +1270,11 @@ class _DashboardScreenState extends State<DashboardScreen>
                           ),
                         ),
                         const SizedBox(height: 5),
-                        const ClosingCaption(netSalesCaption),
+                        ClosingCaption(
+                          cardTotals == null
+                              ? netSalesCaption
+                              : totalSaleHeadlineCaption,
+                        ),
                       ],
                     ),
                   ),
@@ -1315,20 +1320,28 @@ class _DashboardScreenState extends State<DashboardScreen>
                   ),
                 ],
               ),
-              if (closing != null && totalSale != null) ...[
+              if (cardTotals != null) ...[
                 const SizedBox(height: 12),
                 _closingFigureRow(
-                  'Total sale (incl. drawer cash)',
-                  totalSale,
+                  'Recorded POS bills',
+                  cardTotals.accounting.recordedBills,
                 ),
                 const SizedBox(height: 5),
-                ClosingCaption(drawerExtraCaption(closing.summary)),
+                _closingFigureRow(
+                  'Unbilled cash (closing)',
+                  cardTotals.accounting.extraCashSales,
+                ),
+                const SizedBox(height: 5),
+                _closingFigureRow(
+                  'Unbilled online (closing)',
+                  cardTotals.accounting.extraOnlineSales,
+                ),
+                const SizedBox(height: 5),
+                _closingFigureRow(
+                  'of which Udhaar',
+                  cardTotals.accounting.udhaarBills,
+                ),
               ],
-              // Always shown: Rs. 0 in an empty bucket is information.
-              const SizedBox(height: 12),
-              _closingFigureRow('Cash (offline)', cashRev),
-              const SizedBox(height: 8),
-              _closingFigureRow('Online / Bank / Card', onlineRev),
               if (closing != null) ...[
                 // Divider between the summary rows and the full
                 // cash/online breakdown.
@@ -1513,19 +1526,10 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Widget _closingBreakdown(DailyCashSummary s) {
     final chip = _differenceChip(s);
+    final todayNetCash = s.effectiveCashIn - s.cashOutTotal;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        _closingFigureRow('Opening cash', s.openingCash),
-        const SizedBox(height: 5),
-        const ClosingCaption(openingCashCaption),
-        const SizedBox(height: 8),
-        _closingFigureRow('Opening online', s.openingOnline),
-        const SizedBox(height: 5),
-        const ClosingCaption(openingOnlineCaption),
-        // Divider between the opening rows and the cash in/out
-        // columns; the online section carries its own dividers.
-        const ClosingDivider(),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1533,12 +1537,13 @@ class _DashboardScreenState extends State<DashboardScreen>
               child: ClosingColumn(
                 head: 'CASH IN',
                 rows: [
-                  ('Cash sales', s.cashSales),
+                  ('Cash bills', s.cashSales),
+                  ('Unbilled cash (closing)', s.extraCashSales),
                   ('Khata Wasool', s.khataReceived),
                   if (s.adjustmentsIn > 0) ('Corrections', s.adjustmentsIn),
                 ],
                 totalLabel: 'Total in',
-                total: s.totalIn,
+                total: s.effectiveCashIn + s.adjustmentsIn,
               ),
             ),
             const SizedBox(width: 14),
@@ -1546,9 +1551,11 @@ class _DashboardScreenState extends State<DashboardScreen>
               child: ClosingColumn(
                 head: 'CASH OUT',
                 rows: [
-                  ('Vendor payments', s.vendorPayments),
-                  ('Expenses', s.expenses),
-                  ('Udhaar out', s.khataLoans),
+                  ('Vendor payments', s.todayVendorPayments),
+                  ('Expenses', s.todayExpenses),
+                  ('Udhaar out', s.todayKhataLoans),
+                  if (s.savedCashOut > 0)
+                    ('Saved cash out', s.savedCashOut),
                   if (s.adjustmentsOut > 0)
                     ('Corrections', s.adjustmentsOut),
                 ],
@@ -1558,15 +1565,16 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
           ],
         ),
-        // Divider between the cash columns and the
-        // expected/counted rows.
+        // Divider between the cash columns and the till-check rows.
         const SizedBox(height: 5),
         const ClosingCaption(cashColumnsCaption),
         const ClosingDivider(),
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
-            Expanded(child: _expectedCounted('EXPECTED', s.closingCash)),
+            Expanded(
+              child: _expectedCounted('EXPECTED (TODAY)', s.expectedTillCash),
+            ),
             const SizedBox(width: 12),
             Expanded(
               child: _expectedCounted('COUNTED', s.countedClosing),
@@ -1592,20 +1600,46 @@ class _DashboardScreenState extends State<DashboardScreen>
           // the signed figure, this line says what it means.
           const SizedBox(height: 6),
           ClosingCaption(
-            countedGapCaption(s.countedClosing!, s.closingCash),
+            countedGapCaption(s.countedClosing!, s.expectedTillCash),
+          ),
+        ],
+        const SizedBox(height: 5),
+        ClosingCaption(
+          expectedArithmeticCaption(online: false),
+        ),
+        const ClosingDivider(),
+        _closingFigureRow('Opening cash', s.openingCash),
+        const SizedBox(height: 8),
+        _closingFigureRow('Today net cash', todayNetCash),
+        const SizedBox(height: 8),
+        _closingFigureRow('Closing cash balance', s.closingCashBalance),
+        const SizedBox(height: 5),
+        ClosingCaption(
+          balanceArithmeticCaption(online: false),
+        ),
+        if (s.closingCashBalance < 0) ...[
+          const SizedBox(height: 2),
+          ClosingCaption(
+            negativeExpectedCaption(online: false),
+            color: GraphiteTheme.danger,
           ),
         ],
         // Online mirror of the cash block above (v2.7.25): online
         // payments reduce the online balance, never the drawer.
         ClosingOnlineSection(
           onlineSales: s.onlineSales,
+          extraOnlineSales: s.extraOnlineSales,
           onlineKhataReceived: s.onlineKhataReceived,
           onlineVendorPayments: s.onlineVendorPayments,
           onlineExpenses: s.onlineExpenses,
           onlineKhataLoans: s.onlineKhataLoans,
-          onlineTotalIn: s.onlineTotalIn,
+          onlineTotalIn: s.effectiveOnlineIn,
           onlineTotalOut: s.onlineTotalOut,
-          expectedOnline: s.onlineClosing,
+          typedOnlineClosing:
+              s.hasClosingRecord ? s.closingOnlineTake : null,
+          expectedTillOnline: s.expectedTillOnline,
+          openingOnline: s.openingOnline,
+          closingOnlineBalance: s.closingOnlineBalance,
         ),
       ],
     );
@@ -1643,7 +1677,12 @@ class _DashboardScreenState extends State<DashboardScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: GraphiteTheme.metricLabel),
+        Text(
+          label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: GraphiteTheme.metricLabel,
+        ),
         const SizedBox(height: 3),
         FittedBox(
           fit: BoxFit.scaleDown,
@@ -1665,13 +1704,15 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  /// Signed difference between the counted drawer and the computed
-  /// closing: short (counted below expected) is red, balanced or over
-  /// is green. Null when no count was recorded.
+  /// The today-scoped till gap: counted take minus what today's
+  /// recorded flows say the till should hold. Short (counted below
+  /// the till) is red, balanced or over is green. Null when no count
+  /// was recorded. Never computed against opening + todayIn.
   Widget? _differenceChip(DailyCashSummary s) {
     final counted = s.countedClosing;
-    if (counted == null) return null;
-    final shortfall = counted - s.closingCash;
+    final diff = s.countedDifference;
+    if (counted == null || diff == null) return null;
+    final shortfall = diff;
     final Color color;
     final String text;
     if (shortfall == 0) {

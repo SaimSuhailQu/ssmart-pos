@@ -4,6 +4,43 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.44] — 2026-12-05
+
+### One day model: the closing count now moves the dashboard cards
+
+The dashboard, the Daily Closing card, and Daily Cash now read one
+shared day model, on the phone and on the laptop. When a Daily
+Closing is saved, the cards show the effective money in: recorded
+bills plus the unbilled sales recovered from the closing count, plus
+khata Wasool as inflow. Wasool is never new sales, and a day with no
+closing still shows its recorded bills only — vendor payments and
+expenses are never added on top of the bills.
+
+Total Sale changes plainly: it is now recorded bills plus unbilled
+cash and online sales from the closing count, plus goods sold on
+credit. The old formula added vendor payments and expenses to the
+closing sale, which inflated the hero with money that went out.
+The hero and the Daily Closing headline now show the exact same
+Total Sale, and the yesterday comparison uses the same formula on
+both days. Dec 4 reads 20,350 under the new formula.
+
+Cash paid out is split by where it came from: Today's Drawer, or
+Saved / Previous-Day cash. Saved-cash payouts deduct from the cash
+carried forward on the day they are made and never change any day's
+sale. The old "Cash (Previous Day)" label now reads "Cash (Saved /
+Prev. Day)" everywhere; stored records are unchanged, and khata
+entries keep counting on their own day. On a day that already has a
+closing saved, new payouts default to saved cash, with a note if
+Today's Drawer is picked instead.
+
+The till check compares the count against today's flows only —
+never against the opening plus today, which made a false shortage.
+The carried-forward balance (opening + in − out) is shown
+separately, for cash and for online. The Daily Closing card shows
+one Total Sale with its breakdown, and the Online and Offline cards
+open the same detail sheet on tap and on long-press. "Total Udhaar
+Khata" is now "Total Udhaar".
+
 ## [2.7.43] — 2026-12-04
 
 ### Khata sales with only an implicit link now count

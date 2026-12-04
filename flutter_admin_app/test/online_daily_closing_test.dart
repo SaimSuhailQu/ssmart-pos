@@ -355,23 +355,25 @@ void main() {
         customerNames: names,
       );
 
-      // Cash: sales 1000 + 400, vendor 500, wasool 100,
-      // loan 150, expense 300. The previous-day 200 (dated Dec 2)
-      // counts on Dec 1, not Dec 2 (v2.7.28: entered on the 3rd, it
-      // counts on the 2nd).
+      // Cash: sales 1000 + 400, vendor 500 + saved 200, wasool 100,
+      // loan 150, expense 300. The saved-cash 200 (dated Dec 2)
+      // stays on Dec 2 as saved cash (v2.7.44 no-shift) — it never
+      // moves to Dec 1.
       final day = DateTime(2026, 12, 2);
       final cashSummary = summarizeDailyCash(day, cashEvents);
       expect(cashSummary.cashSales, 1400);
       expect(cashSummary.khataReceived, 100);
       expect(cashSummary.khataLoans, 150);
-      expect(cashSummary.vendorPayments, 500);
+      expect(cashSummary.vendorPayments, 700);
+      expect(cashSummary.savedCashOut, 200);
+      expect(cashSummary.todayCashOut, 950);
       expect(cashSummary.expenses, 300);
       expect(cashSummary.onlineSales, 0);
       expect(cashSummary.onlineExpenses, 0);
-      // The previous-day 200 lands on Dec 1.
+      // The saved-cash 200 stays off Dec 1.
       expect(
         summarizeDailyCash(DateTime(2026, 12, 1), cashEvents).vendorPayments,
-        200,
+        0,
       );
 
       // Online: sales 2000 + 600, vendor 900, wasool 250, loan 350,
@@ -392,9 +394,10 @@ void main() {
       // Cash side identical with online events attached.
       expect(onlineSummary.cashSales, 1400);
       expect(onlineSummary.expenses, 300);
+      expect(onlineSummary.savedCashOut, 200);
 
-      // The previous-day cash payment stays off Dec 2 (it counts on
-      // Dec 1) and off Dec 3.
+      // The saved-cash payment stays on Dec 2 (never Dec 1, never
+      // Dec 3) ...
       final nextDay = summarizeDailyCash(DateTime(2026, 12, 3), cashEvents);
       expect(nextDay.vendorPayments, 0);
       // ...while the online vendor payment stays on Dec 2.
@@ -522,12 +525,13 @@ void main() {
     });
   });
 
-  group('typed closing takes in the online chain (v2.7.31)', () {
-    // v2.7.31: a day's take is the larger of its typed closing
-    // onlineAmount and its computed online in. The typed split is
-    // the shopkeeper's own statement of the day's online take and
-    // wins when the events undercount it; the computed figure wins
-    // when it exceeds the typed one. Outflows are always subtracted.
+  group('typed closing takes in the online chain (v2.7.44)', () {
+    // v2.7.44 supersedes the v2.7.31 take-max design: a closed day
+    // contributes its TYPED online take minus its online outflows.
+    // When the recorded online in exceeds the typed take, the
+    // difference is an online shortage — it is absorbed by the pool
+    // identity, never added to the pool. Outflows are always
+    // subtracted.
     final dec1 = DateTime(2026, 12, 1);
     final dec2 = DateTime(2026, 12, 2);
     final dec3 = DateTime(2026, 12, 3);
@@ -618,7 +622,24 @@ void main() {
       expect(s.openingOnline, 2770);
     });
 
-    test('computed in wins when it exceeds the typed take', () {
+    test('computed in above the typed take is shortage, never pool money', () {
+      final dec1Summary = summarizeDailyCash(
+        dec1,
+        <CashFlowEvent>[],
+        onlineEvents: [
+          _event(CashFlowKind.onlineSale, dec1, 700,
+              timestamp: DateTime(2026, 12, 1, 10)),
+          _event(CashFlowKind.onlineKhataReceived, dec1, 250,
+              timestamp: DateTime(2026, 12, 1, 11)),
+        ],
+        onlineClosingAmountsByDay: onlineClosingAmountsByDay(
+            [_closing(date: '2026-12-01', online: 100)]),
+      );
+      // Recorded in 950 against a typed take of 100: 850 short.
+      // The card balance still shows the computed 950; the pool
+      // identity absorbs the shortage.
+      expect(dec1Summary.onlineShortage, 850);
+      expect(dec1Summary.closingOnlineBalance, 950);
       final s = summarizeDailyCash(
         dec2,
         <CashFlowEvent>[],
@@ -631,8 +652,8 @@ void main() {
         onlineClosingAmountsByDay: onlineClosingAmountsByDay(
             [_closing(date: '2026-12-01', online: 100)]),
       );
-      // Computed in 950 beats the typed 100.
-      expect(s.openingOnline, 950);
+      // Dec 2 opens at the typed take, not the computed in.
+      expect(s.openingOnline, 100);
     });
 
     test('month boundary: November takes and events never enter', () {

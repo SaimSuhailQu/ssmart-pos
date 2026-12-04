@@ -49,6 +49,10 @@ class ClosingCaption extends StatelessWidget {
 const String netSalesCaption =
     "Today's recorded sales, all payment methods.";
 
+const String totalSaleHeadlineCaption =
+    'Bills plus unbilled sales from the closing count. '
+    'Wasool is inflow, never new sales.';
+
 const String openingCashCaption = 'Cash carried in from before today.';
 
 const String openingOnlineCaption =
@@ -56,44 +60,65 @@ const String openingOnlineCaption =
     'online taken in, minus online paid out.';
 
 const String cashColumnsCaption =
-    'Cash in: sales and wasool. Cash out: vendors, expenses, udhaar given.';
+    'Cash in: cash bills, unbilled cash from the closing count, and '
+    'wasool. Cash out: vendors, expenses, udhaar given — today\'s '
+    'drawer plus saved-cash payouts.';
 
 const String onlineColumnsCaption =
-    'Online in: sales and wasool. '
-    'Online out: vendors, expenses, udhaar given.';
+    'Online in: online bills, unbilled online from the closing count, '
+    'and wasool. Online out: vendors, expenses, udhaar given.';
 
+/// The today's-till-check formula: the counted/typed take is compared
+/// against TODAY's recorded flows only — never against opening +
+/// todayIn (that comparison made the fake −10,540). Opening money
+/// is carried forward, not counted again in the till.
 String expectedArithmeticCaption({required bool online}) => online
-    ? 'Expected online = opening online + online in - online out.'
-    : 'Expected = opening cash + cash in - cash out.';
+    ? 'Till check: typed online received against today\'s online '
+        'bills + wasool − online out.'
+    : 'Till check: counted cash against today\'s cash bills + '
+        'wasool − today\'s cash out. Opening cash is not in the till.';
+
+/// The carried-forward balance formula: opening + effective in −
+/// out. This balance — not the till check — is what tomorrow opens
+/// with.
+String balanceArithmeticCaption({required bool online}) => online
+    ? 'Closing online balance = opening online + online in − online out. '
+        'Carried forward to tomorrow.'
+    : 'Closing cash balance = opening cash + cash in − cash out. '
+        'Carried forward to tomorrow.';
 
 String negativeExpectedCaption({required bool online}) => online
-    ? 'Online spent more than came in.'
-    : 'Cash spent more than came in.';
+    ? 'Online balance is negative: more went out than came in.'
+    : 'Cash balance is negative: more went out than came in.';
 
-/// The counted-vs-expected gap in words, cause never asserted.
-/// [counted] is the counted closing; [expected] the computed closing.
-String countedGapCaption(double counted, double expected) {
+/// The counted/typed-vs-expected gap in words, cause never asserted.
+/// [counted] is the counted closing (cash) or the typed online take;
+/// [expected] the today-scoped expected figure. [subject] names the
+/// figure ('Counted' for the drawer, 'Typed' for online).
+String countedGapCaption(double counted, double expected,
+    {String subject = 'Counted'}) {
   final gap = counted - expected;
-  if (gap == 0) return 'Counted matches expected.';
+  if (gap == 0) return '$subject matches expected.';
   final amount = 'Rs. ${_captionRs(gap.abs())}';
   return gap > 0
-      ? 'Counted is $amount more than expected.'
-      : 'Counted is $amount less than expected.';
+      ? '$subject is $amount more than expected.'
+      : '$subject is $amount less than expected.';
 }
 
 /// The drawer row's arithmetic, visible: counted minus recorded cash
-/// bills and wasool, plus cash paid out. When the counted pile falls
-/// below the recorded cash, the line says so and nothing is added.
+/// bills and wasool, plus TODAY's cash paid out (saved-cash payouts
+/// come from the pool, not today's drawer, so they never enter it).
+/// When the counted pile falls below the recorded cash, the line
+/// says so and nothing is added.
 String drawerExtraCaption(DailyCashSummary s) {
   final counted = s.countedClosing ?? 0;
-  final paidOut = s.vendorPayments + s.expenses + s.khataLoans;
+  final paidOut = s.todayCashOut;
   final raw = drawerCashUnrecorded(s);
   final result = raw < 0
-      ? 'Rs. ${_captionRs(raw)} - below the recorded cash, '
-          'so Rs. 0 added.'
-      : 'Rs. ${_captionRs(drawerCashExtra(s) ?? 0)} extra sale.';
+      ? 'Rs. ${_captionRs(-raw)} short, so Rs. 0 added.'
+      : 'Rs. ${_captionRs(drawerCashExtra(s) ?? 0)} unbilled cash sale.';
   return 'Counted Rs. ${_captionRs(counted)} - cash bills '
       'Rs. ${_captionRs(s.cashSales)} - wasool '
-      'Rs. ${_captionRs(s.khataReceived)} + paid out '
+      'Rs. ${_captionRs(s.khataReceived)} + today\'s cash out '
       'Rs. ${_captionRs(paidOut)} = $result';
 }

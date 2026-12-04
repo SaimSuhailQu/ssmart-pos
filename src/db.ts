@@ -2389,7 +2389,7 @@ export function getDailyCashRows(fromDayKey?: string, toDayKey?: string) {
     getAllExpenses() as { amount: number; description: string; category: string; timestamp: string }[]
   ).filter((e) => inRange(fromDayKey ?? '', e.timestamp));
   const closings = (
-    db.prepare('SELECT date, total, cash_amount, timestamp FROM daily_closings').all() as { date: string; total: number; cash_amount: number; timestamp: string }[]
+    db.prepare('SELECT date, total, cash_amount, online_amount, timestamp FROM daily_closings').all() as { date: string; total: number; cash_amount: number; online_amount: number; timestamp: string }[]
   ).filter((c) => fromDayKey === undefined || toDayKey === undefined || (c.date >= fromDayKey && c.date < toDayKey));
   const adjustments = (
     db.prepare('SELECT amount, reason, timestamp FROM daily_cash_adjustments').all() as { amount: number; reason: string; timestamp: string }[]

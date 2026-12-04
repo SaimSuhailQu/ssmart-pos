@@ -14,6 +14,26 @@
  * ingested cloud ISO strings — starts with the local YYYY-MM-DD, so
  * the prefix IS the local day. Do not "fix" this to a Date parse: a
  * parse would shift UTC-stamped rows across midnight in PKT.
+ *
+ * KNOWN DESKTOP GAPS (v2.7.44 — reported, not papered over):
+ * - The `expenses` table has no `payment_method` column, so desktop
+ *   expenses cannot split online vs cash: every desktop expense
+ *   counts as today's cash (the phone's legacy default). An expense
+ *   entered on the phone with an online method syncs to the laptop
+ *   without its method and lands in the cash bucket here.
+ * - Khata rows carry an INTEGER `sale_id` and no `khata_sale_` string
+ *   keys, so the phone's key-prefix recognition cannot mirror. The
+ *   'Khata Bill' method marker DOES mirror (see khataEntryMovesCash).
+ * - Sales rows carry no customer id, so the phone's v2.7.43
+ *   smart-matching safety net (invisible-class entries linked by
+ *   same-customer/day/amount sale) cannot mirror: desktop udhaar is
+ *   directly-linked entries only, and an invisible-class entry stays
+ *   a manual cash loan here. Never mirror the match by amount alone:
+ *   a manual loan and a same-amount sale on one day would reclassify
+ *   wrongly.
+ * - The desktop `daily_closings` table stores `online_amount`
+ *   (ingested from the phone); `getDailyCashRows` must select it —
+ *   see src/db.ts.
  */
 
 export type CashFlowKind =
@@ -22,7 +42,12 @@ export type CashFlowKind =
   | 'khataLoan'
   | 'vendorPayment'
   | 'expense'
-  | 'adjustment';
+  | 'adjustment'
+  | 'onlineSale'
+  | 'onlineKhataReceived'
+  | 'onlineKhataLoan'
+  | 'onlineVendorPayment'
+  | 'onlineExpense';
 
 export interface CashFlowEvent {
   kind: CashFlowKind;
@@ -33,11 +58,17 @@ export interface CashFlowEvent {
   detail?: string;
   /** Raw stored timestamp, for newest-first ordering. */
   timestamp: string;
+  /** True when this outflow was paid from saved / previous-day cash:
+   * it deducts from the Cash Pool on its entry date, never from the
+   * entry day's drawer or its totalSale. Only vendor payments,
+   * expenses and manual khata loans carry it. */
+  isSavedCash?: boolean;
 }
 
 export interface DailyCashSummary {
   day: string;
   openingCash: number;
+  openingOnline: number;
   hasHistory: boolean;
   cashSales: number;
   cashSaleCount: number;
@@ -53,6 +84,16 @@ export interface DailyCashSummary {
   adjustmentInCount: number;
   adjustmentsOut: number;
   adjustmentOutCount: number;
+  onlineSales: number;
+  onlineSaleCount: number;
+  onlineKhataReceived: number;
+  onlineKhataReceivedCount: number;
+  onlineKhataLoans: number;
+  onlineKhataLoanCount: number;
+  onlineVendorPayments: number;
+  onlineVendorPaymentCount: number;
+  onlineExpenses: number;
+  onlineExpenseCount: number;
   countedClosing: number | null;
   todaysEvents: CashFlowEvent[];
   totalIn: number;
@@ -61,6 +102,45 @@ export interface DailyCashSummary {
   closingCash: number;
   tomorrowOpeningCash: number;
   countedDifference: number | null;
+  /** The unified day model (v2.7.44): see `DayAccounting`. */
+  hasClosingRecord: boolean;
+  closingCashTake: number;
+  closingOnlineTake: number;
+  extraCashSales: number;
+  extraOnlineSales: number;
+  effectiveCashSales: number;
+  effectiveOnlineSales: number;
+  effectiveCashIn: number;
+  effectiveOnlineIn: number;
+  todayCashOut: number;
+  savedCashOut: number;
+  todayVendorPayments: number;
+  todayExpenses: number;
+  todayKhataLoans: number;
+  savedVendorPayments: number;
+  savedExpenses: number;
+  savedKhataLoans: number;
+  todayVendorPaymentCount: number;
+  todayExpenseCount: number;
+  todayKhataLoanCount: number;
+  savedVendorPaymentCount: number;
+  savedExpenseCount: number;
+  savedKhataLoanCount: number;
+  cashShortage: number;
+  onlineShortage: number;
+  expectedTillCash: number;
+  expectedTillOnline: number;
+  closingCashBalance: number;
+  closingOnlineBalance: number;
+  onlineTotalIn: number;
+  onlineTotalOut: number;
+  onlineNet: number;
+  onlineClosing: number;
+  /** Day-model sale figures, from the same `DayAccounting` the
+   * dashboard hero uses: totalSale is the one total for the day
+   * (effective cash + effective online + udhaar bills). */
+  totalSale: number;
+  udhaarBills: number;
 }
 
 /** Whether a payment-method string means drawer cash. Empty / missing
@@ -74,12 +154,17 @@ export function isCashMethod(method: string | null | undefined): boolean {
 
 /** Whether a method string is the previous-day cash method: cash
  * belonging to the PREVIOUS day ("kal", the day that went away).
- * Matches BOTH the old stored string 'Cash (Tomorrow)' and the new
- * label 'Cash (Previous Day)', so existing records re-bucket without
- * any data migration. A payment with this method counts on the day
- * BEFORE its timestamp day: entered on the 3rd, it counts on the 2nd
- * (v2.7.28 — the shopkeeper's final rule; v2.7.26/v2.7.27 implemented
- * "counts on the day paid" and are superseded). */
+ * Matches BOTH the old stored string 'Cash (Tomorrow)' and the
+ * stored string 'Cash (Previous Day)', so existing records re-bucket
+ * without any data migration.
+ *
+ * Bucketing (v2.7.44): khata ledger entries with this method keep
+ * their timestamp-day placement (the v2.7.28 day-1 attribution).
+ * Vendor payments, expenses and manual khata loans with this method
+ * are SAVED-cash outflows: they deduct from the Cash Pool ON THEIR
+ * ENTRY DATE and never shift into day−1's todayCashOut (shifting
+ * them would inflate yesterday's sale). There is no day-shift left
+ * in the outflow builders. */
 export function isPreviousDayCashMethod(
   method: string | null | undefined,
 ): boolean {
@@ -87,16 +172,35 @@ export function isPreviousDayCashMethod(
   return m === 'cash (tomorrow)' || m === 'cash (previous day)';
 }
 
-/** Display form of a payment-method string: the legacy stored value
- * 'Cash (Tomorrow)' renders as 'Cash (Previous Day)' (v2.7.28). The
- * stored value is never rewritten — only recognition and display
- * change, so no data migration is needed. */
+/** Display form of a payment-method string: both stored forms of the
+ * saved-cash method ('Cash (Tomorrow)' and 'Cash (Previous Day)')
+ * render as 'Cash (Saved / Prev. Day)' (v2.7.44). The stored value
+ * is never rewritten — only recognition and display change, so no
+ * data migration is needed. */
 export function displayPaymentMethod(
   method: string | null | undefined,
 ): string {
   const m = (method ?? '').trim();
-  if (m.toLowerCase() === 'cash (tomorrow)') return 'Cash (Previous Day)';
+  if (isPreviousDayCashMethod(m)) return 'Cash (Saved / Prev. Day)';
   return m;
+}
+
+/** Whether a payment method means online money: bank, wallet, card,
+ * cheque, or an explicit 'online' label. Disjoint from
+ * `isCashMethod`: no method string is both, and an empty/missing
+ * method is cash, never online (the historical default). */
+export function isOnlineMethod(
+  method: string | null | undefined,
+): boolean {
+  const m = (method ?? '').trim().toLowerCase();
+  return (
+    m.includes('bank') ||
+    m.includes('jazzcash') ||
+    m.includes('easypaisa') ||
+    m.includes('card') ||
+    m.includes('cheque') ||
+    m.includes('online')
+  );
 }
 
 /** Day key one calendar day before [day] (YYYY-MM-DD). UTC math so DST
@@ -124,6 +228,34 @@ function isExplicitNonCashMethod(
     m.includes('card') ||
     m.includes('cheque')
   );
+}
+
+/** Whether a khata ledger entry is sale-linked credit (the v2.7.43
+ * unified predicate, desktop port): a linked sale id, the 'Khata
+ * Bill' method marker, or the Store POS note. The phone's third
+ * leg — an entry key starting `khata_sale_` — cannot mirror here:
+ * desktop khata rows carry an INTEGER id and no string key. The
+ * smart-matching safety net does not mirror either (no customer id
+ * on sales rows); see the gap note at the top. */
+export function isSaleLinkedKhataEntry(entry: {
+  payment_method?: string | null;
+  sale_id?: number | string | null;
+  notes?: string | null;
+}): boolean {
+  const saleId = entry.sale_id;
+  if (
+    saleId !== null &&
+    saleId !== undefined &&
+    String(saleId) !== '' &&
+    String(saleId) !== '0'
+  ) {
+    return true;
+  }
+  if ((entry.payment_method ?? '').trim().toLowerCase().startsWith('khata bill')) {
+    return true;
+  }
+  if ((entry.notes ?? '').includes('Store POS Order #')) return true;
+  return false;
 }
 
 /** Whether a khata ledger entry moves drawer cash. Mirrors the phone's
@@ -156,6 +288,61 @@ export function khataEntryMovesCash(entry: {
   return false;
 }
 
+/** Whether a khata ledger entry moves the ONLINE balance. Mirrors the
+ * phone's `khataEntryMovesOnline`: Wasool only when paid online; a
+ * manual loan handed over online (no linked sale, no 'Khata Bill'
+ * marker). A loan stored with the 'Credit / Loan' marker says nothing
+ * about the medium, so it is NOT online: it stays in the cash bucket
+ * by the historical default. Sale-linked loans move no money in
+ * either bucket. */
+export function khataEntryMovesOnline(entry: {
+  type: string;
+  payment_method?: string | null;
+  sale_id?: number | string | null;
+  notes?: string | null;
+}): boolean {
+  const method = entry.payment_method ?? null;
+  const m = (method ?? '').trim().toLowerCase();
+  if (m.startsWith('khata bill')) return false;
+  const saleId = entry.sale_id;
+  const hasSale =
+    saleId !== null &&
+    saleId !== undefined &&
+    String(saleId) !== '' &&
+    String(saleId) !== '0';
+  if (hasSale) return false;
+  if ((entry.notes ?? '').includes('Store POS Order #')) return false;
+  return isOnlineMethod(method);
+}
+
+/** Whether a khata ledger entry moves SAVED / previous-day cash out
+ * of the Cash Pool: only a MANUAL loan (no linked sale, no 'Khata
+ * Bill' marker) paid with the saved-cash method. Sale-linked credit
+ * loans move no money in any bucket, and Wasool (PAYMENT) is a
+ * recovery — it lands in the drawer on its timestamp day and is
+ * never saved cash. Disjoint from `khataEntryMovesCash` and
+ * `khataEntryMovesOnline`: no entry moves two buckets. */
+export function khataEntryMovesSavedCash(entry: {
+  type: string;
+  payment_method?: string | null;
+  sale_id?: number | string | null;
+  notes?: string | null;
+}): boolean {
+  if (entry.type.toUpperCase() === 'PAYMENT') return false;
+  const method = entry.payment_method ?? null;
+  const m = (method ?? '').trim().toLowerCase();
+  if (m.startsWith('khata bill')) return false;
+  const saleId = entry.sale_id;
+  const hasSale =
+    saleId !== null &&
+    saleId !== undefined &&
+    String(saleId) !== '' &&
+    String(saleId) !== '0';
+  if (hasSale) return false;
+  if ((entry.notes ?? '').includes('Store POS Order #')) return false;
+  return isPreviousDayCashMethod(method);
+}
+
 /** The drawer-cash part of a sale: split payments contribute only their
  * cash part; otherwise the whole total when the method is cash. */
 export function cashFromSale(sale: {
@@ -172,6 +359,25 @@ export function cashFromSale(sale: {
     return cash;
   }
   return isCashMethod(sale.payment_method) ? sale.total : 0;
+}
+
+/** The online part of a sale: split payments contribute only their
+ * online part; otherwise the whole total when the method is online.
+ * Mirrors the phone's `onlineFromSale`. */
+export function onlineFromSale(sale: {
+  total: number;
+  payment_method: string;
+  payments?: { method: string; amount: number }[];
+}): number {
+  const payments = sale.payments;
+  if (payments && payments.length > 0) {
+    let online = 0;
+    for (const p of payments) {
+      if (isOnlineMethod(p.method)) online += p.amount;
+    }
+    return online;
+  }
+  return isOnlineMethod(sale.payment_method) ? sale.total : 0;
 }
 
 /** Local day key of a stored timestamp: its YYYY-MM-DD prefix. */
@@ -223,6 +429,7 @@ export interface DailyCashRows {
     date: string;
     total: number;
     cash_amount: number;
+    online_amount: number;
     timestamp: string;
   }[];
   adjustments: { amount: number; reason: string; timestamp: string }[];
@@ -252,6 +459,11 @@ export function buildCashFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
   for (const e of rows.expenses) {
     const day = dayKey(e.timestamp);
     if (day === null) continue;
+    // Desktop expenses carry no payment method (the table has no
+    // column): every desktop expense counts as today's cash, the
+    // phone's legacy default. A phone-entered online expense syncs
+    // here without its method and lands in the cash bucket — the
+    // documented desktop gap, not a rule difference.
     events.push({
       kind: 'expense',
       day,
@@ -266,32 +478,36 @@ export function buildCashFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
     if (!isCashMethod(p.payment_method ?? 'Cash')) continue;
     const stampDay = dayKey(p.timestamp);
     if (stampDay === null) continue;
-    // 'Cash (Previous Day)' (old label 'Cash (Tomorrow)') counts on the
-    // day BEFORE its timestamp day: entered on the 3rd, it counts on
-    // the 2nd (v2.7.28). The month-boundary chain rule is unchanged: an
-    // event shifted into the previous month never enters the new
-    // month's opening (see summarizeDailyCash).
-    const day = isPreviousDayCashMethod(p.payment_method)
-      ? prevDayKey(stampDay)
-      : stampDay;
+    // 'Cash (Saved / Prev. Day)' is a SAVED-cash outflow (v2.7.44):
+    // it deducts from the Cash Pool ON ITS ENTRY DATE and never
+    // shifts into day−1 (shifting it inflated yesterday's sale).
+    // The v2.7.28 day-1 rule survives ONLY for khata ledger entries.
+    // The month-boundary chain rule is unchanged: an event from the
+    // previous month never enters the new month's opening (see
+    // summarizeDailyCash).
+    const saved = isPreviousDayCashMethod(p.payment_method);
     if (p.amount <= 0) continue;
     events.push({
       kind: 'vendorPayment',
-      day,
+      day: stampDay,
       amount: p.amount,
       label: p.vendor_name || 'Vendor payment',
-      detail: `${timeLabel(p.timestamp)} · PO #${p.po_id ?? ''}`,
+      detail: `${timeLabel(p.timestamp)} · PO #${p.po_id ?? ''}${saved ? ' · Saved cash' : ''}`,
       timestamp: p.timestamp,
+      isSavedCash: saved,
     });
   }
 
   for (const k of rows.khata) {
     // Manual cash loans deduct from today's drawer the moment they are
     // added; sale-linked credit loans move no cash — see
-    // khataEntryMovesCash. This is what makes a desktop Udhaar entry
-    // (stored with the 'Credit / Loan' marker, no linked sale) count,
-    // where the old cash-only check silently dropped it.
-    if (!khataEntryMovesCash(k)) continue;
+    // khataEntryMovesCash. A manual loan paid from saved cash deducts
+    // from the Cash Pool on its entry date instead — see
+    // khataEntryMovesSavedCash. This is what makes a desktop Udhaar
+    // entry (stored with the 'Credit / Loan' marker, no linked sale)
+    // count, where the old cash-only check silently dropped it.
+    const movesSaved = khataEntryMovesSavedCash(k);
+    if (!movesSaved && !khataEntryMovesCash(k)) continue;
     const day = dayKey(k.timestamp);
     if (day === null) continue;
     events.push({
@@ -299,8 +515,9 @@ export function buildCashFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
       day,
       amount: k.amount,
       label: k.customer_name,
-      detail: timeLabel(k.timestamp),
+      detail: `${timeLabel(k.timestamp)}${movesSaved ? ' · Saved cash' : ''}`,
       timestamp: k.timestamp,
+      isSavedCash: movesSaved,
     });
   }
 
@@ -321,11 +538,296 @@ export function buildCashFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
   return events;
 }
 
+/** Builds the full ONLINE-movement history from the same rows
+ * `buildCashFlowEvents` reads: the online-bucket counterpart of the
+ * drawer list. Every event here moves the online balance, never the
+ * drawer; every cash-moving record is excluded, so the two lists
+ * partition the sources exactly — no record is counted twice and
+ * none is dropped. Drawer corrections (adjustments) have no payment
+ * method and never appear here. Online events bucket to their
+ * timestamp day. Saved-cash outflows never appear here: they are a
+ * cash-pool concept, not an online one. Mirrors the phone's
+ * `buildOnlineFlowEvents`. Desktop expenses carry no method, so no
+ * desktop expense ever appears here (see the gap note at the top). */
+export function buildOnlineFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
+  const events: CashFlowEvent[] = [];
+
+  for (const s of rows.sales) {
+    const day = dayKey(s.timestamp);
+    if (day === null) continue;
+    const online = onlineFromSale(s);
+    if (online <= 0) continue;
+    events.push({
+      kind: 'onlineSale',
+      day,
+      amount: online,
+      label: `Sale ${s.id}`,
+      detail: timeLabel(s.timestamp),
+      timestamp: s.timestamp,
+    });
+  }
+
+  for (const p of rows.vendorPayments) {
+    if (!isOnlineMethod(p.payment_method)) continue;
+    const day = dayKey(p.timestamp);
+    if (day === null) continue;
+    if (p.amount <= 0) continue;
+    events.push({
+      kind: 'onlineVendorPayment',
+      day,
+      amount: p.amount,
+      label: p.vendor_name || 'Vendor payment',
+      detail: `${timeLabel(p.timestamp)} · PO #${p.po_id ?? ''}`,
+      timestamp: p.timestamp,
+    });
+  }
+
+  for (const k of rows.khata) {
+    // Mirror of the cash loop: online Wasool adds to the online
+    // balance the moment it is recorded; a manual loan handed over
+    // online deducts from it. Sale-linked credit loans move no money
+    // in either bucket — see khataEntryMovesOnline.
+    if (!khataEntryMovesOnline(k)) continue;
+    const day = dayKey(k.timestamp);
+    if (day === null) continue;
+    events.push({
+      kind: k.type === 'PAYMENT' ? 'onlineKhataReceived' : 'onlineKhataLoan',
+      day,
+      amount: k.amount,
+      label: k.customer_name,
+      detail: timeLabel(k.timestamp),
+      timestamp: k.timestamp,
+    });
+  }
+
+  return events;
+}
+
 function signed(e: CashFlowEvent): number {
   if (e.kind === 'adjustment') return e.amount; // signed as stored
   return e.kind === 'cashSale' || e.kind === 'khataReceived'
     ? e.amount
     : -e.amount;
+}
+
+/** The usable typed take per day, from the latest Daily Closing
+ * record for that day — the desktop mirror of the phone's
+ * `closingTake` + `latestClosingsByDay`. A record is usable only
+ * when it carries a take: cash+online > 0 → (cash, online); else
+ * total > 0 → (total, 0); else the day is unclosed ("a zero record
+ * counts as no closing"). Only well-formed YYYY-MM-DD keys anchor
+ * the chain, mirroring the phone's closingDateKeyDay validation. */
+export function closingTakesByDay(
+  closings: DailyCashRows['closings'],
+): Map<string, { cashTake: number; onlineTake: number }> {
+  const latest = new Map<string, DailyCashRows['closings'][number]>();
+  for (const c of closings) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(c.date)) continue;
+    const m = Number(c.date.slice(5, 7));
+    const d = Number(c.date.slice(8, 10));
+    if (m < 1 || m > 12 || d < 1 || d > 31) continue;
+    const prev = latest.get(c.date);
+    if (prev === undefined || c.timestamp > prev.timestamp) {
+      latest.set(c.date, c);
+    }
+  }
+  const out = new Map<string, { cashTake: number; onlineTake: number }>();
+  for (const [date, c] of latest) {
+    if (c.cash_amount + c.online_amount > 0) {
+      out.set(date, { cashTake: c.cash_amount, onlineTake: c.online_amount });
+    } else if (c.total > 0) {
+      out.set(date, { cashTake: c.total, onlineTake: 0 });
+    }
+  }
+  return out;
+}
+
+/**
+ * One day's unified accounting (v2.7.44) — the single source of truth
+ * shared by the dashboard hero, the Daily Cash screen and the Daily
+ * Closing card on the phone, and by this desktop engine. Every field
+ * is a plain number; there are no Date objects and no streams, so the
+ * same numbers can be recomputed anywhere from the same inputs.
+ *
+ * Meanings: `closingCashTake` is the cash left in today's drawer at
+ * closing, AFTER today's cash payouts, EXCLUDING carried-over cash.
+ * `closingOnlineTake` is the GROSS online money received today,
+ * BEFORE any online vendor payments/expenses. `udhaarBills` is goods
+ * sold on credit only — never cash/online udhaarOut loans.
+ * Recoveries (`khataWasool*`) feed the inflow and the extra-sales
+ * subtraction; they are never new sales.
+ */
+export interface DayAccounting {
+  day: string;
+  openingCash: number;
+  openingOnline: number;
+  cashBills: number;
+  onlineBills: number;
+  udhaarBills: number;
+  khataWasoolCash: number;
+  khataWasoolOnline: number;
+  todayCashOut: number;
+  savedCashOut: number;
+  onlineOut: number;
+  hasClosingRecord: boolean;
+  closingCashTake: number;
+  closingOnlineTake: number;
+  extraCashSales: number;
+  extraOnlineSales: number;
+  effectiveCashSales: number;
+  effectiveOnlineSales: number;
+  effectiveCashIn: number;
+  effectiveOnlineIn: number;
+  totalSale: number;
+  cashShortage: number;
+  onlineShortage: number;
+  expectedTillCash: number;
+  expectedTillOnline: number;
+  closingCashBalance: number;
+  closingOnlineBalance: number;
+}
+
+/** Pure formula core (v2.7.44): derives every computed field from the
+ * raw day inputs. No closing record → extras are zero and totalSale
+ * is the recorded bills only; vendor payments and expenses are never
+ * added on top of bills when there is no closing. Pool identity:
+ * opening + effectiveIn − out − shortage == opening + take, on
+ * shortage and non-shortage days alike. */
+export function dayAccountingFromParts(parts: {
+  day: string;
+  openingCash: number;
+  openingOnline: number;
+  cashBills: number;
+  onlineBills: number;
+  udhaarBills: number;
+  khataWasoolCash: number;
+  khataWasoolOnline: number;
+  todayCashOut: number;
+  savedCashOut: number;
+  onlineOut: number;
+  closingCashTake: number | null;
+  closingOnlineTake: number | null;
+}): DayAccounting {
+  const hasClosingRecord =
+    parts.closingCashTake !== null || parts.closingOnlineTake !== null;
+  const closingCashTake = parts.closingCashTake ?? 0;
+  const closingOnlineTake = parts.closingOnlineTake ?? 0;
+  const extraCashSales =
+    parts.closingCashTake === null
+      ? 0
+      : Math.max(
+          0,
+          closingCashTake + parts.todayCashOut - (parts.cashBills + parts.khataWasoolCash),
+        );
+  const extraOnlineSales =
+    parts.closingOnlineTake === null
+      ? 0
+      : Math.max(0, closingOnlineTake - (parts.onlineBills + parts.khataWasoolOnline));
+  const effectiveCashSales = parts.cashBills + extraCashSales;
+  const effectiveOnlineSales = parts.onlineBills + extraOnlineSales;
+  const effectiveCashIn = effectiveCashSales + parts.khataWasoolCash;
+  const effectiveOnlineIn = effectiveOnlineSales + parts.khataWasoolOnline;
+  const totalSale = effectiveCashSales + effectiveOnlineSales + parts.udhaarBills;
+  const cashShortage =
+    parts.closingCashTake === null
+      ? 0
+      : Math.max(
+          0,
+          parts.cashBills + parts.khataWasoolCash - (closingCashTake + parts.todayCashOut),
+        );
+  const onlineShortage =
+    parts.closingOnlineTake === null
+      ? 0
+      : Math.max(0, parts.onlineBills + parts.khataWasoolOnline - closingOnlineTake);
+  const expectedTillCash = parts.cashBills + parts.khataWasoolCash - parts.todayCashOut;
+  const expectedTillOnline = parts.onlineBills + parts.khataWasoolOnline;
+  return {
+    day: parts.day,
+    openingCash: parts.openingCash,
+    openingOnline: parts.openingOnline,
+    cashBills: parts.cashBills,
+    onlineBills: parts.onlineBills,
+    udhaarBills: parts.udhaarBills,
+    khataWasoolCash: parts.khataWasoolCash,
+    khataWasoolOnline: parts.khataWasoolOnline,
+    todayCashOut: parts.todayCashOut,
+    savedCashOut: parts.savedCashOut,
+    onlineOut: parts.onlineOut,
+    hasClosingRecord,
+    closingCashTake,
+    closingOnlineTake,
+    extraCashSales,
+    extraOnlineSales,
+    effectiveCashSales,
+    effectiveOnlineSales,
+    effectiveCashIn,
+    effectiveOnlineIn,
+    totalSale,
+    cashShortage,
+    onlineShortage,
+    expectedTillCash,
+    expectedTillOnline,
+    closingCashBalance:
+      parts.openingCash + effectiveCashIn - parts.todayCashOut - parts.savedCashOut,
+    closingOnlineBalance: parts.openingOnline + effectiveOnlineIn - parts.onlineOut,
+  };
+}
+
+/** Goods sold on credit in one day: directly sale-linked khata
+ * entries only (sale_id, the 'Khata Bill' marker, or the Store POS
+ * note), valued at the linked sale's total — plus the credit leg of
+ * every sale no entry stands in for (see below). The phone's v2.7.43
+ * smart-matching safety net does NOT mirror here — desktop sales
+ * rows carry no customer id (see the gap note at the top) — so an
+ * invisible-class entry stays a manual cash loan on desktop. Never
+ * mirror the match by amount alone.
+ *
+ * The unmatched-leg pass mirrors the phone: a sale recorded on
+ * credit with NO khata entry at all is still goods sold on credit —
+ * dropping it would repeat the v2.7.43 miss in reverse. The leg is
+ * the sale total minus its cash and online legs, so a split sale
+ * never double-counts the cash/online part, and a sale claimed by
+ * a linked entry (by sale id, or — for a marker/note link with no
+ * resolvable id — by equal total, since the marker DECLARES the
+ * linkage) is never counted again. */
+export function saleLinkedUdhaarForDay(
+  day: string,
+  rows: DailyCashRows,
+): number {
+  const daySales = rows.sales.filter((s) => dayKey(s.timestamp) === day);
+  const salesById = new Map<number, number>();
+  for (const s of daySales) salesById.set(s.id, s.total);
+  const claimed = new Set<number>();
+  let udhaar = 0;
+  for (const k of rows.khata) {
+    if (k.type.toUpperCase() !== 'LOAN') continue;
+    if (dayKey(k.timestamp) !== day) continue;
+    if (!isSaleLinkedKhataEntry(k)) continue;
+    const saleId = typeof k.sale_id === 'number' ? k.sale_id : Number(k.sale_id);
+    const saleTotal = salesById.get(saleId);
+    if (saleTotal !== undefined) {
+      udhaar += saleTotal;
+      claimed.add(saleId);
+    } else if (
+      (k.payment_method ?? '').trim().toLowerCase().startsWith('khata bill') ||
+      (k.notes ?? '').includes('Store POS Order #')
+    ) {
+      // Marker/note link with no resolvable sale id: claim the first
+      // unclaimed sale of the same total so its leg is not counted
+      // again below; the entry amount stands in for those goods.
+      const match = daySales.find(
+        (s) => !claimed.has(s.id) && Math.abs(s.total - k.amount) < 0.005,
+      );
+      if (match !== undefined) claimed.add(match.id);
+      udhaar += k.amount;
+    }
+  }
+  for (const s of daySales) {
+    if (claimed.has(s.id)) continue;
+    const leg = s.total - cashFromSale(s) - onlineFromSale(s);
+    if (leg > 0.005) udhaar += leg;
+  }
+  return udhaar;
 }
 
 /** The recorded (counted) closing for every day that has one, keyed by
@@ -373,10 +875,29 @@ export function countedClosingsByDay(
  * every earlier day in the month. The counted figure is the latest
  * Daily Closing record for the day: its cash amount when positive,
  * else its total, only when positive. */
+/** Summarizes one day's drawer + online balances from the full event
+ * history, under the v2.7.44 unified day model. Mirrors the phone's
+ * `summarizeDailyCash` in `lib/models/daily_cash.dart` — the same
+ * pool chain, the same today/saved split, the same today-scoped
+ * till check. Pass the online event list from
+ * `buildOnlineFlowEvents` as `onlineEvents` to get the online
+ * section; without it the online figures stay zero (the old
+ * drawer-only contract). Pass `rows` to get the day's udhaar term
+ * from `saleLinkedUdhaarForDay`; without rows the summary's day
+ * model carries udhaar 0 (the cash/online figures are unaffected).
+ *
+ * The pool chain: every earlier day in this month contributes — a
+ * closed day its typed take minus its saved-cash outflows, an
+ * unclosed day its computed net. The chain never crosses a month
+ * boundary. Drawer corrections are count adjustments, not flows:
+ * they fold into the carried-forward balance only, never into the
+ * till check or the pool identity. */
 export function summarizeDailyCash(
   day: string,
   allEvents: CashFlowEvent[],
   closings: DailyCashRows['closings'],
+  onlineEvents?: CashFlowEvent[],
+  rows?: DailyCashRows,
 ): DailyCashSummary {
   // Day keys are YYYY-MM-DD, so string comparison is chronological.
   const monthStart = `${day.slice(0, 8)}01`;
@@ -384,6 +905,7 @@ export function summarizeDailyCash(
 
   // Net cash per earlier day in this month, for the opening chain.
   const netsByDay = new Map<string, number>();
+  const savedOutByDay = new Map<string, number>();
 
   let cashSales = 0;
   let cashSaleCount = 0;
@@ -399,16 +921,34 @@ export function summarizeDailyCash(
   let adjustmentInCount = 0;
   let adjustmentsOut = 0;
   let adjustmentOutCount = 0;
+  let todayVendorPayments = 0;
+  let todayExpenses = 0;
+  let todayKhataLoans = 0;
+  let savedVendorPayments = 0;
+  let savedExpenses = 0;
+  let savedKhataLoans = 0;
+  let todayVendorPaymentCount = 0;
+  let todayExpenseCount = 0;
+  let todayKhataLoanCount = 0;
+  let savedVendorPaymentCount = 0;
+  let savedExpenseCount = 0;
+  let savedKhataLoanCount = 0;
   const todays: CashFlowEvent[] = [];
 
   for (const e of allEvents) {
+    // Online kinds never belong in the cash list; a mixed list must
+    // never leak online figures into the drawer (and vice versa).
+    if (e.kind.startsWith('online')) continue;
     if (e.day < day) {
       // The chain never crosses a month boundary: an event from an
       // earlier month never enters this month's opening — not even
       // one recorded late, after the new month began.
       if (e.day < monthStart) continue;
-      netsByDay.set(e.day, (netsByDay.get(e.day) ?? 0) + signed(e));
       hasHistory = true;
+      netsByDay.set(e.day, (netsByDay.get(e.day) ?? 0) + signed(e));
+      if (e.isSavedCash) {
+        savedOutByDay.set(e.day, (savedOutByDay.get(e.day) ?? 0) + e.amount);
+      }
     } else if (e.day === day) {
       todays.push(e);
       switch (e.kind) {
@@ -442,8 +982,80 @@ export function summarizeDailyCash(
           expenseCount++;
           break;
       }
+      // Today/saved split: the outflow rows show today's drawer
+      // outflows apart from saved-cash outflows.
+      if (e.isSavedCash) {
+        if (e.kind === 'vendorPayment') {
+          savedVendorPayments += e.amount;
+          savedVendorPaymentCount++;
+        } else if (e.kind === 'expense') {
+          savedExpenses += e.amount;
+          savedExpenseCount++;
+        } else if (e.kind === 'khataLoan') {
+          savedKhataLoans += e.amount;
+          savedKhataLoanCount++;
+        }
+      } else {
+        if (e.kind === 'vendorPayment') {
+          todayVendorPayments += e.amount;
+          todayVendorPaymentCount++;
+        } else if (e.kind === 'expense') {
+          todayExpenses += e.amount;
+          todayExpenseCount++;
+        } else if (e.kind === 'khataLoan') {
+          todayKhataLoans += e.amount;
+          todayKhataLoanCount++;
+        }
+      }
     }
     // Later days are ignored.
+  }
+
+  // Online in/out per earlier day in this month, and today's online
+  // totals: the same walk over the separate online event list. Only
+  // online kinds are counted; anything else in the list is ignored.
+  // Earlier days keep in and out separate: the opening computation
+  // needs each day's take and outflows apart.
+  let onlineSales = 0;
+  let onlineSaleCount = 0;
+  let onlineKhataReceived = 0;
+  let onlineKhataReceivedCount = 0;
+  let onlineKhataLoans = 0;
+  let onlineKhataLoanCount = 0;
+  let onlineVendorPayments = 0;
+  let onlineVendorPaymentCount = 0;
+  let onlineExpenses = 0;
+  let onlineExpenseCount = 0;
+  const onlineInByDay = new Map<string, number>();
+  const onlineOutByDay = new Map<string, number>();
+  for (const e of onlineEvents ?? []) {
+    if (!e.kind.startsWith('online')) continue;
+    const isIn = e.kind === 'onlineSale' || e.kind === 'onlineKhataReceived';
+    if (e.day < day) {
+      if (e.day < monthStart) continue;
+      if (isIn) {
+        onlineInByDay.set(e.day, (onlineInByDay.get(e.day) ?? 0) + e.amount);
+      } else {
+        onlineOutByDay.set(e.day, (onlineOutByDay.get(e.day) ?? 0) + e.amount);
+      }
+    } else if (e.day === day) {
+      if (e.kind === 'onlineSale') {
+        onlineSales += e.amount;
+        onlineSaleCount++;
+      } else if (e.kind === 'onlineKhataReceived') {
+        onlineKhataReceived += e.amount;
+        onlineKhataReceivedCount++;
+      } else if (e.kind === 'onlineKhataLoan') {
+        onlineKhataLoans += e.amount;
+        onlineKhataLoanCount++;
+      } else if (e.kind === 'onlineVendorPayment') {
+        onlineVendorPayments += e.amount;
+        onlineVendorPaymentCount++;
+      } else if (e.kind === 'onlineExpense') {
+        onlineExpenses += e.amount;
+        onlineExpenseCount++;
+      }
+    }
   }
 
   // Newest first, by stored timestamp; unparseable timestamps go last.
@@ -453,40 +1065,92 @@ export function summarizeDailyCash(
   };
   todays.sort((a, b) => timeOf(b.timestamp) - timeOf(a.timestamp));
 
-  const countedByDay = countedClosingsByDay(closings);
-  const countedClosing = countedByDay.get(day) ?? null;
+  // Typed takes per day: the latest Daily Closing record for the day.
+  // A day is closed only when its record carries a usable take (see
+  // closingTakesByDay); a zero record counts as no closing.
+  const takesByDay = closingTakesByDay(closings);
+  const takeToday = takesByDay.get(day);
+  const countedClosing = takeToday?.cashTake ?? null;
 
-  // The recorded closing anchors the chain: the latest earlier day in
-  // this month with a counted closing replaces the computed chain up
-  // to and including itself — the cash counted at closing IS the
-  // closing cash. Only the nets of the days after it still count
-  // toward this opening. With no counted day, the opening is the
-  // computed chain: every earlier net in the month, as before.
+  // The pool chain: every earlier day in this month contributes — a
+  // closed day its typed take minus its saved-cash outflows, an
+  // unclosed day its computed net. An earlier closing record is
+  // history even when the day has no events.
   let opening = 0;
-  let anchor: string | null = null;
-  for (const key of countedByDay.keys()) {
+  const poolDays = new Set<string>([...netsByDay.keys(), ...savedOutByDay.keys()]);
+  for (const key of takesByDay.keys()) {
     if (key >= monthStart && key < day) {
-      if (anchor === null || key > anchor) anchor = key;
+      poolDays.add(key);
+      hasHistory = true;
     }
   }
-  if (anchor !== null) {
-    opening = countedByDay.get(anchor)!;
-    hasHistory = true;
-    for (const [key, net] of netsByDay) {
-      if (key > anchor) opening += net;
+  for (const d of poolDays) {
+    const take = takesByDay.get(d);
+    if (take !== undefined) {
+      opening += take.cashTake - (savedOutByDay.get(d) ?? 0);
+    } else {
+      opening += netsByDay.get(d) ?? 0;
     }
-  } else {
-    for (const net of netsByDay.values()) opening += net;
   }
+
+  // Opening online is the same pool rule for the online bucket: a
+  // closed day contributes its typed online take minus its online
+  // outflows, an unclosed day its computed online in minus its
+  // outflows. The walk runs only when the caller provided the online
+  // event list; without it the online figures stay zero.
+  let openingOnline = 0;
+  if (onlineEvents !== undefined) {
+    const days = new Set<string>([
+      ...onlineInByDay.keys(),
+      ...onlineOutByDay.keys(),
+      ...takesByDay.keys(),
+    ]);
+    for (const d of days) {
+      if (d >= day || d < monthStart) continue;
+      const take = takesByDay.get(d);
+      if (take !== undefined) {
+        openingOnline += take.onlineTake - (onlineOutByDay.get(d) ?? 0);
+      } else {
+        openingOnline += (onlineInByDay.get(d) ?? 0) - (onlineOutByDay.get(d) ?? 0);
+      }
+    }
+  }
+
+  const todayCashOut = todayVendorPayments + todayExpenses + todayKhataLoans;
+  const todaySavedCashOut = savedVendorPayments + savedExpenses + savedKhataLoans;
+  const accounting = dayAccountingFromParts({
+    day,
+    openingCash: opening,
+    openingOnline,
+    cashBills: cashSales,
+    onlineBills: onlineSales,
+    // Event lists carry no udhaar classification: the day model's
+    // udhaar term is assembled from the raw rows when provided. It
+    // never affects the cash/online figures here.
+    udhaarBills: rows === undefined ? 0 : saleLinkedUdhaarForDay(day, rows),
+    khataWasoolCash: khataReceived,
+    khataWasoolOnline: onlineKhataReceived,
+    todayCashOut,
+    savedCashOut: todaySavedCashOut,
+    onlineOut: onlineKhataLoans + onlineVendorPayments + onlineExpenses,
+    closingCashTake: takeToday?.cashTake ?? null,
+    closingOnlineTake: takeToday?.onlineTake ?? null,
+  });
 
   const totalIn = cashSales + khataReceived + adjustmentsIn;
   const totalOut = khataLoans + vendorPayments + expenses + adjustmentsOut;
   const net = totalIn - totalOut;
-  const closingCash = opening + net;
+  // Drawer corrections are count adjustments, not flows: they move
+  // the carried-forward balance but never the till check or the
+  // pool identity.
+  const closingCashBalance = accounting.closingCashBalance + adjustmentsIn - adjustmentsOut;
+  const onlineTotalIn = onlineSales + onlineKhataReceived;
+  const onlineTotalOut = onlineKhataLoans + onlineVendorPayments + onlineExpenses;
 
   return {
     day,
     openingCash: opening,
+    openingOnline,
     hasHistory,
     cashSales,
     cashSaleCount,
@@ -502,15 +1166,66 @@ export function summarizeDailyCash(
     adjustmentInCount,
     adjustmentsOut,
     adjustmentOutCount,
+    onlineSales,
+    onlineSaleCount,
+    onlineKhataReceived,
+    onlineKhataReceivedCount,
+    onlineKhataLoans,
+    onlineKhataLoanCount,
+    onlineVendorPayments,
+    onlineVendorPaymentCount,
+    onlineExpenses,
+    onlineExpenseCount,
     countedClosing,
     todaysEvents: todays,
     totalIn,
     totalOut,
     net,
-    closingCash,
-    tomorrowOpeningCash: countedClosing ?? closingCash,
+    closingCash: closingCashBalance,
+    tomorrowOpeningCash: takeToday !== undefined
+      ? takeToday.cashTake - todaySavedCashOut
+      : closingCashBalance,
+    // The TODAY-SCOPED till gap: counted take minus what today's
+    // recorded flows say the till should hold. Positive = extra /
+    // unbilled cash sales; negative = short. NEVER computed against
+    // opening + todayIn (that comparison made the fake −10,540).
     countedDifference:
-      countedClosing === null ? null : countedClosing - closingCash,
+      countedClosing === null ? null : countedClosing - accounting.expectedTillCash,
+    hasClosingRecord: takeToday !== undefined,
+    closingCashTake: takeToday?.cashTake ?? 0,
+    closingOnlineTake: takeToday?.onlineTake ?? 0,
+    extraCashSales: accounting.extraCashSales,
+    extraOnlineSales: accounting.extraOnlineSales,
+    effectiveCashSales: accounting.effectiveCashSales,
+    effectiveOnlineSales: accounting.effectiveOnlineSales,
+    effectiveCashIn: accounting.effectiveCashIn,
+    effectiveOnlineIn: accounting.effectiveOnlineIn,
+    todayCashOut,
+    savedCashOut: todaySavedCashOut,
+    todayVendorPayments,
+    todayExpenses,
+    todayKhataLoans,
+    savedVendorPayments,
+    savedExpenses,
+    savedKhataLoans,
+    todayVendorPaymentCount,
+    todayExpenseCount,
+    todayKhataLoanCount,
+    savedVendorPaymentCount,
+    savedExpenseCount,
+    savedKhataLoanCount,
+    cashShortage: accounting.cashShortage,
+    onlineShortage: accounting.onlineShortage,
+    expectedTillCash: accounting.expectedTillCash,
+    expectedTillOnline: accounting.expectedTillOnline,
+    closingCashBalance,
+    closingOnlineBalance: accounting.closingOnlineBalance,
+    onlineTotalIn,
+    onlineTotalOut,
+    onlineNet: onlineTotalIn - onlineTotalOut,
+    onlineClosing: accounting.closingOnlineBalance,
+    totalSale: accounting.totalSale,
+    udhaarBills: accounting.udhaarBills,
   };
 }
 

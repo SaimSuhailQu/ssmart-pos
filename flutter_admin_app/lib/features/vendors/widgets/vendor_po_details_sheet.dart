@@ -14,6 +14,7 @@ import 'package:ssmart_pos_admin/core/utils/vendor_delete_guard.dart';
 import 'package:ssmart_pos_admin/features/settings/widgets/admin_password_dialogs.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 /// Full Vendor Purchase Order & Bill Details Sheet
@@ -109,6 +110,19 @@ class VendorPODetailsSheet extends StatelessWidget {
     String selectedMethod = 'Cash';
     String? attachedReceiptUrl;
     DateTime selectedDate = DateTime.now();
+    // Days with a saved Daily Closing, for the post-closing payout
+    // guardrail: never edit the closing — a payout on a closed day
+    // defaults to the saved-cash source. Fail-open: a slow or failed
+    // load leaves the dialog exactly as it was.
+    final closingsFuture = context
+        .read<FirebaseService>()
+        .getDailyClosingsStream()
+        .first
+        .timeout(
+          const Duration(seconds: 5),
+          onTimeout: () => const <DailyClosingModel>[],
+        );
+    var defaultApplied = false;
 
     showModalBottomSheet(
       context: context,
@@ -117,8 +131,32 @@ class VendorPODetailsSheet extends StatelessWidget {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setSheetState) {
+      builder: (ctx) => FutureBuilder<List<DailyClosingModel>>(
+        future: closingsFuture,
+        builder: (ctx, snap) {
+          final closed =
+              snap.hasData ? closedDays(snap.data!) : <DateTime>{};
+          if (snap.hasData && !defaultApplied) {
+            defaultApplied = true;
+            final initialDay = DateTime(
+              selectedDate.year,
+              selectedDate.month,
+              selectedDate.day,
+            );
+            if (closed.contains(initialDay)) {
+              selectedMethod = 'Cash (Previous Day)';
+            }
+          }
+          return StatefulBuilder(
+            builder: (ctx, setSheetState) {
+              // Recomputed on every sheet rebuild: picking another
+              // date re-evaluates the guardrail at once.
+              final dayKey = DateTime(
+                selectedDate.year,
+                selectedDate.month,
+                selectedDate.day,
+              );
+              final dayClosed = closed.contains(dayKey);
           return Padding(
             padding: EdgeInsets.only(
               bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
@@ -188,13 +226,21 @@ class VendorPODetailsSheet extends StatelessWidget {
                   const SizedBox(height: 16),
                   const Text('Payment Method:', style: TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
                   const SizedBox(height: 6),
+                  if (dayClosed)
+                    const Padding(
+                      padding: EdgeInsets.only(bottom: 8),
+                      child: Text(
+                        'A Daily Closing is already saved for this day. Cash (Saved / Prev. Day) is recommended — never edit the closing.',
+                        style: TextStyle(color: AppTheme.warningOrange, fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ),
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
                     children: ['Cash', 'Cash (Previous Day)', 'Bank Transfer', 'JazzCash', 'EasyPaisa', 'Cheque'].map((method) {
                       final isSelected = selectedMethod == method;
                       return ChoiceChip(
-                        label: Text(method),
+                        label: Text(displayPaymentMethod(method)),
                         selected: isSelected,
                         selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.3),
                         backgroundColor: AppTheme.cardBackground,
@@ -212,16 +258,18 @@ class VendorPODetailsSheet extends StatelessWidget {
                     const Padding(
                       padding: EdgeInsets.only(top: 8),
                       child: Text(
-                        "Cash from the previous day: entered today, it counts on yesterday's Daily Cash.",
+                        "Paid from previous days' cash or after today's closing — deducts from Cash Pool, does not affect sales.",
                         style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                       ),
                     ),
                   if (selectedMethod == 'Cash')
-                    const Padding(
-                      padding: EdgeInsets.only(top: 8),
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
                       child: Text(
-                        "Paid from today's sale cash: today's Daily Cash is reduced at once.",
-                        style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+                        dayClosed
+                            ? "Only use if paid before counting today's closing, or reduce today's closing cash by this amount."
+                            : "Paid from today's sale cash: today's Daily Cash is reduced at once.",
+                        style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                       ),
                     ),
                   const SizedBox(height: 14),
@@ -464,6 +512,8 @@ class VendorPODetailsSheet extends StatelessWidget {
             ),
           );
         },
+          );
+        },
       ),
     );
   }
@@ -563,7 +613,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                     children: methods.map((method) {
                       final isSelected = selectedMethod == method;
                       return ChoiceChip(
-                        label: Text(method),
+                        label: Text(displayPaymentMethod(method)),
                         selected: isSelected,
                         selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.3),
                         backgroundColor: AppTheme.cardBackground,

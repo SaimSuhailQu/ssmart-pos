@@ -25,6 +25,11 @@ class GraphiteMetricCard extends StatelessWidget {
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
 
+  /// Subtle hint cue under the delta (the hero card's long-press
+  /// hint pattern): shown only when provided, e.g. 'Tap or hold for
+  /// detail' on cards whose tap AND long-press open a detail sheet.
+  final String? hint;
+
   /// Semantic value color: green for money in, red for money out.
   /// Null keeps the default platinum numeral.
   final Color? valueColor;
@@ -40,6 +45,7 @@ class GraphiteMetricCard extends StatelessWidget {
     required this.icon,
     this.onTap,
     this.onLongPress,
+    this.hint,
     this.valueColor,
   });
 
@@ -157,6 +163,30 @@ class GraphiteMetricCard extends StatelessWidget {
                 ),
               ],
             ),
+            if (hint != null) ...[
+              const SizedBox(height: 5),
+              Row(
+                children: [
+                  const Icon(
+                    CupertinoIcons.hand_draw,
+                    size: 10,
+                    color: GraphiteTheme.slateDim,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      hint!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 10,
+                        color: GraphiteTheme.slateDim,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
       ),

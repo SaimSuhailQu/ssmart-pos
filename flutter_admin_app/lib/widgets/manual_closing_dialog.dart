@@ -6,8 +6,11 @@ import 'package:ssmart_pos_admin/core/utils/closing_anomalies.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
+import 'package:ssmart_pos_admin/models/expense.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
+import 'package:ssmart_pos_admin/models/vendor.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 class ManualClosingDialog extends StatefulWidget {
@@ -80,6 +83,14 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
   /// load lands (or fails — warnings are advisory and fail open).
   List<ClosingAnomaly> _loadedAnomalies = const [];
 
+  /// The live lists the preview reads, loaded alongside the warnings
+  /// (same Future.wait). Null until the load lands — the preview
+  /// simply stays hidden, and saving never waits on it.
+  List<Sale>? _previewSales;
+  List<ExpenseModel>? _previewExpenses;
+  List<PurchaseOrderModel>? _previewOrders;
+  List<KhataCashEntry>? _previewKhata;
+
   @override
   void initState() {
     super.initState();
@@ -116,12 +127,16 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
         service.getProductsStream().first,
         service.getAllKhataEntriesStream().first,
         service.getCustomersStream().first,
+        service.getExpensesStream().first,
+        service.getPurchaseOrdersStream().first,
       ]).timeout(const Duration(seconds: 5));
       if (!mounted || _selectedDate != forDate) return;
       final sales = results[0] as List<Sale>;
       final products = results[1] as List<Product>;
       final khata = results[2] as List<KhataCashEntry>;
       final customers = results[3] as List<CustomerModel>;
+      final expenses = results[4] as List<ExpenseModel>;
+      final orders = results[5] as List<PurchaseOrderModel>;
       final knownIds = <String>{};
       for (final c in customers) {
         knownIds.add(c.id.toString());
@@ -135,6 +150,10 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
           khataEntries: khata,
           knownCustomerIds: knownIds,
         );
+        _previewSales = sales;
+        _previewExpenses = expenses;
+        _previewOrders = orders;
+        _previewKhata = khata;
       });
     } catch (_) {
       if (!mounted) return;
@@ -176,6 +195,70 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
       });
       if (widget.anomalyInputs == null) _loadAnomalies();
     }
+  }
+
+  /// Live preview of what the typed takes mean for the picked day:
+  /// the unbilled sales the count recovers and the day's Total Sale,
+  /// from the same single-source-of-truth model the dashboard reads.
+  /// Null until the preview lists have loaded or until a take is
+  /// typed — the preview never blocks saving. The synthetic closing
+  /// carries exactly the typed takes; openings do not affect the
+  /// extras or the total, so they stay zero here.
+  DayAccounting? _previewAccounting() {
+    final sales = _previewSales;
+    final expenses = _previewExpenses;
+    final orders = _previewOrders;
+    final khata = _previewKhata;
+    if (sales == null ||
+        expenses == null ||
+        orders == null ||
+        khata == null) {
+      return null;
+    }
+    final cash = double.tryParse(_cashController.text.trim()) ?? 0.0;
+    final online = double.tryParse(_onlineController.text.trim()) ?? 0.0;
+    if (cash + online <= 0) return null;
+    final closing = DailyClosingModel(
+      id: '',
+      date: _selectedDate.toIso8601String().substring(0, 10),
+      total: cash + online,
+      cashAmount: cash,
+      onlineAmount: online,
+      timestamp: DateTime.now().toIso8601String(),
+    );
+    return computeDayAccounting(
+      day: _selectedDate,
+      sales: sales,
+      expenses: expenses,
+      orders: orders,
+      khata: khata,
+      closing: closing,
+    );
+  }
+
+  Widget _previewRow(String label, double value, {bool bold = false}) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: TextStyle(
+              color: AppTheme.textPrimary,
+              fontSize: 13,
+              fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+            ),
+          ),
+        ),
+        Text(
+          AppDateUtils.formatCurrency(value),
+          style: TextStyle(
+            color: AppTheme.textPrimary,
+            fontSize: 13,
+            fontWeight: bold ? FontWeight.w800 : FontWeight.w600,
+          ),
+        ),
+      ],
+    );
   }
 
   Future<void> _submit() async {
@@ -483,6 +566,7 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                       controller: _cashController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       style: const TextStyle(color: AppTheme.textPrimary, fontSize: 14),
+                      onChanged: (_) => setState(() {}),
                       validator: (value) {
                         if (value != null && value.trim().isNotEmpty) {
                           final parsed = double.tryParse(value.trim());
@@ -493,7 +577,7 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                         return null;
                       },
                       decoration: InputDecoration(
-                        labelText: 'Cash in Drawer',
+                        labelText: 'Cash in Drawer (Today)',
                         hintText: 'Optional',
                         prefixIcon: const Icon(CupertinoIcons.money_dollar, color: AppTheme.warningOrange, size: 18),
                         filled: true,
@@ -511,6 +595,7 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                       controller: _onlineController,
                       keyboardType: const TextInputType.numberWithOptions(decimal: true),
                       style: const TextStyle(color: AppTheme.textPrimary, fontSize: 14),
+                      onChanged: (_) => setState(() {}),
                       validator: (value) {
                         if (value != null && value.trim().isNotEmpty) {
                           final parsed = double.tryParse(value.trim());
@@ -521,7 +606,7 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                         return null;
                       },
                       decoration: InputDecoration(
-                        labelText: 'Online / Card / Bank',
+                        labelText: 'Online Received (Today)',
                         hintText: 'Optional',
                         prefixIcon: const Icon(CupertinoIcons.creditcard, color: AppTheme.primaryBlue, size: 18),
                         filled: true,
@@ -535,6 +620,65 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                   ),
                 ],
               ),
+              const SizedBox(height: 6),
+              const Text(
+                'Cash: cash remaining in today\'s till after today\'s cash payouts (excluding previous days\' opening cash).',
+                style: TextStyle(
+                  color: AppTheme.textSecondary,
+                  fontSize: 11,
+                ),
+              ),
+              const SizedBox(height: 2),
+              const Text(
+                'Online: total Bank / JazzCash / EasyPaisa / Card money received today.',
+                style: TextStyle(
+                  color: AppTheme.textSecondary,
+                  fontSize: 11,
+                ),
+              ),
+              // Live preview: what the typed takes mean for the day.
+              if (_previewAccounting() case final preview?) ...[
+                const SizedBox(height: AppTheme.spacingM),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppTheme.cardBackground,
+                    borderRadius:
+                        BorderRadius.circular(AppTheme.radiusM),
+                    border: const BorderSide(color: Colors.white12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'PREVIEW',
+                        style: TextStyle(
+                          color: AppTheme.textSecondary,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 1.2,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      _previewRow(
+                        'Unbilled Cash Sale',
+                        preview.extraCashSales,
+                      ),
+                      const SizedBox(height: 4),
+                      _previewRow(
+                        'Unbilled Online Sale',
+                        preview.extraOnlineSales,
+                      ),
+                      const SizedBox(height: 8),
+                      _previewRow(
+                        'Total Day Sale',
+                        preview.totalSale,
+                        bold: true,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: AppTheme.spacingM),
 
               // Notes

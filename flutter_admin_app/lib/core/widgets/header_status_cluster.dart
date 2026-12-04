@@ -140,12 +140,14 @@ class HeaderStatusCluster extends StatelessWidget {
   }
 
   /// Middle item: last sync time, muted secondary colour. Same time
-  /// source and same branches as the pill's sync half; ellipsizes
-  /// rather than ever overflowing the slot.
+  /// source and same branches as the pill's sync half. The synced
+  /// branch shows ONLY the time (the green dot + "Online" beside it
+  /// already say "synced"): "Synced 23:43" clipped to "Synced 23…"
+  /// in the 200px trailing slot, cutting the informative part.
   Widget _syncItem(ConnectionStatus status, DateTime? lastOnlineAt) {
     final String text;
     if (lastOnlineAt != null) {
-      text = 'Synced ${DateFormat('HH:mm').format(lastOnlineAt)}';
+      text = DateFormat('HH:mm').format(lastOnlineAt);
     } else if (status.isOnline) {
       text = 'Synced — waiting';
     } else {

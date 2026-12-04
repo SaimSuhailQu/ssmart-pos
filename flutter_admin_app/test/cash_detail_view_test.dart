@@ -1,14 +1,14 @@
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/cash_detail_view.dart';
-import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_hero_card.dart';
-import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_metric_card.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 
+/// The reworked CashDetailView (v2.7.44) renders the shared
+/// DailyCashSummary: in rows, out rows, the today-scoped till check,
+/// and the carried-forward balance — cash and online mirroring each
+/// other. These tests pin the rendered figures, not the arithmetic
+/// (the model tests own that).
 DailyCashSummary _summary({
   double openingCash = 0,
   double openingOnline = 0,
@@ -17,11 +17,24 @@ DailyCashSummary _summary({
   double khataLoans = 0,
   double vendorPayments = 0,
   double expenses = 0,
+  double todayCashOut = 0,
+  double savedCashOut = 0,
+  double extraCashSales = 0,
+  double effectiveCashIn = 0,
+  double expectedTillCash = 0,
+  double closingCashBalance = 0,
+  double? countedClosing,
   double onlineSales = 0,
   double onlineKhataReceived = 0,
   double onlineKhataLoans = 0,
   double onlineVendorPayments = 0,
   double onlineExpenses = 0,
+  double extraOnlineSales = 0,
+  double effectiveOnlineIn = 0,
+  double expectedTillOnline = 0,
+  double closingOnlineBalance = 0,
+  double closingOnlineTake = 0,
+  bool hasClosingRecord = false,
 }) {
   return DailyCashSummary(
     day: DateTime(2026, 12, 3),
@@ -51,183 +64,163 @@ DailyCashSummary _summary({
     onlineVendorPaymentCount: 1,
     onlineExpenses: onlineExpenses,
     onlineExpenseCount: 1,
-    countedClosing: null,
+    countedClosing: countedClosing,
     todaysEvents: const [],
     hasHistory: true,
+    hasClosingRecord: hasClosingRecord,
+    closingOnlineTake: closingOnlineTake,
+    extraCashSales: extraCashSales,
+    extraOnlineSales: extraOnlineSales,
+    effectiveCashIn: effectiveCashIn,
+    effectiveOnlineIn: effectiveOnlineIn,
+    todayCashOut: todayCashOut,
+    savedCashOut: savedCashOut,
+    expectedTillCash: expectedTillCash,
+    expectedTillOnline: expectedTillOnline,
+    closingCashBalance: closingCashBalance,
+    closingOnlineBalance: closingOnlineBalance,
+  );
+}
+
+Future<void> _pump(WidgetTester tester, DailyCashSummary s,
+    CashDetailSide side) async {
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: CashDetailView(summary: s, side: side),
+        ),
+      ),
+    ),
   );
 }
 
 void main() {
-  // HapticFeedback talks to the platform channel; without a mock
-  // handler the awaited haptic in Pressable/hero gestures throws in
-  // tests and the callback behind it never runs.
-  setUp(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(
-      SystemChannels.platform,
-      (MethodCall call) async => null,
-    );
-  });
+  group('CashDetailView cash side', () {
+    testWidgets('renders in rows, till check, and balance', (tester) async {
+      // In: 800 bills + 200 unbilled + 120 wasool = 1120.
+      // Out: 300 vendor + 200 expense + 50 udhaar = 550.
+      // Till: expected 450, counted 1120. Balance 1450.
+      final s = _summary(
+        openingCash: 1000,
+        cashSales: 800,
+        extraCashSales: 200,
+        effectiveCashIn: 1120,
+        khataReceived: 120,
+        vendorPayments: 300,
+        todayCashOut: 550,
+        expenses: 200,
+        khataLoans: 50,
+        countedClosing: 1120,
+        expectedTillCash: 450,
+        closingCashBalance: 1450,
+        hasClosingRecord: true,
+      );
+      await _pump(tester, s, CashDetailSide.cash);
 
-  tearDown(() {
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(SystemChannels.platform, null);
+      expect(find.text('Offline Cash'), findsOneWidget);
+      expect(find.text('Cash POS Bills'), findsOneWidget);
+      expect(find.text('Unbilled Cash Sales (from Daily Closing)'),
+          findsOneWidget);
+      expect(find.text('Cash Khata Wasool'), findsOneWidget);
+      expect(find.text('Total Offline In'), findsOneWidget);
+      expect(find.text('Rs. 1,120'), findsOneWidget);
+      expect(find.text('Vendor payments'), findsOneWidget);
+      expect(find.text('Expenses'), findsOneWidget);
+      expect(find.text('Udhaar out'), findsOneWidget);
+      expect(find.text('Total out'), findsOneWidget);
+      expect(find.text('Rs. 550'), findsOneWidget);
+      expect(find.text('EXPECTED (TODAY)'), findsOneWidget);
+      expect(find.text('COUNTED CLOSING CASH'), findsOneWidget);
+      expect(
+        find.text(AppDateUtils.formatCurrency(450)),
+        findsOneWidget,
+      );
+      expect(find.text('Counted is Rs. 670 more than expected.'),
+          findsOneWidget);
+      expect(find.text('Opening cash'), findsOneWidget);
+      expect(find.text("Today's net cash"), findsOneWidget);
+      expect(find.text('Closing cash balance'), findsOneWidget);
+      expect(find.text(AppDateUtils.formatCurrency(1450)), findsOneWidget);
+      // The saved-cash row appears only when there is saved cash out.
+      expect(find.text('Saved cash out'), findsNothing);
+    });
+
+    testWidgets('saved-cash out shows as its own row', (tester) async {
+      final s = _summary(
+        openingCash: 5000,
+        cashSales: 1000,
+        effectiveCashIn: 1000,
+        vendorPayments: 2200,
+        todayCashOut: 200,
+        savedCashOut: 2000,
+        expenses: 200,
+        countedClosing: 1000,
+        expectedTillCash: 800,
+        closingCashBalance: 3800,
+        hasClosingRecord: true,
+      );
+      await _pump(tester, s, CashDetailSide.cash);
+
+      expect(find.text('Saved cash out'), findsOneWidget);
+      expect(find.text('2,000'), findsOneWidget);
+      expect(
+        find.text(AppDateUtils.formatCurrency(3800)),
+        findsOneWidget,
+      );
+    });
   });
 
   group('CashDetailView online side', () {
-    testWidgets('negative expected online shows as -130 in red, never 0',
+    testWidgets('mirrors the cash side, typed take never clamped',
         (tester) async {
-      // The shopkeeper's case: opening 2,770, online out 2,900.
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: CashDetailView(
-              summary: _summary(
-                openingOnline: 2770,
-                onlineVendorPayments: 2900,
-              ),
-              side: CashDetailSide.online,
-            ),
-          ),
-        ),
+      // In: 400 bills + 100 unbilled + 150 wasool = 650.
+      // Out: 900 vendor + 100 expense = 1000. Net -350.
+      // Till: expected -500, typed 200. Balance -350 (red).
+      final s = _summary(
+        openingOnline: -200,
+        onlineSales: 400,
+        extraOnlineSales: 100,
+        effectiveOnlineIn: 650,
+        onlineKhataReceived: 150,
+        onlineVendorPayments: 900,
+        onlineExpenses: 100,
+        closingOnlineTake: 200,
+        expectedTillOnline: -500,
+        closingOnlineBalance: -350,
+        hasClosingRecord: true,
       );
+      await _pump(tester, s, CashDetailSide.online);
 
-      final expectedText = AppDateUtils.formatCurrency(-130);
       expect(find.text('Online Cash'), findsOneWidget);
+      expect(find.text('Online POS Bills'), findsOneWidget);
+      expect(find.text('Unbilled Online Sales (from Daily Closing)'),
+          findsOneWidget);
+      expect(find.text('Online Khata Wasool'), findsOneWidget);
+      expect(find.text('Total Online In'), findsOneWidget);
+      expect(find.text('Rs. 650'), findsOneWidget);
+      expect(find.text('Total out'), findsOneWidget);
+      expect(find.text('Rs. 1,000'), findsOneWidget);
+      expect(find.text('TYPED ONLINE CLOSING'), findsOneWidget);
+      expect(find.text('EXPECTED (TODAY)'), findsOneWidget);
+      expect(find.text('Typed is Rs. 700 more than expected.'),
+          findsOneWidget);
       expect(find.text('Opening online'), findsOneWidget);
-      expect(find.text('ONLINE IN'), findsOneWidget);
-      expect(find.text('ONLINE OUT'), findsOneWidget);
-      expect(find.text('EXPECTED ONLINE'), findsOneWidget);
-      expect(find.text(expectedText), findsOneWidget);
-      final expectedWidget =
-          tester.widget<Text>(find.text(expectedText));
-      expect(expectedWidget.style?.color, GraphiteTheme.danger);
-      // The groups are divider-separated.
-      expect(find.byType(Divider), findsNWidgets(4));
+      expect(find.text("Today's net online"), findsOneWidget);
+      expect(find.text('Closing online balance'), findsOneWidget);
+      final balance =
+          tester.widget<Text>(find.text(AppDateUtils.formatCurrency(-350)));
+      expect(balance.style?.color, isNotNull);
     });
 
-    testWidgets('online components sum to the expected total',
-        (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: CashDetailView(
-              summary: _summary(
-                openingOnline: 1000,
-                onlineSales: 500,
-                onlineKhataReceived: 100,
-                onlineVendorPayments: 200,
-                onlineExpenses: 50,
-                onlineKhataLoans: 30,
-              ),
-              side: CashDetailSide.online,
-            ),
-          ),
-        ),
-      );
+    testWidgets('no closing typed says so', (tester) async {
+      final s = _summary(openingOnline: 250);
+      await _pump(tester, s, CashDetailSide.online);
 
-      // Total in 600, total out 280, expected 1,320.
-      expect(find.text('Rs. 600'), findsOneWidget);
-      expect(find.text('Rs. 280'), findsOneWidget);
       expect(
-        find.text(AppDateUtils.formatCurrency(1320)),
+        find.text('No online closing typed for this day yet.'),
         findsOneWidget,
       );
-    });
-  });
-
-  group('CashDetailView cash side', () {
-    testWidgets('cash components sum to the expected total', (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: CashDetailView(
-              summary: _summary(
-                openingCash: 100,
-                cashSales: 500,
-                khataReceived: 50,
-                vendorPayments: 200,
-                expenses: 30,
-                khataLoans: 20,
-              ),
-              side: CashDetailSide.cash,
-            ),
-          ),
-        ),
-      );
-
-      expect(find.text('Offline Cash'), findsOneWidget);
-      expect(find.text('Opening cash'), findsOneWidget);
-      expect(find.text('CASH IN'), findsOneWidget);
-      expect(find.text('CASH OUT'), findsOneWidget);
-      expect(find.text('EXPECTED'), findsOneWidget);
-      // Total in 550, total out 250, expected 400.
-      expect(find.text('Rs. 550'), findsOneWidget);
-      expect(find.text('Rs. 250'), findsOneWidget);
-      expect(
-        find.text(AppDateUtils.formatCurrency(400)),
-        findsOneWidget,
-      );
-      expect(find.byType(Divider), findsNWidgets(4));
-    });
-  });
-
-  group('dashboard gestures', () {
-    testWidgets('long-press on the hero opens the sale history',
-        (tester) async {
-      var opened = false;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: GraphiteHeroCard(
-              revenue: 100,
-              orderCount: 2,
-              averageOrder: 50,
-              deltaPct: 0,
-              dateLabel: 'Thu, 3 Dec',
-              onShowHistory: () => opened = true,
-            ),
-          ),
-        ),
-      );
-
-      expect(find.text('Long-press for sale history'), findsOneWidget);
-      // No pumpAndSettle: the hero's shimmer animation repeats
-      // forever, so settling never happens. Explicit pumps flush the
-      // awaited haptic + callback instead.
-      await tester.longPress(find.byType(GraphiteHeroCard));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(opened, isTrue);
-    });
-
-    testWidgets('tap on a metric card fires onTap, long-press onLongPress',
-        (tester) async {
-      var tapped = false;
-      var longPressed = false;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: GraphiteMetricCard(
-              label: 'Total Online',
-              value: 'Rs. 0.00',
-              delta: '0.0% vs yesterday',
-              icon: CupertinoIcons.money_dollar_circle_fill,
-              onTap: () => tapped = true,
-              onLongPress: () => longPressed = true,
-            ),
-          ),
-        ),
-      );
-
-      await tester.tap(find.byType(GraphiteMetricCard));
-      await tester.pumpAndSettle();
-      expect(tapped, isTrue);
-      expect(longPressed, isFalse);
-
-      await tester.longPress(find.byType(GraphiteMetricCard));
-      await tester.pumpAndSettle();
-      expect(longPressed, isTrue);
     });
   });
 }

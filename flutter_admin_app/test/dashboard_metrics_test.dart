@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 
@@ -138,57 +140,63 @@ void main() {
     });
   });
 
-  group('closingCardSplit (card Cash/Online rows)', () {
-    const billsOnlyKhata = {'Khata (Udhaar)': 6510.0};
-
-    test('Dec 1 proof case: closing split wins over all-khata bills', () {
-      final split = closingCardSplit(
-        closingCashAmount: 13600,
-        closingOnlineAmount: 700,
-        billsSplit: billsOnlyKhata,
+  group('DashboardDayTotals card figures (v2.7.44 unified model)', () {
+    DailyClosingModel closing({double cash = 0, double online = 0}) {
+      return DailyClosingModel(
+        id: '1',
+        date: '2026-11-28',
+        total: cash + online,
+        cashAmount: cash,
+        onlineAmount: online,
+        timestamp: '2026-11-28T22:00:00',
       );
-      expect(split.cash, 13600.0);
-      expect(split.online, 700.0);
+    }
+
+    DashboardDayTotals totals({
+      List<Sale> sales = const [],
+      List<DailyClosingModel> closings = const [],
+    }) {
+      return dashboardDayTotals(
+        day: DateTime(2026, 11, 28),
+        sales: sales,
+        expenses: const [],
+        orders: const [],
+        khata: const [],
+        closings: closings,
+      );
+    }
+
+    test('Dec 1 proof case: cards show effective in from the closing take', () {
+      final t = totals(
+        sales: [_sale(total: 6510, paymentMethod: 'Khata (Udhaar)')],
+        closings: [closing(cash: 13600, online: 700)],
+      );
+      // Cash take 13600 with no cash bills/wasool: all unbilled.
+      // Online take 700 likewise. Udhaar 6510 is of-which.
+      expect(t.totalOffline, 13600.0);
+      expect(t.totalOnline, 700.0);
+      expect(t.totalSale, 20810.0);
+      expect(t.usedClosingRecord, isTrue);
     });
 
-    test('one-sided splits still win (cash-only, online-only)', () {
-      final cashOnly = closingCardSplit(
-        closingCashAmount: 13600,
-        closingOnlineAmount: 0,
-        billsSplit: {'Cash': 500.0},
+    test('no closing: cards show recorded bills only', () {
+      final t = totals(
+        sales: [
+          _sale(total: 100, paymentMethod: 'Cash'),
+          _sale(total: 50, paymentMethod: 'JazzCash'),
+        ],
       );
-      expect(cashOnly.cash, 13600.0);
-      expect(cashOnly.online, 0.0);
-
-      final onlineOnly = closingCardSplit(
-        closingCashAmount: 0,
-        closingOnlineAmount: 700,
-        billsSplit: {'Online / Bank': 500.0},
-      );
-      expect(onlineOnly.cash, 0.0);
-      expect(onlineOnly.online, 700.0);
+      expect(t.totalOffline, 100.0);
+      expect(t.totalOnline, 50.0);
+      expect(t.totalSale, 150.0);
+      expect(t.usedClosingRecord, isFalse);
     });
 
-    test('zero closing split falls back to the bills split', () {
-      final split = closingCardSplit(
-        closingCashAmount: 0,
-        closingOnlineAmount: 0,
-        billsSplit: {'Cash': 100.0, 'JazzCash': 50.0},
-      );
-      // JazzCash double bucket is the bills path's long-standing
-      // behavior, preserved here.
-      expect(split.cash, 150.0);
-      expect(split.online, 50.0);
-    });
-
-    test('zero closing split and empty bills map shows 0/0', () {
-      final split = closingCardSplit(
-        closingCashAmount: 0,
-        closingOnlineAmount: 0,
-        billsSplit: {},
-      );
-      expect(split.cash, 0.0);
-      expect(split.online, 0.0);
+    test('empty day shows 0/0', () {
+      final t = totals();
+      expect(t.totalOffline, 0.0);
+      expect(t.totalOnline, 0.0);
+      expect(t.totalSale, 0.0);
     });
   });
 }

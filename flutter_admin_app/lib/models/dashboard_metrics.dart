@@ -61,90 +61,89 @@ class DashboardInputs {
 
 /// The five plain numbers on the dashboard (v2.7.30, Option A): the
 /// hero Total Sale and the four Performance-grid cards, for ONE day.
-/// Computed from the same predicates Daily Cash uses (cashFromSale /
-/// onlineFromSale / khataEntryMovesCash / khataEntryMovesOnline), so
-/// the dashboard can never disagree with Daily Cash about a day.
+/// Computed from the same single-source-of-truth day model Daily Cash
+/// uses ([DayAccounting] — see daily_cash.dart), so the dashboard can
+/// never disagree with Daily Cash about a day.
 ///
-/// Total Sale = closing sale (the day's closing record split:
-/// cash + online) + the day's expenses + the day's vendor payments
-/// (all methods). Sale-linked udhaar is NOT added: it is the credit
-/// part of the closing sale itself, so adding it counted the same
-/// goods twice (v2.7.35 — Dec 4 showed Closing 10,200 + Udhaar
-/// 10,200 + Vendor 2,000 = 22,400 for 10,200 of credit sales).
-/// Udhaar is shown as an "of which" line under the total instead.
-/// When the day has no closing record with a usable split, the
-/// closing term falls back to the computed day sales total
-/// (totalRevenue logic).
+/// Total Sale = effective cash sales + effective online sales +
+/// udhaar bills (v2.7.44 — the shopkeeper's locked spec, replacing
+/// the v2.7.35 closing + expenses + vendor formula, which he called
+/// fake vendor inflation). Effective sales are the recorded bills
+/// plus the unbilled sales recovered from the closing count; khata
+/// Wasool feeds inflow, never totalSale; udhaar is the credit part
+/// of the recorded bills, shown as "of which", never added twice.
+/// When the day has no closing record, the extras are zero and the
+/// total is the recorded bills only — expenses and vendor payments
+/// are never added on top of bills.
 class DashboardDayTotals {
-  /// Closing sale (online + offline) for the day, or the computed
-  /// day sales total when no closing record exists.
-  final double closingSale;
-
-  /// Goods sold on credit from the day's sales: LOAN khata entries
-  /// linked to a sale. Manual cash loans are excluded. This is the
-  /// credit part of [closingSale] — shown as "of which", never added
-  /// to [totalSale].
-  final double saleLinkedUdhaar;
+  /// The unified day model: every figure below derives from it.
+  final DayAccounting accounting;
 
   /// All of the day's expenses, every payment method.
   final double expensesTotal;
 
-  /// All of the day's vendor payments, every payment method, with the
-  /// previous-day shift applied exactly as Daily Cash applies it.
+  /// All of the day's vendor payments, every payment method,
+  /// bucketed to their entry date (no day-shift since v2.7.44).
   final double vendorPaymentsTotal;
 
-  /// Online money in: online sales + online wasool.
-  final double totalOnline;
-
-  /// Cash money in: cash sales + cash wasool.
-  final double totalOffline;
-
-  /// True when [closingSale] came from the day's closing record.
+  /// True when the day has a usable Daily Closing record.
   final bool usedClosingRecord;
 
   const DashboardDayTotals({
-    required this.closingSale,
-    required this.saleLinkedUdhaar,
+    required this.accounting,
     required this.expensesTotal,
     required this.vendorPaymentsTotal,
-    required this.totalOnline,
-    required this.totalOffline,
     required this.usedClosingRecord,
   });
 
+  /// The day's closing record split (cash + online take) when one
+  /// exists, else the recorded bills total — the old "closing term"
+  /// meaning, kept for the Copy Note's fallback wording.
+  double get closingSale => accounting.hasClosing
+      ? (accounting.closingCash ?? 0.0) + (accounting.closingOnline ?? 0.0)
+      : accounting.recordedBills;
+
+  /// Goods sold on credit from the day's sales: LOAN khata entries
+  /// linked to a sale (v2.7.43 smart matching). Manual cash loans
+  /// are excluded. This is the credit part of the recorded bills —
+  /// shown as "of which", never added to [totalSale].
+  double get saleLinkedUdhaar => accounting.udhaarBills;
+
+  /// Online money in: effective online sales + online Wasool.
+  double get totalOnline => accounting.effectiveOnlineIn;
+
+  /// Cash money in: effective cash sales + cash Wasool.
+  double get totalOffline => accounting.effectiveCashIn;
+
   /// The hero number: one big total of everything today. Each rupee
-  /// counts once: sale-linked udhaar is part of [closingSale], never
-  /// an addend of its own.
-  double get totalSale =>
-      closingSale + expensesTotal + vendorPaymentsTotal;
+  /// counts once: sale-linked udhaar is part of the recorded bills,
+  /// never an addend of its own.
+  double get totalSale => accounting.totalSale;
 
   /// The hero subtext: the three addends, always shown so the total can
   /// be checked at a glance. Amounts are plain numbers (no "Rs.").
   String breakdownLine(String Function(double) formatAmount) {
-    return 'Closing ${formatAmount(closingSale)} + '
-        'Expenses ${formatAmount(expensesTotal)} + '
-        'Vendor ${formatAmount(vendorPaymentsTotal)}';
+    return 'Bills ${formatAmount(accounting.recordedBills)} + '
+        'Unbilled cash ${formatAmount(accounting.extraCashSales)} + '
+        'Unbilled online ${formatAmount(accounting.extraOnlineSales)}';
   }
 
   /// The second subtext line, directly under [breakdownLine]: the
-  /// credit part of the closing sale, always shown (even 0) so the
+  /// credit part of the recorded bills, always shown (even 0) so the
   /// relationship stays visible and nothing looks hidden.
   String ofWhichUdhaarLine(String Function(double) formatAmount) {
     return 'of which Udhaar ${formatAmount(saleLinkedUdhaar)} on credit';
   }
 }
 
-/// The effective Daily Cash day of a vendor payment record: the
-/// previous-day shift applies to 'Cash (Previous Day)' (old label
-/// 'Cash (Tomorrow)') payments exactly as in [buildCashFlowEvents];
-/// every other method buckets to its timestamp day.
+/// The effective Daily Cash day of a vendor payment record: its
+/// timestamp day, always. The v2.7.28 day-shift for 'Cash (Previous
+/// Day)' payments is GONE for outflows (v2.7.44): saved-cash
+/// payments deduct from the Cash Pool on their entry date and never
+/// shift into day−1's todayCashOut. Khata ledger entries keep their
+/// timestamp-day placement separately.
 DateTime? vendorPaymentDay(Map<String, dynamic> payment) {
-  final stampDay = cashFlowDay(payment['timestamp']);
-  if (stampDay == null) return null;
-  if (isPreviousDayCashMethod(payment['payment_method']?.toString())) {
-    return stampDay.subtract(const Duration(days: 1));
-  }
-  return stampDay;
+  return cashFlowDay(payment['timestamp']);
 }
 
 double _paymentAmount(Map<String, dynamic> payment) {
@@ -155,7 +154,10 @@ double _paymentAmount(Map<String, dynamic> payment) {
 }
 
 /// The dashboard's five numbers for [day] (a local calendar day).
-/// Pure: no streams, no Firebase, fully unit-testable.
+/// Pure: no streams, no Firebase, fully unit-testable. Delegates to
+/// the single-source-of-truth day model ([computeDayAccounting]);
+/// the v2.7.43 sale-link matching lives in [saleLinkedUdhaarForDay]
+/// and is shared verbatim with the desktop mirror.
 DashboardDayTotals dashboardDayTotals({
   required DateTime day,
   required List<Sale> sales,
@@ -165,87 +167,14 @@ DashboardDayTotals dashboardDayTotals({
   required List<DailyClosingModel> closings,
 }) {
   final dayKey = DateTime(day.year, day.month, day.day);
-  var computedSalesTotal = 0.0;
-  var totalOnline = 0.0;
-  var totalOffline = 0.0;
-  for (final s in sales) {
-    if (cashFlowDay(s.timestamp) != dayKey) continue;
-    computedSalesTotal += s.total;
-    totalOnline += onlineFromSale(s);
-    totalOffline += cashFromSale(s);
-  }
-  // Sale-linked udhaar ("of which", never an addend): entries the
-  // shared predicate recognises directly consume their sale first, so
-  // a second entry can never re-link the same sale; invisible-class
-  // entries (no link, moves no cash, moves no online) link only
-  // against a still-unmatched same-customer/day/amount sale. Each
-  // sale satisfies at most one entry and each entry counts at most
-  // once — smart dedup that never skips an entry outright (v2.7.43:
-  // the shopkeeper's rule — check for duplication, but count the
-  // sale exactly once instead of dropping it).
-  final unmatchedSales = <Sale>[];
-  for (final s in sales) {
-    if (cashFlowDay(s.timestamp) == dayKey) unmatchedSales.add(s);
-  }
-  bool consumeMatchingSale(KhataCashEntry entry) {
-    for (var i = 0; i < unmatchedSales.length; i++) {
-      final s = unmatchedSales[i];
-      final customer = s.customerId;
-      if (customer == null || customer != entry.customerId) continue;
-      if ((s.total - entry.amount).abs() >= 0.005) continue;
-      unmatchedSales.removeAt(i);
-      return true;
-    }
-    return false;
-  }
-
-  var saleLinkedUdhaar = 0.0;
-  for (final k in khata) {
-    if (cashFlowDay(k.timestamp) != dayKey) continue;
-    if (k.isPayment) {
-      if (khataEntryMovesOnline(
-        type: k.type,
-        paymentMethod: k.paymentMethod,
-        saleId: k.saleId,
-      )) {
-        totalOnline += k.amount;
-      }
-      if (khataEntryMovesCash(
-        type: k.type,
-        paymentMethod: k.paymentMethod,
-        saleId: k.saleId,
-      )) {
-        totalOffline += k.amount;
-      }
-    } else if (isSaleLinkedKhataEntry(k)) {
-      saleLinkedUdhaar += k.amount;
-      consumeMatchingSale(k);
-    }
-  }
-  for (final k in khata) {
-    if (cashFlowDay(k.timestamp) != dayKey) continue;
-    if (k.isPayment) continue;
-    if (isSaleLinkedKhataEntry(k)) continue;
-    // Cash-moving and online-moving loans are never reclassified: a
-    // manual cash loan keeps deducting from the drawer even when a
-    // same-amount sale exists that day. Only the invisible class —
-    // recognised by nothing, moving nothing — may link by match.
-    if (khataEntryMovesCash(
-      type: k.type,
-      paymentMethod: k.paymentMethod,
-      saleId: k.saleId,
-    )) {
-      continue;
-    }
-    if (khataEntryMovesOnline(
-      type: k.type,
-      paymentMethod: k.paymentMethod,
-      saleId: k.saleId,
-    )) {
-      continue;
-    }
-    if (consumeMatchingSale(k)) saleLinkedUdhaar += k.amount;
-  }
+  final accounting = computeDayAccounting(
+    day: dayKey,
+    sales: sales,
+    expenses: expenses,
+    orders: orders,
+    khata: khata,
+    closing: latestClosingForDay(closings, dayKey),
+  );
   var expensesTotal = 0.0;
   for (final e in expenses) {
     if (cashFlowDay(e.timestamp) != dayKey) continue;
@@ -262,20 +191,11 @@ DashboardDayTotals dashboardDayTotals({
       vendorPaymentsTotal += amount;
     }
   }
-  // The closing record's own split wins when it carries one (same
-  // latest-record rule as countedClosingForDay); otherwise the
-  // computed day sales total is the closing term.
-  final closing = latestClosingForDay(closings, dayKey);
-  final split = (closing?.cashAmount ?? 0.0) + (closing?.onlineAmount ?? 0.0);
-  final usedClosingRecord = closing != null && split > 0;
   return DashboardDayTotals(
-    closingSale: usedClosingRecord ? split : computedSalesTotal,
-    saleLinkedUdhaar: saleLinkedUdhaar,
+    accounting: accounting,
     expensesTotal: expensesTotal,
     vendorPaymentsTotal: vendorPaymentsTotal,
-    totalOnline: totalOnline,
-    totalOffline: totalOffline,
-    usedClosingRecord: usedClosingRecord,
+    usedClosingRecord: accounting.hasClosing,
   );
 }
 
@@ -356,38 +276,6 @@ String weekSummaryLine(List<Sale> sales, DateTime now) {
   }
   return 'In the last 7 days you sold $week, the same as the 7 days before.';
 }
-class ClosingCardSplit {
-  final double cash;
-  final double online;
-
-  const ClosingCardSplit({required this.cash, required this.online});
-}
-
-/// Resolves the Daily Closing card's Cash/Online rows: the day's Daily
-/// Closing record split wins when its parts sum > 0 (that record is
-/// the same one the card's Counted figure is built from); otherwise
-/// the day's bills split, via the Copy Note predicates above —
-/// including the JazzCash double bucket. The Copy Note itself always
-/// uses the bills split, so rows and note may differ on a day with a
-/// closing entry; that is intended — the entry is the shopkeeper's
-/// own record of the day's take.
-ClosingCardSplit closingCardSplit({
-  required double closingCashAmount,
-  required double closingOnlineAmount,
-  required Map<String, double> billsSplit,
-}) {
-  if (closingCashAmount + closingOnlineAmount > 0) {
-    return ClosingCardSplit(
-      cash: closingCashAmount,
-      online: closingOnlineAmount,
-    );
-  }
-  return ClosingCardSplit(
-    cash: cashBucketRevenue(billsSplit),
-    online: onlineBucketRevenue(billsSplit),
-  );
-}
-
 /// Aggregated metrics for the dashboard
 class DashboardMetrics {
   final double totalRevenue;

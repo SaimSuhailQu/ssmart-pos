@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.43",
-      "versionDate": "2026-12-04",
-      "versionDescription": "The dashboard and Daily Cash no longer miss khata sales whose only link is implicit: general-items khata entries now count in the Udhaar line, each sale exactly once, and manual cash loans still deduct from the drawer.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.43/ssmartpos.ipa",
+      "version": "2.7.44",
+      "versionDate": "2026-12-05",
+      "versionDescription": "One day model: the closing count now moves the dashboard cards. Total Sale is bills plus unbilled sales from the closing count plus goods on credit — vendor payments and expenses are no longer added on top. Saved-cash payouts deduct from the cash carried forward and never change a day's sale; the till check is today-only, and the balance is carried forward separately.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.44/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.44 Released!",
+      "identifier": "release-v2.7.44",
+      "caption": "SSmart POS v2.7.44 Update — One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale.",
+      "date": "2026-12-05",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.43 Released!",
       "identifier": "release-v2.7.43",

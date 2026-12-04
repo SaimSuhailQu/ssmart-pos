@@ -1,22 +1,27 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_captions.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_online_section.dart';
 
 void main() {
-  testWidgets('online section renders in/out rows and expected online',
+  testWidgets('online section renders in/out rows, till check, and balance',
       (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
           body: ClosingOnlineSection(
             onlineSales: 5310,
+            extraOnlineSales: 0,
             onlineKhataReceived: 1000,
             onlineVendorPayments: 2000,
             onlineExpenses: 700,
             onlineKhataLoans: 350,
             onlineTotalIn: 6310,
             onlineTotalOut: 3050,
-            expectedOnline: 3260,
+            typedOnlineClosing: 6310,
+            expectedTillOnline: 3260,
+            openingOnline: 0,
+            closingOnlineBalance: 3260,
           ),
         ),
       ),
@@ -24,12 +29,20 @@ void main() {
 
     expect(find.text('ONLINE IN'), findsOneWidget);
     expect(find.text('ONLINE OUT'), findsOneWidget);
-    expect(find.text('Online sales'), findsOneWidget);
+    expect(find.text('Online bills'), findsOneWidget);
+    expect(find.text('Unbilled online (closing)'), findsOneWidget);
     expect(find.text('Khata Wasool'), findsOneWidget);
     expect(find.text('Vendor payments'), findsOneWidget);
     expect(find.text('Expenses'), findsOneWidget);
     expect(find.text('Udhaar out'), findsOneWidget);
-    expect(find.text('EXPECTED ONLINE'), findsOneWidget);
+    expect(find.text('Total in'), findsOneWidget);
+    expect(find.text('Total out'), findsOneWidget);
+    expect(find.text('TYPED ONLINE'), findsOneWidget);
+    expect(find.text('EXPECTED (TODAY)'), findsOneWidget);
+    expect(find.text('Opening online'), findsOneWidget);
+    expect(find.text('Today net'), findsOneWidget);
+    expect(find.text('Closing online balance'), findsOneWidget);
+    expect(find.text(onlineColumnsCaption), findsOneWidget);
     expect(find.textContaining('5,310'), findsWidgets);
     expect(find.textContaining('6,310'), findsWidgets);
     expect(find.textContaining('3,050'), findsWidgets);
@@ -49,15 +62,18 @@ void main() {
             onlineKhataLoans: 0,
             onlineTotalIn: 0,
             onlineTotalOut: 0,
-            expectedOnline: 0,
           ),
         ),
       ),
     );
 
     expect(find.text('ONLINE IN'), findsOneWidget);
-    expect(find.text('EXPECTED ONLINE'), findsOneWidget);
+    expect(find.text('EXPECTED (TODAY)'), findsOneWidget);
     expect(find.textContaining('Rs. 0'), findsWidgets);
+    expect(
+      find.text('No online closing typed for this day yet.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('online section groups are divider-separated',
@@ -73,13 +89,45 @@ void main() {
             onlineKhataLoans: 350,
             onlineTotalIn: 6310,
             onlineTotalOut: 3050,
-            expectedOnline: 3260,
+            typedOnlineClosing: 6310,
+            expectedTillOnline: 3260,
+            openingOnline: 0,
+            closingOnlineBalance: 3260,
           ),
         ),
       ),
     );
 
-    // One divider above the in/out columns, one above Expected.
+    // One divider above the in/out columns, one above the balance rows.
     expect(find.byType(Divider), findsNWidgets(2));
+  });
+
+  testWidgets('negative online balance shows the negative line',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: ClosingOnlineSection(
+            onlineSales: 0,
+            onlineKhataReceived: 0,
+            onlineVendorPayments: 2900,
+            onlineExpenses: 0,
+            onlineKhataLoans: 0,
+            onlineTotalIn: 0,
+            onlineTotalOut: 2900,
+            typedOnlineClosing: 0,
+            expectedTillOnline: -2900,
+            openingOnline: 2770,
+            closingOnlineBalance: -130,
+          ),
+        ),
+      ),
+    );
+
+    expect(
+      find.text(negativeExpectedCaption(online: true)),
+      findsOneWidget,
+    );
+    expect(find.text('Rs. -130'), findsOneWidget);
   });
 }

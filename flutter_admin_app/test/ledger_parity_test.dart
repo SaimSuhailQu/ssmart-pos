@@ -26,10 +26,12 @@ import 'package:ssmart_pos_admin/models/vendor.dart';
 /// Money figures are never transformed.
 ///
 /// Cases with an `expectedDesktop` override assert `expected` here and
-/// the override on desktop: the desktop has no online bucket, so an
-/// online-method expense lands in cash there (see the fixture meta
-/// `knownDivergences`). The phone additionally asserts
-/// `expectedOnline` whenever the case carries one.
+/// the override on desktop: desktop expense rows carry no payment
+/// method, so an online-method expense lands in cash there (see the
+/// fixture meta `knownDivergences`); since v2.7.44 the desktop also
+/// asserts its online figures via `expectedDesktopOnline`. The phone
+/// additionally asserts `expectedOnline` whenever the case carries
+/// one.
 ///
 /// The `utc-stamp-prefix` case is TZ-sensitive (see the fixture note):
 /// it pins the UTC-runner behaviour of both sides. On a PKT device the
@@ -114,15 +116,56 @@ void _checkCash(
       case 'closingCash':
         actual = summary.closingCash;
       case 'countedClosing':
-        expect(summary.countedClosing, isNull, reason: '$caseId countedClosing');
+        if (value == null) {
+          expect(summary.countedClosing, isNull,
+              reason: '$caseId countedClosing');
+        } else {
+          expect(summary.countedClosing,
+              closeTo((value as num).toDouble(), _tolerance),
+              reason: '$caseId countedClosing');
+        }
         continue;
       case 'countedDifference':
-        expect(summary.countedDifference, isNull,
-            reason: '$caseId countedDifference');
+        if (value == null) {
+          expect(summary.countedDifference, isNull,
+              reason: '$caseId countedDifference');
+        } else {
+          expect(summary.countedDifference,
+              closeTo((value as num).toDouble(), _tolerance),
+              reason: '$caseId countedDifference');
+        }
         continue;
       case 'hasHistory':
         expect(summary.hasHistory, value, reason: '$caseId hasHistory');
         continue;
+      case 'hasClosingRecord':
+        expect(summary.hasClosingRecord, value,
+            reason: '$caseId hasClosingRecord');
+        continue;
+      case 'extraCashSales':
+        actual = summary.extraCashSales;
+      case 'extraOnlineSales':
+        actual = summary.extraOnlineSales;
+      case 'effectiveCashIn':
+        actual = summary.effectiveCashIn;
+      case 'effectiveOnlineIn':
+        actual = summary.effectiveOnlineIn;
+      case 'todayCashOut':
+        actual = summary.todayCashOut;
+      case 'savedCashOut':
+        actual = summary.savedCashOut;
+      case 'cashShortage':
+        actual = summary.cashShortage;
+      case 'onlineShortage':
+        actual = summary.onlineShortage;
+      case 'expectedTillCash':
+        actual = summary.expectedTillCash;
+      case 'expectedTillOnline':
+        actual = summary.expectedTillOnline;
+      case 'closingCashBalance':
+        actual = summary.closingCashBalance;
+      case 'closingOnlineBalance':
+        actual = summary.closingOnlineBalance;
       default:
         fail('$caseId: unknown expected key $key');
     }

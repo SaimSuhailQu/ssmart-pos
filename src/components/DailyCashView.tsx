@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { ChevronLeft, ChevronRight, Calendar, RefreshCw, Wallet, ArrowDownLeft, ArrowUpRight } from 'lucide-react';
 import {
   buildCashFlowEvents,
+  buildOnlineFlowEvents,
   summarizeDailyCash,
   summarizeMonthCash,
   previousMonthKey,
@@ -18,6 +19,11 @@ const KIND_LABEL: Record<CashFlowKind, string> = {
   vendorPayment: 'Vendor payment',
   expense: 'Expense',
   adjustment: 'Correction',
+  onlineSale: 'Online sale',
+  onlineKhataReceived: 'Online Wasool',
+  onlineKhataLoan: 'Online Udhaar',
+  onlineVendorPayment: 'Online vendor payment',
+  onlineExpense: 'Online expense',
 };
 
 const money = (n: number) => `Rs. ${n.toLocaleString('en-PK', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -88,15 +94,29 @@ export const DailyCashView: React.FC = () => {
     };
   }, [load, selectedDay]);
 
-  // The full event list is built once per load and shared by both
+  // The full event lists are built once per load and shared by both
   // summaries (v2.7.5: it was rebuilt from all history twice per
   // render, once per summary).
   const events = useMemo(() => (rows ? buildCashFlowEvents(rows) : null), [rows]);
+  const onlineEvents = useMemo(() => (rows ? buildOnlineFlowEvents(rows) : null), [rows]);
 
   const summary = useMemo(() => {
     if (!rows || !events) return null;
-    return summarizeDailyCash(selectedDay, events, rows.closings);
-  }, [rows, events, selectedDay]);
+    return summarizeDailyCash(selectedDay, events, rows.closings, onlineEvents ?? undefined, rows);
+  }, [rows, events, onlineEvents, selectedDay]);
+
+  // Today's online entries, merged into the entries list below.
+  const todaysEntries = useMemo(() => {
+    if (!summary || !onlineEvents) return summary?.todaysEvents ?? [];
+    const onlineToday = onlineEvents.filter((e) => e.day === selectedDay);
+    const timeOf = (ts: string) => {
+      const t = Date.parse(ts);
+      return Number.isNaN(t) ? 0 : t;
+    };
+    return [...summary.todaysEvents, ...onlineToday].sort(
+      (a, b) => timeOf(b.timestamp) - timeOf(a.timestamp),
+    );
+  }, [summary, onlineEvents, selectedDay]);
 
   // Previous-month totals, shown only while viewing the current
   // month: the running balance restarts on the 1st, so last month
@@ -209,14 +229,14 @@ export const DailyCashView: React.FC = () => {
                   <span className={`text-sm font-bold ${Math.abs(prevMonthSummary.countedDifference ?? 0) < 0.5 ? 'text-status-emerald' : 'text-status-coral'}`}>
                     {Math.abs(prevMonthSummary.countedDifference ?? 0) < 0.5
                       ? 'Matches the computed cash'
-                      : `Difference ${money(Math.abs(prevMonthSummary.countedDifference ?? 0))} ${prevMonthSummary.countedDifference! < 0 ? 'short' : 'over'}`}
+                      : `Difference ${money(Math.abs(prevMonthSummary.countedDifference ?? 0))} ${prevMonthSummary.countedDifference! > 0 ? 'short' : 'over'}`}
                   </span>
                 </div>
               )}
               <p className="mt-2 text-xs text-content-tertiary">Click to view its days.</p>
             </button>
           )}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="enterprise-card p-4">
               <p className="text-xs font-semibold tracking-wide text-content-tertiary">OPENING CASH</p>
               <p className="mt-1 text-xl font-black text-content-primary">{money(summary.openingCash)}</p>
@@ -225,7 +245,12 @@ export const DailyCashView: React.FC = () => {
             <div className="enterprise-card p-4">
               <p className="text-xs font-semibold tracking-wide text-content-tertiary">CLOSING CASH</p>
               <p className="mt-1 text-xl font-black text-status-emerald">{money(summary.closingCash)}</p>
-              <p className="text-xs text-content-tertiary">Carries into tomorrow's opening</p>
+              <p className="text-xs text-content-tertiary">Carried-forward balance · carries into tomorrow's opening</p>
+            </div>
+            <div className="enterprise-card p-4">
+              <p className="text-xs font-semibold tracking-wide text-content-tertiary">ONLINE BALANCE</p>
+              <p className={`mt-1 text-xl font-black ${summary.onlineClosing >= 0 ? 'text-status-emerald' : 'text-status-coral'}`}>{money(summary.onlineClosing)}</p>
+              <p className="text-xs text-content-tertiary">Opening {money(summary.openingOnline)} · Net {money(summary.onlineNet)}</p>
             </div>
             <div className="enterprise-card p-4">
               <p className="text-xs font-semibold tracking-wide text-content-tertiary">NET FOR THE DAY</p>
@@ -240,51 +265,110 @@ export const DailyCashView: React.FC = () => {
             <div className="enterprise-card p-4">
               <p className="text-xs font-semibold tracking-wide text-content-tertiary">CASH IN</p>
               <div className="mt-2">
-                {flowRow('Cash sales', summary.cashSales, summary.cashSaleCount, 'bills')}
+                {flowRow('Cash sales (POS bills)', summary.cashSales, summary.cashSaleCount, 'bills')}
+                {summary.extraCashSales > 0 && flowRow('Unbilled cash sales (from Daily Closing)', summary.extraCashSales)}
                 {flowRow('Khata received (Wasool)', summary.khataReceived, summary.khataReceivedCount, 'entries')}
                 {summary.adjustmentInCount > 0 && flowRow('Drawer corrections', summary.adjustmentsIn, summary.adjustmentInCount, 'entries')}
               </div>
               <div className="border-t border-canvas-card mt-2 pt-2 flex items-center justify-between">
-                <span className="text-sm font-bold text-content-primary">Total in</span>
-                <span className="text-sm font-black text-status-emerald">{money(summary.totalIn)}</span>
+                <span className="text-sm font-bold text-content-primary">Total in (effective)</span>
+                <span className="text-sm font-black text-status-emerald">{money(summary.effectiveCashIn + summary.adjustmentsIn)}</span>
               </div>
             </div>
             <div className="enterprise-card p-4">
               <p className="text-xs font-semibold tracking-wide text-content-tertiary">CASH OUT</p>
               <div className="mt-2">
-                {flowRow('Udhaar given (Loans)', summary.khataLoans, summary.khataLoanCount, 'entries', true)}
-                {flowRow('Vendor payments (cash)', summary.vendorPayments, summary.vendorPaymentCount, 'payments', true)}
-                {flowRow('Expenses (Kharcha)', summary.expenses, summary.expenseCount, 'entries', true)}
+                {flowRow("Today's drawer · vendor payments", summary.todayVendorPayments, summary.todayVendorPaymentCount, 'payments', true)}
+                {flowRow("Today's drawer · expenses (Kharcha)", summary.todayExpenses, summary.todayExpenseCount, 'entries', true)}
+                {flowRow("Today's drawer · Udhaar given", summary.todayKhataLoans, summary.todayKhataLoanCount, 'entries', true)}
+                {summary.savedVendorPaymentCount > 0 && flowRow('Saved cash · vendor payments', summary.savedVendorPayments, summary.savedVendorPaymentCount, 'payments', true)}
+                {summary.savedExpenseCount > 0 && flowRow('Saved cash · expenses', summary.savedExpenses, summary.savedExpenseCount, 'entries', true)}
+                {summary.savedKhataLoanCount > 0 && flowRow('Saved cash · Udhaar given', summary.savedKhataLoans, summary.savedKhataLoanCount, 'entries', true)}
                 {summary.adjustmentOutCount > 0 && flowRow('Drawer corrections', summary.adjustmentsOut, summary.adjustmentOutCount, 'entries', true)}
               </div>
               <div className="border-t border-canvas-card mt-2 pt-2 flex items-center justify-between">
                 <span className="text-sm font-bold text-content-primary">Total out</span>
                 <span className="text-sm font-black text-status-coral">{money(summary.totalOut)}</span>
               </div>
+              <p className="mt-2 text-xs text-content-tertiary">Saved-cash payouts deduct from the Cash Pool on their entry date and never affect the day's sale.</p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="enterprise-card p-4">
+              <p className="text-xs font-semibold tracking-wide text-content-tertiary">ONLINE IN</p>
+              <div className="mt-2">
+                {flowRow('Online sales (POS bills)', summary.onlineSales, summary.onlineSaleCount, 'bills')}
+                {summary.extraOnlineSales > 0 && flowRow('Unbilled online sales (from Daily Closing)', summary.extraOnlineSales)}
+                {flowRow('Online Khata received (Wasool)', summary.onlineKhataReceived, summary.onlineKhataReceivedCount, 'entries')}
+              </div>
+              <div className="border-t border-canvas-card mt-2 pt-2 flex items-center justify-between">
+                <span className="text-sm font-bold text-content-primary">Total in (effective)</span>
+                <span className="text-sm font-black text-status-emerald">{money(summary.effectiveOnlineIn)}</span>
+              </div>
+            </div>
+            <div className="enterprise-card p-4">
+              <p className="text-xs font-semibold tracking-wide text-content-tertiary">ONLINE OUT</p>
+              <div className="mt-2">
+                {flowRow('Online vendor payments', summary.onlineVendorPayments, summary.onlineVendorPaymentCount, 'payments', true)}
+                {flowRow('Online Udhaar given', summary.onlineKhataLoans, summary.onlineKhataLoanCount, 'entries', true)}
+                {summary.onlineExpenseCount > 0 && flowRow('Online expenses', summary.onlineExpenses, summary.onlineExpenseCount, 'entries', true)}
+              </div>
+              <div className="border-t border-canvas-card mt-2 pt-2 flex items-center justify-between">
+                <span className="text-sm font-bold text-content-primary">Total out</span>
+                <span className="text-sm font-black text-status-coral">{money(summary.onlineTotalOut)}</span>
+              </div>
+              <p className="mt-2 text-xs text-content-tertiary">Online outflows are deducted from the gross online money received today — never added on top of the closing.</p>
             </div>
           </div>
 
           {summary.countedClosing !== null && (
-            <div className="enterprise-card p-4 flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm text-content-secondary">
-                Counted closing (Daily Closing record): <b className="text-content-primary">{money(summary.countedClosing)}</b>
-              </span>
-              <span className={`text-sm font-bold ${Math.abs(summary.countedDifference ?? 0) < 0.5 ? 'text-status-emerald' : 'text-status-coral'}`}>
-                {Math.abs(summary.countedDifference ?? 0) < 0.5
-                  ? 'Matches the computed cash'
-                  : `Difference ${money(Math.abs(summary.countedDifference ?? 0))} ${summary.countedDifference! < 0 ? 'short' : 'over'}`}
-              </span>
+            <div className="enterprise-card p-4">
+              <p className="text-xs font-semibold tracking-wide text-content-tertiary">TODAY'S TILL CHECK</p>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm text-content-secondary">
+                  Expected in till today (bills + Wasool − today's payouts): <b className="text-content-primary">{money(summary.expectedTillCash)}</b>
+                  {' · '}Counted closing: <b className="text-content-primary">{money(summary.countedClosing)}</b>
+                </span>
+                <span className={`text-sm font-bold ${Math.abs(summary.countedDifference ?? 0) < 0.5 ? 'text-status-emerald' : 'text-status-coral'}`}>
+                  {Math.abs(summary.countedDifference ?? 0) < 0.5
+                    ? 'Matches the day'
+                    : `Difference ${money(Math.abs(summary.countedDifference ?? 0))} ${summary.countedDifference! < 0 ? 'short' : 'over'}`}
+                </span>
+              </div>
+              {summary.hasClosingRecord && (
+                <p className="mt-2 text-sm text-content-secondary">
+                  Typed online closing: <b className="text-content-primary">{money(summary.closingOnlineTake)}</b>
+                  {' · '}Expected online today: <b className="text-content-primary">{money(summary.expectedTillOnline)}</b>
+                  {summary.onlineShortage > 0 && (
+                    <span className="text-status-coral font-bold"> · Short {money(summary.onlineShortage)}</span>
+                  )}
+                </p>
+              )}
+              <p className="mt-2 text-xs text-content-tertiary">The till check is today-scoped only: it never compares the count against the opening balance.</p>
             </div>
           )}
 
           <div className="enterprise-card p-4">
+            <p className="text-xs font-semibold tracking-wide text-content-tertiary">CARRIED-FORWARD BALANCE</p>
+            <div className="mt-2">
+              {flowRow('Opening cash → today net → closing cash balance', summary.closingCashBalance)}
+              {flowRow('Opening online → today net → closing online balance', summary.closingOnlineBalance)}
+            </div>
+            <p className="mt-2 text-xs text-content-tertiary">Opening {money(summary.openingCash)} cash · {money(summary.openingOnline)} online. The closing balance carries into tomorrow's opening.</p>
+          </div>
+
+          <div className="enterprise-card p-4">
             <p className="text-xs font-semibold tracking-wide text-content-tertiary">TODAY'S ENTRIES</p>
-            {summary.todaysEvents.length === 0 ? (
+            {todaysEntries.length === 0 ? (
               <p className="mt-3 text-sm text-content-secondary text-center">No cash movement recorded for this day.</p>
             ) : (
               <div className="mt-2 divide-y divide-canvas-card">
-                {summary.todaysEvents.map((e, i) => {
-                  const isIn = e.kind === 'adjustment' ? e.amount >= 0 : e.kind === 'cashSale' || e.kind === 'khataReceived';
+                {todaysEntries.map((e, i) => {
+                  const isIn = e.kind === 'adjustment'
+                    ? e.amount >= 0
+                    : e.kind === 'cashSale' || e.kind === 'khataReceived' ||
+                      e.kind === 'onlineSale' || e.kind === 'onlineKhataReceived';
                   const shown = e.kind === 'adjustment' ? Math.abs(e.amount) : e.amount;
                   return (
                     <div key={i} className="flex items-center gap-3 py-2">
@@ -306,8 +390,8 @@ export const DailyCashView: React.FC = () => {
           </div>
 
           <p className="text-xs text-content-tertiary text-center">
-            Picked up automatically: cash sales, khata Wasool and Udhaar, vendor cash payments and expenses.
-            Card, JazzCash, EasyPaisa, bank-transfer and Khata-credit sales never touch the drawer.
+            Picked up automatically: cash and online sales, khata Wasool and Udhaar, vendor payments and expenses, split by today's drawer, saved cash and online.
+            Khata-credit sales never touch the drawer. Saved-cash payouts deduct from the Cash Pool and never affect the day's sale.
             Drawer corrections are entered on the phone and sync here.
           </p>
         </>

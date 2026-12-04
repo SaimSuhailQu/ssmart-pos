@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { computeTotals, fromMajor, mulQty, sum } from '../src/core/money.ts';
 import {
   buildCashFlowEvents,
+  buildOnlineFlowEvents,
   summarizeDailyCash,
   type DailyCashRows,
 } from '../src/utils/dailyCash.ts';
@@ -26,11 +27,14 @@ import {
  * record. The money figures are never transformed.
  *
  * Cases with an `expectedDesktop` override assert that override here:
- * the desktop has no online bucket, so an online-method expense lands
- * in cash (see the fixture meta `knownDivergences`). The phone asserts
- * `expected` + `expectedOnline` for the same case. The override is the
- * documented divergence, not a fudge: removing it must come with a
- * real online section on desktop, never a quiet edit.
+ * the desktop expense rows carry no payment method, so an
+ * online-method expense lands in cash (see the fixture meta
+ * `knownDivergences`). The phone asserts `expected` + `expectedOnline`
+ * for the same case. The override is the documented divergence, not a
+ * fudge: removing it must come with a payment-method column on desktop
+ * expenses, never a quiet edit. Since v2.7.44 the desktop has an
+ * online section too, so this suite also asserts `expectedOnline`
+ * (or `expectedDesktopOnline` where the expense divergence bites).
  *
  * The khata-balance cases assert the SQL rule in `src/db.ts`
  * (`COALESCE(SUM(CASE WHEN type='LOAN' THEN amount ELSE -amount END), 0)`
@@ -106,6 +110,7 @@ function toRows(c: Record<string, any>): DailyCashRows {
       date: cl.date,
       total: cl.total,
       cash_amount: cl.cash_amount,
+      online_amount: cl.online_amount ?? 0,
       timestamp: cl.timestamp,
     })),
     adjustments: (c.adjustments ?? []).map((a: Record<string, any>) => ({
@@ -120,10 +125,26 @@ for (const c of fixture.dailyCashCases as Record<string, any>[]) {
   test(`ledger parity: ${c.id}`, () => {
     const rows = toRows(c);
     const events = buildCashFlowEvents(rows);
-    const summary = summarizeDailyCash(c.day, events, rows.closings);
-    // The desktop has no online section: cases that differ assert the
-    // documented desktop figures.
+    const onlineEvents = buildOnlineFlowEvents(rows);
+    const summary = summarizeDailyCash(
+      c.day,
+      events,
+      rows.closings,
+      onlineEvents,
+      rows,
+    );
+    // The desktop expense rows carry no payment method: cases that
+    // differ assert the documented desktop figures.
     assertSummary(summary, c.expectedDesktop ?? c.expected, c.id);
+    // The online section mirrors the phone except where the expense
+    // divergence bites (expectedDesktopOnline).
+    if (c.expectedOnline != null) {
+      assertSummary(
+        summary,
+        c.expectedDesktopOnline ?? c.expectedOnline,
+        `${c.id} online`,
+      );
+    }
   });
 }
 

@@ -104,8 +104,10 @@ void main() {
       // Dec 3: no closing record, falls back to the computed sales total.
       expect(rows[0].totals.totalSale, 3000);
       expect(rows[0].totals.usedClosingRecord, isFalse);
-      // Dec 2: closing split + expenses + vendor payments.
-      expect(rows[1].totals.totalSale, 17100 + 500 + 2900);
+      // Dec 2: the closing take recovers gross sales (the 500 cash
+      // expense is added back inside the extra); expenses/vendors are
+      // never addends on top of the bills.
+      expect(rows[1].totals.totalSale, 17600);
       expect(rows[1].totals.usedClosingRecord, isTrue);
     });
 
@@ -120,14 +122,15 @@ void main() {
       );
       expect(rows, hasLength(1));
       final t = rows.single.totals;
-      // v2.7.35: saleLinkedUdhaar is part of closingSale, never added.
-      expect(
-        t.totalSale,
-        t.closingSale + t.expensesTotal + t.vendorPaymentsTotal,
-      );
+      // v2.7.44: the expense is an outflow, never an addend — the
+      // hero is the bills alone when no closing exists.
+      expect(t.totalSale, 4000);
+      expect(t.totalSale, t.closingSale);
+      expect(t.expensesTotal, 250);
+      expect(t.vendorPaymentsTotal, 0);
       expect(
         t.breakdownLine((v) => v.toStringAsFixed(0)),
-        'Closing 4000 + Expenses 250 + Vendor 0',
+        'Bills 4000 + Unbilled cash 0 + Unbilled online 0',
       );
       expect(
         t.ofWhichUdhaarLine((v) => v.toStringAsFixed(0)),
