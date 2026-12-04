@@ -361,8 +361,15 @@ class _CustomerKhataDetailsSheetState
 
                                 final parsedTime = AppDateUtils.parseDateTime(timestamp) ?? DateTime.now();
 
-                                final bool isEditable = DateTime.now().difference(parsedTime.isUtc ? parsedTime.toLocal() : parsedTime).inMinutes <= 30;
-                                final int minsRemaining = (30 - DateTime.now().difference(parsedTime.isUtc ? parsedTime.toLocal() : parsedTime).inMinutes).clamp(0, 30);
+                                // The edit lock runs from when the entry was
+                                // RECORDED, not the day it belongs to:
+                                // backdated entries carry a past date in
+                                // `timestamp`. Display below still uses
+                                // parsedTime (the entry date).
+                                final recordedTime = khataEntryRecordedAt(e, entryKey: entryKey) ?? parsedTime;
+
+                                final bool isEditable = DateTime.now().difference(recordedTime.isUtc ? recordedTime.toLocal() : recordedTime).inMinutes <= 30;
+                                final int minsRemaining = (30 - DateTime.now().difference(recordedTime.isUtc ? recordedTime.toLocal() : recordedTime).inMinutes).clamp(0, 30);
 
                                 return Dismissible(
                                   key: ValueKey('khata_${entryKey}_$index'),
@@ -582,7 +589,7 @@ class _CustomerKhataDetailsSheetState
                                                     firebaseService: firebaseService,
                                                     customerId: customer.dbKey,
                                                     entry: e,
-                                                    parsedTime: parsedTime,
+                                                    recordedTime: recordedTime,
                                                   ),
                                                   child: Container(
                                                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
@@ -653,9 +660,11 @@ class _CustomerKhataDetailsSheetState
     required FirebaseService firebaseService,
     required String customerId,
     required Map<String, dynamic> entry,
-    required DateTime parsedTime,
+    // Recording moment, NOT the entry date: the 30-minute gate runs
+    // from when the entry was recorded (see khataEntryRecordedAt).
+    required DateTime recordedTime,
   }) {
-    final diff = DateTime.now().difference(parsedTime.isUtc ? parsedTime.toLocal() : parsedTime);
+    final diff = DateTime.now().difference(recordedTime.isUtc ? recordedTime.toLocal() : recordedTime);
     if (diff.inMinutes > 30) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

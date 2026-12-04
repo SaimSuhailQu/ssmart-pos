@@ -22,16 +22,36 @@ import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
-/// One picked catalog line in the Khata Entry dialog's Items mode: the
-/// catalog snapshot at add time (catalog price + stock cap), and the qty.
-/// Mirrors checkout's cart cap rule: qty can never exceed the stock seen
-/// when the item was added.
+/// One picked line in the Khata Entry dialog's Items mode: either a
+/// catalog snapshot at add time (catalog price + stock cap) or a
+/// GENERAL line (v2.7.34: free-form name + rate, no catalog product,
+/// no stock effect). Mirrors checkout's cart cap rule for catalog
+/// lines: qty can never exceed the stock seen when the item was
+/// added. General lines have no cap and never create a catalog
+/// record, never touch stock, and never enter the picker.
 class _KhataItemLine {
-  final Product product;
+  final Product? product;
+  final String name;
+  final double unitPrice;
+  final int? stockCap;
   int quantity;
-  _KhataItemLine({required this.product, this.quantity = 1});
 
-  double get lineTotal => quantity * product.price;
+  _KhataItemLine.catalog({required Product product, this.quantity = 1})
+      : product = product,
+        name = product.name,
+        unitPrice = product.price,
+        stockCap = product.stock;
+
+  _KhataItemLine.general({
+    required this.name,
+    required this.unitPrice,
+    this.quantity = 1,
+  })  : product = null,
+        stockCap = null;
+
+  bool get isGeneral => product == null;
+
+  double get lineTotal => quantity * unitPrice;
 }
 
 class CustomersKhataScreen extends StatefulWidget {
@@ -870,8 +890,10 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
     BuildContext context,
   ) {
     final existingIndex = lines.indexWhere((l) =>
-        (product.id != 0 && l.product.id == product.id) ||
-        (product.barcode.isNotEmpty && l.product.barcode == product.barcode));
+        !l.isGeneral &&
+        ((product.id != 0 && l.product!.id == product.id) ||
+            (product.barcode.isNotEmpty &&
+                l.product!.barcode == product.barcode)));
     final inLines = existingIndex >= 0 ? lines[existingIndex].quantity : 0;
     if (inLines >= product.stock) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -890,13 +912,14 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
       if (existingIndex >= 0) {
         lines[existingIndex].quantity += 1;
       } else {
-        lines.add(_KhataItemLine(product: product));
+        lines.add(_KhataItemLine.catalog(product: product));
       }
     });
   }
 
   /// One picked line in Items mode: name + unit price, qty stepper
-  /// capped at the stock seen at add time, line total, remove button.
+  /// capped at the stock seen at add time for catalog lines (general
+  /// lines have no cap), line total, remove button.
   Widget _khataItemLineRow(
     StateSetter setModalState,
     List<_KhataItemLine> lines,
@@ -912,13 +935,13 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  line.product.name,
+                  line.name,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(color: GraphiteTheme.ink),
                 ),
                 Text(
-                  '${AppDateUtils.formatCurrency(line.product.price)} each',
+                  '${AppDateUtils.formatCurrency(line.unitPrice)} each${line.isGeneral ? ' · General' : ''}',
                   style: const TextStyle(color: GraphiteTheme.slate, fontSize: 12),
                 ),
               ],
@@ -953,10 +976,12 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
             iconSize: 16,
             icon: const Icon(CupertinoIcons.plus),
             onPressed: () {
-              if (line.quantity >= line.product.stock) {
+              // General lines have no stock cap; catalog lines stop
+              // at the stock seen when the item was added.
+              if (!line.isGeneral && line.quantity >= (line.stockCap ?? 0)) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(
-                    content: Text('Only ${line.product.stock} of "${line.product.name}" in stock.'),
+                    content: Text('Only ${line.stockCap} of "${line.name}" in stock.'),
                     backgroundColor: AppTheme.errorRed,
                   ),
                 );
@@ -1011,6 +1036,27 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
         context.read<FirebaseService>().getProductsStream();
     final cachedProducts = context.read<FirebaseService>().cachedProducts;
 
+    // Book date for the entry (v2.7.34): today by default, changeable
+    // to any previous day, never a future one (same cap as the vendor
+    // backdate pickers). The whole entry — Money or Items — counts on
+    // the picked day's card. Today stays null at save time (now-stamp,
+    // as before); a picked past date goes through as the book date.
+    final now = DateTime.now();
+    DateTime entryDate = DateTime(now.year, now.month, now.day);
+    DateTime? get bookDate {
+      final today = DateTime(now.year, now.month, now.day);
+      return entryDate == today ? null : entryDate;
+    }
+
+    String _entryDateLabel(DateTime d) =>
+        '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+    // General-item fields (Items mode): free-form name + qty + rate,
+    // no catalog product behind the line.
+    final generalNameCtrl = TextEditingController();
+    final generalQtyCtrl = TextEditingController(text: '1');
+    final generalRateCtrl = TextEditingController();
+
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -1042,6 +1088,70 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                     ),
                     IconButton(icon: const Icon(CupertinoIcons.xmark_circle_fill, color: AppTheme.textSecondary), onPressed: () => Navigator.pop(ctx)),
                   ],
+                ),
+                const SizedBox(height: AppTheme.spacingM),
+                // Entry date — shared by Money and Items: the entry
+                // counts on this day's card.
+                InkWell(
+                  onTap: () async {
+                    final picked = await showDatePicker(
+                      context: context,
+                      initialDate: entryDate,
+                      firstDate: DateTime(2020),
+                      lastDate: DateTime.now(),
+                      builder: (context, child) {
+                        return Theme(
+                          data: Theme.of(context).copyWith(
+                            colorScheme: const ColorScheme.dark(
+                              primary: AppTheme.primaryBlue,
+                              surface: AppTheme.surfaceDark,
+                              onSurface: AppTheme.textPrimary,
+                            ),
+                          ),
+                          child: child!,
+                        );
+                      },
+                    );
+                    if (picked != null) {
+                      setModalState(() => entryDate = DateTime(picked.year, picked.month, picked.day));
+                    }
+                  },
+                  borderRadius: BorderRadius.circular(12),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.cardBackground,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Colors.white12),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(CupertinoIcons.calendar, size: 18, color: AppTheme.primaryBlue),
+                            const SizedBox(width: 10),
+                            Text(
+                              'Entry date: ${_entryDateLabel(entryDate)}',
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const Text(
+                          'Change',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: AppTheme.primaryBlue,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
                 const SizedBox(height: AppTheme.spacingM),
                 _entryModeSegment(
@@ -1179,7 +1289,8 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           itemBuilder: (context, index) {
                             final p = filtered[index];
                             final inLines = itemLines
-                                .where((l) => l.product.id == p.id)
+                                .where((l) =>
+                                    !l.isGeneral && l.product!.id == p.id)
                                 .fold(0, (s, l) => s + l.quantity);
                             final outOfStock = p.stock <= 0;
                             return InkWell(
@@ -1257,6 +1368,77 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                       ],
                     ),
                   ],
+                  // General item: a free-form line with no catalog
+                  // product behind it. No stock check, no catalog
+                  // write, no picker entry — the line lives only on
+                  // this sale, as name + qty + rate.
+                  const SizedBox(height: AppTheme.spacingM),
+                  const Text(
+                    'General item (not in catalog)',
+                    style: TextStyle(fontWeight: FontWeight.bold, color: GraphiteTheme.ink),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: generalNameCtrl,
+                    style: const TextStyle(color: GraphiteTheme.ink),
+                    decoration: const InputDecoration(
+                      labelText: 'Item name',
+                      prefixIcon: Icon(CupertinoIcons.tag),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: generalQtyCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: false),
+                          style: const TextStyle(color: GraphiteTheme.ink),
+                          decoration: const InputDecoration(labelText: 'Qty'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: generalRateCtrl,
+                          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                          style: const TextStyle(color: GraphiteTheme.ink),
+                          decoration: const InputDecoration(labelText: 'Rate (PKR)'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        onPressed: () {
+                          final qty = int.tryParse(generalQtyCtrl.text.trim()) ?? 0;
+                          final rate = double.tryParse(generalRateCtrl.text.trim()) ?? -1;
+                          final error = validateGeneralKhataLine(
+                            name: generalNameCtrl.text,
+                            quantity: qty,
+                            rate: rate,
+                          );
+                          if (error != null) {
+                            Haptics.error();
+                            shakeCtrl.shake();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(error)),
+                            );
+                            return;
+                          }
+                          setModalState(() {
+                            itemLines.add(_KhataItemLine.general(
+                              name: generalNameCtrl.text.trim(),
+                              unitPrice: rate,
+                              quantity: qty,
+                            ));
+                            generalNameCtrl.clear();
+                            generalQtyCtrl.text = '1';
+                            generalRateCtrl.clear();
+                          });
+                        },
+                        child: const Text('Add'),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: AppTheme.spacingM),
                   TextField(
                     controller: noteCtrl,
@@ -1289,7 +1471,10 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                         }
                         _KhataItemLine? overStock;
                         for (final line in itemLines) {
-                          if (line.quantity < 1 || line.quantity > line.product.stock) {
+                          // General lines have no stock to check.
+                          if (!line.isGeneral &&
+                              (line.quantity < 1 ||
+                                  line.quantity > (line.stockCap ?? 0))) {
                             overStock = line;
                             break;
                           }
@@ -1299,7 +1484,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           shakeCtrl.shake();
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Only ${overStock.product.stock} of "${overStock.product.name}" in stock.'),
+                              content: Text('Only ${overStock.stockCap} of "${overStock.name}" in stock.'),
                               backgroundColor: AppTheme.errorRed,
                             ),
                           );
@@ -1318,14 +1503,28 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                         try {
                           final result = await context.read<FirebaseService>().processMobileSale(
                             items: itemLines
-                                .map((l) => SaleItem(
-                                      productId: l.product.id,
-                                      productName: l.product.name,
-                                      productBarcode: l.product.barcode,
-                                      productCategory: l.product.category,
-                                      quantity: l.quantity,
-                                      price: l.product.price,
-                                    ))
+                                .map((l) => l.isGeneral
+                                    // General line: productId 0 skips
+                                    // the stock decrement in
+                                    // processMobileSale and creates no
+                                    // catalog record; the line survives
+                                    // on the sale as name + qty + rate.
+                                    ? SaleItem(
+                                        productId: 0,
+                                        productName: l.name,
+                                        productBarcode: null,
+                                        productCategory: 'General',
+                                        quantity: l.quantity,
+                                        price: l.unitPrice,
+                                      )
+                                    : SaleItem(
+                                        productId: l.product!.id,
+                                        productName: l.product!.name,
+                                        productBarcode: l.product!.barcode,
+                                        productCategory: l.product!.category,
+                                        quantity: l.quantity,
+                                        price: l.product!.price,
+                                      ))
                                 .toList(),
                             subtotal: itemsTotal,
                             discount: 0,
@@ -1339,6 +1538,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                             customerName: customer.name,
                             customerPhone: customer.phone,
                             khataNotes: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
+                            entryDate: bookDate,
                           );
                           if (!context.mounted) return;
                           if (result.khataError != null) {
@@ -1380,6 +1580,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           type: type,
                           paymentMethod: paymentMethod,
                           notes: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
+                          entryDate: bookDate,
                         );
                       } catch (e) {
                         if (!context.mounted) return;

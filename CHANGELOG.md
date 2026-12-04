@@ -4,6 +4,26 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.34] — 2026-12-04
+
+### Khata entries can be dated to a previous day, and Items entries take general items
+
+A khata entry now has a date on it: today by default, and you can
+change it to any previous day, never a future one. The entry counts
+on the day you pick — on that day's Daily Closing card — in both
+Money and Items mode. The 30-minute edit lock still runs from when
+you recorded the entry, not the date you picked, so a backdated
+entry can still be corrected right after saving, and it locks after
+30 minutes like any other entry. Nothing else about khata entries
+changed: same amounts, same balance math, same delete rules.
+
+Items entries can now also take general items: a free-form name,
+quantity and rate typed in by hand, alongside the catalog picker.
+A general item adds to the entry total exactly like a catalog
+item, and the line is kept on the sale as name, quantity and rate.
+It creates no catalog record, touches no stock, and never appears
+in the catalog picker. Catalog lines keep their stock cap.
+
 ## [2.7.33] — 2026-12-04
 
 ### The whole screen scrolls, and the Daily Closing card explains itself

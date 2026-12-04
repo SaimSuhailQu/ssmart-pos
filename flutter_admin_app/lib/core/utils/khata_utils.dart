@@ -76,3 +76,85 @@ bool isKhataPaymentMethod(String method) {
   final m = method.toLowerCase();
   return m.contains('khata') || m.contains('udhaar') || m.contains('loan');
 }
+
+/// When a khata entry was RECORDED (the 30-minute edit lock runs from
+/// here), as opposed to the day it belongs to. Backdated entries
+/// (v2.7.34) carry the picked entry date in `timestamp` — the day the
+/// entry counts on — so the lock must not read `timestamp` or a
+/// backdated entry is instantly uneditable.
+///
+/// Sources, in order:
+/// 1. `created_at`: written by the phone on every new entry since
+///    v2.7.34 (recording moment, ISO string).
+/// 2. The creation epoch embedded in the entry key: phone-written keys
+///    are `khata_<epochMs>_<random>` (Money entries) or
+///    `khata_sale_<saleId>_<epochMs>` (sale-linked entries). This
+///    survives a desktop round-trip: the desktop push reconstructs
+///    entries from SQLite columns and drops `created_at`, but it
+///    preserves `sync_id` verbatim, so the key still carries the
+///    recording moment.
+/// 3. `timestamp` (legacy entries and desktop-created rows, whose
+///    keys carry no epoch).
+///
+/// Returns null when nothing parses. Callers fall back to the entry
+/// date, which is the pre-v2.7.34 behavior.
+DateTime? khataEntryRecordedAt(Map entry, {String? entryKey}) {
+  DateTime? parseStamp(dynamic raw) {
+    if (raw == null) return null;
+    final text = raw.toString().trim();
+    if (text.isEmpty) return null;
+    final parsed = DateTime.tryParse(text);
+    if (parsed == null) return null;
+    return parsed.isUtc ? parsed.toLocal() : parsed;
+  }
+
+  final created = parseStamp(entry['created_at']);
+  if (created != null) return created;
+
+  // Key-embedded creation epoch. Plausibility guard: 12–14 digits
+  // landing between 2020-01-01 and tomorrow, so small desktop ids
+  // (`khata_12`) and random suffixes can never pass as a time.
+  final key = entry['sync_id']?.toString() ??
+      entry['id']?.toString() ??
+      entry['key']?.toString() ??
+      entryKey ??
+      '';
+  final segments = key.split('_');
+  String? epochText;
+  if (segments.length >= 3 &&
+      segments[0] == 'khata' &&
+      segments[1] == 'sale') {
+    epochText = segments.last;
+  } else if (segments.length >= 3 && segments[0] == 'khata') {
+    epochText = segments[1];
+  }
+  if (epochText != null && RegExp(r'^\d{12,14}$').hasMatch(epochText)) {
+    final ms = int.tryParse(epochText);
+    if (ms != null) {
+      final fromKey = DateTime.fromMillisecondsSinceEpoch(ms);
+      final lower = DateTime(2020);
+      final upper = DateTime.now().add(const Duration(days: 1));
+      if (fromKey.isAfter(lower) && fromKey.isBefore(upper)) {
+        return fromKey;
+      }
+    }
+  }
+
+  return parseStamp(entry['timestamp']);
+}
+
+/// Validation for a GENERAL (non-catalog) line in the Khata Entry
+/// dialog's Items mode (v2.7.34): a free-form name + quantity + rate
+/// with no catalog product behind it. Returns the user-facing error,
+/// or null when the line is valid. Catalog lines keep their own
+/// stock-cap rules; this validator never touches stock.
+String? validateGeneralKhataLine({
+  required String name,
+  required int quantity,
+  required double rate,
+}) {
+  if (name.trim().isEmpty) return 'Enter an item name';
+  if (quantity <= 0) return 'Quantity must be more than 0';
+  if (rate < 0) return 'Rate cannot be negative';
+  return null;
+}

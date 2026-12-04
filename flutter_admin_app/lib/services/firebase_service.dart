@@ -1229,9 +1229,19 @@ class FirebaseService {
     // mode). Appended to the auto-generated ledger notes; null/empty
     // keeps the checkout wording byte-identical.
     String? khataNotes,
+    // Backdated Khata Entry dialog sale (v2.7.34; checkout never
+    // passes this): the picked book date at noon local for BOTH the
+    // sale and its ledger entry, so the whole transaction counts on
+    // the picked day's card. Null = today, stamped now, exactly as
+    // before. Sale/entry ids stay now-based so backdated rows can
+    // never collide.
+    DateTime? entryDate,
   }) async {
     final String saleId = DateTime.now().millisecondsSinceEpoch.toString();
-    final String timestamp = DateTime.now().toIso8601String();
+    final String timestamp = entryDate == null
+        ? DateTime.now().toIso8601String()
+        : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
+            .toIso8601String();
 
     final sale = Sale(
       id: saleId,
@@ -1296,6 +1306,10 @@ class FirebaseService {
             'payment_method': 'Khata Bill #$saleId',
             'notes': 'Mobile POS Checkout: ${items.map((i) => '${i.quantity}x ${i.productName}').join(', ')}${khataNotes != null && khataNotes.isNotEmpty ? ' — $khataNotes' : ''}',
             'timestamp': timestamp,
+            // Recording moment for the 30-minute edit lock (the
+            // timestamp above is the picked entry date when
+            // backdating): see khataEntryRecordedAt.
+            'created_at': DateTime.now().toIso8601String(),
             // Quick ledgers carry their typed name on every entry so
             // Daily Cash and the ledger list can label them without a
             // customer record. Sale-linked entries move no cash either
@@ -2597,11 +2611,23 @@ class FirebaseService {
     required String type, // 'LOAN' (Udhaar Diya) or 'PAYMENT' (Wasool Hua)
     required String paymentMethod,
     String? notes,
+    // Backdated entry (v2.7.34, same convention as the vendor
+    // backdate writers): the picked book date at noon local; null =
+    // today, stamped now. The entry counts on the picked day's card
+    // because Daily Cash reads `timestamp`; `created_at` below keeps
+    // the 30-minute edit lock running from the recording moment, not
+    // the picked date. Row keys stay now-based so backdated rows can
+    // never collide.
+    DateTime? entryDate,
   }) async {
     // 1. Save khata entry audit record with unique key
     final String entryKey = 'khata_${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(9999)}';
     final entryRef = _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
     final bool isQuickLedger = QuickKhata.isQuickKey(customerId);
+    final String entryStampIso = entryDate == null
+        ? DateTime.now().toIso8601String()
+        : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
+            .toIso8601String();
     await entryRef.set({
       'id': entryKey,
       'sync_id': entryKey,
@@ -2610,7 +2636,10 @@ class FirebaseService {
       'amount': amount,
       'payment_method': paymentMethod,
       'notes': notes ?? (type == 'LOAN' ? 'Mobile App Udhaar Entry' : 'Mobile App Loan Repayment'),
-      'timestamp': DateTime.now().toIso8601String(),
+      'timestamp': entryStampIso,
+      // Recording moment for the 30-minute edit lock: see
+      // khataEntryRecordedAt. Always written, backdated or not.
+      'created_at': DateTime.now().toIso8601String(),
       // Quick ledgers carry their typed name on every entry so the
       // ledger list and Daily Cash can label them with no customer
       // record. Manual cash Udhaar/Wasool entries move drawer cash
@@ -2703,8 +2732,12 @@ class FirebaseService {
     }
 
     final entryData = Map<String, dynamic>.from(snap.value as Map);
-    final timestampStr = entryData['timestamp']?.toString();
-    final entryTime = AppDateUtils.parseDateTime(timestampStr);
+    // The 30-minute lock runs from when the entry was RECORDED, not
+    // the day it belongs to: backdated entries carry a past date in
+    // `timestamp` and would otherwise be instantly uneditable. See
+    // khataEntryRecordedAt for the source order (created_at, then the
+    // epoch in the entry key, then timestamp for legacy rows).
+    final entryTime = khataEntryRecordedAt(entryData, entryKey: entryKey);
 
     if (entryTime != null) {
       final diff = DateTime.now().difference(entryTime.isUtc ? entryTime.toLocal() : entryTime);
