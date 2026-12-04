@@ -384,4 +384,111 @@ void main() {
       );
     });
   });
+
+  group('sale-linked khata recognition (v2.7.43)', () {
+    KhataCashEntry entry({
+      String key = 'entry-1',
+      String type = 'LOAN',
+      double amount = 900,
+      String paymentMethod = 'Khata (Udhaar)',
+      dynamic saleId,
+    }) {
+      return KhataCashEntry(
+        customerId: '7',
+        key: key,
+        type: type,
+        amount: amount,
+        paymentMethod: paymentMethod,
+        timestamp: '2026-12-02T11:28:00',
+        saleId: saleId,
+      );
+    }
+
+    Sale khataSale({String customerId = '7', double total = 900}) {
+      return Sale(
+        id: '1764000000000',
+        subtotal: total,
+        tax: 0,
+        discount: 0,
+        total: total,
+        paymentMethod: 'Khata (Udhaar)',
+        amountTendered: 0,
+        changeGiven: 0,
+        timestamp: '2026-12-02T11:28:00',
+        customerId: customerId,
+        payments: [
+          PaymentDetail(method: 'Khata (Udhaar)', amount: total),
+        ],
+      );
+    }
+
+    DashboardDayTotals totalsFor({
+      required List<Sale> sales,
+      required List<KhataCashEntry> khata,
+    }) {
+      return dashboardDayTotals(
+        day: _day,
+        sales: sales,
+        expenses: const [],
+        orders: const [],
+        khata: khata,
+        closings: const [],
+      );
+    }
+
+    test('key prefix alone links the entry', () {
+      expect(
+        isSaleLinkedKhataEntry(
+          entry(key: 'khata_sale_1764000000000_1796000000000'),
+        ),
+        isTrue,
+      );
+    });
+
+    test('wasool is never sale-linked udhaar, key or not', () {
+      expect(
+        isSaleLinkedKhataEntry(
+          entry(
+            key: 'khata_sale_1764000000000_1796000000000',
+            type: 'PAYMENT',
+          ),
+        ),
+        isFalse,
+      );
+    });
+
+    test('sale_id 0 with a plain method and key is not linked', () {
+      expect(
+        isSaleLinkedKhataEntry(entry(saleId: '0')),
+        isFalse,
+      );
+    });
+
+    test('invisible entry links only to the same customer', () {
+      final totals = totalsFor(
+        sales: [khataSale(customerId: '7')],
+        khata: [
+          KhataCashEntry(
+            customerId: '8',
+            key: 'entry-other-customer',
+            type: 'LOAN',
+            amount: 900,
+            paymentMethod: 'Khata (Udhaar)',
+            timestamp: '2026-12-02T11:28:00',
+          ),
+        ],
+      );
+      expect(totals.saleLinkedUdhaar, 0);
+      expect(totals.totalSale, 900);
+    });
+
+    test('invisible entry links only on the same amount', () {
+      final totals = totalsFor(
+        sales: [khataSale(total: 850)],
+        khata: [entry(amount: 900)],
+      );
+      expect(totals.saleLinkedUdhaar, 0);
+      expect(totals.totalSale, 850);
+    });
+  });
 }

@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
+import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
 import 'package:ssmart_pos_admin/models/expense.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
@@ -34,6 +35,13 @@ import 'package:ssmart_pos_admin/models/vendor.dart';
 /// it pins the UTC-runner behaviour of both sides. On a PKT device the
 /// phone reads that stamp a day later than desktop does, by design of
 /// the two day-bucketing rules — neither side is changed here.
+///
+/// The `dashboardCases` array is phone-only until the desktop parity
+/// follow-up lands (see the fixture meta `phone-only-sale-link-recognition`
+/// divergence): the desktop suite ignores that array. Each case asserts
+/// the dashboard's five numbers plus the Daily Cash agreement on the
+/// same inputs — sale-linked entries feed the "of which Udhaar" line
+/// while moving no cash and no online money.
 
 const _tolerance = 0.005;
 
@@ -273,6 +281,161 @@ void main() {
           expect(summary.onlineSales, 0);
           expect(summary.onlineExpenses, 0);
           expect(summary.onlineClosing, 0);
+        }
+      });
+    }
+
+    // Dashboard cases (v2.7.43): phone-only until the desktop parity
+    // follow-up lands — the desktop suite ignores the `dashboardCases`
+    // array (see the fixture meta `phone-only-sale-link-recognition`
+    // divergence). Each case asserts the dashboard's five numbers AND
+    // the Daily Cash agreement: sale-linked entries feed the "of
+    // which Udhaar" line while moving no cash and no online money.
+    for (final rawCase in fixture['dashboardCases'] as List) {
+      final c = Map<String, dynamic>.from(rawCase as Map);
+      test('dashboard: ${c['id']}', () {
+        final day = DateTime.parse(c['day'] as String);
+        final sales = (c['sales'] as List)
+            .map((s) => Sale.fromJson(
+                  (s as Map)['id'].toString(),
+                  Map<String, dynamic>.from(s as Map),
+                ))
+            .toList();
+        final expenses = (c['expenses'] as List)
+            .map((e) => ExpenseModel.fromJson(
+                  '0',
+                  Map<String, dynamic>.from(e as Map),
+                ))
+            .toList();
+        final orders = (c['vendorPayments'] as List).map((p) {
+          final pay = Map<String, dynamic>.from(p as Map);
+          return PurchaseOrderModel.fromJson(
+            pay['po_id'].toString(),
+            {
+              'id': pay['po_id'],
+              'vendor_id': 0,
+              'vendor_name': pay['vendor_name'],
+              'payments': [pay],
+              'total_cost': 0,
+              'paid_amount': pay['amount'],
+            },
+          );
+        }).toList();
+        final khata = (c['khata'] as List).map((k) {
+          final entry = Map<String, dynamic>.from(k as Map);
+          return KhataCashEntry(
+            customerId: entry['customer_id'].toString(),
+            key: entry['key']?.toString() ?? '',
+            type: entry['type']?.toString() ?? 'LOAN',
+            amount: (entry['amount'] as num).toDouble(),
+            paymentMethod: entry['payment_method']?.toString() ?? 'Cash',
+            timestamp: entry['timestamp']?.toString() ?? '',
+            saleId: entry['sale_id'],
+            quickName: entry['quick_name']?.toString() ?? '',
+          );
+        }).toList();
+        final closings = (c['closings'] as List)
+            .map((cl) => DailyClosingModel.fromJson(
+                  (cl as Map)['id'].toString(),
+                  Map<String, dynamic>.from(cl as Map),
+                ))
+            .toList();
+
+        final totals = dashboardDayTotals(
+          day: day,
+          sales: sales,
+          expenses: expenses,
+          orders: orders,
+          khata: khata,
+          closings: closings,
+        );
+        final caseId = c['id'] as String;
+        for (final entry
+            in Map<String, dynamic>.from(c['expected'] as Map).entries) {
+          if (entry.key == 'usedClosingRecord') {
+            expect(totals.usedClosingRecord, entry.value,
+                reason: '$caseId usedClosingRecord');
+            continue;
+          }
+          final value = (entry.value as num).toDouble();
+          switch (entry.key) {
+            case 'closingSale':
+              expect(totals.closingSale, closeTo(value, _tolerance),
+                  reason: '$caseId closingSale');
+            case 'saleLinkedUdhaar':
+              expect(totals.saleLinkedUdhaar, closeTo(value, _tolerance),
+                  reason: '$caseId saleLinkedUdhaar');
+            case 'expensesTotal':
+              expect(totals.expensesTotal, closeTo(value, _tolerance),
+                  reason: '$caseId expensesTotal');
+            case 'vendorPaymentsTotal':
+              expect(totals.vendorPaymentsTotal, closeTo(value, _tolerance),
+                  reason: '$caseId vendorPaymentsTotal');
+            case 'totalOnline':
+              expect(totals.totalOnline, closeTo(value, _tolerance),
+                  reason: '$caseId totalOnline');
+            case 'totalOffline':
+              expect(totals.totalOffline, closeTo(value, _tolerance),
+                  reason: '$caseId totalOffline');
+            case 'totalSale':
+              expect(totals.totalSale, closeTo(value, _tolerance),
+                  reason: '$caseId totalSale');
+            default:
+              fail('$caseId: unknown expected key ${entry.key}');
+          }
+        }
+
+        // Daily Cash agreement on the same inputs: the sale-linked
+        // entries move no cash and no online money, and only a
+        // cash-moving loan lands in khataLoans.
+        final cashEvents = buildCashFlowEvents(
+          sales: sales,
+          expenses: expenses,
+          orders: orders,
+          khata: khata,
+          customerNames: const {},
+          adjustments: const [],
+        );
+        final onlineEvents = buildOnlineFlowEvents(
+          sales: sales,
+          expenses: expenses,
+          orders: orders,
+          khata: khata,
+          customerNames: const {},
+        );
+        final summary = summarizeDailyCash(
+          day,
+          cashEvents,
+          countedClosingsByDay: countedClosingsByDay(closings),
+          onlineEvents: onlineEvents,
+          onlineClosingAmountsByDay: onlineClosingAmountsByDay(closings),
+        );
+        for (final entry in Map<String, dynamic>.from(
+                c['expectedDailyCash'] as Map)
+            .entries) {
+          final value = (entry.value as num).toDouble();
+          switch (entry.key) {
+            case 'cashSales':
+              expect(summary.cashSales, closeTo(value, _tolerance),
+                  reason: '$caseId cashSales');
+            case 'cashSaleCount':
+              expect(summary.cashSaleCount, value.toInt(),
+                  reason: '$caseId cashSaleCount');
+            case 'khataLoans':
+              expect(summary.khataLoans, closeTo(value, _tolerance),
+                  reason: '$caseId khataLoans');
+            case 'khataLoanCount':
+              expect(summary.khataLoanCount, value.toInt(),
+                  reason: '$caseId khataLoanCount');
+            case 'onlineKhataLoans':
+              expect(summary.onlineKhataLoans, closeTo(value, _tolerance),
+                  reason: '$caseId onlineKhataLoans');
+            case 'onlineKhataLoanCount':
+              expect(summary.onlineKhataLoanCount, value.toInt(),
+                  reason: '$caseId onlineKhataLoanCount');
+            default:
+              fail('$caseId: unknown expectedDailyCash key ${entry.key}');
+          }
         }
       });
     }

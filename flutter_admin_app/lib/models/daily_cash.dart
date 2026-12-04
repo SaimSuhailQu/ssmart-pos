@@ -430,6 +430,39 @@ bool isOnlineMethod(String? method) {
       m.contains('online');
 }
 
+/// Whether a khata ledger entry is credit FROM A SALE (goods sold on
+/// credit) — the entry is the ledger side of a sale, not a standalone
+/// cash loan. Recognised by ANY of:
+/// - a linked sale id (`sale_id`, desktop rows),
+/// - the 'Khata Bill #…' payment-method marker (phone sale entries),
+/// - an entry key starting with 'khata_sale_' (the key embeds the sale
+///   id; phone sale entries carry no `sale_id` field, so the key is
+///   the only link they carry).
+/// PAYMENT entries (wasool) are never sale-linked udhaar, linked or
+/// not. Manual cash loans (no linked sale, no marker, no sale key)
+/// are not sale-linked: they move drawer cash and are counted as
+/// [CashFlowKind.khataLoan] by [buildCashFlowEvents] instead.
+///
+/// This predicate feeds ONLY the "of which Udhaar" classification
+/// (dashboard). It never changes what moves cash or online: the event
+/// builders keep deciding that with [khataEntryMovesCash]/
+/// [khataEntryMovesOnline], which already return false for
+/// sale-linked entries. Recognition is read-time only; no stored
+/// record is rewritten, so entries written by older writers become
+/// visible without any migration (v2.7.43 — general-items khata
+/// entries whose only link is implicit must never be skipped).
+bool isSaleLinkedKhataEntry(KhataCashEntry entry) {
+  if (entry.isPayment) return false;
+  final hasSale = entry.saleId != null &&
+      entry.saleId.toString().isNotEmpty &&
+      entry.saleId.toString() != '0';
+  if (hasSale) return true;
+  if (entry.paymentMethod.trim().toLowerCase().startsWith('khata bill')) {
+    return true;
+  }
+  return entry.key.trim().toLowerCase().startsWith('khata_sale_');
+}
+
 /// Whether a khata ledger entry moves drawer cash, and therefore belongs
 /// in Daily Cash for its day.
 ///

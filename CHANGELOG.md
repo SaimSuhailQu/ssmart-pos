@@ -4,6 +4,21 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.43] — 2026-12-04
+
+### Khata sales with only an implicit link now count
+
+Some khata sales were invisible to the dashboard: their ledger entry
+carried no sale id and no "Khata Bill" mark, only the sale itself.
+The dashboard now recognises a sale-linked entry by its entry key as
+well, and by matching it to the same customer's sale on the same day
+for the same amount. Each sale counts exactly once, and no entry is
+skipped outright. The hero total does not change: udhaar stays an
+"of which" line, never added. Manual cash loans still deduct from
+the drawer exactly as before, and Daily Cash money movement is
+unchanged. No stored records were rewritten. The desktop side of
+this recognition is a follow-up; it is not in this release.
+
 ## [2.7.42] — 2026-12-04
 
 ### Same always-visible pill, one test fixed

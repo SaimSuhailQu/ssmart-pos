@@ -134,21 +134,6 @@ class DashboardDayTotals {
   }
 }
 
-/// Whether a khata ledger entry is credit FROM A SALE (goods sold on
-/// credit): it carries a linked sale id, or its method is the
-/// 'Khata Bill #…' sale marker. Mirrors the sale-link detection in
-/// [khataEntryMovesCash]/[khataEntryMovesOnline] — manual cash loans
-/// (no linked sale, no marker) are not sale-linked. PAYMENT entries
-/// (wasool) are never udhaar, linked or not.
-bool isSaleLinkedKhataEntry(KhataCashEntry entry) {
-  if (entry.isPayment) return false;
-  final hasSale = entry.saleId != null &&
-      entry.saleId.toString().isNotEmpty &&
-      entry.saleId.toString() != '0';
-  if (hasSale) return true;
-  return entry.paymentMethod.trim().toLowerCase().startsWith('khata bill');
-}
-
 /// The effective Daily Cash day of a vendor payment record: the
 /// previous-day shift applies to 'Cash (Previous Day)' (old label
 /// 'Cash (Tomorrow)') payments exactly as in [buildCashFlowEvents];
@@ -189,6 +174,31 @@ DashboardDayTotals dashboardDayTotals({
     totalOnline += onlineFromSale(s);
     totalOffline += cashFromSale(s);
   }
+  // Sale-linked udhaar ("of which", never an addend): entries the
+  // shared predicate recognises directly consume their sale first, so
+  // a second entry can never re-link the same sale; invisible-class
+  // entries (no link, moves no cash, moves no online) link only
+  // against a still-unmatched same-customer/day/amount sale. Each
+  // sale satisfies at most one entry and each entry counts at most
+  // once — smart dedup that never skips an entry outright (v2.7.43:
+  // the shopkeeper's rule — check for duplication, but count the
+  // sale exactly once instead of dropping it).
+  final unmatchedSales = <Sale>[];
+  for (final s in sales) {
+    if (cashFlowDay(s.timestamp) == dayKey) unmatchedSales.add(s);
+  }
+  bool consumeMatchingSale(KhataCashEntry entry) {
+    for (var i = 0; i < unmatchedSales.length; i++) {
+      final s = unmatchedSales[i];
+      final customer = s.customerId;
+      if (customer == null || customer != entry.customerId) continue;
+      if ((s.total - entry.amount).abs() >= 0.005) continue;
+      unmatchedSales.removeAt(i);
+      return true;
+    }
+    return false;
+  }
+
   var saleLinkedUdhaar = 0.0;
   for (final k in khata) {
     if (cashFlowDay(k.timestamp) != dayKey) continue;
@@ -209,7 +219,32 @@ DashboardDayTotals dashboardDayTotals({
       }
     } else if (isSaleLinkedKhataEntry(k)) {
       saleLinkedUdhaar += k.amount;
+      consumeMatchingSale(k);
     }
+  }
+  for (final k in khata) {
+    if (cashFlowDay(k.timestamp) != dayKey) continue;
+    if (k.isPayment) continue;
+    if (isSaleLinkedKhataEntry(k)) continue;
+    // Cash-moving and online-moving loans are never reclassified: a
+    // manual cash loan keeps deducting from the drawer even when a
+    // same-amount sale exists that day. Only the invisible class —
+    // recognised by nothing, moving nothing — may link by match.
+    if (khataEntryMovesCash(
+      type: k.type,
+      paymentMethod: k.paymentMethod,
+      saleId: k.saleId,
+    )) {
+      continue;
+    }
+    if (khataEntryMovesOnline(
+      type: k.type,
+      paymentMethod: k.paymentMethod,
+      saleId: k.saleId,
+    )) {
+      continue;
+    }
+    if (consumeMatchingSale(k)) saleLinkedUdhaar += k.amount;
   }
   var expensesTotal = 0.0;
   for (final e in expenses) {

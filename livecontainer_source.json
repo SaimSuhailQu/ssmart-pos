@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.42",
+      "version": "2.7.43",
       "versionDate": "2026-12-04",
-      "versionDescription": "The floating pill dock is always visible now: no collapse grip, same five icons and screens. Supersedes 2.7.41 before install.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.42/ssmartpos.ipa",
+      "versionDescription": "The dashboard and Daily Cash no longer miss khata sales whose only link is implicit: general-items khata entries now count in the Udhaar line, each sale exactly once, and manual cash loans still deduct from the drawer.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.43/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.43 Released!",
+      "identifier": "release-v2.7.43",
+      "caption": "SSmart POS v2.7.43 Update — Khata sales with only an implicit link now count in the dashboard Udhaar line, each sale exactly once.",
+      "date": "2026-12-04",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.42 Released!",
       "identifier": "release-v2.7.42",
