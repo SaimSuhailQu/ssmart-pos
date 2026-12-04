@@ -156,6 +156,33 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
+/// Drag the active scrollable down until [row] is built, then settle.
+/// Sliver lists build rows lazily, so the target row does not exist
+/// until the list scrolls near it (ensureVisible/scrollUntilVisible
+/// both fail here: the former needs the row built, the latter needs
+/// a unique Scrollable, and keep-alive mounts one CustomScrollView
+/// per visited tab plus the chips/PageView scrollables).
+/// The active tab is the last-built CustomScrollView in tree order.
+Future<void> _scrollToRow(WidgetTester tester, Finder row) async {
+  for (var i = 0; i < 40 && row.evaluate().isEmpty; i++) {
+    await tester.drag(
+      find.byType(CustomScrollView).last,
+      const Offset(0, -500),
+    );
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+  expect(row, findsOneWidget);
+}
+
+/// After scrolling, a header must no longer be visible in the
+/// viewport: either still mounted with its top above the viewport,
+/// or unmounted by the sliver cache because it scrolled far away.
+void _expectScrolledAway(WidgetTester tester, Finder finder) {
+  if (finder.evaluate().isNotEmpty) {
+    expect(tester.getRect(finder).top, lessThan(0));
+  }
+}
+
 double _top(WidgetTester tester, Finder finder) =>
     tester.getRect(finder).top;
 
@@ -171,19 +198,13 @@ void main() {
       expect(_top(tester, kpi), greaterThanOrEqualTo(0));
 
       // Reaching the last row must push the whole header off-screen:
-      // header and list share one scrollable. scrollUntilVisible (not
-      // ensureVisible): the last row is not built until the sliver
-      // list scrolls near it.
-      await tester.scrollUntilVisible(
-        find.textContaining('PO Vendor 29'),
-        500,
-      );
+      // header and list share one scrollable.
+      await _scrollToRow(tester, find.textContaining('PO Vendor 29'));
       await _settle(tester);
-      expect(_top(tester, kpi), lessThan(0));
-      expect(
-        _top(tester, find.byType(TextField).first),
-        lessThan(0),
-        reason: 'the PO search box scrolls away too',
+      _expectScrolledAway(tester, kpi);
+      _expectScrolledAway(
+        tester,
+        find.byType(TextField).first,
       );
     });
 
@@ -195,27 +216,18 @@ void main() {
       await _settle(tester);
 
       final search = find.byType(TextField).at(1);
-      final chips = find.byType(SingleChildScrollView).at(1);
+      // The 'ALL' chip label: the PO tab renders 'All (30)', so the
+      // bare 'ALL' text is unique to the Directory chips row.
+      final chips = find.text('ALL');
       expect(search, findsOneWidget);
       expect(chips, findsOneWidget);
       expect(_top(tester, search), greaterThanOrEqualTo(0));
       expect(_top(tester, chips), greaterThanOrEqualTo(0));
 
-      await tester.scrollUntilVisible(
-        find.textContaining('Dir Vendor 24'),
-        500,
-      );
+      await _scrollToRow(tester, find.textContaining('Dir Vendor 24'));
       await _settle(tester);
-      expect(
-        _top(tester, search),
-        lessThan(0),
-        reason: 'the vendor search box scrolls away',
-      );
-      expect(
-        _top(tester, chips),
-        lessThan(0),
-        reason: 'the category chips scroll away too',
-      );
+      _expectScrolledAway(tester, search);
+      _expectScrolledAway(tester, chips);
     });
 
     testWidgets('Payment Ledger tab: KPI card scrolls away with the rows',
@@ -229,12 +241,9 @@ void main() {
       expect(kpi, findsOneWidget);
       expect(_top(tester, kpi), greaterThanOrEqualTo(0));
 
-      await tester.scrollUntilVisible(
-        find.textContaining('Installment 29'),
-        500,
-      );
+      await _scrollToRow(tester, find.textContaining('Installment 29'));
       await _settle(tester);
-      expect(_top(tester, kpi), lessThan(0));
+      _expectScrolledAway(tester, kpi);
     });
 
     testWidgets('Order Entries tab: KPI card scrolls away with the rows',
@@ -248,12 +257,9 @@ void main() {
       expect(kpi, findsOneWidget);
       expect(_top(tester, kpi), greaterThanOrEqualTo(0));
 
-      await tester.scrollUntilVisible(
-        find.textContaining('Delivery 29'),
-        500,
-      );
+      await _scrollToRow(tester, find.textContaining('Delivery 29'));
       await _settle(tester);
-      expect(_top(tester, kpi), lessThan(0));
+      _expectScrolledAway(tester, kpi);
     });
 
     testWidgets('exactly one vertical scrollable per tab', (tester) async {
@@ -279,21 +285,10 @@ void main() {
       expect(_top(tester, total), greaterThanOrEqualTo(0));
       expect(_top(tester, search), greaterThanOrEqualTo(0));
 
-      await tester.scrollUntilVisible(
-        find.textContaining('Khata Customer 24'),
-        500,
-      );
+      await _scrollToRow(tester, find.textContaining('Khata Customer 24'));
       await _settle(tester);
-      expect(
-        _top(tester, total),
-        lessThan(0),
-        reason: 'the total card scrolls away',
-      );
-      expect(
-        _top(tester, search),
-        lessThan(0),
-        reason: 'the search box is no longer pinned',
-      );
+      _expectScrolledAway(tester, total);
+      _expectScrolledAway(tester, search);
       expect(find.byType(SliverPersistentHeader), findsNothing);
     });
   });
