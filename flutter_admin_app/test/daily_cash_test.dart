@@ -28,6 +28,7 @@ CashFlowEvent _event(
   DateTime day,
   double amount, {
   DateTime? timestamp,
+  bool isSavedCash = false,
 }) {
   return CashFlowEvent(
     kind: kind,
@@ -35,6 +36,7 @@ CashFlowEvent _event(
     amount: amount,
     label: kind.name,
     timestamp: timestamp,
+    isSavedCash: isSavedCash,
   );
 }
 

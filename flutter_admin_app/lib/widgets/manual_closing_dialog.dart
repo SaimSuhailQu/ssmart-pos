@@ -645,7 +645,7 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                     color: AppTheme.cardBackground,
                     borderRadius:
                         BorderRadius.circular(AppTheme.radiusM),
-                    border: const BorderSide(color: Colors.white12),
+                    border: Border.all(color: Colors.white12),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,

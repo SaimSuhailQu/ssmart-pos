@@ -136,6 +136,46 @@ class DashboardDayTotals {
   }
 }
 
+/// The dashboard closing card's data: the computed drawer summary for
+/// the latest day with any drawer activity, plus that day's total sales
+/// revenue (all payment methods) for the NET SALES figure. Lives here
+/// (not in daily_cash.dart) because [totals] is a [DashboardDayTotals]
+/// and daily_cash.dart cannot import this file (circular).
+class LatestClosingSnapshot {
+  final DateTime day;
+  final DailyCashSummary summary;
+  final double netSales;
+
+  /// Revenue by payment method for [day], split-payment legs attributed
+  /// per leg exactly as in [DashboardMetrics.fromSales] — the FALLBACK
+  /// for the Daily Closing card's Cash/Online rows. Built from the same
+  /// day's sales as [netSales], so the rows and the hero can never
+  /// disagree when no closing split exists.
+  final Map<String, double> revenueByPaymentMethod;
+
+  /// The day's Daily Closing record split: cash in drawer and online.
+  /// 0/0 when no closing was recorded for [day].
+  final double closingCashAmount;
+  final double closingOnlineAmount;
+
+  /// The closing day's unified day model ([DashboardDayTotals]): the
+  /// card headline (TOTAL SALE) and its breakdown read this, so the
+  /// headline and the hero can never disagree — the hero reads the
+  /// same model for its own day. Null only when the stream could not
+  /// build it; the card then falls back to [netSales].
+  final DashboardDayTotals? totals;
+
+  const LatestClosingSnapshot({
+    required this.day,
+    required this.summary,
+    required this.netSales,
+    required this.revenueByPaymentMethod,
+    this.closingCashAmount = 0.0,
+    this.closingOnlineAmount = 0.0,
+    this.totals,
+  });
+}
+
 /// The effective Daily Cash day of a vendor payment record: its
 /// timestamp day, always. The v2.7.28 day-shift for 'Cash (Previous
 /// Day)' payments is GONE for outflows (v2.7.44): saved-cash
