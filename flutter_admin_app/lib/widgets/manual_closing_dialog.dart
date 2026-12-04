@@ -452,6 +452,10 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
         onlineAmount: online,
         notes: notes.isNotEmpty ? notes : null,
       );
+      // Phase 4: saveDailyClosing announces the save to the backup
+      // scheduler itself, which fires one silent Drive backup
+      // (one-hour debounce, fire-and-forget). Nothing is awaited
+      // here: the save must never wait on a backup.
 
       if (!mounted) return;
       Navigator.pop(context);

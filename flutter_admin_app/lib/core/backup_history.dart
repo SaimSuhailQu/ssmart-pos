@@ -141,19 +141,124 @@ List<BackupChange> diffManifests(
 /// A downloaded snapshot file, parsed and validated. [data] is the
 /// whole-dataset map exactly as stored — nodes outside the backup
 /// allowlist are preserved here; the restore screen filters them out
-/// before writing anything.
+/// before writing anything. [format] is the snapshot format version
+/// the file declared (1 is the only version this app writes or
+/// restores); it is kept so the pre-restore validator can re-check
+/// the schema version on a snapshot object built anywhere, not only
+/// straight from the parser.
 class ParsedBackupSnapshot {
   final Map<String, dynamic> data;
   final DateTime? exportedAt;
   final String? trigger;
   final int recordCount;
+  final int format;
 
   const ParsedBackupSnapshot({
     required this.data,
     required this.exportedAt,
     required this.trigger,
     required this.recordCount,
+    required this.format,
   });
+}
+
+/// Nodes that must carry the shop's records for a snapshot to be
+/// restorable. A snapshot with none of these — no sales, no products,
+/// no customers, no khata — is an empty file: restoring it would
+/// empty the shop. Other nodes (expenses, vendors, closings) are
+/// legitimately empty on a real shop, so they are not core.
+const Set<String> restoreCoreNodes = <String>{
+  'sales',
+  'products',
+  'customers',
+  'customer_khata',
+};
+
+/// Records held by the core nodes of [data]: each entry of a map node
+/// is one record, each non-null item of a list node is one record.
+/// Missing, null, and empty nodes count as zero.
+int countRestoreCoreRecords(Map<String, dynamic> data) {
+  var total = 0;
+  for (final node in restoreCoreNodes) {
+    final value = data[node];
+    if (value is Map) {
+      total += value.length;
+    } else if (value is List) {
+      total += value.where((x) => x != null).length;
+    }
+  }
+  return total;
+}
+
+/// Pre-restore gate (Phase 4): a snapshot may overwrite live data
+/// only if its schema version is the one this app restores and its
+/// core tables are non-empty. Throws [DriveBackupException] with a
+/// plain-words message on either failure — the caller refuses the
+/// restore and leaves live data untouched. The format check is
+/// repeated here even though the parser also checks it, so a
+/// snapshot object built by any path is gated the same way. A core
+/// node holding a non-null scalar (neither map nor list) is also
+/// refused: no node this app writes has that shape, so the file is
+/// damaged or foreign.
+void validateRestoreSnapshot(ParsedBackupSnapshot snapshot) {
+  if (snapshot.format != 1) {
+    throw const DriveBackupException(
+      'That backup is from a format this version cannot restore. '
+      'Update the app and try again.',
+      code: 'unsupported-format',
+    );
+  }
+  for (final node in restoreCoreNodes) {
+    final value = snapshot.data[node];
+    if (value != null && value is! Map && value is! List) {
+      throw DriveBackupException(
+        'That backup file is damaged: the $node section is not a list '
+        'of records.',
+        code: 'invalid-snapshot',
+      );
+    }
+  }
+  if (countRestoreCoreRecords(snapshot.data) == 0) {
+    throw const DriveBackupException(
+      'That backup has no shop records in it — no sales, products, '
+      'customers or khata. Restoring it would empty the shop, so it '
+      'was refused. Nothing was changed.',
+      code: 'empty-backup',
+    );
+  }
+}
+
+/// The payload of a local pre-restore safety snapshot: the same
+/// whole-dataset shape the Drive uploader writes (same `app`,
+/// `format`, and `data`), marked with the `pre-restore` trigger so
+/// it is never mistaken for a routine backup. No backup-format
+/// change: the file is readable by the same parser a Drive snapshot
+/// is. The shape is unit-tested (only `exported_at` varies); the file
+/// write itself is [writePreRestoreSafetySnapshot].
+Map<String, dynamic> buildSafetySnapshotPayload(
+  Map<String, dynamic> data,
+) => <String, dynamic>{
+      'app': 'SSmart POS',
+      'format': 1,
+      'source': 'phone',
+      'trigger': 'pre-restore',
+      'exported_at': DateTime.now().toIso8601String(),
+      'data': data,
+    };
+
+/// Writes one local pre-restore safety snapshot: the current shop
+/// data, saved to the app documents directory before a restore
+/// overwrites anything. One fixed file name, overwritten on each
+/// restore — the file that matters is always the state just before
+/// the latest restore. Throws on IO failure: the caller must refuse
+/// the restore rather than overwrite live data with no safety copy.
+/// Best-effort is not enough here; a restore with no safety snapshot
+/// is a restore that cannot be undone.
+Future<File> writePreRestoreSafetySnapshot(String jsonText) async {
+  final dir = await getApplicationDocumentsDirectory();
+  final file = File('${dir.path}/pre_restore_safety_snapshot.json');
+  await file.writeAsString(jsonText);
+  return file;
 }
 
 /// Counts records the same way the backup uploader does: each entry
@@ -238,12 +343,13 @@ ParsedBackupSnapshot parseBackupSnapshot(String jsonText) {
     exportedAt: exportedAt,
     trigger: trigger,
     recordCount: countBackupRecords(data),
+    format: 1,
   );
 }
 
 class BackupHistoryEntry {
   final DateTime occurredAt;
-  final String trigger; // 'manual', 'sale', or 'nightly'
+  final String trigger; // 'manual', 'sale', 'nightly', or 'closing'
   final String fileName;
   final int recordCount;
   final bool isFirst;

@@ -2694,6 +2694,15 @@ class FirebaseService {
     );
 
     await _database.ref('${FirebasePaths.dailyClosings}/$closingId').set(model.toJson());
+    // The closing is saved: announce it to the debounced auto-backup
+    // scheduler (Phase 4). Never throws into the closing flow, and
+    // the scheduler runs the backup fire-and-forget, so saving can
+    // never block or fail because a backup failed or the device is
+    // offline. Deletes deliberately do not announce: removing a
+    // closing is not a day's work worth snapshotting on its own.
+    try {
+      BackupTriggerBus.onClosingSaved?.call();
+    } catch (_) {}
     return model;
   }
 

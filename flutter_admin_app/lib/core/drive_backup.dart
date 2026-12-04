@@ -26,7 +26,8 @@ import 'package:ssmart_pos_admin/services/firebase_service.dart';
 /// that survives a bad sync or a bad cloud write.
 ///
 /// Two ways to run: one tap ("Back up now"), and automatic — a
-/// debounced run after every sale plus one run a day when the app is
+/// debounced run after every sale, a run after a Daily Closing is
+/// saved (one-hour debounce), plus one run a day when the app is
 /// opened. Automatic runs NEVER prompt: they use only a Drive
 /// permission granted earlier, silently skipping when there is none,
 /// so the first manual backup is what switches auto-backup on. The
@@ -83,12 +84,23 @@ List<DriveBackupFile> selectDriveFilesToDelete(
 /// crash the screen or block a backup. The last failure is recorded
 /// too, so the dashboard strip can say the backup failed instead of
 /// silently showing an old success.
+///
+/// [statusChanged] bumps on every recorded outcome (success or
+/// failure): the dashboard header listens to it and reloads the
+/// stored status, so the header backup time updates when a silent
+/// automatic backup completes instead of waiting for the next
+/// rebuild. The value itself carries no meaning — only changes do.
 class DriveBackupStatus {
   static const String _lastOkKey = 'sspos_drive_backup_last_ok';
   static const String _lastFileKey = 'sspos_drive_backup_last_file';
   static const String _lastFailKey = 'sspos_drive_backup_last_fail';
   static const String _lastFailMsgKey = 'sspos_drive_backup_last_fail_msg';
   static final _storage = FlutterSecureStorage();
+
+  /// Bumped after every [saveSuccess] / [recordFailure], even when
+  /// the storage write itself fails: the header must refresh to
+  /// whatever state the store actually holds.
+  static final ValueNotifier<int> statusChanged = ValueNotifier<int>(0);
 
   final DateTime? lastSuccess;
   final String? lastFileName;
@@ -131,6 +143,8 @@ class DriveBackupStatus {
       await _storage.write(key: _lastFileKey, value: fileName);
     } catch (_) {
       // Best-effort only; the upload already succeeded.
+    } finally {
+      statusChanged.value++;
     }
   }
 
@@ -143,6 +157,8 @@ class DriveBackupStatus {
       await _storage.write(key: _lastFailMsgKey, value: message);
     } catch (_) {
       // Best-effort only.
+    } finally {
+      statusChanged.value++;
     }
   }
 }
@@ -197,6 +213,31 @@ class DriveBackupService {
       return null;
     } catch (_) {
       return null;
+    }
+  }
+
+  /// Local pre-restore safety snapshot (Phase 4): saves the
+  /// current shop data to a file on this phone, in the same payload
+  /// shape as a Drive snapshot, before a restore overwrites anything.
+  /// Returns the file path. Throws [DriveBackupException] when the
+  /// data cannot be read or the file cannot be written — the restore
+  /// caller must refuse the restore then, leaving live data
+  /// untouched. This is in addition to the Drive safety backup the
+  /// restore screen already takes: the local copy is the way back
+  /// when Drive is unreachable or its sign-in fails.
+  static Future<String> savePreRestoreSafetySnapshot(
+    FirebaseService service,
+  ) async {
+    final data = await _snapshotData(service);
+    final payload = buildSafetySnapshotPayload(data);
+    try {
+      final file = await writePreRestoreSafetySnapshot(jsonEncode(payload));
+      return file.path;
+    } catch (e) {
+      throw DriveBackupException(
+        'Could not save a safety copy of the current data: $e',
+        code: 'safety-snapshot-failed',
+      );
     }
   }
 
@@ -264,7 +305,11 @@ class DriveBackupService {
   /// Downloads one snapshot file and validates it. Same token
   /// strategy as [listDriveSnapshots]. Returns the parsed snapshot;
   /// throws [DriveBackupException] with a plain-words message when
-  /// the download fails or the file is not a valid SSmart POS backup.
+  /// the download fails, the file is not a valid SSmart POS backup,
+  /// or the pre-restore gate refuses it (unsupported format, or no
+  /// shop records in its core tables). Refusal happens here, before
+  /// any confirmation dialog or write: a refused file never reaches
+  /// the restore step.
   static Future<ParsedBackupSnapshot> downloadDriveSnapshot(
     String fileId,
   ) async {
@@ -290,7 +335,9 @@ class DriveBackupService {
         code: 'drive-download-failed',
       );
     }
-    return parseBackupSnapshot(response.body);
+    final parsed = parseBackupSnapshot(response.body);
+    validateRestoreSnapshot(parsed);
+    return parsed;
   }
 
   /// Token for read-only Drive flows (list/download): prefer the

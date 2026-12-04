@@ -48,7 +48,21 @@ class HeaderStatusCluster extends StatelessWidget {
       stream: service.connectionStatusStream,
       builder: (context, snapshot) {
         final status = snapshot.data ?? ConnectionStatus.connecting;
-        return FutureBuilder<DriveBackupStatus>(
+        // Re-load the stored backup status whenever a backup outcome
+        // is recorded (DriveBackupStatus.statusChanged bumps on every
+        // success and failure, including silent automatic runs), so
+        // the header backup time updates when a backup completes
+        // instead of waiting for the next dashboard rebuild.
+        return ValueListenableBuilder<int>(
+          valueListenable: DriveBackupStatus.statusChanged,
+          builder: (context, _, _) => _statusFuture(status, service),
+        );
+      },
+    );
+  }
+
+  Widget _statusFuture(ConnectionStatus status, FirebaseService service) {
+    return FutureBuilder<DriveBackupStatus>(
           future: DriveBackupStatus.load(),
           builder: (context, backupSnapshot) {
             final backup = backupSnapshot.data;
@@ -81,8 +95,6 @@ class HeaderStatusCluster extends StatelessWidget {
             );
           },
         );
-      },
-    );
   }
 
   /// Hairline divider between cluster items (the pill's divider style).
@@ -369,7 +381,8 @@ class HeaderStatusCluster extends StatelessWidget {
                 ),
                 const SizedBox(height: 8),
                 const Text(
-                  'Automatic backup runs after each sale and once a day.',
+                  'Automatic backup runs after each sale, after a '
+                  'Daily Closing is saved, and once a day.',
                   style: TextStyle(
                     color: GraphiteTheme.slate,
                     fontSize: 12,

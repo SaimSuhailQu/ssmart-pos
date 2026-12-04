@@ -175,8 +175,9 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
           '${snapshot.trigger == null ? '' : ' • ${_triggerLabel(snapshot.trigger!)}'}\n\n'
           'This replaces your current shop data — sales, customers, '
           'khata and everything else — with this snapshot. A safety '
-          'backup of the current data is saved to Drive first, so '
-          'this restore can itself be undone.',
+          'copy of the current data is saved on this phone first, and '
+          'a safety backup is saved to Drive too, so this restore can '
+          'itself be undone.',
         ),
         actions: [
           TextButton(
@@ -197,11 +198,16 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
     await _performRestore(firebaseService, database, snapshot, file);
   }
 
-  /// Safety backup first (the restore aborts if it fails), then each
-  /// allowlisted node is written to the REAL namespace, then the
-  /// service rebinds so every collection re-reads the restored data.
-  /// A failure part-way through the writes is reported honestly: the
-  /// safety backup saved just before is the way back.
+  /// Safety order (Phase 4): the snapshot is validated first
+  /// (schema version + non-empty core tables — a refused file never
+  /// reaches a write), then a local pre-restore safety snapshot of
+  /// the CURRENT data is saved on this phone, then the Drive safety
+  /// backup. The restore aborts if any of those steps fails, with
+  /// live data untouched. Only then is each allowlisted node written
+  /// to the REAL namespace, and the service rebinds so every
+  /// collection re-reads the restored data. A failure part-way
+  /// through the writes is reported honestly: the safety snapshots
+  /// saved just before are the way back.
   Future<void> _performRestore(
     FirebaseService firebaseService,
     FirebaseDatabase database,
@@ -211,6 +217,27 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
     if (_restoring) return;
     setState(() => _restoring = true);
     try {
+      try {
+        validateRestoreSnapshot(snapshot);
+      } on DriveBackupException catch (e) {
+        if (!mounted) return;
+        _showError(
+          'Restore refused: ${e.message} Nothing was changed.',
+        );
+        return;
+      }
+      try {
+        await DriveBackupService.savePreRestoreSafetySnapshot(
+          firebaseService,
+        );
+      } catch (e) {
+        if (!mounted) return;
+        _showError(
+          'Restore cancelled: a safety copy of the current data '
+          'could not be saved ($e). Nothing was changed.',
+        );
+        return;
+      }
       try {
         await DriveBackupService.backupNow(firebaseService);
       } on DriveBackupException catch (e) {
@@ -236,9 +263,9 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
         if (!mounted) return;
         _showError(
           'Restore stopped after $wroteSections of $totalSections '
-          'sections. A safety backup was saved to Drive just before '
-          'this restore — restore that file to get your previous '
-          'data back.',
+          'sections. A safety copy was saved on this phone and a '
+          'safety backup was saved to Drive just before this restore '
+          '— restore that Drive file to get your previous data back.',
         );
         return;
       }
@@ -264,6 +291,7 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
   String _triggerLabel(String trigger) => switch (trigger) {
         'sale' => 'After sale',
         'nightly' => 'Daily',
+        'closing' => 'Daily closing',
         _ => 'Manual',
       };
 
@@ -342,9 +370,10 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
             ),
             const SizedBox(height: 20),
             Text(
-              'Automatic backups run after each sale and once a day '
-              'when the app is opened, once you have backed up manually '
-              'at least once. Change that in Settings.',
+              'Automatic backups run after each sale, after a Daily '
+              'Closing is saved, and once a day when the app is opened, '
+              'once you have backed up manually at least once. Change '
+              'that in Settings.',
               style: AppTheme.bodySmall,
             ),
             const SizedBox(height: 24),
@@ -377,8 +406,9 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
             if (!inDemo) ...[
               Text(
                 'Replace the current shop data with a snapshot saved '
-                'in Drive. A safety backup is saved first, so a '
-                'restore can itself be undone.',
+                'in Drive. A safety copy is saved on this phone and a '
+                'safety backup is saved to Drive first, so a restore '
+                'can itself be undone.',
                 style: AppTheme.bodySmall,
               ),
               const SizedBox(height: 12),
@@ -443,6 +473,7 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
     final triggerLabel = switch (entry.trigger) {
       'sale' => 'After sale',
       'nightly' => 'Daily',
+      'closing' => 'Daily closing',
       _ => 'Manual',
     };
     final detail = entry.isFirst
