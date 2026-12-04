@@ -1043,7 +1043,9 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
     // as before); a picked past date goes through as the book date.
     final now = DateTime.now();
     DateTime entryDate = DateTime(now.year, now.month, now.day);
-    DateTime? get bookDate {
+    // Today stays null at save time (now-stamp, as before); a picked
+    // past date goes through as the book date.
+    DateTime? bookDate() {
       final today = DateTime(now.year, now.month, now.day);
       return entryDate == today ? null : entryDate;
     }
@@ -1538,7 +1540,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                             customerName: customer.name,
                             customerPhone: customer.phone,
                             khataNotes: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
-                            entryDate: bookDate,
+                            entryDate: bookDate(),
                           );
                           if (!context.mounted) return;
                           if (result.khataError != null) {
@@ -1580,7 +1582,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           type: type,
                           paymentMethod: paymentMethod,
                           notes: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
-                          entryDate: bookDate,
+                          entryDate: bookDate(),
                         );
                       } catch (e) {
                         if (!context.mounted) return;
