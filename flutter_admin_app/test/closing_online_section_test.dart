@@ -129,6 +129,6 @@ void main() {
       find.text(negativeExpectedCaption(online: true)),
       findsOneWidget,
     );
-    expect(find.text('Rs. -130'), findsOneWidget);
+    expect(find.text('-Rs. 130'), findsOneWidget);
   });
 }

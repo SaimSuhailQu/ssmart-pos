@@ -8,13 +8,19 @@ import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
 /// Noir Graphite weekly chart: platinum-gradient bars on dark glass, today's
 /// bar in solid white with a glow. Monochrome tooltips.
 ///
+/// [dailyRevenue] MUST come from [weeklyChartRevenue] — the unified
+/// day engine ([DayAccounting.totalSale]) shared with the hero card —
+/// so the LAST 7 DAYS header total and every bar include the unbilled
+/// sales recovered from each day's Daily Closing count. Never feed
+/// this widget the sales-only [DashboardMetrics.dailyRevenue].
+///
 /// Gestures: tap / drag across bars — each touched bar gives a selection
 /// haptic and shows its day + revenue in a platinum tooltip.
 class GraphiteSalesChart extends StatefulWidget {
   final List<DailyRevenue> dailyRevenue;
 
   /// One plain-English line under the chart, computed by the caller
-  /// from the sales on the wire (see weekSummaryLine) — e.g. "In the
+  /// from the same unified engine (see weekSummaryLine) — e.g. "In the
   /// last 7 days you sold Rs. X, Rs. Y more than the 7 days before."
   /// Empty hides the line.
   final String summaryLine;

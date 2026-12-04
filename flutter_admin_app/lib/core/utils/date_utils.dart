@@ -166,27 +166,50 @@ class AppDateUtils {
 
   /// Format currency amount — the app's ONE money formatter. Every
   /// screen amount goes through here so the readout is always
-  /// "Rs. 1,234.56": the Rs. symbol, 2 decimals, thousands separators,
-  /// matching the unified bill. Callers must not hand-roll
-  /// 'PKR ...' / 'Rs. ...' / toStringAsFixed(0) displays.
-  /// Example: "Rs. 1,234.56"
+  /// "Rs. 1,234": the Rs. symbol, thousands separators, and decimals
+  /// ONLY when fractional paisa are non-zero ("Rs. 1,234.56"). Whole
+  /// rupees never carry a trailing ".00". A negative amount puts the
+  /// minus BEFORE the symbol: "-Rs. 4,650", never "Rs. -4,650".
+  /// Callers must not hand-roll 'PKR ...' / 'Rs. ...' /
+  /// toStringAsFixed(0) displays.
+  /// Example: "Rs. 1,234", "Rs. 1,234.56", "-Rs. 4,650"
   static String formatCurrency(double amount, {String symbol = 'Rs.'}) {
-    // NumberFormat concatenates the symbol directly ("PKR0.00"); always
-    // separate it with a space for a professional readout.
-    final spacedSymbol = symbol.endsWith(' ') ? symbol : '$symbol ';
-    final formatter = NumberFormat.currency(
-      symbol: spacedSymbol,
-      decimalDigits: 2,
-      locale: 'en_PK',
-    );
-    return formatter.format(amount);
+    final parts = _signedMoneyParts(amount);
+    // NumberFormat concatenates the symbol directly ("PKR0"); always
+    // separate it with a space for a professional readout. An empty
+    // symbol renders the bare signed number.
+    final spacedSymbol = symbol.trim().isEmpty
+        ? ''
+        : (symbol.endsWith(' ') ? symbol : '$symbol ');
+    final sign = parts.negative ? '-' : '';
+    return '$sign$spacedSymbol${parts.number}';
   }
 
   /// The number half of [formatCurrency], for hero cards that render
-  /// the symbol in its own smaller Text: "1,234.56" (2 decimals,
-  /// thousands separators, no symbol).
+  /// the symbol in its own smaller Text: "1,234" (whole rupees) or
+  /// "1,234.56" when paisa are present; the sign stays with the
+  /// number: "-4,650".
   static String formatAmount(double amount) {
-    return NumberFormat('#,##0.00', 'en_PK').format(amount);
+    final parts = _signedMoneyParts(amount);
+    return '${parts.negative ? '-' : ''}${parts.number}';
+  }
+
+  /// The shared money-number core: [amount] rounded to integer paisa,
+  /// split into its sign and its absolute grouped number string.
+  /// Decimals appear only when the paisa part is non-zero, so whole
+  /// rupees never render ".00". Non-finite amounts settle to zero
+  /// rather than rendering "NaN"/"Infinity" on a shop screen.
+  static ({bool negative, String number}) _signedMoneyParts(double amount) {
+    final safe = amount.isFinite ? amount : 0.0;
+    final minor = (safe * 100).round();
+    final absMinor = minor.abs();
+    final whole = absMinor ~/ 100;
+    final paisa = absMinor % 100;
+    final grouped = NumberFormat('#,##0', 'en_PK').format(whole);
+    final number = paisa == 0
+        ? grouped
+        : '$grouped.${paisa.toString().padLeft(2, '0')}';
+    return (negative: minor < 0, number: number);
   }
 
   /// Format number with commas

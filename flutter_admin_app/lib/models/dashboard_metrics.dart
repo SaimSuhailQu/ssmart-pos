@@ -281,25 +281,81 @@ List<TotalSaleHistoryRow> totalSaleHistory({
   return rows;
 }
 
-/// One plain-English line under the weekly chart, computed from the
-/// sales on the wire — never hardcoded. Compares the last 7 days with
-/// the 7 days before them when that older window has any sales on
-/// record (with the 8-day dashboard window it usually does not, and
-/// the line then simply states the 7-day total).
-String weekSummaryLine(List<Sale> sales, DateTime now) {
+/// The LAST 7 DAYS chart rows (oldest first, today last), built from
+/// the EXACT same unified day engine as the hero card:
+/// [dashboardDayTotals] → [DayAccounting.totalSale] for each of the
+/// last [days] calendar days. The chart's header total is the sum of
+/// these rows, so it can never disagree with the hero engine — in
+/// particular, a day whose only sales are the unbilled sales
+/// recovered from its Daily Closing count still bars at its full
+/// unified total, where the old sales-only summation
+/// ([DashboardMetrics._calculateDailyRevenue], summing [Sale.total])
+/// barred it at the recorded bills only. Pure: no streams, no
+/// Firebase. Days with nothing to show still get a zero row, so the
+/// chart keeps one bar per day.
+List<DailyRevenue> weeklyChartRevenue({
+  required DateTime now,
+  required List<Sale> sales,
+  required List<ExpenseModel> expenses,
+  required List<PurchaseOrderModel> orders,
+  required List<KhataCashEntry> khata,
+  required List<DailyClosingModel> closings,
+  int days = 7,
+}) {
   final today = DateTime(now.year, now.month, now.day);
-  var thisWeek = 0.0;
-  var prevWeek = 0.0;
-  for (final s in sales) {
-    final d = cashFlowDay(s.timestamp);
-    if (d == null) continue;
-    final daysAgo = today.difference(d).inDays;
-    if (daysAgo >= 0 && daysAgo < 7) {
-      thisWeek += s.total;
-    } else if (daysAgo >= 7 && daysAgo < 14) {
-      prevWeek += s.total;
-    }
+  final rows = <DailyRevenue>[];
+  for (var i = days - 1; i >= 0; i--) {
+    final day = today.subtract(Duration(days: i));
+    final totals = dashboardDayTotals(
+      day: day,
+      sales: sales,
+      expenses: expenses,
+      orders: orders,
+      khata: khata,
+      closings: closings,
+    );
+    rows.add(DailyRevenue(date: day, revenue: totals.totalSale));
   }
+  return rows;
+}
+
+/// One plain-English line under the weekly chart, computed from the
+/// SAME unified day engine as the hero and the chart rows above —
+/// never hardcoded, never a separate sales-only summation. Compares
+/// the last 7 days with the 7 days before them when that older
+/// window has any sales on record (with the 8-day dashboard window
+/// it usually does not, and the line then simply states the 7-day
+/// total). The non-sales inputs default to empty for callers that
+/// only have sales; the dashboard passes the full inputs so the
+/// stated total matches the chart header total exactly, unbilled
+/// closings included.
+String weekSummaryLine(
+  List<Sale> sales,
+  DateTime now, {
+  List<ExpenseModel> expenses = const [],
+  List<PurchaseOrderModel> orders = const [],
+  List<KhataCashEntry> khata = const [],
+  List<DailyClosingModel> closings = const [],
+}) {
+  final today = DateTime(now.year, now.month, now.day);
+  double windowTotal(int startAgo, int endAgoExclusive) {
+    var sum = 0.0;
+    for (var ago = startAgo; ago < endAgoExclusive; ago++) {
+      final day = today.subtract(Duration(days: ago));
+      sum += dashboardDayTotals(
+        day: day,
+        sales: sales,
+        expenses: expenses,
+        orders: orders,
+        khata: khata,
+        closings: closings,
+      ).totalSale;
+    }
+    return sum;
+  }
+
+  final thisWeek = windowTotal(0, 7);
+  final prevWeek = windowTotal(7, 14);
   final week = AppDateUtils.formatCurrency(thisWeek);
   if (prevWeek <= 0) {
     if (thisWeek <= 0) return 'No sales in the last 7 days.';
@@ -334,7 +390,12 @@ class DashboardMetrics {
     DateTime? calculatedAt,
   }) : calculatedAt = calculatedAt ?? DateTime.now();
 
-  /// Calculate metrics from a list of sales
+  /// Calculate metrics from a list of sales. NOTE: [dailyRevenue]
+  /// here is a sales-only summation (recorded [Sale.total] per day)
+  /// and must NOT feed the dashboard chart or the LAST 7 DAYS total:
+  /// those read [weeklyChartRevenue], the unified-engine rows, so
+  /// unbilled closing sales are included. This factory stays for
+  /// bill counts, averages and payment-method splits only.
   factory DashboardMetrics.fromSales(List<Sale> sales, {int daysHistory = 7}) {
     if (sales.isEmpty) {
       return DashboardMetrics(

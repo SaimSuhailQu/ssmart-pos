@@ -561,14 +561,33 @@ class _DashboardScreenState extends State<DashboardScreen>
                         return _buildLoadingSkeleton();
                       }
                       final inputs = inputsSnapshot.data!;
+                      final now = DateTime.now();
                       final todaysMetrics =
                           DashboardMetrics.todayFromSales(allSales);
-                      final weekMetrics = DashboardMetrics.fromSales(
+                      // The chart rows and the week summary line read
+                      // the SAME unified day engine as the hero
+                      // (weeklyChartRevenue / weekSummaryLine), never
+                      // the sales-only DashboardMetrics summation, so
+                      // the LAST 7 DAYS total includes unbilled
+                      // closing sales exactly as the hero does.
+                      final weeklyRevenue = weeklyChartRevenue(
+                        now: now,
+                        sales: allSales,
+                        expenses: inputs.expenses,
+                        orders: inputs.orders,
+                        khata: inputs.khata,
+                        closings: inputs.closings,
+                        days: AppConstants.chartDaysHistory,
+                      );
+                      final weekSummary = weekSummaryLine(
                         allSales,
-                        daysHistory: AppConstants.chartDaysHistory,
+                        now,
+                        expenses: inputs.expenses,
+                        orders: inputs.orders,
+                        khata: inputs.khata,
+                        closings: inputs.closings,
                       );
                       final dayStats = _dayStats(allSales);
-                      final now = DateTime.now();
                       final today = DateTime(now.year, now.month, now.day);
                       final yesterday = today.subtract(
                         const Duration(days: 1),
@@ -602,9 +621,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                       );
                       return _buildDashboardContent(
                         todaysMetrics: todaysMetrics,
-                        weekMetrics: weekMetrics,
+                        weeklyRevenue: weeklyRevenue,
+                        weekSummary: weekSummary,
                         hourlyRevenue: dayStats.hourly,
-                        allSales: allSales,
                         todayTotals: todayTotals,
                         yesterdayTotals: yesterdayTotals,
                         historyRows: historyRows,
@@ -847,9 +866,9 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   Widget _buildDashboardContent({
     required DashboardMetrics todaysMetrics,
-    required DashboardMetrics weekMetrics,
+    required List<DailyRevenue> weeklyRevenue,
+    required String weekSummary,
     required List<double> hourlyRevenue,
-    required List<Sale> allSales,
     required DashboardDayTotals todayTotals,
     required DashboardDayTotals yesterdayTotals,
     required List<TotalSaleHistoryRow> historyRows,
@@ -1031,8 +1050,17 @@ class _DashboardScreenState extends State<DashboardScreen>
               repeatKey: _refreshCycle,
               child: GraphiteHeroCard(
                 revenue: todayTotals.totalSale,
-                orderCount: todaysMetrics.transactionCount,
-                averageOrder: todaysMetrics.averageTransactionValue,
+                // Bill count from today's bills; the average is the
+                // unified Total Sale spread over those bills (not
+                // the recorded-bills-only average), so the footer
+                // can never disagree with the hero number on a day
+                // with unbilled closing sales. The card rounds the
+                // average to whole rupees for display.
+                billCount: todaysMetrics.transactionCount,
+                averageBill: todaysMetrics.transactionCount > 0
+                    ? todayTotals.totalSale /
+                        todaysMetrics.transactionCount
+                    : 0,
                 deltaPct: deltaPct,
                 dateLabel: dateLabel,
                 hourlyRevenue: hourlyRevenue,
@@ -1063,7 +1091,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   GraphiteTheme.sectionHeader(
                     'Performance',
                     trailing: Text(
-                      '${todaysMetrics.transactionCount} orders',
+                      '${todaysMetrics.transactionCount} bills',
                       style: GraphiteTheme.deltaUp.copyWith(
                         color: GraphiteTheme.platinum,
                       ),
@@ -1172,8 +1200,8 @@ class _DashboardScreenState extends State<DashboardScreen>
               delay: const Duration(milliseconds: 210),
               repeatKey: _refreshCycle,
               child: GraphiteSalesChart(
-                dailyRevenue: weekMetrics.dailyRevenue,
-                summaryLine: weekSummaryLine(allSales, now),
+                dailyRevenue: weeklyRevenue,
+                summaryLine: weekSummary,
               ),
             ),
           ),
@@ -1288,13 +1316,14 @@ class _DashboardScreenState extends State<DashboardScreen>
                         horizontal: 14,
                         vertical: 9,
                       ),
+                      // Solid platinum, never a gradient: the old
+                      // light-to-dark fade put the dark label text
+                      // over the dark right end of the pill, washing
+                      // out the end of "Copy Note". Uniform
+                      // background, uniform contrast across the
+                      // whole label.
                       decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          colors: [
-                            GraphiteTheme.platinumLight,
-                            GraphiteTheme.graphiteDeep,
-                          ],
-                        ),
+                        color: GraphiteTheme.platinumLight,
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: const Row(
@@ -1688,7 +1717,9 @@ class _DashboardScreenState extends State<DashboardScreen>
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
           child: Text(
-            value == null ? '—' : 'Rs. ${_wholeRs(value)}',
+            // The full formatter, not 'Rs. ' + number half: a
+            // negative expected must read "-Rs. …", never "Rs. -…".
+            value == null ? '—' : AppDateUtils.formatCurrency(value),
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w800,

@@ -538,9 +538,9 @@ class FirebaseService {
 
   /// The stream the dashboard listens to. The dashboard only ever shows
   /// today, yesterday, and the last-7-days chart, so a 7-day ts window
-  /// covers everything it displays (weekMetrics is only read for its
-  /// dailyRevenue chart; its totals are never shown). Before the flag
-  /// flips this is the full-history stream, unchanged.
+  /// covers everything it displays (the chart rows are built from the
+  /// unified day engine over these sales plus the closing records).
+  /// Before the flag flips this is the full-history stream, unchanged.
   Stream<List<Sale>> getDashboardSalesStream() {
     if (!SalesTsConfig.backfillComplete) return getSalesStream();
     final now = DateTime.now();

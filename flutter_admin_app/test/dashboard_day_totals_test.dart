@@ -373,8 +373,8 @@ void main() {
       );
       expect(
         line,
-        'In the last 7 days you sold Rs. 17,000.00, '
-        'Rs. 12,000.00 more than the 7 days before.',
+        'In the last 7 days you sold Rs. 17,000, '
+        'Rs. 12,000 more than the 7 days before.',
       );
     });
 
@@ -384,7 +384,7 @@ void main() {
         [_sale(total: 4000, timestamp: '2026-12-03T10:00:00')],
         now,
       );
-      expect(line, 'In the last 7 days you sold Rs. 4,000.00.');
+      expect(line, 'In the last 7 days you sold Rs. 4,000.');
     });
 
     test('empty week says so plainly', () {

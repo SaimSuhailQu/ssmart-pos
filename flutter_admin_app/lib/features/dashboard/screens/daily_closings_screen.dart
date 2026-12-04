@@ -877,7 +877,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                               child: Text(
                                 firstClosing?.notes.isNotEmpty == true
                                     ? firstClosing!.notes
-                                    : 'Cash: ${firstClosing == null ? 'Rs. 0.00' : AppDateUtils.formatCurrency(firstClosing.cashAmount)} • Online: ${firstClosing == null ? 'Rs. 0.00' : AppDateUtils.formatCurrency(firstClosing.onlineAmount)}',
+                                    : 'Cash: ${firstClosing == null ? 'Rs. 0' : AppDateUtils.formatCurrency(firstClosing.cashAmount)} • Online: ${firstClosing == null ? 'Rs. 0' : AppDateUtils.formatCurrency(firstClosing.onlineAmount)}',
                                 style: const TextStyle(color: GraphiteTheme.slate, fontSize: 12),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,

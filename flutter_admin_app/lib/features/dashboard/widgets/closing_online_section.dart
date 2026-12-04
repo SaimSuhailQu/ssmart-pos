@@ -288,7 +288,11 @@ class ClosingOnlineSection extends StatelessWidget {
           fit: BoxFit.scaleDown,
           alignment: Alignment.centerLeft,
           child: Text(
-            value == null ? '—' : 'Rs. ${_wholeRs(value)}',
+            // The full formatter, not 'Rs. ' + number half: a
+            // negative figure must read "-Rs. …", never "Rs. -…".
+            value == null
+                ? '—'
+                : AppDateUtils.formatCurrency(value),
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w800,
@@ -317,7 +321,9 @@ class ClosingOnlineSection extends StatelessWidget {
         ),
         const SizedBox(width: 8),
         Text(
-          'Rs. ${_wholeRs(value)}',
+          // The full formatter, not 'Rs. ' + number half: a negative
+          // balance must read "-Rs. …", never "Rs. -…".
+          AppDateUtils.formatCurrency(value),
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w700,

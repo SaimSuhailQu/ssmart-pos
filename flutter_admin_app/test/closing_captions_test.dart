@@ -184,7 +184,7 @@ void main() {
         findsOneWidget,
       );
       expect(find.text(onlineColumnsCaption), findsOneWidget);
-      final figure = tester.widget<Text>(find.text('Rs. -130'));
+      final figure = tester.widget<Text>(find.text('-Rs. 130'));
       expect(figure.style?.color, GraphiteTheme.danger);
       // Three dividers: above the columns, above the till figures,
       // above the balance rows.

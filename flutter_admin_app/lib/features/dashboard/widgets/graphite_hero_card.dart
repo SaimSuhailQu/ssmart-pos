@@ -18,14 +18,18 @@ import 'package:ssmart_pos_admin/core/widgets/sparkline.dart';
 /// the [ofWhichUdhaar] line directly under it.
 ///
 /// Structure: eyebrow badge → numeral → breakdown → of-which → delta
-/// pill → sparkline → metric trio (bills / avg / date) → long-press hint.
+/// pill → sparkline → metric trio (bills / avg bill / date) → long-press hint.
+/// The footer average is the unified Total Sale over the bill count
+/// (computed by the caller) and is displayed rounded to whole rupees
+/// as "avg bill Rs. X"; the footer shrinks its text rather than
+/// ellipsizing, so the average can never clip mid-number.
 /// Long-press opens the Total Sale history (haptic + callback); the
 /// closing summary is still copied from the Daily Closing card's
 /// Copy Note button.
 class GraphiteHeroCard extends StatefulWidget {
   final double revenue;
-  final int orderCount;
-  final double averageOrder;
+  final int billCount;
+  final double averageBill;
   final double deltaPct; // vs yesterday, e.g. 12.4
   final String dateLabel;
   final List<double> hourlyRevenue; // intraday buckets for the sparkline
@@ -43,8 +47,8 @@ class GraphiteHeroCard extends StatefulWidget {
   const GraphiteHeroCard({
     super.key,
     required this.revenue,
-    required this.orderCount,
-    required this.averageOrder,
+    required this.billCount,
+    required this.averageBill,
     required this.deltaPct,
     required this.dateLabel,
     this.hourlyRevenue = const [],
@@ -323,18 +327,28 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                     decoration: GraphiteTheme.platinumDivider,
                   ),
                   const SizedBox(height: 12),
+                  // Footer: bills count, average bill, date. The
+                  // money metas shrink (FittedBox scale-down) instead
+                  // of ellipsizing, so "avg bill Rs. X" is always
+                  // shown whole; the average is rounded to whole
+                  // rupees here, the display contract for this label.
                   Row(
                     children: [
-                      Flexible(child: _meta('${widget.orderCount}', 'bills')),
+                      Flexible(
+                        flex: 2,
+                        child: _meta('${widget.billCount}', 'bills'),
+                      ),
                       _metaDivider(),
                       Flexible(
+                        flex: 4,
                         child: _meta(
                           'avg bill',
-                          'Rs. ${AppDateUtils.formatAmount(widget.averageOrder)}',
+                          'Rs. ${AppDateUtils.formatAmount((widget.averageBill.isFinite ? widget.averageBill.round() : 0).toDouble())}',
                         ),
                       ),
                       _metaDivider(),
-                      Expanded(
+                      Flexible(
+                        flex: 3,
                         child: Text(
                           widget.dateLabel,
                           textAlign: TextAlign.right,
@@ -438,28 +452,36 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
     );
   }
 
+  /// One footer meta ("13 bills", "avg bill Rs. 12,900"). Never
+  /// ellipsizes: the text scales down to fit its Flexible slot, so
+  /// the full label — the average bill amount in particular — is
+  /// always readable in full, however long the amount is.
   Widget _meta(String bold, String rest) {
-    return RichText(
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      text: TextSpan(
-        children: [
-          TextSpan(
-            text: '$bold ',
-            style: const TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w800,
-              color: GraphiteTheme.ink,
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: RichText(
+        maxLines: 1,
+        softWrap: false,
+        text: TextSpan(
+          children: [
+            TextSpan(
+              text: '$bold ',
+              style: const TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: GraphiteTheme.ink,
+              ),
             ),
-          ),
-          TextSpan(
-            text: rest,
-            style: const TextStyle(
-              fontSize: 11.5,
-              color: GraphiteTheme.slate,
+            TextSpan(
+              text: rest,
+              style: const TextStyle(
+                fontSize: 11.5,
+                color: GraphiteTheme.slate,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

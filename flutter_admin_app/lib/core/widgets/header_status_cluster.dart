@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 import '../drive_backup.dart';
 import '../theme/app_theme.dart';
 import '../theme/graphite_theme.dart';
+import '../utils/backup_status.dart';
 import 'graphite_page_route.dart';
 import 'haptics.dart';
 import '../../features/backup/screens/drive_backup_screen.dart';
@@ -31,7 +32,12 @@ import '../../services/firebase_service.dart';
 ///
 /// The middle item flexes and ellipsizes so the cluster can never
 /// overflow the trailing slot on narrow bars; the connection item never
-/// shrinks.
+/// shrinks. The Drive badge is age-aware (see backup_status.dart):
+/// green only while the last backup is under 24h old, amber at
+/// 24–72h, red when over 72h or when the last attempt failed — a
+/// 4-day-old backup never shows a green checkmark. The sync item
+/// shows a compact age (`Live`, `23m`, `2h`) instead of a clock
+/// time, so it can never clip mid-number.
 class HeaderStatusCluster extends StatelessWidget {
   const HeaderStatusCluster({super.key});
 
@@ -139,20 +145,17 @@ class HeaderStatusCluster extends StatelessWidget {
     );
   }
 
-  /// Middle item: last sync time, muted secondary colour. Same time
-  /// source and same branches as the pill's sync half. The synced
-  /// branch shows ONLY the time (the green dot + "Online" beside it
-  /// already say "synced"): "Synced 23:43" clipped to "Synced 23…"
-  /// in the 200px trailing slot, cutting the informative part.
+  /// Middle item: compact age of the last sync confirmation, muted
+  /// secondary colour. Same time source as the pill's sync half
+  /// ([FirebaseService.lastOnlineAt]); the label is the pure
+  /// [syncAgeLabel] mapping (`Live`, `23m`, `2h`, `3d`), short
+  /// enough that it can never clip in the 200px trailing slot. The
+  /// full "last synced …" wording lives in the sheet below.
   Widget _syncItem(ConnectionStatus status, DateTime? lastOnlineAt) {
-    final String text;
-    if (lastOnlineAt != null) {
-      text = DateFormat('HH:mm').format(lastOnlineAt);
-    } else if (status.isOnline) {
-      text = 'Synced — waiting';
-    } else {
-      text = 'Never synced';
-    }
+    final text = syncAgeLabel(
+      lastOnlineAt: lastOnlineAt,
+      isOnline: status.isOnline,
+    );
     return Text(
       text,
       maxLines: 1,
@@ -165,9 +168,13 @@ class HeaderStatusCluster extends StatelessWidget {
     );
   }
 
-  /// Last item: Drive backup state, compact. Same state branches as the
-  /// pill's backup half (success / failure / never-run / loading); the
-  /// row shows the backup time when there is one, and a short label
+  /// Last item: Drive backup state, compact, age-aware. Same stored
+  /// state as the pill's backup half (last success / last failure /
+  /// never-run / loading); the colour and icon come from the pure
+  /// [backupHealth] mapping, so a backup over 72h old — or one whose
+  /// most recent attempt failed — is red and never carries the green
+  /// checkmark, however recent its last success looks. The row shows
+  /// the backup time when there is a success, and a short label
   /// otherwise — the sheet carries the full wording.
   Widget _driveItem(DriveBackupStatus? backup) {
     if (backup == null) {
@@ -190,23 +197,40 @@ class HeaderStatusCluster extends StatelessWidget {
     }
     final lastOk = backup.lastSuccess;
     final lastFail = backup.lastFailure;
+    final health = backupHealth(
+      lastSuccess: lastOk,
+      lastFailure: lastFail,
+    );
     final Color color;
     final IconData icon;
     final String text;
-    if (lastOk != null) {
-      color = AppTheme.successGreen;
-      icon = CupertinoIcons.checkmark_alt;
-      text = _isToday(lastOk)
-          ? DateFormat('HH:mm').format(lastOk)
-          : DateFormat('d MMM').format(lastOk);
-    } else if (lastFail != null) {
-      color = AppTheme.warningOrange;
-      icon = CupertinoIcons.exclamationmark_triangle_fill;
-      text = 'Failed';
-    } else {
-      color = AppTheme.warningOrange;
-      icon = CupertinoIcons.exclamationmark_triangle_fill;
-      text = 'No backup';
+    switch (health) {
+      case BackupHealth.fresh:
+        color = AppTheme.successGreen;
+        icon = CupertinoIcons.checkmark_alt;
+        text = _isToday(lastOk!)
+            ? DateFormat('HH:mm').format(lastOk)
+            : DateFormat('d MMM').format(lastOk);
+      case BackupHealth.aging:
+        color = AppTheme.warningOrange;
+        icon = CupertinoIcons.clock;
+        text = _isToday(lastOk!)
+            ? DateFormat('HH:mm').format(lastOk)
+            : DateFormat('d MMM').format(lastOk);
+      case BackupHealth.stale:
+        color = GraphiteTheme.danger;
+        icon = CupertinoIcons.exclamationmark_triangle_fill;
+        text = _isToday(lastOk!)
+            ? DateFormat('HH:mm').format(lastOk)
+            : DateFormat('d MMM').format(lastOk);
+      case BackupHealth.failed:
+        color = GraphiteTheme.danger;
+        icon = CupertinoIcons.exclamationmark_triangle_fill;
+        text = 'Failed';
+      case BackupHealth.never:
+        color = AppTheme.warningOrange;
+        icon = CupertinoIcons.exclamationmark_triangle_fill;
+        text = 'No backup';
     }
     return Row(
       mainAxisSize: MainAxisSize.min,
@@ -268,6 +292,10 @@ class HeaderStatusCluster extends StatelessWidget {
     String? failureDetail;
     final lastOk = backup?.lastSuccess;
     final lastFail = backup?.lastFailure;
+    final backupHealthValue = backupHealth(
+      lastSuccess: lastOk,
+      lastFailure: lastFail,
+    );
     if (lastOk != null) {
       backupDetail = 'Last backup ${_formatFull(lastOk)}'
           '${backup?.lastFileName == null ? '' : ' · ${backup!.lastFileName}'}';
@@ -322,15 +350,21 @@ class HeaderStatusCluster extends StatelessWidget {
                 const SizedBox(height: 16),
                 _sheetRow(
                   'DRIVE BACKUP',
-                  lastOk != null
-                      ? 'Backed up'
-                      : lastFail != null
-                          ? 'Failed'
-                          : 'Not run yet',
+                  switch (backupHealthValue) {
+                    BackupHealth.fresh || BackupHealth.aging =>
+                      'Backed up',
+                    BackupHealth.stale => 'Backup stale',
+                    BackupHealth.failed => 'Failed',
+                    BackupHealth.never => 'Not run yet',
+                  },
                   backupDetail,
-                  lastOk != null
-                      ? AppTheme.successGreen
-                      : AppTheme.warningOrange,
+                  switch (backupHealthValue) {
+                    BackupHealth.fresh => AppTheme.successGreen,
+                    BackupHealth.aging || BackupHealth.never =>
+                      AppTheme.warningOrange,
+                    BackupHealth.stale || BackupHealth.failed =>
+                      GraphiteTheme.danger,
+                  },
                   extraDetail: failureDetail,
                 ),
                 const SizedBox(height: 8),
