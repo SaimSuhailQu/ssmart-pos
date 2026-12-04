@@ -33,7 +33,7 @@ void main() {
       );
       expect(
         pktWallClock(DateTime.utc(2026, 12, 5, 2, 30)),
-        DateTime(2026, 12, 5, 7, 30),
+        DateTime.utc(2026, 12, 5, 7, 30),
       );
     });
 

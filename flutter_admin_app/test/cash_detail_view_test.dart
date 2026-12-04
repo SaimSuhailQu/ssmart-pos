@@ -124,7 +124,17 @@ void main() {
           findsOneWidget);
       expect(find.text('Cash Khata Wasool'), findsOneWidget);
       expect(find.text('Total Offline In'), findsOneWidget);
-      expect(find.text('Rs. 1,120'), findsOneWidget);
+      // 'Rs. 1,120' legitimately appears twice: the 12px Total
+      // Offline In total (effectiveCashIn) AND the 22px COUNTED
+      // CLOSING CASH till figure (countedClosing) — two different
+      // figures that are equal only because this fixture sets both
+      // to 1120. Pin both renderings by font size, so neither can
+      // silently duplicate or vanish.
+      expect(find.text('Rs. 1,120'), findsNWidgets(2));
+      final inAndCounted =
+          tester.widgetList<Text>(find.text('Rs. 1,120')).toList();
+      expect(inAndCounted.any((t) => t.style?.fontSize == 12.0), isTrue);
+      expect(inAndCounted.any((t) => t.style?.fontSize == 22.0), isTrue);
       expect(find.text('Vendor payments'), findsOneWidget);
       expect(find.text('Expenses'), findsOneWidget);
       expect(find.text('Udhaar out'), findsOneWidget);

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/features/vendors/widgets/vendor_po_details_sheet.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
+import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
@@ -19,6 +20,13 @@ class _FakeFirebaseService implements FirebaseService {
   @override
   Stream<List<DailyClosingModel>> getDailyClosingsStream() =>
       Stream.value(const []);
+
+  @override
+  Stream<List<Product>> getProductsStream() =>
+      Stream.value(const <Product>[]);
+
+  @override
+  List<Product>? get cachedProducts => const <Product>[];
 }
 
 PurchaseOrderModel _po({int entryCount = 3}) {
@@ -63,18 +71,27 @@ Future<void> _pumpSheet(
   int entryCount = 3,
 }) {
   return tester.pumpWidget(
-    MaterialApp(
-      // Scaffold supplies the Material ancestor the sheet's ink
-      // buttons need (in production the bottom-sheet route does).
-      home: Scaffold(
-        body: MediaQuery(
-          data: MediaQueryData(
-            size: const Size(400, 800),
-            viewInsets: EdgeInsets.only(bottom: keyboardHeight),
-          ),
-          child: VendorPODetailsSheet(
-            po: _po(entryCount: entryCount),
-            onEdit: ({bool passwordGated = false}) {},
+    // The provider wraps MaterialApp, not the home scaffold: the
+    // sheet's cost-guard section reads FirebaseService in initState,
+    // and a provider inside `home:` would still be an ancestor here
+    // — but wrapping outside matches the bottom-sheet route group
+    // below and the production tree in main.dart, so the sheet
+    // always sees the service at pump time.
+    Provider<FirebaseService>.value(
+      value: _FakeFirebaseService(),
+      child: MaterialApp(
+        // Scaffold supplies the Material ancestor the sheet's ink
+        // buttons need (in production the bottom-sheet route does).
+        home: Scaffold(
+          body: MediaQuery(
+            data: MediaQueryData(
+              size: const Size(400, 800),
+              viewInsets: EdgeInsets.only(bottom: keyboardHeight),
+            ),
+            child: VendorPODetailsSheet(
+              po: _po(entryCount: entryCount),
+              onEdit: ({bool passwordGated = false}) {},
+            ),
           ),
         ),
       ),

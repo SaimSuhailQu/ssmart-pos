@@ -104,6 +104,47 @@ class CommandParser {
     'utilities', 'chaai', 'chai', 'bijli', 'gas'
   };
 
+  /// Fillers allowed after the amount in step 2 (the same words
+  /// [_stripKeywords] strips as noise: postpositions and verb tails).
+  /// Kept in sync with that list by hand — if a filler is added
+  /// there, add it here too, or verb-after-amount phrasings using
+  /// it will stay unknown.
+  static const _tailFillers = {
+    'paisay', 'paisa', 'rupees', 'rupee', 'hua', 'hue', 'gaya', 'gayi',
+    'kiya', 'kar', 'hai', 'ko', 'ka', 'ki', 'se', 'ne',
+  };
+
+  /// Step-2 amount pattern: the amount, then optionally a tail of
+  /// ONLY known words (action words + the fillers above), e.g.
+  /// 'jamshad ko 500 dena', 'jamshad ko 2.5k udhaar diya'. A tail
+  /// containing any other word does not match at all, so the input
+  /// stays unknown instead of mis-parsing ('jamshad 500 xyz' is
+  /// still unknown). Group 1 = digits, group 3 = the k/rs/rps//-
+  /// suffix, group 4 = the tail (null when absent).
+  static final RegExp _amountPattern = _buildAmountPattern();
+
+  static RegExp _buildAmountPattern() {
+    final words = <String>{
+      ...loanWords,
+      ...wasoolWords,
+      ...orderWords,
+      ...billWords,
+      ...expenseWords,
+      ..._tailFillers,
+    }.map(RegExp.escape).toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    // Longest first so the two-word phrase 'payment received'
+    // (in wasoolWords) wins over its single-word parts.
+    final unit = r'\b(?:' + words.join('|') + r')\b';
+    final tail = '(?:$unit(?:\\s+$unit)*)';
+    return RegExp(
+      r'(?:^|\s)(\d[\d,]*(\.\d{1,2})?)\s*(k|rs|rps|/-)?(?:\s+(' +
+          tail +
+          r'))?\s*$',
+      caseSensitive: false,
+    );
+  }
+
   /// Parse [raw] against known [customers] and [vendors].
   ///
   /// If [actionHint] is given (e.g. from a widget button) and the text
@@ -169,13 +210,16 @@ class CommandParser {
     // 7000.50, plus counter shorthand: 2.5k = 2500, 500rs = 500,
     // 500/- = 500). The amount must start on a word boundary so a
     // stray digit inside a word can never be read as the amount.
+    // The amount may be followed by a tail of ONLY known words
+    // (action words + fillers, see [_amountPattern]): Roman Urdu
+    // puts the verb after the amount ('jamshad ko 500 dena',
+    // 'jamshad ko 2.5k udhaar diya'), and the tail is folded back
+    // into the text below so those words still drive the action.
     // Inputs that previously failed here (e.g. "… 2.5k") now parse;
     // every input that parsed before parses identically — the suffix
-    // group is empty for plain amounts.
-    final amountMatch = RegExp(
-      r'(?:^|\s)(\d[\d,]*(\.\d{1,2})?)\s*(k|rs|rps|/-)?\s*$',
-      caseSensitive: false,
-    ).firstMatch(working);
+    // group is empty for plain amounts, and a missing tail is
+    // exactly the old end-of-string match.
+    final amountMatch = _amountPattern.firstMatch(working);
     if (amountMatch == null) {
       return ParsedCommand.unknown('No amount found — end with a number, e.g. "… 700"');
     }
@@ -191,12 +235,19 @@ class CommandParser {
     if (rest.isEmpty) {
       return ParsedCommand.unknown('Who is this for? Add a name, e.g. "jamshad mamu loan 700"');
     }
+    // The tail (capture group 4) carries the action words when the
+    // verb follows the amount ('500 dena', '2.5k udhaar diya'):
+    // fold it back in for action/method detection and keyword
+    // stripping, so the name still strips cleanly. No tail =
+    // exactly the old behaviour.
+    final tail = amountMatch.group(4);
+    final combinedRest = tail == null ? rest : '$rest ${tail.toLowerCase()}';
 
     // 3. action keyword (may appear anywhere); fall back to hint.
     // 'bill' is resolved separately below: it means a vendor bill when
     // the name matches a vendor, an expense otherwise.
-    final hasBill = _hasWord(rest, billWords);
-    var action = _detectAction(rest);
+    final hasBill = _hasWord(combinedRest, billWords);
+    var action = _detectAction(combinedRest);
     if (action == CommandAction.unknown && actionHint != null) {
       action = actionHint;
     }
@@ -210,9 +261,9 @@ class CommandParser {
     // over one in the middle of the text.
     var method = 'Cash';
     if (action == CommandAction.vendorPayment) {
-      method = tailMethod ?? _detectMethod(rest);
+      method = tailMethod ?? _detectMethod(combinedRest);
     }
-    rest = _stripKeywords(rest);
+    rest = _stripKeywords(combinedRest);
 
     // 5. entity name via fuzzy match (customers for khata, vendors for
     // vendor actions).
