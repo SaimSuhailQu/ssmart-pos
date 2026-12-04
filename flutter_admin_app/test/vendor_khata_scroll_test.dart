@@ -190,6 +190,11 @@ void _expectScrolledAway(WidgetTester tester, Finder finder) {
 double _top(WidgetTester tester, Finder finder) =>
     tester.getRect(finder).top;
 
+double _topOf(Element element) {
+  final box = element.renderObject! as RenderBox;
+  return box.localToGlobal(Offset.zero).dy;
+}
+
 void main() {
   group('vendor tabs scroll as one', () {
     testWidgets('PO tab: KPI card, search and chips scroll away with the rows',
@@ -220,20 +225,27 @@ void main() {
       await _pumpVendors(tester, _fake());
       await _settle(tester);
       await tester.tap(find.text('Vendors Directory'));
+      // Settle twice: the tab switch builds the second tab lazily,
+      // and asserting on it before it exists turns a plain failure
+      // into an IndexError inside the matcher.
+      await _settle(tester);
       await _settle(tester);
 
-      final search = find.byType(TextField).at(1);
-      // The 'ALL' chip label: the PO tab renders 'All (30)', so the
-      // bare 'ALL' text is unique to the Directory chips row.
-      final chips = find.text('ALL');
-      expect(search, findsOneWidget);
-      expect(chips, findsOneWidget);
-      expect(_top(tester, search), greaterThanOrEqualTo(0));
-      expect(_top(tester, chips), greaterThanOrEqualTo(0));
+      // Plain finders evaluated to lists only: chained .at() finders
+      // throw (instead of returning empty) when the tab has not
+      // built yet, which hides the real failure.
+      final fields = find.byType(TextField).evaluate().toList();
+      expect(fields, hasLength(2));
+      final chips = find.text('ALL').evaluate().toList();
+      expect(chips, hasLength(1));
+      expect(_topOf(fields[1]), greaterThanOrEqualTo(0));
+      expect(_topOf(chips.single), greaterThanOrEqualTo(0));
 
       await _scrollToRow(tester, find.textContaining('Dir Vendor 24'));
       await _settle(tester);
-      _expectScrolledAway(tester, chips);
+      // The 'ALL' chip label: the PO tab renders 'All (30)', so the
+      // bare 'ALL' text is unique to the Directory chips row.
+      _expectScrolledAway(tester, find.text('ALL'));
       _expectScrolledAway(
         tester,
         find.descendant(
