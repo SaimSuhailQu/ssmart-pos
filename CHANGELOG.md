@@ -4,6 +4,16 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.49] — 2026-12-05
+
+### Same unified day model, the bracket fix corrected
+
+Version 2.7.48 is superseded before install: its release build
+failed again on the same expense dialog line — the added bracket
+closed the wrapper but left the return statement unterminated. The
+semicolon is now in place. The app code is otherwise unchanged
+from 2.7.48; everything in the 2.7.44–2.7.48 entries still applies.
+
 ## [2.7.48] — 2026-12-05
 
 ### Same unified day model, one missing bracket fixed
