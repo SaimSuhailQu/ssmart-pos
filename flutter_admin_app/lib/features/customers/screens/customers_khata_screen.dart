@@ -774,9 +774,9 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                       ),
               ),
             ],
-            ),
-              },
             );
+              },
+            ),
           );
             },
           );
