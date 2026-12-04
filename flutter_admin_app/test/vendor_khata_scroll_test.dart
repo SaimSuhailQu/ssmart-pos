@@ -233,12 +233,18 @@ void main() {
 
       // Plain finders evaluated to lists only: chained .at() finders
       // throw (instead of returning empty) when the tab has not
-      // built yet, which hides the real failure.
-      final fields = find.byType(TextField).evaluate().toList();
-      expect(fields, hasLength(2));
+      // built yet, which hides the real failure. Note finders skip
+      // offstage widgets, and TabBarView keeps the other tabs
+      // offstage — so the search is found by its hint text on the
+      // current page, never by counting both tabs' fields.
+      final search = find.widgetWithText(
+        TextField,
+        'Search vendors by name, phone, category...',
+      );
+      expect(search, findsOneWidget);
       final chips = find.text('ALL').evaluate().toList();
       expect(chips, hasLength(1));
-      expect(_topOf(fields[1]), greaterThanOrEqualTo(0));
+      expect(_top(tester, search), greaterThanOrEqualTo(0));
       expect(_topOf(chips.single), greaterThanOrEqualTo(0));
 
       await _scrollToRow(tester, find.textContaining('Dir Vendor 24'));
