@@ -192,8 +192,12 @@ void main() {
       );
 
       expect(find.text('Long-press for sale history'), findsOneWidget);
+      // No pumpAndSettle: the hero's shimmer animation repeats
+      // forever, so settling never happens. Explicit pumps flush the
+      // awaited haptic + callback instead.
       await tester.longPress(find.byType(GraphiteHeroCard));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
       expect(opened, isTrue);
     });
 
