@@ -1,0 +1,275 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
+import 'package:ssmart_pos_admin/features/customers/screens/customers_khata_screen.dart';
+import 'package:ssmart_pos_admin/features/vendors/screens/vendors_screen.dart';
+import 'package:ssmart_pos_admin/models/customer.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/product.dart';
+import 'package:ssmart_pos_admin/models/vendor.dart';
+import 'package:ssmart_pos_admin/services/firebase_service.dart';
+
+/// The real screens read only FirebaseService from Provider, and the
+/// real service cannot be constructed in a test (its constructor
+/// attaches live Realtime Database listeners). This fake implements
+/// the service surface and answers the handful of streams/getters
+/// the two screens actually subscribe to; every other member falls
+/// through to noSuchMethod and is never called by these screens.
+class _FakeFirebaseService implements FirebaseService {
+  List<PurchaseOrderModel> purchaseOrders = [];
+  List<VendorModel> vendors = [];
+  List<CustomerModel> customers = [];
+
+  @override
+  // ignore: no_such_method_forbidden
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  List<PurchaseOrderModel>? get cachedPurchaseOrders => purchaseOrders;
+
+  @override
+  List<VendorModel>? get cachedVendors => vendors;
+
+  @override
+  List<CustomerModel>? get cachedCustomers => customers;
+
+  @override
+  List<Product>? get cachedProducts => const [];
+
+  @override
+  Stream<List<PurchaseOrderModel>> getPurchaseOrdersStream() =>
+      Stream.value(purchaseOrders);
+
+  @override
+  Stream<List<VendorModel>> getVendorsStream() => Stream.value(vendors);
+
+  @override
+  Stream<List<CustomerModel>> getCustomersStream() =>
+      Stream.value(customers);
+
+  @override
+  Stream<List<QuickKhataLedger>> getQuickKhataLedgersStream() =>
+      Stream.value(const []);
+
+  @override
+  Stream<List<Product>> getProductsStream() => Stream.value(const []);
+
+  @override
+  Stream<List<KhataCashEntry>> getAllKhataEntriesStream() =>
+      Stream.value(const []);
+}
+
+PurchaseOrderModel _po(int i) {
+  return PurchaseOrderModel(
+    id: i,
+    vendorId: 1,
+    vendorName: 'PO Vendor $i',
+    contactPerson: '',
+    phone: '0300000000',
+    email: '',
+    notes: '',
+    status: 'Pending',
+    totalCost: 1000,
+    paidAmount: 200,
+    paymentStatus: 'Partial',
+    timestamp: '2026-12-03T10:00:00',
+    items: const [],
+    payments: [
+      {
+        'id': i,
+        'amount': 200,
+        'payment_method': 'Cash',
+        'timestamp': '2026-12-03T10:00:00',
+        'notes': 'Installment $i',
+      },
+    ],
+    orderEntries: [
+      {
+        'id': 100 + i,
+        'amount': 100,
+        'timestamp': '2026-12-03T10:00:00',
+        'notes': 'Delivery $i',
+      },
+    ],
+  );
+}
+
+VendorModel _vendor(int i) => VendorModel(
+      id: i,
+      name: 'Dir Vendor $i',
+      contact: '0300000000',
+      category: 'General',
+    );
+
+CustomerModel _customer(int i) => CustomerModel(
+      id: '$i',
+      name: 'Khata Customer $i',
+      phone: '0300000000',
+      email: '',
+      points: 0,
+      balance: 100,
+    );
+
+_FakeFirebaseService _fake() {
+  final fake = _FakeFirebaseService();
+  fake.purchaseOrders = [for (var i = 0; i < 30; i++) _po(i)];
+  fake.vendors = [for (var i = 0; i < 25; i++) _vendor(i)];
+  fake.customers = [for (var i = 0; i < 25; i++) _customer(i)];
+  return fake;
+}
+
+Future<void> _pumpVendors(WidgetTester tester, _FakeFirebaseService fake) {
+  return tester.pumpWidget(
+    MaterialApp(
+      home: MediaQuery(
+        data: const MediaQueryData(size: Size(400, 800)),
+        child: Provider<FirebaseService>.value(
+          value: fake,
+          child: const VendorsScreen(),
+        ),
+      ),
+    ),
+  );
+}
+
+Future<void> _pumpKhata(WidgetTester tester, _FakeFirebaseService fake) {
+  return tester.pumpWidget(
+    MaterialApp(
+      home: MediaQuery(
+        data: const MediaQueryData(size: Size(400, 800)),
+        child: Provider<FirebaseService>.value(
+          value: fake,
+          child: const CustomersKhataScreen(),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Let entrance animations finish without pumpAndSettle (which would
+/// also wait out any repeating shimmer the loading states own).
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+double _top(WidgetTester tester, Finder finder) =>
+    tester.getRect(finder).top;
+
+void main() {
+  group('vendor tabs scroll as one', () {
+    testWidgets('PO tab: KPI card, search and chips scroll away with the rows',
+        (tester) async {
+      await _pumpVendors(tester, _fake());
+      await _settle(tester);
+
+      final kpi = find.text('TOTAL VENDOR PAYABLE DUE');
+      expect(kpi, findsOneWidget);
+      expect(_top(tester, kpi), greaterThanOrEqualTo(0));
+
+      // Reaching the last row must push the whole header off-screen:
+      // header and list share one scrollable.
+      await tester.ensureVisible(find.textContaining('PO Vendor 29'));
+      await _settle(tester);
+      expect(_top(tester, kpi), lessThan(0));
+      expect(
+        _top(tester, find.byType(TextField).first),
+        lessThan(0),
+        reason: 'the PO search box scrolls away too',
+      );
+    });
+
+    testWidgets('Directory tab: search and chips scroll away with the rows',
+        (tester) async {
+      await _pumpVendors(tester, _fake());
+      await _settle(tester);
+      await tester.tap(find.text('Vendors Directory'));
+      await _settle(tester);
+
+      expect(find.text('General'), findsOneWidget);
+      expect(_top(tester, find.text('General')), greaterThanOrEqualTo(0));
+
+      await tester.ensureVisible(find.textContaining('Dir Vendor 24'));
+      await _settle(tester);
+      expect(_top(tester, find.text('General')), lessThan(0));
+      expect(
+        _top(tester, find.byType(TextField).at(1)),
+        lessThan(0),
+        reason: 'the vendor search box scrolls away too',
+      );
+    });
+
+    testWidgets('Payment Ledger tab: KPI card scrolls away with the rows',
+        (tester) async {
+      await _pumpVendors(tester, _fake());
+      await _settle(tester);
+      await tester.tap(find.text('Payment Ledger'));
+      await _settle(tester);
+
+      final kpi = find.text('Total Vendor Payments Disbursed');
+      expect(kpi, findsOneWidget);
+      expect(_top(tester, kpi), greaterThanOrEqualTo(0));
+
+      await tester.ensureVisible(find.textContaining('Installment 29'));
+      await _settle(tester);
+      expect(_top(tester, kpi), lessThan(0));
+    });
+
+    testWidgets('Order Entries tab: KPI card scrolls away with the rows',
+        (tester) async {
+      await _pumpVendors(tester, _fake());
+      await _settle(tester);
+      await tester.tap(find.text('Order Entries'));
+      await _settle(tester);
+
+      final kpi = find.text('Total Stock Deliveries Invoiced');
+      expect(kpi, findsOneWidget);
+      expect(_top(tester, kpi), greaterThanOrEqualTo(0));
+
+      await tester.ensureVisible(find.textContaining('Delivery 29'));
+      await _settle(tester);
+      expect(_top(tester, kpi), lessThan(0));
+    });
+
+    testWidgets('exactly one vertical scrollable per tab', (tester) async {
+      await _pumpVendors(tester, _fake());
+      await _settle(tester);
+      // The visible tab owns one CustomScrollView; the PO list is a
+      // sliver, not a nested ListView.
+      expect(find.byType(CustomScrollView), findsOneWidget);
+      expect(find.byType(ListView), findsNothing);
+    });
+  });
+
+  group('khata screen scrolls as one', () {
+    testWidgets('total card and search scroll away with the list',
+        (tester) async {
+      await _pumpKhata(tester, _fake());
+      await _settle(tester);
+
+      final total = find.text('TOTAL UDHAAR (LOAN)');
+      final search = find.byType(CupertinoSearchTextField);
+      expect(total, findsOneWidget);
+      expect(search, findsOneWidget);
+      expect(_top(tester, total), greaterThanOrEqualTo(0));
+      expect(_top(tester, search), greaterThanOrEqualTo(0));
+
+      await tester.ensureVisible(find.textContaining('Khata Customer 24'));
+      await _settle(tester);
+      expect(
+        _top(tester, total),
+        lessThan(0),
+        reason: 'the total card scrolls away',
+      );
+      expect(
+        _top(tester, search),
+        lessThan(0),
+        reason: 'the search box is no longer pinned',
+      );
+      expect(find.byType(SliverPersistentHeader), findsNothing);
+    });
+  });
+}

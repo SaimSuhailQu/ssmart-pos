@@ -226,11 +226,10 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
             return matchesText || matchesPhone;
           }).toList();
 
-          // One scrollable: the PKR total card scrolls away above
-          // the list, and only the search box stays pinned. The old
-          // Column pinned the total + search and scrolled just the
-          // cards, so the big total ate screen space the whole way
-          // down the list.
+          // One scrollable: the PKR total card AND the search box
+          // scroll away above the list. Nothing stays pinned except
+          // the AppBar: scrolling must move everything above the
+          // list, totals card and search included.
           return RefreshIndicator(
             onRefresh: _refreshCustomers,
             child: CustomScrollView(
@@ -296,11 +295,10 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                 ),
               ),
 
-              // Search Box — pinned while the list scrolls under it.
-              SliverPersistentHeader(
-                pinned: true,
-                delegate: _KhataSearchHeaderDelegate(
-                  child: Container(
+              // Search Box — scrolls away with the rest of the
+              // header, like everything above the list.
+              SliverToBoxAdapter(
+                child: Container(
                     color: GraphiteTheme.screenBase,
                     padding: const EdgeInsets.fromLTRB(
                       AppTheme.spacingM,
@@ -328,7 +326,6 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                       ),
                     ),
                   ),
-                ),
               ),
 
               // Customers List
@@ -1781,29 +1778,4 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
       ),
     );
   }
-}
-
-/// Fixed-height pinned header for the khata search box: the search
-/// stays on screen while the PKR total card scrolls away above it.
-/// The extent is the search field (36) plus the gap below it.
-class _KhataSearchHeaderDelegate extends SliverPersistentHeaderDelegate {
-  final Widget child;
-
-  const _KhataSearchHeaderDelegate({required this.child});
-
-  @override
-  double get minExtent => 36 + AppTheme.spacingM;
-
-  @override
-  double get maxExtent => 36 + AppTheme.spacingM;
-
-  @override
-  Widget build(
-      BuildContext context, double shrinkOffset, bool overlapsContent) {
-    return child;
-  }
-
-  @override
-  bool shouldRebuild(covariant _KhataSearchHeaderDelegate oldDelegate) =>
-      oldDelegate.child != child;
 }

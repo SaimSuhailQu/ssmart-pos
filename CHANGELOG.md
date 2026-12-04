@@ -28,6 +28,14 @@ breakdown, the online breakdown, and the expected and counted
 rows. Same figures, same labels, nothing renamed, nothing
 recomputed.
 
+The whole Vendors and Khata screens now scroll as one. The totals
+card, the search box and the filter chips scroll away above the
+list instead of staying pinned while only the rows moved — on all
+four vendor tabs (Purchase Orders, Vendors Directory, Payment
+Ledger, Order Entries) and on the khata list, where the search
+box no longer stays pinned either. Only the AppBar and the tabs
+stay put. No figures or labels changed.
+
 ## [2.7.31] — 2026-12-04
 
 ### Online opening now uses your closing numbers

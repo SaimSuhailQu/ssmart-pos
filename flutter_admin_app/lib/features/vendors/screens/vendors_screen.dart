@@ -213,12 +213,15 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
           }
         }).toList();
 
+        // One scrollable: the KPI card, search and chips scroll away
+        // above the list — nothing stays pinned except the AppBar.
         return RefreshIndicator(
           onRefresh: () async => setState(() {}),
-          child: Column(
-            children: [
+          child: CustomScrollView(
+            slivers: [
               // Summary KPI Header — Noir Graphite Card
-              Container(
+              SliverToBoxAdapter(
+                child: Container(
                 margin: const EdgeInsets.fromLTRB(AppTheme.spacingM, AppTheme.spacingM, AppTheme.spacingM, 0),
                 padding: const EdgeInsets.all(AppTheme.spacingM),
                 decoration: GraphiteTheme.platinumCardDecoration,
@@ -265,10 +268,12 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                     ),
                   ],
                 ),
+                ),
               ),
 
               // Search & Filter Bar
-              Padding(
+              SliverToBoxAdapter(
+                child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM, vertical: 8),
                 child: TextField(
                   controller: _poSearchController,
@@ -301,9 +306,11 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                   onChanged: (val) => setState(() => _poSearchQuery = val),
                 ),
               ),
+              ),
 
               // Filter Chips
-              SingleChildScrollView(
+              SliverToBoxAdapter(
+                child: SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
                 child: Row(
@@ -315,27 +322,32 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                     _buildFilterChip('PAID', 'Cleared / Paid (${pos.where((p) => p.balanceDue <= 0 && p.totalCost > 0).length})'),
                   ],
                 ),
+                ),
               ),
-              const SizedBox(height: 8),
 
-              // PO List
-              Expanded(
-                child: filtered.isEmpty
-                    ? Center(
-                        child: Text(
-                          pos.isEmpty ? 'No purchase orders recorded yet.' : 'No POs matching your search/filter.',
-                          style: const TextStyle(color: AppTheme.textSecondary),
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.only(
-                          left: AppTheme.spacingM,
-                          right: AppTheme.spacingM,
-                          bottom: AppTheme.spacingXL * 3,
-                        ),
-                        itemCount: filtered.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: AppTheme.spacingS),
-                        itemBuilder: (context, index) {
+              // PO List — scrolls as one with the header above.
+              if (filtered.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: Center(
+                    child: Text(
+                      pos.isEmpty ? 'No purchase orders recorded yet.' : 'No POs matching your search/filter.',
+                      style: const TextStyle(color: AppTheme.textSecondary),
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTheme.spacingM,
+                    8,
+                    AppTheme.spacingM,
+                    AppTheme.spacingXL * 3,
+                  ),
+                  sliver: SliverList.separated(
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: AppTheme.spacingS),
+                    itemBuilder: (context, index) {
                           final po = filtered[index];
                           return SwipeToDelete(
                             key: ValueKey('po_${po.key.isNotEmpty ? po.key : po.id}'),
@@ -666,10 +678,15 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
               return true;
             }).toList();
 
-            return Column(
-              children: [
-                // Top Search & Category Filter
-                Padding(
+            // One scrollable: search and chips scroll away above
+            // the list — nothing stays pinned except the AppBar.
+            return RefreshIndicator(
+              onRefresh: () async => setState(() {}),
+              child: CustomScrollView(
+                slivers: [
+              // Top Search & Category Filter
+              SliverToBoxAdapter(
+                child: Padding(
                   padding: const EdgeInsets.fromLTRB(AppTheme.spacingM, AppTheme.spacingM, AppTheme.spacingM, 4),
                   child: TextField(
                     controller: _vendorSearchController,
@@ -702,9 +719,11 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                     onChanged: (val) => setState(() => _vendorSearchQuery = val),
                   ),
                 ),
+                ),
 
                 // Category Chips
-                SingleChildScrollView(
+                SliverToBoxAdapter(
+                  child: SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM, vertical: 4),
                   child: Row(
@@ -735,43 +754,48 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                     }).toList(),
                   ),
                 ),
-                const SizedBox(height: 4),
+                ),
 
-                // Vendors List
-                Expanded(
-                  child: filteredVendors.isEmpty
-                      ? Center(
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              const Icon(CupertinoIcons.building_2_fill, size: 64, color: AppTheme.textSecondary),
-                              const SizedBox(height: 12),
-                              Text(
-                                vendors.isEmpty ? 'No vendors added yet.' : 'No vendors matching "$_vendorSearchQuery".',
-                                style: const TextStyle(color: AppTheme.textSecondary),
-                              ),
-                              const SizedBox(height: 12),
-                              ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: GraphiteTheme.redAccent,
-                                  foregroundColor: Colors.black,
-                                ),
-                                icon: const Icon(CupertinoIcons.plus),
-                                label: const Text('Add New Vendor Profile'),
-                                onPressed: () => _showAddEditVendorDialog(context),
-                              ),
-                            ],
+                // Vendors List — scrolls as one with the header above.
+                if (filteredVendors.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(CupertinoIcons.building_2_fill, size: 64, color: AppTheme.textSecondary),
+                          const SizedBox(height: 12),
+                          Text(
+                            vendors.isEmpty ? 'No vendors added yet.' : 'No vendors matching "$_vendorSearchQuery".',
+                            style: const TextStyle(color: AppTheme.textSecondary),
                           ),
-                        )
-                      : ListView.separated(
-                          padding: const EdgeInsets.only(
-                            left: AppTheme.spacingM,
-                            right: AppTheme.spacingM,
-                            bottom: AppTheme.spacingXL * 3,
+                          const SizedBox(height: 12),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: GraphiteTheme.redAccent,
+                              foregroundColor: Colors.black,
+                            ),
+                            icon: const Icon(CupertinoIcons.plus),
+                            label: const Text('Add New Vendor Profile'),
+                            onPressed: () => _showAddEditVendorDialog(context),
                           ),
-                          itemCount: filteredVendors.length,
-                          separatorBuilder: (_, __) => const SizedBox(height: AppTheme.spacingS),
-                          itemBuilder: (context, index) {
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppTheme.spacingM,
+                      4,
+                      AppTheme.spacingM,
+                      AppTheme.spacingXL * 3,
+                    ),
+                    sliver: SliverList.separated(
+                      itemCount: filteredVendors.length,
+                      separatorBuilder: (_, __) => const SizedBox(height: AppTheme.spacingS),
+                      itemBuilder: (context, index) {
                             final vendor = filteredVendors[index];
                             final double due = vendorBalances[vendor.name.trim().toLowerCase()] ?? 0.0;
                             final int poCount = vendorPOCounts[vendor.name.trim().toLowerCase()] ?? 0;
@@ -781,6 +805,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                         ),
                 ),
               ],
+            ),
             );
           },
         );
@@ -1534,12 +1559,15 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
           (sum, p) => sum + ((p['amount'] is num) ? (p['amount'] as num).toDouble() : (double.tryParse(p['amount']?.toString() ?? '') ?? 0.0)),
         );
 
+        // One scrollable: the KPI card scrolls away above the list —
+        // nothing stays pinned except the AppBar.
         return RefreshIndicator(
           onRefresh: () async => setState(() {}),
-          child: Column(
-            children: [
+          child: CustomScrollView(
+            slivers: [
               // Summary KPI
-              Container(
+              SliverToBoxAdapter(
+                child: Container(
                 margin: const EdgeInsets.all(AppTheme.spacingM),
                 padding: const EdgeInsets.all(AppTheme.spacingM),
                 decoration: BoxDecoration(
@@ -1582,23 +1610,28 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                     ),
                   ],
                 ),
+                ),
               ),
 
-              // Payments list
-              Expanded(
-                child: allPayments.isEmpty
-                    ? const Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(CupertinoIcons.creditcard, size: 64, color: AppTheme.textSecondary),
-                            SizedBox(height: 12),
-                            Text('No vendor payments recorded yet.', style: TextStyle(color: AppTheme.textSecondary)),
-                          ],
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM, vertical: 8),
+              // Payments list — scrolls as one with the KPI above.
+              if (allPayments.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: const Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(CupertinoIcons.creditcard, size: 64, color: AppTheme.textSecondary),
+                        SizedBox(height: 12),
+                        Text('No vendor payments recorded yet.', style: TextStyle(color: AppTheme.textSecondary)),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM, vertical: 8),
+                  sliver: SliverList.separated(
                         itemCount: allPayments.length,
                         separatorBuilder: (_, __) => const SizedBox(height: AppTheme.spacingS),
                         itemBuilder: (context, index) {
@@ -1809,12 +1842,15 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
           (sum, e) => sum + ((e['amount'] is num) ? (e['amount'] as num).toDouble() : (double.tryParse(e['amount']?.toString() ?? '') ?? 0.0)),
         );
 
+        // One scrollable: the KPI card scrolls away above the list —
+        // nothing stays pinned except the AppBar.
         return RefreshIndicator(
           onRefresh: () async => setState(() {}),
-          child: Column(
-            children: [
+          child: CustomScrollView(
+            slivers: [
               // Summary KPI
-              Container(
+              SliverToBoxAdapter(
+                child: Container(
                 margin: const EdgeInsets.all(AppTheme.spacingM),
                 padding: const EdgeInsets.all(AppTheme.spacingM),
                 decoration: BoxDecoration(
@@ -1857,23 +1893,28 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                     ),
                   ],
                 ),
+                ),
               ),
 
-              // Deliveries list
-              Expanded(
-                child: allEntries.isEmpty
-                    ? const Center(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(CupertinoIcons.cube_box, size: 64, color: AppTheme.textSecondary),
-                            SizedBox(height: 12),
-                            Text('No order deliveries recorded yet.', style: TextStyle(color: AppTheme.textSecondary)),
-                          ],
-                        ),
-                      )
-                    : ListView.separated(
-                        padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM, vertical: 8),
+              // Deliveries list — scrolls as one with the KPI above.
+              if (allEntries.isEmpty)
+                SliverFillRemaining(
+                  hasScrollBody: false,
+                  child: const Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(CupertinoIcons.cube_box, size: 64, color: AppTheme.textSecondary),
+                        SizedBox(height: 12),
+                        Text('No order deliveries recorded yet.', style: TextStyle(color: AppTheme.textSecondary)),
+                      ],
+                    ),
+                  ),
+                )
+              else
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM, vertical: 8),
+                  sliver: SliverList.separated(
                         itemCount: allEntries.length,
                         separatorBuilder: (_, __) => const SizedBox(height: AppTheme.spacingS),
                         itemBuilder: (context, index) {
