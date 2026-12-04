@@ -24,6 +24,8 @@ import path from 'path';
 import fs from 'fs';
 import { db, appDataDir } from '../../db';
 import { checkSnapshotIntegrity } from './snapshotIntegrity';
+import { inspectRestoreCandidate } from './restoreValidation';
+import { validateRestoreCandidate } from '../../core/restoreValidation';
 
 const BACKUP_KEEP_COUNT = 30;
 const BACKUP_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
@@ -156,11 +158,16 @@ const RESTORE_NAME_RE = /^mart-pos-\d{8}-\d{6}-[A-Za-z0-9_-]+\.db$/;
 /**
  * Restore a local backup over the live database, then relaunch the app.
  *
- * Safety order (v2.6.12): a fresh safety backup of the CURRENT database
- * is taken first, so a restore can itself be undone by restoring the
- * pre-restore file. The name is strictly validated (no path traversal),
- * the database is checkpointed and closed before the file is swapped via
- * a temp file + rename, and stale WAL sidecars are removed so the
+ * Safety order (v2.6.12 + Phase 4): the candidate file is validated
+ * FIRST — integrity check, core tables present (the schema check for
+ * a schema with no user_version), non-empty core counts — and a
+ * candidate that fails is refused before anything is written and
+ * before a safety backup is even taken, so live data is untouched.
+ * Then a fresh safety backup of the CURRENT database is taken, so a
+ * restore can itself be undone by restoring the pre-restore file.
+ * The name is strictly validated (no path traversal), the database
+ * is checkpointed and closed before the file is swapped via a temp
+ * file + rename, and stale WAL sidecars are removed so the
  * relaunched process never reads a half-old database. On any failure
  * before the swap, the app relaunches against the untouched live file.
  * The renderer must confirm twice before invoking this.
@@ -170,6 +177,14 @@ export async function restoreBackup(name: string): Promise<{ ok: boolean; error?
   const dir = backupsDir();
   const src = path.join(dir, name);
   if (!fs.existsSync(src)) return { ok: false, error: 'not-found' };
+  // Phase 4 gate: refuse a corrupt, wrong-schema, or empty candidate
+  // before the safety backup and before the swap. The error carries
+  // the reason so the renderer can say exactly why it was refused.
+  const validation = validateRestoreCandidate(inspectRestoreCandidate(src));
+  if (!validation.ok) {
+    console.error(`[Backup] Refusing restore of ${name}: ${validation.error}`);
+    return { ok: false, error: `restore-validation-${validation.error}` };
+  }
   const safety = await createBackup('pre-restore');
   if (!safety) return { ok: false, error: 'safety-backup-failed' };
   const dbFile = path.join(appDataDir, 'mart-pos.db');

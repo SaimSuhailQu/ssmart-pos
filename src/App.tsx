@@ -934,7 +934,13 @@ const AppContent: React.FC = () => {
             toast.error(
               res.error === 'safety-backup-failed'
                 ? 'Restore cancelled: the safety backup of the current database could not be taken.'
-                : 'Restore failed. The current database was not changed.',
+                : res.error === 'restore-validation-integrity-check-failed'
+                  ? 'Restore refused: that backup file failed its integrity check. The current database was not changed.'
+                  : res.error === 'restore-validation-missing-core-table'
+                    ? 'Restore refused: that backup file is missing shop tables, so it is not a database this app can restore. The current database was not changed.'
+                    : res.error === 'restore-validation-empty-backup'
+                      ? 'Restore refused: that backup has no shop records in it. Restoring it would empty the shop. The current database was not changed.'
+                      : 'Restore failed. The current database was not changed.',
             );
           }
           // On success the main process relaunches the app; no toast needed.
