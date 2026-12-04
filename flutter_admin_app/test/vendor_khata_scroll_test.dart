@@ -171,8 +171,13 @@ void main() {
       expect(_top(tester, kpi), greaterThanOrEqualTo(0));
 
       // Reaching the last row must push the whole header off-screen:
-      // header and list share one scrollable.
-      await tester.ensureVisible(find.textContaining('PO Vendor 29'));
+      // header and list share one scrollable. scrollUntilVisible (not
+      // ensureVisible): the last row is not built until the sliver
+      // list scrolls near it.
+      await tester.scrollUntilVisible(
+        find.textContaining('PO Vendor 29'),
+        500,
+      );
       await _settle(tester);
       expect(_top(tester, kpi), lessThan(0));
       expect(
@@ -189,16 +194,27 @@ void main() {
       await tester.tap(find.text('Vendors Directory'));
       await _settle(tester);
 
-      expect(find.text('General'), findsOneWidget);
-      expect(_top(tester, find.text('General')), greaterThanOrEqualTo(0));
+      final search = find.byType(TextField).at(1);
+      final chips = find.byType(SingleChildScrollView).at(1);
+      expect(search, findsOneWidget);
+      expect(chips, findsOneWidget);
+      expect(_top(tester, search), greaterThanOrEqualTo(0));
+      expect(_top(tester, chips), greaterThanOrEqualTo(0));
 
-      await tester.ensureVisible(find.textContaining('Dir Vendor 24'));
+      await tester.scrollUntilVisible(
+        find.textContaining('Dir Vendor 24'),
+        500,
+      );
       await _settle(tester);
-      expect(_top(tester, find.text('General')), lessThan(0));
       expect(
-        _top(tester, find.byType(TextField).at(1)),
+        _top(tester, search),
         lessThan(0),
-        reason: 'the vendor search box scrolls away too',
+        reason: 'the vendor search box scrolls away',
+      );
+      expect(
+        _top(tester, chips),
+        lessThan(0),
+        reason: 'the category chips scroll away too',
       );
     });
 
@@ -213,7 +229,10 @@ void main() {
       expect(kpi, findsOneWidget);
       expect(_top(tester, kpi), greaterThanOrEqualTo(0));
 
-      await tester.ensureVisible(find.textContaining('Installment 29'));
+      await tester.scrollUntilVisible(
+        find.textContaining('Installment 29'),
+        500,
+      );
       await _settle(tester);
       expect(_top(tester, kpi), lessThan(0));
     });
@@ -229,7 +248,10 @@ void main() {
       expect(kpi, findsOneWidget);
       expect(_top(tester, kpi), greaterThanOrEqualTo(0));
 
-      await tester.ensureVisible(find.textContaining('Delivery 29'));
+      await tester.scrollUntilVisible(
+        find.textContaining('Delivery 29'),
+        500,
+      );
       await _settle(tester);
       expect(_top(tester, kpi), lessThan(0));
     });
@@ -257,7 +279,10 @@ void main() {
       expect(_top(tester, total), greaterThanOrEqualTo(0));
       expect(_top(tester, search), greaterThanOrEqualTo(0));
 
-      await tester.ensureVisible(find.textContaining('Khata Customer 24'));
+      await tester.scrollUntilVisible(
+        find.textContaining('Khata Customer 24'),
+        500,
+      );
       await _settle(tester);
       expect(
         _top(tester, total),
