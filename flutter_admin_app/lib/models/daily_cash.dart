@@ -2270,8 +2270,16 @@ class DayAccounting {
     final cashShortage = hasClosing
         ? math.max(0.0, expectedTillCash - takeCash)
         : 0.0;
+    // The online take is GROSS money received, BEFORE online
+    // outflows, so the shortage compares it against the gross
+    // expected inflow (bills + Wasool) with NO outflow subtraction
+    // — the desktop mirror (dayAccountingFromParts in
+    // src/utils/dailyCash.ts). Subtracting onlineOut here broke
+    // [onlineTillIdentityHolds] whenever onlineOut > 0.
+    // [expectedTillOnline] above legitimately subtracts onlineOut:
+    // it is the net till figure, not the shortage basis.
     final onlineShortage = hasClosing
-        ? math.max(0.0, expectedTillOnline - takeOnline)
+        ? math.max(0.0, (onlineBills + khataWasoolOnline) - takeOnline)
         : 0.0;
     return DayAccounting._(
       day: DateTime(day.year, day.month, day.day),

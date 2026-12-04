@@ -1239,6 +1239,53 @@ void main() {
       expect(a.closingOnlineBalance, 3000);
     });
 
+    test('(c3) online shortage with onlineOut > 0: gross take, no outflow subtraction', () {
+      // Regression (Phase 3 fix): the typed online take is GROSS
+      // money received before online outflows, so the shortage is
+      // gross expected inflow minus the take — onlineOut never
+      // enters it. The old formula subtracted onlineOut and reported
+      // 2000 here, breaking the till identity. The desktop mirror
+      // (dayAccountingFromParts) always used the gross formula.
+      final a = parts(
+        openingOnline: 0,
+        onlineBills: 4500,
+        khataWasoolOnline: 0,
+        onlineOut: 2000,
+        closingOnline: 500,
+      );
+      expect(a.onlineShortage, 4000);
+      expect(a.onlineTillIdentityHolds, isTrue);
+      // The net till figure still subtracts the outflow.
+      expect(a.expectedTillOnline, 2500);
+      // The carried-forward balance is opening + effective in − out
+      // (2500), NOT opening + take − out: the 4000 shortage stays in
+      // it. What the pool chain carries to tomorrow's opening is
+      // opening + take − out (−1500) — see the pool-chain walk in
+      // summarizeDailyCash and the pinned carryforward case in
+      // fixtures/ledger_parity.json.
+      expect(a.closingOnlineBalance, 2500);
+      expect(a.openingOnline + (a.closingOnline ?? 0) - a.onlineOut, -1500);
+    });
+
+    test('(c4) onlineOut > 0, take covers the gross inflow: no shortage', () {
+      // Mirror of (c3): a take at or above the gross expected inflow
+      // is never short, however large the day's online outflows.
+      final a = parts(
+        openingOnline: 0,
+        onlineBills: 4500,
+        khataWasoolOnline: 0,
+        onlineOut: 2000,
+        closingOnline: 5000,
+      );
+      expect(a.onlineShortage, 0);
+      expect(a.onlineTillIdentityHolds, isTrue);
+      expect(a.extraOnlineSales, 500);
+      expect(a.effectiveOnlineIn, 5000);
+      expect(a.expectedTillOnline, 2500);
+      expect(a.closingOnlineBalance, 3000);
+      expect(a.openingOnline + (a.closingOnline ?? 0) - a.onlineOut, 3000);
+    });
+
     test('(d) saved-cash outflow never enters todayCashOut or totalSale', () {
       final a = parts(
         cashBills: 5000,
