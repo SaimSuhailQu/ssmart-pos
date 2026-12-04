@@ -11,12 +11,14 @@ import 'package:ssmart_pos_admin/core/widgets/sparkline.dart';
 /// grotesque-sans (Inter ExtraBold — the professional Arial-style numeral),
 /// counting up on appearance, with a delta pill and an intraday sparkline.
 /// The hero shows ONE number (v2.7.30): Total Sale — the closing sale
-/// plus sale-linked udhaar, expenses and vendor payments (see
-/// DashboardDayTotals). The [breakdown] line spells out the four
-/// addends under the numeral, always.
+/// plus expenses and vendor payments; sale-linked udhaar is part of
+/// the closing sale and is shown as an "of which" line, never added
+/// (v2.7.35 — adding it counted credit sales twice). The [breakdown]
+/// line spells out the three addends under the numeral, always, with
+/// the [ofWhichUdhaar] line directly under it.
 ///
-/// Structure: eyebrow badge → numeral → breakdown → delta pill →
-/// sparkline → metric trio (bills / avg / date) → long-press hint.
+/// Structure: eyebrow badge → numeral → breakdown → of-which → delta
+/// pill → sparkline → metric trio (bills / avg / date) → long-press hint.
 /// Long-press opens the Total Sale history (haptic + callback); the
 /// closing summary is still copied from the Daily Closing card's
 /// Copy Note button.
@@ -30,9 +32,13 @@ class GraphiteHeroCard extends StatefulWidget {
   final double yesterdayRevenue; // for the calm no-sales-day line
   final VoidCallback onShowHistory;
 
-  /// The Total Sale addends, e.g. "Closing 17,100 + Udhaar 3,800 +
-  /// Expenses 2,500 + Vendor 2,900". Shown under the numeral.
+  /// The Total Sale addends, e.g. "Closing 17,100 + Expenses 2,500 +
+  /// Vendor 2,900". Shown under the numeral.
   final String breakdown;
+
+  /// Second line under [breakdown], e.g. "of which Udhaar 3,800 on
+  /// credit". Shown under the numeral in the same style.
+  final String ofWhichUdhaar;
 
   const GraphiteHeroCard({
     super.key,
@@ -45,6 +51,7 @@ class GraphiteHeroCard extends StatefulWidget {
     this.yesterdayRevenue = 0,
     required this.onShowHistory,
     this.breakdown = '',
+    this.ofWhichUdhaar = '',
   });
 
   @override
@@ -264,13 +271,30 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                     },
                   ),
                   const SizedBox(height: 10),
-                  // The four addends behind the Total Sale, always
+                  // The three addends behind the Total Sale, always
                   // shown so the big number can be checked at a glance.
                   if (widget.breakdown.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
                       child: Text(
                         widget.breakdown,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: GraphiteTheme.slate,
+                        ),
+                      ),
+                    ),
+                  // The credit part of the closing sale, always shown
+                  // in the same style so the relationship is visible:
+                  // udhaar is inside Closing, never added to the total.
+                  if (widget.ofWhichUdhaar.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Text(
+                        widget.ofWhichUdhaar,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(

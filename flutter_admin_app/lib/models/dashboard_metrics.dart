@@ -66,17 +66,24 @@ class DashboardInputs {
 /// the dashboard can never disagree with Daily Cash about a day.
 ///
 /// Total Sale = closing sale (the day's closing record split:
-/// cash + online) + sale-linked udhaar from the day's sales + the
-/// day's expenses + the day's vendor payments (all methods). When the
-/// day has no closing record with a usable split, the closing term
-/// falls back to the computed day sales total (totalRevenue logic).
+/// cash + online) + the day's expenses + the day's vendor payments
+/// (all methods). Sale-linked udhaar is NOT added: it is the credit
+/// part of the closing sale itself, so adding it counted the same
+/// goods twice (v2.7.35 — Dec 4 showed Closing 10,200 + Udhaar
+/// 10,200 + Vendor 2,000 = 22,400 for 10,200 of credit sales).
+/// Udhaar is shown as an "of which" line under the total instead.
+/// When the day has no closing record with a usable split, the
+/// closing term falls back to the computed day sales total
+/// (totalRevenue logic).
 class DashboardDayTotals {
   /// Closing sale (online + offline) for the day, or the computed
   /// day sales total when no closing record exists.
   final double closingSale;
 
   /// Goods sold on credit from the day's sales: LOAN khata entries
-  /// linked to a sale. Manual cash loans are excluded.
+  /// linked to a sale. Manual cash loans are excluded. This is the
+  /// credit part of [closingSale] — shown as "of which", never added
+  /// to [totalSale].
   final double saleLinkedUdhaar;
 
   /// All of the day's expenses, every payment method.
@@ -105,17 +112,25 @@ class DashboardDayTotals {
     required this.usedClosingRecord,
   });
 
-  /// The hero number: one big total of everything today.
+  /// The hero number: one big total of everything today. Each rupee
+  /// counts once: sale-linked udhaar is part of [closingSale], never
+  /// an addend of its own.
   double get totalSale =>
-      closingSale + saleLinkedUdhaar + expensesTotal + vendorPaymentsTotal;
+      closingSale + expensesTotal + vendorPaymentsTotal;
 
-  /// The hero subtext: the four addends, always shown so the total can
+  /// The hero subtext: the three addends, always shown so the total can
   /// be checked at a glance. Amounts are plain numbers (no "Rs.").
   String breakdownLine(String Function(double) formatAmount) {
     return 'Closing ${formatAmount(closingSale)} + '
-        'Udhaar ${formatAmount(saleLinkedUdhaar)} + '
         'Expenses ${formatAmount(expensesTotal)} + '
         'Vendor ${formatAmount(vendorPaymentsTotal)}';
+  }
+
+  /// The second subtext line, directly under [breakdownLine]: the
+  /// credit part of the closing sale, always shown (even 0) so the
+  /// relationship stays visible and nothing looks hidden.
+  String ofWhichUdhaarLine(String Function(double) formatAmount) {
+    return 'of which Udhaar ${formatAmount(saleLinkedUdhaar)} on credit';
   }
 }
 

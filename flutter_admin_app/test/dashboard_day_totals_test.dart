@@ -118,7 +118,7 @@ DashboardDayTotals _totals({
 
 void main() {
   group('dashboardDayTotals Total Sale formula', () {
-    test('closing split + sale-linked udhaar + expenses + vendor payments', () {
+    test('closing split + expenses + vendor payments; udhaar is of-which, never added', () {
       final t = _totals(
         closings: [_closing(cash: 15030, online: 2070)],
         khata: [
@@ -140,10 +140,70 @@ void main() {
       expect(t.saleLinkedUdhaar, 3800);
       expect(t.expensesTotal, 2500);
       expect(t.vendorPaymentsTotal, 2900);
-      expect(t.totalSale, 26300);
+      // v2.7.35: udhaar is the credit part of the closing sale, so it
+      // is NOT an addend — the old formula summed it a second time.
+      expect(t.totalSale, 22500);
       expect(
         t.breakdownLine((v) => v.toStringAsFixed(0)),
-        'Closing 17100 + Udhaar 3800 + Expenses 2500 + Vendor 2900',
+        'Closing 17100 + Expenses 2500 + Vendor 2900',
+      );
+      expect(
+        t.ofWhichUdhaarLine((v) => v.toStringAsFixed(0)),
+        'of which Udhaar 3800 on credit',
+      );
+    });
+
+    test('all-credit day counts the goods once (Dec 4 double count)', () {
+      final t = _totals(
+        sales: [
+          _sale(total: 5100, paymentMethod: 'Khata (Udhaar)'),
+          _sale(total: 5100, paymentMethod: 'Khata (Udhaar)'),
+        ],
+        khata: [
+          _khata(type: 'LOAN', paymentMethod: 'Khata Bill #1', amount: 5100),
+          _khata(type: 'LOAN', paymentMethod: 'Khata Bill #2', amount: 5100),
+        ],
+        orders: [
+          _po(payments: [
+            {
+              'amount': 2000,
+              'payment_method': 'Cash',
+              'timestamp': '2026-12-02T15:00:00',
+            },
+          ]),
+        ],
+      );
+      expect(t.closingSale, 10200);
+      expect(t.saleLinkedUdhaar, 10200);
+      // Old formula gave 22,400 here (10,200 counted twice).
+      expect(t.totalSale, 12200);
+      expect(
+        t.breakdownLine((v) => v.toStringAsFixed(0)),
+        'Closing 10200 + Expenses 0 + Vendor 2000',
+      );
+      expect(
+        t.ofWhichUdhaarLine((v) => v.toStringAsFixed(0)),
+        'of which Udhaar 10200 on credit',
+      );
+    });
+
+    test('mixed cash/credit day: udhaar shown as of-which, never added', () {
+      final t = _totals(
+        sales: [
+          _sale(total: 6000, paymentMethod: 'Cash'),
+          _sale(total: 4000, paymentMethod: 'Khata (Udhaar)'),
+        ],
+        khata: [
+          _khata(type: 'LOAN', paymentMethod: 'Khata Bill #1', amount: 4000),
+        ],
+        expenses: [_expense(amount: 500)],
+      );
+      expect(t.closingSale, 10000);
+      expect(t.saleLinkedUdhaar, 4000);
+      expect(t.totalSale, 10500);
+      expect(
+        t.ofWhichUdhaarLine((v) => v.toStringAsFixed(0)),
+        'of which Udhaar 4000 on credit',
       );
     });
 

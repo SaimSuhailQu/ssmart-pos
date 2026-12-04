@@ -483,7 +483,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         '──────────────────────\n'
         '✨ *TOTAL SALE:* ${fmt(totals.totalSale)}\n'
         '• Closing sale (online + offline): ${fmt(totals.closingSale)}\n'
-        '• Udhaar from today\'s sales: ${fmt(totals.saleLinkedUdhaar)}\n'
+        '• of which Udhaar from today\'s sales (already included in Closing sale above): ${fmt(totals.saleLinkedUdhaar)}\n'
         '• Expenses: ${fmt(totals.expensesTotal)}\n'
         '• Vendor payments: ${fmt(totals.vendorPaymentsTotal)}\n'
         '──────────────────────\n'
@@ -1067,6 +1067,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                   TotalSaleHistoryScreen(rows: historyRows),
                 ),
                 breakdown: todayTotals.breakdownLine(
+                  AppDateUtils.formatAmount,
+                ),
+                ofWhichUdhaar: todayTotals.ofWhichUdhaarLine(
                   AppDateUtils.formatAmount,
                 ),
               ),

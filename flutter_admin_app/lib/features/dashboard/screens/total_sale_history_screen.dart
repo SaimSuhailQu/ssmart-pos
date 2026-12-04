@@ -9,11 +9,11 @@ import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
 
 /// Total Sale history (v2.7.32): the days behind the hero number,
 /// recent first. Each row shows the day's Total Sale and the same
-/// four-addend breakdown line the hero shows, so any day's big number
-/// can be checked at a glance. Opens from a long-press on the Total
-/// Sale hero. The rows are computed once by the dashboard
-/// ([totalSaleHistory]) and passed in — this screen reads no streams
-/// and computes nothing.
+/// three-addend breakdown line plus the of-which udhaar line the hero
+/// shows, so any day's big number can be checked at a glance. Opens
+/// from a long-press on the Total Sale hero. The rows are computed
+/// once by the dashboard ([totalSaleHistory]) and passed in — this
+/// screen reads no streams and computes nothing.
 ///
 /// The closing records themselves live on the Daily Closing screen;
 /// the "View closing records" action below the list goes there.
@@ -154,6 +154,18 @@ class TotalSaleHistoryScreen extends StatelessWidget {
                       const SizedBox(height: 6),
                       Text(
                         row.totals.breakdownLine(AppDateUtils.formatAmount),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: GraphiteTheme.slate,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        row.totals
+                            .ofWhichUdhaarLine(AppDateUtils.formatAmount),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(

@@ -109,7 +109,7 @@ void main() {
       expect(rows[1].totals.usedClosingRecord, isTrue);
     });
 
-    test('each row total equals its four addends', () {
+    test('each row total equals its three addends, udhaar as of-which', () {
       final rows = totalSaleHistory(
         now: DateTime(2026, 12, 4, 12),
         sales: [_sale(total: 4000, timestamp: '2026-12-03T10:00:00')],
@@ -120,16 +120,18 @@ void main() {
       );
       expect(rows, hasLength(1));
       final t = rows.single.totals;
+      // v2.7.35: saleLinkedUdhaar is part of closingSale, never added.
       expect(
         t.totalSale,
-        t.closingSale +
-            t.saleLinkedUdhaar +
-            t.expensesTotal +
-            t.vendorPaymentsTotal,
+        t.closingSale + t.expensesTotal + t.vendorPaymentsTotal,
       );
       expect(
         t.breakdownLine((v) => v.toStringAsFixed(0)),
-        'Closing 4000 + Udhaar 0 + Expenses 250 + Vendor 0',
+        'Closing 4000 + Expenses 250 + Vendor 0',
+      );
+      expect(
+        t.ofWhichUdhaarLine((v) => v.toStringAsFixed(0)),
+        'of which Udhaar 0 on credit',
       );
     });
 

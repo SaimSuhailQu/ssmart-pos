@@ -4,6 +4,22 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.35] — 2026-12-04
+
+### Credit sales now count once in Total Sale
+
+Total Sale was counting credit sales twice. The hero added the
+day's full sales (Closing) and then added the credit part of those
+same sales (Udhaar) a second time: on Dec 4 that made 10,200 of
+credit sales plus 2,000 of vendor payments read as 22,400, when
+the true once-counted total is 12,200. Total Sale is now Closing
+plus Expenses plus Vendor only, and Udhaar is shown under it as
+"of which Udhaar on credit" — the same number, no longer added.
+The Total Udhaar Khata card, the history rows, the Copy Summary
+and the "vs yesterday" comparison all follow the same rule, so
+yesterday's figure drops by its own credit sales too. Nothing
+else changed: no Daily Cash, closing, khata or vendor math moved.
+
 ## [2.7.34] — 2026-12-04
 
 ### Khata entries can be dated to a previous day, and Items entries take general items

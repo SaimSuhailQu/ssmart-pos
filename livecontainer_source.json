@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.34",
+      "version": "2.7.35",
       "versionDate": "2026-12-04",
-      "versionDescription": "The whole Vendors and Khata screens now scroll as one — totals card, search and chips scroll away with the list. The Daily Closing card explains itself in plain lines: what carried in, what counts as in and out, the counted gap in words, and the drawer arithmetic. No figures changed.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.34/ssmartpos.ipa",
+      "versionDescription": "Credit sales now count once in Total Sale. The hero added the day's full sales and then the credit part of those same sales a second time; Udhaar is now shown as an \"of which\" line under Closing instead. No other figures changed.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.35/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.35 Released!",
+      "identifier": "release-v2.7.35",
+      "caption": "SSmart POS v2.7.35 Update — Credit sales now count once in Total Sale; Udhaar shows as “of which” under Closing.",
+      "date": "2026-12-04",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.34 Released!",
       "identifier": "release-v2.7.34",
