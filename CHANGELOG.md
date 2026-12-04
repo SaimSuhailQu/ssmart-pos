@@ -4,6 +4,32 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.33] — 2026-12-04
+
+### The whole screen scrolls, and the Daily Closing card explains itself
+
+The whole Vendors and Khata screens now scroll as one. The totals
+card, the search box and the filter chips scroll away above the
+list instead of staying pinned while only the rows moved — on all
+four vendor tabs (Purchase Orders, Vendors Directory, Payment
+Ledger, Order Entries) and on the khata list, where the search
+box no longer stays pinned either. Only the AppBar and the tabs
+stay put. No figures or labels changed. (This was meant for
+v2.7.32 but reached the phones only here: the v2.7.32 release
+held the dashboard gestures and dividers only.)
+
+Every block of the Daily Closing card now says what it means in
+one short line. Opening cash and opening online say the money was
+carried in from before. The cash and online columns say what
+counts as money in and money out. Expected says it is opening
+plus money in minus money out. When the counted drawer differs
+from expected, a line says by how much, in words — it never
+guesses why. The drawer row shows its own arithmetic: counted
+minus cash bills and wasool, plus cash paid out. A negative
+expected online is red and says online spent more than came in.
+The tap Online / Offline sheets use the same plain lines. Same
+figures, same labels, nothing renamed, nothing recomputed.
+
 ## [2.7.32] — 2026-12-04
 
 ### Dashboard gestures and a clearer Daily Closing card
@@ -27,14 +53,6 @@ the header and buttons, the latest-closing summary, the cash
 breakdown, the online breakdown, and the expected and counted
 rows. Same figures, same labels, nothing renamed, nothing
 recomputed.
-
-The whole Vendors and Khata screens now scroll as one. The totals
-card, the search box and the filter chips scroll away above the
-list instead of staying pinned while only the rows moved — on all
-four vendor tabs (Purchase Orders, Vendors Directory, Payment
-Ledger, Order Entries) and on the khata list, where the search
-box no longer stays pinned either. Only the AppBar and the tabs
-stay put. No figures or labels changed.
 
 ## [2.7.31] — 2026-12-04
 
