@@ -177,12 +177,12 @@ Future<void> _scrollToRow(WidgetTester tester, Finder row) async {
 /// After scrolling, a header must no longer be visible in the
 /// viewport: either still mounted with its top above the viewport,
 /// or unmounted by the sliver cache because it scrolled far away.
-/// Evaluates the finder exactly once: chained finders (.first/.at)
-/// must not be evaluated twice in a row.
+/// Takes only plain/descendant finders: evaluating a chained
+/// .first/.at finder with no matches THROWS on iteration (elementAt)
+/// instead of returning empty, so those must never be checked here.
 void _expectScrolledAway(WidgetTester tester, Finder finder) {
-  final matches = finder.evaluate().toList();
-  if (matches.isNotEmpty) {
-    final box = matches.first.renderObject! as RenderBox;
+  for (final element in finder.evaluate()) {
+    final box = element.renderObject! as RenderBox;
     expect(box.localToGlobal(Offset.zero).dy, lessThan(0));
   }
 }
@@ -208,7 +208,10 @@ void main() {
       _expectScrolledAway(tester, kpi);
       _expectScrolledAway(
         tester,
-        find.byType(TextField).first,
+        find.descendant(
+          of: find.byType(CustomScrollView).last,
+          matching: find.byType(TextField),
+        ),
       );
     });
 
@@ -230,8 +233,14 @@ void main() {
 
       await _scrollToRow(tester, find.textContaining('Dir Vendor 24'));
       await _settle(tester);
-      _expectScrolledAway(tester, search);
       _expectScrolledAway(tester, chips);
+      _expectScrolledAway(
+        tester,
+        find.descendant(
+          of: find.byType(CustomScrollView).last,
+          matching: find.byType(TextField),
+        ),
+      );
     });
 
     testWidgets('Payment Ledger tab: KPI card scrolls away with the rows',
