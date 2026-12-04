@@ -4,6 +4,16 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.47] — 2026-12-05
+
+### Same unified day model, one test-harness fix
+
+Version 2.7.46 is superseded before install: its Android test batch
+failed one scroll test — the test fake's provider sat inside the
+home route, where the bottom-sheet route cannot see it. The app
+code is unchanged from 2.7.46; only the test's provider placement
+moved. Everything in the 2.7.44–2.7.46 entries below still applies.
+
 ## [2.7.46] — 2026-12-05
 
 ### Same unified day model, test failures fixed, one desktop figure corrected

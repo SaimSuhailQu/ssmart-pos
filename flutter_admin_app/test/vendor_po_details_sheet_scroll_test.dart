@@ -128,11 +128,14 @@ void main() {
 
   group('VendorPODetailsSheet via the real bottom-sheet route', () {
     Future<void> pumpOpener(WidgetTester tester) async {
+      // The provider wraps MaterialApp, not the home scaffold: the
+      // bottom-sheet route is a sibling of the home route under the
+      // Navigator, so a provider inside `home:` is invisible to it.
       await tester.pumpWidget(
-        MaterialApp(
-          home: Provider<FirebaseService>.value(
-            value: _FakeFirebaseService(),
-            child: Scaffold(
+        Provider<FirebaseService>.value(
+          value: _FakeFirebaseService(),
+          child: MaterialApp(
+            home: Scaffold(
               body: Builder(
                 builder: (context) => Center(
                   child: TextButton(
