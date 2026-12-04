@@ -4,6 +4,23 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.37] — 2026-12-04
+
+### The bottom bar is a floating pill
+
+The dashboard's bottom bar now floats as a rounded pill, with gaps
+on the left, right and bottom and a soft shadow, in the same dark
+graphite theme. The same five icons in the same order open the same
+screens: cart to Make Bill, bolt to Quick Entry, book to Khata,
+dollar to Expenses, cube to Vendors. The icons are all white now,
+as in the approved mockup. Tapping an icon lights it with a lighter
+pill while your finger is down; there is no selected state, because
+every icon leaves the dashboard. The collapse grip still works
+exactly as before: tap it and the pill slides away, tap again and
+it comes back, and the label reads TAP TO COLLAPSE or TAP TO
+EXPAND. Nothing else changed: no closing, khata, vendor or checkout
+math moved, and the other bottom bars are untouched.
+
 ## [2.7.36] — 2026-12-04
 
 ### Same ledger math on phone and laptop, safer backups, closing warnings, no double billing

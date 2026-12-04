@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.36",
+      "version": "2.7.37",
       "versionDate": "2026-12-04",
-      "versionDescription": "Shared ledger test cases for phone and laptop, backups that prove themselves before upload, warnings before finalizing a Daily Closing, and checkout that cannot bill twice.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.36/ssmartpos.ipa",
+      "versionDescription": "The dashboard bottom bar is now a floating pill dock: same five icons, same screens, press highlight, collapse grip unchanged.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.37/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.37 Released!",
+      "identifier": "release-v2.7.37",
+      "caption": "SSmart POS v2.7.37 Update — The bottom bar is now a floating pill dock, same five icons and screens.",
+      "date": "2026-12-04",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.36 Released!",
       "identifier": "release-v2.7.36",

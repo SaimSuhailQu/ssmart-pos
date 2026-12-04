@@ -14,7 +14,6 @@ import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/header_status_cluster.dart';
 import 'package:ssmart_pos_admin/core/widgets/demo_mode_banner.dart';
 import 'package:ssmart_pos_admin/core/widgets/offline_banner.dart';
-import 'package:ssmart_pos_admin/core/widgets/pressable.dart';
 import 'package:ssmart_pos_admin/core/widgets/graphite_page_route.dart';
 import 'package:ssmart_pos_admin/core/widgets/liquid_scaffold.dart';
 import 'package:ssmart_pos_admin/core/widgets/shimmer.dart';
@@ -26,6 +25,7 @@ import 'package:ssmart_pos_admin/features/dashboard/widgets/cash_detail_sheet.da
 import 'package:ssmart_pos_admin/features/dashboard/widgets/cash_detail_view.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_captions.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_online_section.dart';
+import 'package:ssmart_pos_admin/features/dashboard/widgets/dashboard_dock.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_hero_card.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_metric_card.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_sales_chart.dart';
@@ -1732,189 +1732,40 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  /// Bottom-docked action bar: five icon-only shortcuts (Make Bill / POS,
-  /// Quick Entry, Khata, Expenses, Vendors), always within thumb reach
-  /// and never overlapping dashboard content.
-  ///
-  /// Option A "Slide out": collapsed to a slim 38px grip strip by default;
-  /// tapping the strip slides the full dock up out of it (250 ms ease-out)
-  /// and back down into it. The grip strip stays visible under the expanded
-  /// dock so collapsing stays discoverable, and the dock ignores taps while
-  /// collapsed. The dock expands inside the bar area, so page content
-  /// above it never shifts.
+  /// Bottom-docked action bar: the five icon-only shortcuts (Make Bill /
+  /// POS, Quick Entry, Khata, Expenses, Vendors) as a floating pill dock
+  /// ([DashboardDock]), always within thumb reach and never overlapping
+  /// dashboard content — the bar stays in Scaffold layout flow.
   Widget _buildBottomActionBar() {
-    void goCheckout() => _go(const MobileCheckoutScreen());
-
-    return Container(
-      decoration: const BoxDecoration(
-        color: GraphiteTheme.screenBase,
-        border: Border(
-          top: BorderSide(color: GraphiteTheme.cardBorder),
-        ),
-      ),
-      child: SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SizeTransition(
-              sizeFactor: _dockAnimation,
-              // Collapse toward the bottom: the dock sinks into the strip.
-              axisAlignment: 1.0,
-              child: FadeTransition(
-                opacity: _dockAnimation,
-                child: SlideTransition(
-                  position: Tween<Offset>(
-                    begin: const Offset(0, 0.35),
-                    end: Offset.zero,
-                  ).animate(_dockAnimation),
-                  child: IgnorePointer(
-                    ignoring: !_dockExpanded,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        AppTheme.spacingM,
-                        10,
-                        AppTheme.spacingM,
-                        10,
-                      ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          _barAction(
-                            'Make Bill / POS',
-                            CupertinoIcons.cart_fill,
-                            () async {
-                              await Haptics.medium();
-                              if (mounted) goCheckout();
-                            },
-                            glyphColor: GraphiteTheme.platinumLight,
-                            brightBorder: true,
-                          ),
-                          const SizedBox(width: 10),
-                          _barAction(
-                            'Quick Entry',
-                            CupertinoIcons.bolt_fill,
-                            () => _go(const QuickEntryScreen()),
-                            accent: true,
-                          ),
-                          const SizedBox(width: 10),
-                          _barAction(
-                            'Khata / Udhaar',
-                            CupertinoIcons.book_fill,
-                            () => _go(const CustomersKhataScreen()),
-                            glyphColor: GraphiteTheme.redSoft,
-                          ),
-                          const SizedBox(width: 10),
-                          _barAction(
-                            'Expenses Ledger',
-                            CupertinoIcons.money_dollar_circle_fill,
-                            () => _go(const ExpensesScreen()),
-                            glyphColor: GraphiteTheme.success,
-                          ),
-                          const SizedBox(width: 10),
-                          _barAction(
-                            'Vendors / Stock',
-                            CupertinoIcons.cube_box_fill,
-                            () => _go(const VendorsScreen()),
-                            glyphColor: GraphiteTheme.platinumDeep,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            _buildGripStrip(),
-          ],
-        ),
-      ),
+    return DashboardDock(
+      animation: _dockAnimation,
+      expanded: _dockExpanded,
+      onToggle: _toggleDock,
+      onAction: _onDockAction,
     );
   }
 
-  /// Slim 38px grip strip: the always-visible trigger for the bottom dock.
-  /// The grip bar, chevron, and label name the action in both states.
-  Widget _buildGripStrip() {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: _toggleDock,
-      child: SizedBox(
-        height: 38,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(2),
-                color: GraphiteTheme.slateDim,
-              ),
-            ),
-            const SizedBox(width: 8),
-            AnimatedRotation(
-              turns: _dockExpanded ? 0.5 : 0.0,
-              duration: const Duration(milliseconds: 250),
-              curve: Curves.easeOut,
-              child: const Icon(
-                CupertinoIcons.chevron_up,
-                size: 13,
-                color: GraphiteTheme.slate,
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              _dockExpanded ? 'TAP TO COLLAPSE' : 'TAP TO EXPAND',
-              style: const TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                letterSpacing: 1.2,
-                color: GraphiteTheme.slate,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
+  /// Dock taps navigate away from the dashboard; the pill itself keeps
+  /// no selected state. The cart keeps its medium haptic from the old
+  /// bar; the rest navigate exactly as before.
+  void _onDockAction(DockAction action) {
+    switch (action) {
+      case DockAction.checkout:
+        _goCheckoutFromDock();
+      case DockAction.quickEntry:
+        _go(const QuickEntryScreen());
+      case DockAction.khata:
+        _go(const CustomersKhataScreen());
+      case DockAction.expenses:
+        _go(const ExpensesScreen());
+      case DockAction.vendors:
+        _go(const VendorsScreen());
+    }
   }
 
-  /// Compact square shortcut tile used in the bottom action bar.
-  /// Glyph colors are the v2.7.9 dock mapping (all from the existing
-  /// GraphiteTheme palette / established accents, no new hues): billing
-  /// white, Quick Entry gold, Khata soft red, Expenses green, Vendors
-  /// muted platinum. `brightBorder` keeps the billing tile primary.
-  Widget _barAction(String tooltip, IconData icon, VoidCallback onTap,
-      {bool accent = false, Color? glyphColor, bool brightBorder = false}) {
-    final color = glyphColor ??
-        (accent ? const Color(0xFFD4AF37) : GraphiteTheme.platinumLight);
-    return Tooltip(
-      message: tooltip,
-      child: Pressable(
-        onTap: () {
-          if (mounted) onTap();
-        },
-        child: Container(
-          width: 50,
-          height: 50,
-          decoration: GraphiteTheme.cardDecoration.copyWith(
-            borderRadius: BorderRadius.circular(16),
-            border: accent
-                ? Border.all(
-                    color: const Color(0xFFD4AF37).withValues(alpha: 0.5))
-                : brightBorder
-                    ? Border.all(color: GraphiteTheme.cardBorderHi)
-                    : null,
-          ),
-          alignment: Alignment.center,
-          child: Icon(
-            icon,
-            size: 21,
-            color: color,
-          ),
-        ),
-      ),
-    );
+  Future<void> _goCheckoutFromDock() async {
+    await Haptics.medium();
+    if (mounted) _go(const MobileCheckoutScreen());
   }
 
   /// Skeleton placeholders shaped like the hero + metric grid —
