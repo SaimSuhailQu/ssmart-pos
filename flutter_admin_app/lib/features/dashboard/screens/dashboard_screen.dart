@@ -24,6 +24,7 @@ import 'package:ssmart_pos_admin/features/dashboard/screens/daily_closings_scree
 import 'package:ssmart_pos_admin/features/dashboard/screens/total_sale_history_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/cash_detail_sheet.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/cash_detail_view.dart';
+import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_captions.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_online_section.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_hero_card.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_metric_card.dart';
@@ -1293,6 +1294,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                             ),
                           ),
                         ),
+                        const SizedBox(height: 5),
+                        const ClosingCaption(netSalesCaption),
                       ],
                     ),
                   ),
@@ -1338,12 +1341,14 @@ class _DashboardScreenState extends State<DashboardScreen>
                   ),
                 ],
               ),
-              if (totalSale != null) ...[
+              if (closing != null && totalSale != null) ...[
                 const SizedBox(height: 12),
                 _closingFigureRow(
                   'Total sale (incl. drawer cash)',
                   totalSale,
                 ),
+                const SizedBox(height: 5),
+                ClosingCaption(drawerExtraCaption(closing.summary)),
               ],
               // Always shown: Rs. 0 in an empty bucket is information.
               const SizedBox(height: 12),
@@ -1538,8 +1543,12 @@ class _DashboardScreenState extends State<DashboardScreen>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         _closingFigureRow('Opening cash', s.openingCash),
+        const SizedBox(height: 5),
+        const ClosingCaption(openingCashCaption),
         const SizedBox(height: 8),
         _closingFigureRow('Opening online', s.openingOnline),
+        const SizedBox(height: 5),
+        const ClosingCaption(openingOnlineCaption),
         // Divider between the opening rows and the cash in/out
         // columns; the online section carries its own dividers.
         const ClosingDivider(),
@@ -1577,6 +1586,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         ),
         // Divider between the cash columns and the
         // expected/counted rows.
+        const SizedBox(height: 5),
+        const ClosingCaption(cashColumnsCaption),
         const ClosingDivider(),
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
@@ -1601,6 +1612,13 @@ class _DashboardScreenState extends State<DashboardScreen>
               fontWeight: FontWeight.w500,
               color: GraphiteTheme.slate,
             ),
+          ),
+        ] else ...[
+          // The gap in words, cause never asserted: the chip shows
+          // the signed figure, this line says what it means.
+          const SizedBox(height: 6),
+          ClosingCaption(
+            countedGapCaption(s.countedClosing!, s.closingCash),
           ),
         ],
         // Online mirror of the cash block above (v2.7.25): online
@@ -1658,10 +1676,14 @@ class _DashboardScreenState extends State<DashboardScreen>
           alignment: Alignment.centerLeft,
           child: Text(
             value == null ? '—' : 'Rs. ${_wholeRs(value)}',
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w800,
-              color: GraphiteTheme.ink,
+              // A negative expected is shown in red, like the detail
+              // view: money spent beyond what came in.
+              color: value != null && value < 0
+                  ? GraphiteTheme.danger
+                  : GraphiteTheme.ink,
             ),
           ),
         ),

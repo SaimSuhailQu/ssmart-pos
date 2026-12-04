@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_captions.dart';
 
 /// Whole rupees for the dense breakdown rows: drawer counts are whole
 /// rupees in practice, and "11,200" reads cleaner than "11,200.00" at
@@ -189,6 +190,8 @@ class ClosingOnlineSection extends StatelessWidget {
             ),
           ],
         ),
+        const SizedBox(height: 5),
+        const ClosingCaption(onlineColumnsCaption),
         const ClosingDivider(),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -200,13 +203,28 @@ class ClosingOnlineSection extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: Text(
                 'Rs. ${_wholeRs(expectedOnline)}',
-                style: const TextStyle(
+                style: TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w800,
-                  color: GraphiteTheme.ink,
+                  // A negative expected online is shown in red, with
+                  // its minus sign: online spent more than came in.
+                  color: expectedOnline < 0
+                      ? GraphiteTheme.danger
+                      : GraphiteTheme.ink,
                 ),
               ),
             ),
+            const SizedBox(height: 5),
+            ClosingCaption(
+              expectedArithmeticCaption(online: true),
+            ),
+            if (expectedOnline < 0) ...[
+              const SizedBox(height: 2),
+              ClosingCaption(
+                negativeExpectedCaption(online: true),
+                color: GraphiteTheme.danger,
+              ),
+            ],
           ],
         ),
       ],

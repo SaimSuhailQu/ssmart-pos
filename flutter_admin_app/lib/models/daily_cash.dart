@@ -322,6 +322,27 @@ class DailyCashSummary {
       countedClosing == null ? null : closingCash - countedClosing!;
 }
 
+/// The unrecorded hard-cash part of the counted drawer pile, before
+/// clamping: counted minus recorded cash bills and Wasool, plus cash
+/// paid out (see [totalSaleInclDrawerCash]). May be negative — cash
+/// left the drawer unrecorded. Zero when no counted closing exists.
+double drawerCashUnrecorded(DailyCashSummary s) {
+  final counted = s.countedClosing;
+  if (counted == null) return 0;
+  final cashPaidOut = s.vendorPayments + s.expenses + s.khataLoans;
+  return counted - s.cashSales - s.khataReceived + cashPaidOut;
+}
+
+/// The drawer extra that counts as sale: [drawerCashUnrecorded]
+/// clamped at zero. Null when no counted closing exists — the card
+/// hides the drawer row then. The Daily Closing card's caption shows
+/// this same arithmetic, so the two can never disagree.
+double? drawerCashExtra(DailyCashSummary s) {
+  if (s.countedClosing == null) return null;
+  final unrecorded = drawerCashUnrecorded(s);
+  return unrecorded < 0 ? 0 : unrecorded;
+}
+
 /// Total sale including unrecorded hard-cash sales inferred from the
 /// counted drawer pile. Dashboard-card display ONLY — never feeds back
 /// into Daily Cash math, khata balances, or sales writes.
@@ -337,11 +358,9 @@ class DailyCashSummary {
 /// row then. Drawer corrections are deliberately not part of the
 /// formula: they are count adjustments, not sales or payouts.
 double? totalSaleInclDrawerCash(DailyCashSummary s, double netDailySales) {
-  final counted = s.countedClosing;
-  if (counted == null) return null;
-  final cashPaidOut = s.vendorPayments + s.expenses + s.khataLoans;
-  final unrecorded = counted - s.cashSales - s.khataReceived + cashPaidOut;
-  return netDailySales + (unrecorded < 0 ? 0 : unrecorded);
+  final extra = drawerCashExtra(s);
+  if (extra == null) return null;
+  return netDailySales + extra;
 }
 
 bool _isSameDay(DateTime a, DateTime b) =>

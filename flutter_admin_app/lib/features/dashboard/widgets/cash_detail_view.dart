@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_captions.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_online_section.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 
@@ -77,6 +78,10 @@ class CashDetailView extends StatelessWidget {
           _isOnline ? 'Opening online' : 'Opening cash',
           _isOnline ? summary.openingOnline : summary.openingCash,
         ),
+        const SizedBox(height: 5),
+        ClosingCaption(
+          _isOnline ? openingOnlineCaption : openingCashCaption,
+        ),
         const ClosingDivider(),
         if (_isOnline) ...[
           ClosingColumn(
@@ -125,6 +130,10 @@ class CashDetailView extends StatelessWidget {
             total: summary.totalOut,
           ),
         ],
+        const SizedBox(height: 5),
+        ClosingCaption(
+          _isOnline ? onlineColumnsCaption : cashColumnsCaption,
+        ),
         const ClosingDivider(),
         Text(
           _isOnline ? 'EXPECTED ONLINE' : 'EXPECTED',
@@ -143,6 +152,17 @@ class CashDetailView extends StatelessWidget {
             ),
           ),
         ),
+        const SizedBox(height: 5),
+        ClosingCaption(
+          expectedArithmeticCaption(online: _isOnline),
+        ),
+        if (expected < 0) ...[
+          const SizedBox(height: 2),
+          ClosingCaption(
+            negativeExpectedCaption(online: _isOnline),
+            color: GraphiteTheme.danger,
+          ),
+        ],
       ],
     );
   }
