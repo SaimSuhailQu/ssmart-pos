@@ -266,10 +266,14 @@ class SSMartPOSAdminApp extends StatelessWidget {
                     return const _SplashScreen();
                   }
 
-                  // Gate the dashboard behind the license check (mirrors desktop LicenseGate)
-                  return DeepLinkHandler(
-                    child: MobileLicenseGate(
-                      licenseService: LicenseService(FirebaseDatabase.instance),
+                  // Gate the dashboard behind the license check (mirrors desktop LicenseGate).
+                  // DeepLinkHandler sits INSIDE the gate: it mounts only
+                  // once auth + license have resolved, and buffers any
+                  // cold-start widget link until the shell mounts (see
+                  // core/deep_link/deep_link_handler.dart).
+                  return MobileLicenseGate(
+                    licenseService: LicenseService(FirebaseDatabase.instance),
+                    child: DeepLinkHandler(
                       child: const DashboardScreen(),
                     ),
                   );

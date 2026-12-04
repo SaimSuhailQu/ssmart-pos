@@ -1317,6 +1317,16 @@ class FirebaseService {
 
     // 2. Decrement inventory for catalog items — atomic transactions prevent
     // lost updates when desktop POS and mobile sell the same item concurrently.
+    // Phase 3 contract: this transaction is the PHONE side of stock sync.
+    // The desktop side must never overwrite this result with an absolute
+    // stock push (see src/core/stockSync.ts — the old pushDelta path did,
+    // and lost the sale this transaction just recorded). The desktop
+    // reconciles its local movements as server-side increments against
+    // its last synced baseline, so the two sides compose. Do not replace
+    // this transaction with an absolute set or a get-then-update: the
+    // transaction retry on concurrent writes is what makes the
+    // decrement atomic. A manual stock recount (catalog edit) is the
+    // only absolute stock write, and it is deliberate.
     for (final item in items) {
       try {
         final pid = item.productId;

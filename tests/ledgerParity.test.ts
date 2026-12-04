@@ -6,7 +6,10 @@ import {
   buildCashFlowEvents,
   buildOnlineFlowEvents,
   summarizeDailyCash,
+  tryParseCashMovementKind,
+  type CashMovement,
   type DailyCashRows,
+  type SaleRefundRow,
 } from '../src/utils/dailyCash.ts';
 
 /**
@@ -118,6 +121,31 @@ function toRows(c: Record<string, any>): DailyCashRows {
       reason: a.reason,
       timestamp: a.timestamp,
     })),
+    // Phase 3: movements/refunds ride in the fixture like the other
+    // rows. The parsing mirrors getDailyCashRows in src/db.ts:
+    // unrecognised movement kinds and non-positive amounts are
+    // skipped, never invented.
+    movements: (c.movements ?? [])
+      .map((m: Record<string, any>): CashMovement | null => {
+        const kind = tryParseCashMovementKind(m.kind);
+        if (kind === null || !(m.amount > 0)) return null;
+        return {
+          id: String(m.id ?? ''),
+          kind,
+          sourcePool: m.source_pool === 'online' ? 'online' : 'cash',
+          amount: m.amount,
+          note: m.note ?? '',
+          timestamp: m.timestamp,
+        };
+      })
+      .filter((m: CashMovement | null): m is CashMovement => m !== null),
+    refunds: (c.refunds ?? []).map((r: Record<string, any>): SaleRefundRow => ({
+      saleId: Number(r.sale_id),
+      amount: r.amount,
+      paymentMethod: r.payment_method,
+      timestamp: r.timestamp,
+      note: r.note ?? '',
+    })),
   };
 }
 
@@ -132,10 +160,17 @@ for (const c of fixture.dailyCashCases as Record<string, any>[]) {
       rows.closings,
       onlineEvents,
       rows,
+      rows.movements,
+      rows.refunds,
     );
     // The desktop expense rows carry no payment method: cases that
     // differ assert the documented desktop figures.
     assertSummary(summary, c.expectedDesktop ?? c.expected, c.id);
+    // Movements/refunds never move totalSale: assert the desktop
+    // hero figure from the same fixture when the case pins it.
+    if (c.expectedTotalSale != null) {
+      assertSummary(summary, { totalSale: c.expectedTotalSale }, `${c.id} totalSale`);
+    }
     // The online section mirrors the phone except where the expense
     // divergence bites (expectedDesktopOnline).
     if (c.expectedOnline != null) {

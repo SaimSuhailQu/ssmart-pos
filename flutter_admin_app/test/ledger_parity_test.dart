@@ -142,6 +142,54 @@ void _checkCash(
         expect(summary.hasClosingRecord, value,
             reason: '$caseId hasClosingRecord');
         continue;
+      case 'closingCashTake':
+        actual = summary.closingCashTake;
+      case 'closingOnlineTake':
+        actual = summary.closingOnlineTake;
+      case 'effectiveCashSales':
+        actual = summary.effectiveCashSales;
+      case 'effectiveOnlineSales':
+        actual = summary.effectiveOnlineSales;
+      case 'todayVendorPayments':
+        actual = summary.todayVendorPayments;
+      case 'todayExpenses':
+        actual = summary.todayExpenses;
+      case 'todayKhataLoans':
+        actual = summary.todayKhataLoans;
+      case 'savedVendorPayments':
+        actual = summary.savedVendorPayments;
+      case 'savedExpenses':
+        actual = summary.savedExpenses;
+      case 'savedKhataLoans':
+        actual = summary.savedKhataLoans;
+      case 'todayVendorPaymentCount':
+        actual = summary.todayVendorPaymentCount.toDouble();
+      case 'todayExpenseCount':
+        actual = summary.todayExpenseCount.toDouble();
+      case 'todayKhataLoanCount':
+        actual = summary.todayKhataLoanCount.toDouble();
+      case 'savedVendorPaymentCount':
+        actual = summary.savedVendorPaymentCount.toDouble();
+      case 'savedExpenseCount':
+        actual = summary.savedExpenseCount.toDouble();
+      case 'savedKhataLoanCount':
+        actual = summary.savedKhataLoanCount.toDouble();
+      case 'movementCashNet':
+        actual = summary.movementCashNet;
+      case 'movementOnlineNet':
+        actual = summary.movementOnlineNet;
+      case 'movementCount':
+        actual = summary.movementCount.toDouble();
+      case 'refundCashOut':
+        actual = summary.refundCashOut;
+      case 'refundCashCount':
+        actual = summary.refundCashCount.toDouble();
+      case 'refundOnlineOut':
+        actual = summary.refundOnlineOut;
+      case 'refundOnlineCount':
+        actual = summary.refundOnlineCount.toDouble();
+      case 'tomorrowOpeningCash':
+        actual = summary.tomorrowOpeningCash;
       case 'extraCashSales':
         actual = summary.extraCashSales;
       case 'extraOnlineSales':
@@ -280,6 +328,30 @@ void main() {
                   Map<String, dynamic>.from(cl as Map),
                 ))
             .toList();
+        // Phase 3: movements/refunds ride in the fixture like the
+        // other rows. Unrecognised kinds / non-positive amounts are
+        // skipped by tryFromMap, never invented — the same rule the
+        // Daily Cash stream applies to live data.
+        final movements = <CashMovement>[];
+        for (final raw in (c['movements'] as List? ?? const [])) {
+          final parsed = CashMovement.tryFromMap(
+            (raw as Map)['id']?.toString() ?? '',
+            Map<String, dynamic>.from(raw as Map),
+          );
+          if (parsed != null) movements.add(parsed);
+        }
+        final refunds = (c['refunds'] as List? ?? const [])
+            .map((raw) {
+              final r = Map<String, dynamic>.from(raw as Map);
+              return SaleRefundOutflow(
+                saleId: r['sale_id'].toString(),
+                amount: (r['amount'] as num).toDouble(),
+                paymentMethod: r['payment_method']?.toString() ?? 'Cash',
+                timestamp: r['timestamp']?.toString() ?? '',
+                note: r['note']?.toString() ?? '',
+              );
+            })
+            .toList();
 
         final cashEvents = buildCashFlowEvents(
           sales: sales,
@@ -305,6 +377,8 @@ void main() {
           countedClosingsByDay: countedClosingsByDay(closings),
           onlineEvents: onlineEvents,
           onlineClosingAmountsByDay: onlineClosingAmountsByDay(closings),
+          movements: movements,
+          refunds: refunds,
         );
         _checkCash(
           summary,
