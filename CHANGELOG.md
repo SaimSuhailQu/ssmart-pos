@@ -4,6 +4,17 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.53] — 2026-12-05
+
+### Same five-phase pass, one build error fixed
+
+Version 2.7.52 is superseded before install: its release build
+failed on a duplicate `_` parameter in the header status
+cluster's backup listener — the tests had passed, the release
+build caught it. One line changed, nothing else. The app code
+is otherwise the 2.7.52 code; everything in the 2.7.50–2.7.52
+entries still applies.
+
 ## [2.7.52] — 2026-12-05
 
 ### Same five-phase pass, one compile error fixed
