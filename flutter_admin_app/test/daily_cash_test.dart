@@ -1171,7 +1171,10 @@ void main() {
       expect(a.cashShortage, 0);
       expect(a.onlineShortage, 0);
       expect(a.expectedTillCash, 12900);
-      expect(a.expectedTillOnline, 0);
+      // Today's online flows net to -2000 (the online vendor
+      // payment): the till check compares the typed 500 against
+      // that, never against the opening.
+      expect(a.expectedTillOnline, -2000);
       expect(a.closingCashBalance, 33640);
       expect(a.closingOnlineBalance, -4150);
       expect(a.cashTillIdentityHolds, isTrue);

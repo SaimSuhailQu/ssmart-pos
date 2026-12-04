@@ -98,8 +98,9 @@ void main() {
       ),
     );
 
-    // One divider above the in/out columns, one above the balance rows.
-    expect(find.byType(Divider), findsNWidgets(2));
+    // Three dividers: above the columns, above the till figures,
+    // above the balance rows.
+    expect(find.byType(Divider), findsNWidgets(3));
   });
 
   testWidgets('negative online balance shows the negative line',

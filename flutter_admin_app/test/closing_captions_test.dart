@@ -186,7 +186,9 @@ void main() {
       expect(find.text(onlineColumnsCaption), findsOneWidget);
       final figure = tester.widget<Text>(find.text('Rs. -130'));
       expect(figure.style?.color, GraphiteTheme.danger);
-      expect(find.byType(Divider), findsNWidgets(2));
+      // Three dividers: above the columns, above the till figures,
+      // above the balance rows.
+      expect(find.byType(Divider), findsNWidgets(3));
     });
 
     testWidgets('positive online balance has no negative line',
@@ -231,7 +233,9 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: CashDetailView(summary: s, side: CashDetailSide.online),
+            body: SingleChildScrollView(
+              child: CashDetailView(summary: s, side: CashDetailSide.online),
+            ),
           ),
         ),
       );
@@ -264,7 +268,9 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: CashDetailView(summary: s, side: CashDetailSide.cash),
+            body: SingleChildScrollView(
+              child: CashDetailView(summary: s, side: CashDetailSide.cash),
+            ),
           ),
         ),
       );

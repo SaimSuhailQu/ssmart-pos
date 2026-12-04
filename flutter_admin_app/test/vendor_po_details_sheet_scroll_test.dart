@@ -1,7 +1,25 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/features/vendors/widgets/vendor_po_details_sheet.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
+import 'package:ssmart_pos_admin/services/firebase_service.dart';
+
+/// The Record Payment dialog reads the closings stream for the
+/// post-closing payout guardrail (v2.7.44). The real service cannot
+/// be constructed in a test, so this fake answers that one stream
+/// with no closings; every other member falls through to
+/// noSuchMethod and is never called by this sheet.
+class _FakeFirebaseService implements FirebaseService {
+  @override
+  // ignore: no_such_method_forbidden
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  Stream<List<DailyClosingModel>> getDailyClosingsStream() =>
+      Stream.value(const []);
+}
 
 PurchaseOrderModel _po({int entryCount = 3}) {
   return PurchaseOrderModel(
@@ -112,22 +130,25 @@ void main() {
     Future<void> pumpOpener(WidgetTester tester) async {
       await tester.pumpWidget(
         MaterialApp(
-          home: Scaffold(
-            body: Builder(
-              builder: (context) => Center(
-                child: TextButton(
-                  onPressed: () {
-                    showModalBottomSheet(
-                      context: context,
-                      isScrollControlled: true,
-                      backgroundColor: Colors.transparent,
-                      builder: (_) => VendorPODetailsSheet(
-                        po: _po(entryCount: 30),
-                        onEdit: ({bool passwordGated = false}) {},
-                      ),
-                    );
-                  },
-                  child: const Text('Open sheet'),
+          home: Provider<FirebaseService>.value(
+            value: _FakeFirebaseService(),
+            child: Scaffold(
+              body: Builder(
+                builder: (context) => Center(
+                  child: TextButton(
+                    onPressed: () {
+                      showModalBottomSheet(
+                        context: context,
+                        isScrollControlled: true,
+                        backgroundColor: Colors.transparent,
+                        builder: (_) => VendorPODetailsSheet(
+                          po: _po(entryCount: 30),
+                          onEdit: ({bool passwordGated = false}) {},
+                        ),
+                      );
+                    },
+                    child: const Text('Open sheet'),
+                  ),
                 ),
               ),
             ),

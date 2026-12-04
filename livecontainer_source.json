@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.45",
+      "version": "2.7.46",
       "versionDate": "2026-12-05",
-      "versionDescription": "One day model: the closing count now moves the dashboard cards. Total Sale is bills plus unbilled sales from the closing count plus goods on credit — vendor payments and expenses are no longer added on top. Saved-cash payouts deduct from the cash carried forward and never change a day's sale; the till check is today-only, and the balance is carried forward separately. Supersedes 2.7.44 before install (its build batch failed to compile; no phone build was published).",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.45/ssmartpos.ipa",
+      "versionDescription": "One day model: the closing count now moves the dashboard cards. Total Sale is bills plus unbilled sales from the closing count plus goods on credit — vendor payments and expenses are no longer added on top. Saved-cash payouts deduct from the cash carried forward and never change a day's sale; the till check is today-only, and the balance is carried forward separately. Supersedes 2.7.45 before install (its Android test batch failed; the laptop's expected-online figure is corrected to match the phone).",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.46/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.46 Released!",
+      "identifier": "release-v2.7.46",
+      "caption": "SSmart POS v2.7.46 Update — One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale. Supersedes 2.7.45 before install.",
+      "date": "2026-12-05",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.45 Released!",
       "identifier": "release-v2.7.45",

@@ -4,6 +4,20 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.46] — 2026-12-05
+
+### Same unified day model, test failures fixed, one desktop figure corrected
+
+Version 2.7.45 is superseded before install: its Android test batch
+failed — five test issues, four in the tests themselves (a wrong
+expected-till-online figure, divider counts, a scroll wrapper, a
+duplicated text lookup, and a missing test fake for the vendor
+sheet's new guardrail read) and one real bug: the laptop's expected
+online figure left online payouts out, so its till check read 0
+where the phone reads −2,000 on the Dec 4 figures. The phone build
+was never affected. Everything in the 2.7.44/2.7.45 entries below
+still applies, with the laptop figure now matching the phone.
+
 ## [2.7.45] — 2026-12-05
 
 ### Same unified day model, three compile errors fixed

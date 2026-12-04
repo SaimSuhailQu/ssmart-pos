@@ -496,7 +496,10 @@ test('dayAccountingFromParts: Dec 4 regression, exact spec figures', () => {
   assert.equal(a.cashShortage, 0);
   assert.equal(a.onlineShortage, 0);
   assert.equal(a.expectedTillCash, 12900);
-  assert.equal(a.expectedTillOnline, 0);
+  // Today's online flows net to -2000 (the online vendor payment):
+  // the till check compares the typed 500 against that, never
+  // against the opening.
+  assert.equal(a.expectedTillOnline, -2000);
   assert.equal(a.closingCashBalance, 33640);
   assert.equal(a.closingOnlineBalance, -4150);
   // Pool identity, shortage and non-shortage alike. Cash: the take

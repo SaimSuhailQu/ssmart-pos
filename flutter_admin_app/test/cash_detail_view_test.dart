@@ -208,8 +208,11 @@ void main() {
       expect(find.text('Opening online'), findsOneWidget);
       expect(find.text("Today's net online"), findsOneWidget);
       expect(find.text('Closing online balance'), findsOneWidget);
-      final balance =
-          tester.widget<Text>(find.text(AppDateUtils.formatCurrency(-350)));
+      // The net row and the balance row both render -350: the
+      // balance is the LAST one.
+      final balance = tester
+          .widgetList<Text>(find.text(AppDateUtils.formatCurrency(-350)))
+          .last;
       expect(balance.style?.color, isNotNull);
     });
 

@@ -740,7 +740,8 @@ export function dayAccountingFromParts(parts: {
       ? 0
       : Math.max(0, parts.onlineBills + parts.khataWasoolOnline - closingOnlineTake);
   const expectedTillCash = parts.cashBills + parts.khataWasoolCash - parts.todayCashOut;
-  const expectedTillOnline = parts.onlineBills + parts.khataWasoolOnline;
+  const expectedTillOnline =
+      parts.onlineBills + parts.khataWasoolOnline - parts.onlineOut;
   return {
     day: parts.day,
     openingCash: parts.openingCash,
