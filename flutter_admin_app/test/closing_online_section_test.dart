@@ -59,4 +59,27 @@ void main() {
     expect(find.text('EXPECTED ONLINE'), findsOneWidget);
     expect(find.textContaining('Rs. 0'), findsWidgets);
   });
+
+  testWidgets('online section groups are divider-separated',
+      (tester) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: ClosingOnlineSection(
+            onlineSales: 5310,
+            onlineKhataReceived: 1000,
+            onlineVendorPayments: 2000,
+            onlineExpenses: 700,
+            onlineKhataLoans: 350,
+            onlineTotalIn: 6310,
+            onlineTotalOut: 3050,
+            expectedOnline: 3260,
+          ),
+        ),
+      ),
+    );
+
+    // One divider above the in/out columns, one above Expected.
+    expect(find.byType(Divider), findsNWidgets(2));
+  });
 }

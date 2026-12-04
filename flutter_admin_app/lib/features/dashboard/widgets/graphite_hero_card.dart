@@ -17,7 +17,9 @@ import 'package:ssmart_pos_admin/core/widgets/sparkline.dart';
 ///
 /// Structure: eyebrow badge → numeral → breakdown → delta pill →
 /// sparkline → metric trio (bills / avg / date) → long-press hint.
-/// Long-press copies the closing summary (haptic + callback).
+/// Long-press opens the Total Sale history (haptic + callback); the
+/// closing summary is still copied from the Daily Closing card's
+/// Copy Note button.
 class GraphiteHeroCard extends StatefulWidget {
   final double revenue;
   final int orderCount;
@@ -26,7 +28,7 @@ class GraphiteHeroCard extends StatefulWidget {
   final String dateLabel;
   final List<double> hourlyRevenue; // intraday buckets for the sparkline
   final double yesterdayRevenue; // for the calm no-sales-day line
-  final VoidCallback onCopySummary;
+  final VoidCallback onShowHistory;
 
   /// The Total Sale addends, e.g. "Closing 17,100 + Udhaar 3,800 +
   /// Expenses 2,500 + Vendor 2,900". Shown under the numeral.
@@ -41,7 +43,7 @@ class GraphiteHeroCard extends StatefulWidget {
     required this.dateLabel,
     this.hourlyRevenue = const [],
     this.yesterdayRevenue = 0,
-    required this.onCopySummary,
+    required this.onShowHistory,
     this.breakdown = '',
   });
 
@@ -104,7 +106,7 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
       haptic: false,
       onLongPress: () async {
         await Haptics.medium();
-        widget.onCopySummary();
+        widget.onShowHistory();
       },
       child: Container(
         decoration: GraphiteTheme.platinumCardDecoration,
@@ -333,7 +335,7 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                       const SizedBox(width: 5),
                       Flexible(
                         child: Text(
-                          'Long-press copies summary',
+                          'Long-press for sale history',
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: AppTheme.labelSmall.copyWith(

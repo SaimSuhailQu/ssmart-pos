@@ -13,6 +13,27 @@ String _wholeRs(double value) {
       : formatted;
 }
 
+/// The one divider between the Daily Closing card's logical groups
+/// (v2.7.32 readability pass): a faint hairline with even breathing
+/// room above and below, shared by the dashboard card, the online
+/// section, and the Online/Offline detail view so the groups can
+/// never drift apart. Presentation only — it carries no data.
+class ClosingDivider extends StatelessWidget {
+  const ClosingDivider({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      child: Divider(
+        height: 1,
+        thickness: 1,
+        color: GraphiteTheme.platinum.withValues(alpha: 0.10),
+      ),
+    );
+  }
+}
+
 /// One headed in/out column of the Daily Closing card: a label, rows,
 /// a divider, and a bold total row. Moved verbatim out of the
 /// dashboard screen (where it was `_cashColumn`) so the cash and
@@ -138,12 +159,7 @@ class ClosingOnlineSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 12),
-        Container(
-          height: 1,
-          color: GraphiteTheme.platinum.withValues(alpha: 0.08),
-        ),
-        const SizedBox(height: 12),
+        const ClosingDivider(),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -173,12 +189,7 @@ class ClosingOnlineSection extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        Container(
-          height: 1,
-          color: GraphiteTheme.platinum.withValues(alpha: 0.08),
-        ),
-        const SizedBox(height: 12),
+        const ClosingDivider(),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

@@ -1,0 +1,164 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
+import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
+import 'package:ssmart_pos_admin/models/expense.dart';
+import 'package:ssmart_pos_admin/models/sale.dart';
+import 'package:ssmart_pos_admin/models/vendor.dart';
+
+Sale _sale({
+  double total = 1000,
+  String timestamp = '2026-12-03T10:00:00',
+}) {
+  return Sale(
+    id: '1764000000000',
+    subtotal: total,
+    tax: 0,
+    discount: 0,
+    total: total,
+    paymentMethod: 'Cash',
+    amountTendered: total,
+    changeGiven: 0,
+    timestamp: timestamp,
+  );
+}
+
+ExpenseModel _expense({
+  double amount = 500,
+  String timestamp = '2026-12-02T11:00:00',
+}) {
+  return ExpenseModel(
+    id: 1,
+    amount: amount,
+    description: 'Test expense',
+    category: 'General',
+    loggedBy: 'Test',
+    timestamp: timestamp,
+    paymentMethod: 'Cash',
+  );
+}
+
+DailyClosingModel _closing({
+  required double cash,
+  required double online,
+  String date = '2026-12-02',
+}) {
+  return DailyClosingModel(
+    id: 'c1',
+    date: date,
+    total: cash + online,
+    cashAmount: cash,
+    onlineAmount: online,
+    timestamp: '${date}T21:00:00',
+  );
+}
+
+PurchaseOrderModel _po({
+  required List<Map<String, dynamic>> payments,
+}) {
+  return PurchaseOrderModel(
+    id: 18,
+    vendorId: 34,
+    vendorName: 'Test Vendor',
+    contactPerson: '',
+    phone: '',
+    email: '',
+    notes: '',
+    status: 'open',
+    totalCost: 10000,
+    paidAmount: 0,
+    paymentStatus: 'unpaid',
+    timestamp: '2026-12-02T09:00:00',
+    items: const [],
+    payments: payments,
+    orderEntries: const [],
+  );
+}
+
+void main() {
+  group('totalSaleHistory', () {
+    test('recent days first, only days with something to show', () {
+      final rows = totalSaleHistory(
+        now: DateTime(2026, 12, 4, 12),
+        sales: [
+          _sale(total: 3000, timestamp: '2026-12-03T10:00:00'),
+          _sale(total: 1000, timestamp: '2026-12-02T10:00:00'),
+        ],
+        expenses: [_expense(amount: 500)],
+        orders: [
+          _po(payments: [
+            {
+              'amount': 2900,
+              'payment_method': 'Bank Transfer',
+              'timestamp': '2026-12-02T15:00:00',
+            },
+          ]),
+        ],
+        khata: const [],
+        closings: [_closing(cash: 15030, online: 2070)],
+      );
+      // Dec 4 (today) and Dec 1 have no records: excluded.
+      expect(rows.map((r) => r.day), [
+        DateTime(2026, 12, 3),
+        DateTime(2026, 12, 2),
+      ]);
+      // Dec 3: no closing record, falls back to the computed sales total.
+      expect(rows[0].totals.totalSale, 3000);
+      expect(rows[0].totals.usedClosingRecord, isFalse);
+      // Dec 2: closing split + expenses + vendor payments.
+      expect(rows[1].totals.totalSale, 17100 + 500 + 2900);
+      expect(rows[1].totals.usedClosingRecord, isTrue);
+    });
+
+    test('each row total equals its four addends', () {
+      final rows = totalSaleHistory(
+        now: DateTime(2026, 12, 4, 12),
+        sales: [_sale(total: 4000, timestamp: '2026-12-03T10:00:00')],
+        expenses: [_expense(amount: 250, timestamp: '2026-12-03T11:00:00')],
+        orders: const [],
+        khata: const [],
+        closings: const [],
+      );
+      expect(rows, hasLength(1));
+      final t = rows.single.totals;
+      expect(
+        t.totalSale,
+        t.closingSale +
+            t.saleLinkedUdhaar +
+            t.expensesTotal +
+            t.vendorPaymentsTotal,
+      );
+      expect(
+        t.breakdownLine((v) => v.toStringAsFixed(0)),
+        'Closing 4000 + Udhaar 0 + Expenses 250 + Vendor 0',
+      );
+    });
+
+    test('empty inputs give an empty history', () {
+      expect(
+        totalSaleHistory(
+          now: DateTime(2026, 12, 4, 12),
+          sales: const [],
+          expenses: const [],
+          orders: const [],
+          khata: const [],
+          closings: const [],
+        ),
+        isEmpty,
+      );
+    });
+
+    test('daysBack bounds the window', () {
+      final rows = totalSaleHistory(
+        now: DateTime(2026, 12, 4, 12),
+        sales: [_sale(total: 1000, timestamp: '2026-12-03T10:00:00')],
+        expenses: const [],
+        orders: const [],
+        khata: const [],
+        closings: const [],
+        daysBack: 1,
+      );
+      // Only Dec 4 is in the window, and it has no records.
+      expect(rows, isEmpty);
+    });
+  });
+}

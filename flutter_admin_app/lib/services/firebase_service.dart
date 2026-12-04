@@ -1660,6 +1660,222 @@ class FirebaseService {
     return controller.stream;
   }
 
+  /// Per-day Daily Cash summary WITH the online section, for the
+  /// dashboard's Total Online / Total Offline tap detail (v2.7.32).
+  /// [getDailyCashStream] deliberately reads cash only (the Daily Cash
+  /// drawer view), so a detail that must show the online side needs
+  /// its own stream: the same seven sources and the same shared
+  /// computation, plus the online event list — exactly as
+  /// [getLatestDailyCashStream] builds it, but summarized for the
+  /// requested [day] instead of the latest activity day. No new
+  /// computation: [buildCashFlowEvents], [buildOnlineFlowEvents] and
+  /// [summarizeDailyCash] are shared verbatim, so the detail can never
+  /// disagree with the Daily Closing card.
+  Stream<DailyCashSummary> getDailyCashDetailStream(DateTime day) {
+    final dayStart = DateTime(day.year, day.month, day.day);
+    final controller = StreamController<DailyCashSummary>.broadcast();
+    List<Sale>? sales;
+    List<ExpenseModel>? expenses;
+    List<PurchaseOrderModel>? orders;
+    List<KhataCashEntry>? khata;
+    List<CustomerModel>? customers;
+    List<DailyClosingModel>? closings;
+    List<DailyCashAdjustment>? adjustments;
+    var started = false;
+    final subscriptions = <StreamSubscription>[];
+
+    void _emitDailyCashDetailBody() {
+      final names = <String, String>{};
+      for (final c in customers!) {
+        names[c.id.toString()] = c.name;
+        names[c.dbKey] = c.name;
+      }
+      // Quick-khata ledgers have no customer record, so their display
+      // names come from the entries themselves; without this, Daily
+      // Cash events for quick ledgers fall back to 'Customer <key>'.
+      for (final k in khata!) {
+        if (k.quickName.isNotEmpty) {
+          names.putIfAbsent(k.customerId, () => k.quickName);
+        }
+      }
+      final events = buildCashFlowEvents(
+        sales: sales!,
+        expenses: expenses!,
+        orders: orders!,
+        khata: khata!,
+        customerNames: names,
+        adjustments: adjustments!,
+      );
+      final onlineEvents = buildOnlineFlowEvents(
+        sales: sales!,
+        expenses: expenses!,
+        orders: orders!,
+        khata: khata!,
+        customerNames: names,
+      );
+      controller.add(
+        summarizeDailyCash(
+          dayStart,
+          events,
+          countedClosingsByDay: countedClosingsByDay(closings!),
+          onlineEvents: onlineEvents,
+          onlineClosingAmountsByDay: onlineClosingAmountsByDay(closings!),
+        ),
+      );
+    }
+
+    void emitIfReady() {
+      if (sales == null ||
+          expenses == null ||
+          orders == null ||
+          khata == null ||
+          customers == null ||
+          closings == null ||
+          adjustments == null ||
+          controller.isClosed) {
+        return;
+      }
+      // Same degrade as getDailyCashStream: a throw in the shared
+      // computation degrades to an empty day for this emission (the
+      // next source change retries) and the error is logged.
+      try {
+        _emitDailyCashDetailBody();
+      } catch (e, st) {
+        print('getDailyCashDetailStream: degrading to empty day: $e $st');
+        if (!controller.isClosed) {
+          controller.add(
+            DailyCashSummary(
+              day: dayStart,
+              openingCash: 0,
+              cashSales: 0,
+              cashSaleCount: 0,
+              khataReceived: 0,
+              khataReceivedCount: 0,
+              khataLoans: 0,
+              khataLoanCount: 0,
+              vendorPayments: 0,
+              vendorPaymentCount: 0,
+              expenses: 0,
+              expenseCount: 0,
+              adjustmentsIn: 0,
+              adjustmentInCount: 0,
+              adjustmentsOut: 0,
+              adjustmentOutCount: 0,
+              countedClosing: null,
+              todaysEvents: const [],
+              hasHistory: false,
+            ),
+          );
+        }
+      }
+    }
+
+    controller.onListen = () {
+      if (started) return;
+      started = true;
+      subscriptions.addAll([
+        getSalesStream().listen(
+          (v) {
+            sales = v;
+            emitIfReady();
+          },
+          onError: (e) {
+            print('Daily cash detail sales stream error: $e');
+            sales = <Sale>[];
+            emitIfReady();
+          },
+        ),
+        getExpensesStream().listen(
+          (v) {
+            expenses = v;
+            emitIfReady();
+          },
+          onError: (e) {
+            print('Daily cash detail expenses stream error: $e');
+            expenses = <ExpenseModel>[];
+            emitIfReady();
+          },
+        ),
+        getPurchaseOrdersStream().listen(
+          (v) {
+            orders = v;
+            emitIfReady();
+          },
+          onError: (e) {
+            print('Daily cash detail orders stream error: $e');
+            orders = <PurchaseOrderModel>[];
+            emitIfReady();
+          },
+        ),
+        getAllKhataEntriesStream().listen(
+          (v) {
+            khata = v;
+            emitIfReady();
+          },
+          onError: (e) {
+            print('Daily cash detail khata stream error: $e');
+            khata = <KhataCashEntry>[];
+            emitIfReady();
+          },
+        ),
+        getCustomersStream().listen(
+          (v) {
+            customers = v;
+            emitIfReady();
+          },
+          onError: (e) {
+            print('Daily cash detail customers stream error: $e');
+            customers = <CustomerModel>[];
+            emitIfReady();
+          },
+        ),
+        getDailyClosingsStream().listen(
+          (v) {
+            closings = v;
+            emitIfReady();
+          },
+          onError: (e) {
+            print('Daily cash detail closings stream error: $e');
+            closings = <DailyClosingModel>[];
+            emitIfReady();
+          },
+        ),
+        getDailyCashAdjustmentsStream().listen(
+          (v) {
+            adjustments = v;
+            emitIfReady();
+          },
+          // The corrections node needs a rules deploy; until then the
+          // read is refused. Degrade to "no corrections" instead of
+          // hanging the sheet on one missing node.
+          onError: (e) {
+            print('Daily cash detail adjustments stream error: $e');
+            adjustments = [];
+            emitIfReady();
+          },
+        ),
+      ]);
+    };
+    controller.onCancel = () async {
+      // Re-listenable: same reset as getDailyCashStream, so a sheet
+      // that is dismissed and reopened replays every source.
+      started = false;
+      sales = null;
+      expenses = null;
+      orders = null;
+      khata = null;
+      customers = null;
+      closings = null;
+      adjustments = null;
+      final toCancel = subscriptions.toList();
+      subscriptions.clear();
+      for (final s in toCancel) {
+        await s.cancel();
+      }
+    };
+    return controller.stream;
+  }
+
   /// Dashboard inputs stream (v2.7.30): the non-sales sources the
   /// dashboard's five plain numbers need (expenses, purchase orders,
   /// khata entries, closing records), combined the same way as

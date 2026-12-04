@@ -1,0 +1,181 @@
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/widgets/graphite_page_route.dart';
+import 'package:ssmart_pos_admin/features/dashboard/screens/daily_closings_screen.dart';
+import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
+
+/// Total Sale history (v2.7.32): the days behind the hero number,
+/// recent first. Each row shows the day's Total Sale and the same
+/// four-addend breakdown line the hero shows, so any day's big number
+/// can be checked at a glance. Opens from a long-press on the Total
+/// Sale hero. The rows are computed once by the dashboard
+/// ([totalSaleHistory]) and passed in — this screen reads no streams
+/// and computes nothing.
+///
+/// The closing records themselves live on the Daily Closing screen;
+/// the "View closing records" action below the list goes there.
+class TotalSaleHistoryScreen extends StatelessWidget {
+  final List<TotalSaleHistoryRow> rows;
+
+  const TotalSaleHistoryScreen({super.key, required this.rows});
+
+  @override
+  Widget build(BuildContext context) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    return Scaffold(
+      backgroundColor: GraphiteTheme.screenBase,
+      appBar: AppBar(
+        backgroundColor: GraphiteTheme.screenBase,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        shape: const Border(
+          bottom: BorderSide(color: GraphiteTheme.cardBorder),
+        ),
+        title: const Text(
+          'Total Sale History',
+          style: TextStyle(
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: GraphiteTheme.ink,
+          ),
+        ),
+        leading: IconButton(
+          icon: const Icon(
+            CupertinoIcons.back,
+            color: GraphiteTheme.platinumLight,
+          ),
+          onPressed: () => Navigator.pop(context),
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(
+              CupertinoIcons.calendar,
+              color: GraphiteTheme.platinumLight,
+            ),
+            tooltip: 'View closing records',
+            onPressed: () =>
+                graphitePush(context, const DailyClosingsScreen()),
+          ),
+        ],
+      ),
+      body: rows.isEmpty
+          ? const Center(
+              child: Padding(
+                padding: EdgeInsets.all(AppTheme.spacingXL),
+                child: Text(
+                  'No sale days recorded yet.',
+                  style: TextStyle(
+                    color: GraphiteTheme.slate,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+              ),
+            )
+          : ListView.builder(
+              padding: const EdgeInsets.all(AppTheme.spacingM),
+              itemCount: rows.length + 1,
+              itemBuilder: (context, index) {
+                if (index == rows.length) {
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 4, bottom: 8),
+                    child: OutlinedButton.icon(
+                      onPressed: () =>
+                          graphitePush(context, const DailyClosingsScreen()),
+                      icon: const Icon(CupertinoIcons.calendar, size: 15),
+                      label: const Text('View closing records'),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: GraphiteTheme.platinumLight,
+                        side: const BorderSide(
+                          color: GraphiteTheme.cardBorderHi,
+                        ),
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                    ),
+                  );
+                }
+                final row = rows[index];
+                final isToday = row.day == today;
+                final isYesterday =
+                    row.day == today.subtract(const Duration(days: 1));
+                final dateLabel = isToday
+                    ? 'Today'
+                    : isYesterday
+                        ? 'Yesterday'
+                        : _dateLabel(row.day);
+                final total = row.totals.totalSale;
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: GraphiteTheme.cardDecoration,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 14,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              dateLabel,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w800,
+                                color: GraphiteTheme.ink,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerRight,
+                            child: Text(
+                              AppDateUtils.formatCurrency(total),
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: total > 0
+                                    ? GraphiteTheme.success
+                                    : GraphiteTheme.ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        row.totals.breakdownLine(AppDateUtils.formatAmount),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: GraphiteTheme.slate,
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+    );
+  }
+
+  String _dateLabel(DateTime day) {
+    const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    return '${weekdays[day.weekday - 1]} ${day.day} ${months[day.month - 1]} ${day.year}';
+  }
+}

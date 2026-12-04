@@ -21,6 +21,9 @@ import 'package:ssmart_pos_admin/core/widgets/shimmer.dart';
 import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/daily_cash_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/daily_closings_screen.dart';
+import 'package:ssmart_pos_admin/features/dashboard/screens/total_sale_history_screen.dart';
+import 'package:ssmart_pos_admin/features/dashboard/widgets/cash_detail_sheet.dart';
+import 'package:ssmart_pos_admin/features/dashboard/widgets/cash_detail_view.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_online_section.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_hero_card.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_metric_card.dart';
@@ -51,8 +54,9 @@ import 'package:ssmart_pos_admin/widgets/manual_closing_dialog.dart';
 ///
 /// Every section arrives in a staggered cascade, numbers count up, and the
 /// whole screen speaks the haptic vocabulary: taps tick, primary actions
-/// knock, the chart scrubs, and a long-press on the hero copies the daily
-/// closing summary.
+/// knock, the chart scrubs, a long-press on the hero opens the Total
+/// Sale history, and taps on the Online/Offline cards open that side's
+/// cash detail.
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
 
@@ -460,9 +464,9 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  /// Shared by the hero long-press and the Copy Note button. Uses the
-  /// dashboard's five plain numbers (v2.7.30 labels), so the note can
-  /// never disagree with the cards on screen.
+  /// Shared by the Copy Note button. Uses the dashboard's five plain
+  /// numbers (v2.7.30 labels), so the note can never disagree with
+  /// the cards on screen.
   Future<void> _copyDailySummary(DashboardDayTotals totals) async {
     final now = DateTime.now();
     final dateFormatted = '${now.day}/${now.month}/${now.year}';
@@ -610,6 +614,17 @@ class _DashboardScreenState extends State<DashboardScreen>
                         khata: inputs.khata,
                         closings: inputs.closings,
                       );
+                      // Computed here, where the inputs live, alongside
+                      // the day totals — the history itself only opens
+                      // on a hero long-press.
+                      final historyRows = totalSaleHistory(
+                        now: now,
+                        sales: allSales,
+                        expenses: inputs.expenses,
+                        orders: inputs.orders,
+                        khata: inputs.khata,
+                        closings: inputs.closings,
+                      );
                       return _buildDashboardContent(
                         todaysMetrics: todaysMetrics,
                         weekMetrics: weekMetrics,
@@ -617,6 +632,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         allSales: allSales,
                         todayTotals: todayTotals,
                         yesterdayTotals: yesterdayTotals,
+                        historyRows: historyRows,
                       );
                     },
                   );
@@ -861,6 +877,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     required List<Sale> allSales,
     required DashboardDayTotals todayTotals,
     required DashboardDayTotals yesterdayTotals,
+    required List<TotalSaleHistoryRow> historyRows,
   }) {
     // Like-for-like: today's Total Sale against yesterday's Total
     // Sale, same formula both days. A quiet yesterday (0) shows a
@@ -871,6 +888,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             100
         : 0.0;
     final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
     final dateLabel =
         '${_weekday(now.weekday)}, ${now.day} ${_month(now.month)}';
 
@@ -1030,7 +1048,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
           const SizedBox(height: AppTheme.spacingS),
 
-          // Hero — animated revenue, long-press copies summary
+          // Hero — animated revenue, long-press opens sale history
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
             child: StaggeredEntrance(
@@ -1044,7 +1062,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                 dateLabel: dateLabel,
                 hourlyRevenue: hourlyRevenue,
                 yesterdayRevenue: yesterdayTotals.totalSale,
-                onCopySummary: () => _copyDailySummary(todayTotals),
+                onShowHistory: () => _go(
+                  TotalSaleHistoryScreen(rows: historyRows),
+                ),
                 breakdown: todayTotals.breakdownLine(
                   AppDateUtils.formatAmount,
                 ),
@@ -1081,8 +1101,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                     childAspectRatio: 1.22,
                     children: [
                       // Note: the card paints its own ▲/▼ marker, so the
-                      // delta string here carries the text only. The ledger
-                      // itself opens from a long-press, not a tap.
+                      // delta string here carries the text only. A tap
+                      // opens the day's cash detail for the side; the
+                      // ledger itself opens from a long-press, not a tap.
                       GraphiteMetricCard(
                         label: 'Total Online',
                         value: AppDateUtils.formatCurrency(
@@ -1098,6 +1119,11 @@ class _DashboardScreenState extends State<DashboardScreen>
                         ),
                         valueColor: GraphiteTheme.success,
                         icon: CupertinoIcons.money_dollar_circle_fill,
+                        onTap: () => showCashDetailSheet(
+                          context,
+                          day: today,
+                          side: CashDetailSide.online,
+                        ),
                         onLongPress: () => _go(const TransactionsScreen()),
                       ),
                       GraphiteMetricCard(
@@ -1114,6 +1140,11 @@ class _DashboardScreenState extends State<DashboardScreen>
                           yesterdayTotals.totalOffline,
                         ),
                         icon: CupertinoIcons.doc_text_fill,
+                        onTap: () => showCashDetailSheet(
+                          context,
+                          day: today,
+                          side: CashDetailSide.cash,
+                        ),
                         onLongPress: () => _go(const TransactionsScreen()),
                       ),
                       GraphiteMetricCard(
@@ -1226,7 +1257,10 @@ class _DashboardScreenState extends State<DashboardScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _closingHeader(),
-              const SizedBox(height: 12),
+              // Divider between the header/buttons group and the
+              // latest-closing summary group (v2.7.32 readability
+              // pass): the groups were running together.
+              const ClosingDivider(),
               if (closing != null) ...[
                 Text(
                   _closingEyebrow(closing.day),
@@ -1316,9 +1350,12 @@ class _DashboardScreenState extends State<DashboardScreen>
               _closingFigureRow('Cash (offline)', cashRev),
               const SizedBox(height: 8),
               _closingFigureRow('Online / Bank / Card', onlineRev),
-              if (closing != null)
-                _closingBreakdown(closing.summary)
-              else ...[
+              if (closing != null) ...[
+                // Divider between the summary rows and the full
+                // cash/online breakdown.
+                const ClosingDivider(),
+                _closingBreakdown(closing.summary),
+              ] else ...[
                 if (!loading) ...[
                   const SizedBox(height: 10),
                   const Text(
@@ -1500,16 +1537,12 @@ class _DashboardScreenState extends State<DashboardScreen>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 12),
         _closingFigureRow('Opening cash', s.openingCash),
         const SizedBox(height: 8),
         _closingFigureRow('Opening online', s.openingOnline),
-        const SizedBox(height: 12),
-        Container(
-          height: 1,
-          color: GraphiteTheme.platinum.withValues(alpha: 0.08),
-        ),
-        const SizedBox(height: 12),
+        // Divider between the opening rows and the cash in/out
+        // columns; the online section carries its own dividers.
+        const ClosingDivider(),
         Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -1542,12 +1575,9 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
           ],
         ),
-        const SizedBox(height: 12),
-        Container(
-          height: 1,
-          color: GraphiteTheme.platinum.withValues(alpha: 0.08),
-        ),
-        const SizedBox(height: 12),
+        // Divider between the cash columns and the
+        // expected/counted rows.
+        const ClosingDivider(),
         Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [

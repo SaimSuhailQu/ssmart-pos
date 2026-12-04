@@ -229,6 +229,48 @@ DashboardDayTotals dashboardDayTotals({
   );
 }
 
+/// One row of the Total Sale history (v2.7.32): a day and its five
+/// plain numbers, exactly as the hero shows them for that day.
+class TotalSaleHistoryRow {
+  final DateTime day;
+  final DashboardDayTotals totals;
+
+  const TotalSaleHistoryRow({required this.day, required this.totals});
+}
+
+/// The Total Sale history: [dashboardDayTotals] for each of the last
+/// [daysBack] days, recent first, keeping only days with something to
+/// show (a nonzero Total Sale, or a closing record). Pure: no streams,
+/// no Firebase. Computed lazily when the history is opened, never on
+/// every dashboard build.
+List<TotalSaleHistoryRow> totalSaleHistory({
+  required DateTime now,
+  required List<Sale> sales,
+  required List<ExpenseModel> expenses,
+  required List<PurchaseOrderModel> orders,
+  required List<KhataCashEntry> khata,
+  required List<DailyClosingModel> closings,
+  int daysBack = 30,
+}) {
+  final today = DateTime(now.year, now.month, now.day);
+  final rows = <TotalSaleHistoryRow>[];
+  for (var i = 0; i < daysBack; i++) {
+    final day = today.subtract(Duration(days: i));
+    final totals = dashboardDayTotals(
+      day: day,
+      sales: sales,
+      expenses: expenses,
+      orders: orders,
+      khata: khata,
+      closings: closings,
+    );
+    if (totals.totalSale != 0 || totals.usedClosingRecord) {
+      rows.add(TotalSaleHistoryRow(day: day, totals: totals));
+    }
+  }
+  return rows;
+}
+
 /// One plain-English line under the weekly chart, computed from the
 /// sales on the wire — never hardcoded. Compares the last 7 days with
 /// the 7 days before them when that older window has any sales on

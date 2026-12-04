@@ -4,6 +4,30 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.32] — 2026-12-04
+
+### Dashboard gestures and a clearer Daily Closing card
+
+Long-press the Total Sale number and its history opens: the last
+30 days with sales, recent first, each day with its Total Sale and
+the same Closing + Udhaar + Expenses + Vendor breakdown the hero
+shows. The closing records themselves are one tap away from the
+history screen. The long-press used to copy the closing summary;
+that still lives on the Daily Closing card's Copy Note button.
+
+Tap Total Online or Total Offline and a sheet shows that side's
+money for today: opening, money in, money out, and the expected
+total — from the same Daily Cash figures as the Daily Closing
+card, so the two can never disagree. A negative expected total is
+shown as it is, in red, and is never hidden or turned to zero.
+Long-press on either card still opens the transactions ledger.
+
+The Daily Closing card is easier to scan: dividers now separate
+the header and buttons, the latest-closing summary, the cash
+breakdown, the online breakdown, and the expected and counted
+rows. Same figures, same labels, nothing renamed, nothing
+recomputed.
+
 ## [2.7.31] — 2026-12-04
 
 ### Online opening now uses your closing numbers
