@@ -57,7 +57,7 @@ export function initDb() {
   db.pragma('journal_mode = WAL');
   db.pragma('synchronous = NORMAL');
   db.pragma('temp_store = MEMORY');
-  db.pragma('cache_size = -16000'); // 16MB SQLite Cache (Low RAM footprint)
+  db.pragma('cache_size = -64000'); // 64MB SQLite Cache (Phase 3: WAL + NORMAL + 5s busy timeout already on above)
   db.pragma('mmap_size = 67108864'); // 64MB mmap
   db.pragma('busy_timeout = 5000'); // Wait up to 5s instead of failing instantly on lock contention
   db.pragma('foreign_keys = OFF'); // Legacy data allows dangling refs; avoids unexpected constraint aborts
@@ -632,7 +632,7 @@ export function initDb() {
             insertProduct.run({ barcode, name, category, cost_price, price, stock });
           }
         });
-        syncTx();
+        syncTx.immediate();
         console.log(`Successfully seeded ${lines.length - 1} initial products from ${path.basename(targetCsv)}.`);
       }
     }
@@ -654,6 +654,14 @@ export function initDb() {
   const lateIndexes = [
     'CREATE INDEX IF NOT EXISTS idx_sales_user ON sales(user_id)',
     'CREATE INDEX IF NOT EXISTS idx_sales_status ON sales(status)',
+    // Phase 3: composite indexes (verified column names — there is no
+    // `sale_ts` column; sales dates live in `timestamp`. The khata
+    // table is `customer_khata_entries` with a `timestamp` column, not
+    // `khata_ledger`/`created_at`: its composite already exists as
+    // idx_cke_customer_ts (customer_id, timestamp DESC) above, so no
+    // duplicate is created here.)
+    'CREATE INDEX IF NOT EXISTS idx_sales_ts_status ON sales(timestamp, status)',
+    'CREATE INDEX IF NOT EXISTS idx_purchase_orders_vendor_status ON purchase_orders(vendor_id, status)',
     'CREATE INDEX IF NOT EXISTS idx_cke_customer_ts ON customer_khata_entries(customer_id, timestamp DESC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_payments_vendor_ts ON vendor_payments(vendor_id, timestamp DESC)',
     'CREATE INDEX IF NOT EXISTS idx_vendor_order_entries_vendor_ts ON vendor_order_entries(vendor_id, timestamp DESC)',
@@ -686,9 +694,13 @@ export function bulkUpdateProducts(updates: Array<{ id: number; cost_price: numb
   const transaction = db.transaction((items) => {
     for (const item of items) {
       stmt.run(item.cost_price, item.price, item.stock, item.category || null, item.id);
+      // A bulk edit SETS the counted stock (admin recount), it is not a
+      // sale delta: the sync engine must push it absolutely, never as
+      // an increment derived from the last synced baseline.
+      noteAdminStockSet(item.id, item.stock);
     }
   });
-  transaction(updates);
+  transaction.immediate(updates);
   return true;
 }
 
@@ -755,7 +767,7 @@ export function saveSale(items: CartItem[], paymentData: { subtotal: number; tax
     recordSaleTx(txStore, paymentData.clientTxId, saleId);
   });
 
-  transaction();
+  transaction.immediate();
   return saleId;
 }
 
@@ -811,7 +823,7 @@ export function addManualDailyClosingSale(data: {
     } else {
       insertPayment.run(saleId, 'Cash', total);
     }
-  })();
+  }).immediate();
 
   return saleId;
 }
@@ -862,13 +874,39 @@ export function bulkAddProducts(productsList: Array<Omit<Product, 'id'>>) {
     return addedCount;
   });
 
-  return transaction(productsList);
+  return transaction.immediate(productsList);
 }
 
-export function updateProduct(id: number, product: Omit<Product, 'id'>) {
+/**
+ * Admin absolute stock sets (Phase 3, stock-delta sync): a product
+ * edit from the Inventory UI SETS the counted stock, while a sale,
+ * return or PO receipt MOVES it by a delta. The sync engine must
+ * tell the two apart — an absolute set pushed as an increment would
+ * apply the recount on top of the cloud stock, and a delta pushed
+ * absolutely would clobber a concurrent phone sale. updateProduct /
+ * bulkUpdateProducts record absolute sets here (in-memory only: a
+ * restart re-baselines through ingest, the pre-existing order);
+ * the sync engine consumes them at the start of a products push.
+ * Ingest adoption (cloud → local) never records: it is not an edit.
+ */
+const adminStockSets = new Map<number, number>();
+
+export function noteAdminStockSet(id: number, stock: number): void {
+  adminStockSets.set(id, stock);
+}
+
+/** Drain the pending absolute stock sets; the sync engine owns them. */
+export function takeAdminStockSets(): Map<number, number> {
+  const pending = new Map(adminStockSets);
+  adminStockSets.clear();
+  return pending;
+}
+
+export function updateProduct(id: number, product: Omit<Product, 'id'>, opts?: { fromSync?: boolean }) {
   const formattedName = capitalizeWords(product.name?.trim() || '');
   const update = db.prepare('UPDATE products SET name = ?, barcode = ?, price = ?, stock = ?, category = ?, cost_price = ? WHERE id = ?');
   const info = update.run(formattedName, product.barcode, product.price, product.stock, product.category, product.cost_price || 0, id);
+  if (!opts?.fromSync) noteAdminStockSet(id, product.stock);
   return info.changes > 0;
 }
 
@@ -884,7 +922,7 @@ export function deleteProduct(id: number) {
     return info.changes > 0;
   });
 
-  return transaction();
+  return transaction.immediate();
 }
 
 // --- Customer Data Access ---
@@ -988,7 +1026,7 @@ export function deleteCustomer(id: number) {
     deleteKhata.run(id);
     return deleteCust.run(id).changes > 0;
   });
-  return transaction();
+  return transaction.immediate();
 }
 
 export function getCustomerKhataEntries(customerId: number) {
@@ -1006,7 +1044,7 @@ export function clearAllKhataRecords() {
     db.prepare('DELETE FROM customer_khata_entries').run();
     db.prepare('UPDATE customers SET balance = 0').run();
   });
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -1116,7 +1154,7 @@ export function addCustomerLoanPayment(data: { customerId: number, amount: numbe
     updateBalance.run(data.amount, data.customerId);
   });
 
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -1130,7 +1168,7 @@ export function addCustomerLoanEntry(data: { customerId: number, amount: number,
     updateBalance.run(data.amount, data.customerId);
   });
 
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -1170,7 +1208,7 @@ export function updateCustomerKhataEntry(data: {
     recalculateCustomerBalance(entry.customer_id);
   });
 
-  transaction();
+  transaction.immediate();
   return { success: true, customerId: entry.customer_id };
 }
 
@@ -1185,7 +1223,7 @@ export function deleteCustomerKhataEntry(id: number) {
     recalculateCustomerBalance(entry.customer_id);
   });
 
-  transaction();
+  transaction.immediate();
   return { success: true, customerId: entry.customer_id, syncId: entry.sync_id };
 }
 
@@ -1199,7 +1237,7 @@ export function deleteCustomerKhataBySyncId(syncId: string) {
     recalculateCustomerBalance(entry.customer_id);
   });
 
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -1436,7 +1474,7 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
     }
   });
 
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -1570,7 +1608,7 @@ export function deleteSale(saleId: number) {
     db.prepare('DELETE FROM payments WHERE sale_id = ?').run(saleId);
     db.prepare('DELETE FROM sales WHERE id = ?').run(saleId);
   });
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -1704,7 +1742,7 @@ export function returnSaleItems(saleId: number, returnsList: { productId: number
     }
   });
 
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -1814,7 +1852,7 @@ export function addVendorPayment(payment: { poId: number, vendorId: number, amou
     updatePOPayment.run(newPaidAmount, newStatus, payment.poId);
   });
 
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -1906,7 +1944,7 @@ export function createPurchaseOrder(
     }
   });
 
-  transaction();
+  transaction.immediate();
   return poId;
 }
 
@@ -1929,7 +1967,7 @@ export function receivePurchaseOrder(poId: number) {
     updatePOStatus.run(poId);
   });
 
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -1957,7 +1995,7 @@ export function deletePurchaseOrder(poId: number, bypassTimeCheck = false) {
     deleteEntries.run(poId);
     deletePO.run(poId);
   });
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -1984,7 +2022,7 @@ export function deleteVendorPayment(paymentId: number, bypassTimeCheck = false) 
     }
   });
 
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -2012,7 +2050,7 @@ export function updateVendorPayment(paymentId: number, updateData: { amount: num
     }
   });
 
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -2039,7 +2077,7 @@ export function deleteVendorOrderEntry(entryId: number, bypassTimeCheck = false)
     }
   });
 
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -2067,7 +2105,7 @@ export function updateVendorOrderEntry(entryId: number, updateData: { amount: nu
     }
   });
 
-  transaction();
+  transaction.immediate();
   return true;
 }
 
@@ -2385,7 +2423,7 @@ export function upsertCloudPurchaseOrder(cloudPo: Record<string, unknown>) {
     const finalPaid = Math.max(actualPaid, paidAmount);
     const finalStatus = finalPaid >= healedTotal && healedTotal > 0 ? 'Paid' : (finalPaid > 0 ? 'Partially Paid' : 'Unpaid');
     db.prepare('UPDATE purchase_orders SET total_cost = ?, paid_amount = ?, payment_status = ? WHERE id = ?').run(healedTotal, finalPaid, finalStatus, poId);
-  })();
+  }).immediate();
 
   return true;
 }

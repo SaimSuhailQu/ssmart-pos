@@ -1,6 +1,6 @@
 import { initializeApp, getApps } from 'firebase/app';
 import { getAuth, signInAnonymously, signInWithCredential, GoogleAuthProvider } from 'firebase/auth';
-import { getDatabase, ref, set, update, get, remove, onValue, onChildAdded, onChildChanged, onChildRemoved, serverTimestamp, Database } from 'firebase/database';
+import { getDatabase, ref, set, update, get, remove, onValue, onChildAdded, onChildChanged, onChildRemoved, serverTimestamp, increment, Database } from 'firebase/database';
 import { getUsableSession } from './main/licensing/googleAuth';
 import {
   getUnsyncedSales,
@@ -20,6 +20,7 @@ import {
   getProductByBarcode,
   addProduct,
   updateProduct,
+  takeAdminStockSets,
   upsertCustomer,
   setCustomerUpdatedAt,
   upsertExpense,
@@ -38,6 +39,11 @@ import {
 import { Product, Expense, Customer, Vendor, PurchaseOrder, CustomerKhataEntry } from './types';
 import { createBatchQueue } from './core/batchQueue';
 import { createSyncHealth, SyncHealthSnapshot } from './core/syncHealth';
+import {
+  decideIngestStock,
+  planProductPush,
+  type StockProductRow,
+} from './core/stockSync';
 import { parseCloudUpdatedAt, shouldApplyCloudCustomer, shouldPushCustomerRow, withoutUpdatedAt } from './core/customerSync';
 
 // Firebase configuration injected at build-time by Vite
@@ -302,6 +308,12 @@ const lastPushedItemHashes = new Map<string, Map<string, number>>();
 const lastPushedNodeHash = new Map<string, number>();
 const CHUNK_SIZE = 250;
 
+// Last synced cloud stock per product key (Phase 3 stock deltas —
+// see src/core/stockSync.ts). Set by ingest adoption and by
+// successful delta pushes; cleared on tenant switch with the other
+// delta caches, since every cloud path changes with the tenant.
+const stockBaselines = new Map<string, number>();
+
 type RowSerializer<T> = (row: T) => Record<string, unknown> | null;
 
 /**
@@ -538,28 +550,99 @@ export async function syncProductsToCloud(silent = false) {
     if (!silent) console.log("Sync skipped: Firebase DB offline (No .env credentials).");
     return { success: false, status: "OFFLINE" };
   }
+  // Delta-reconciled stock push (Phase 3, see src/core/stockSync.ts):
+  // the old pushDelta path compared local rows against cloud hashes
+  // learned once at startup and overwrote the cloud stock absolutely,
+  // silently discarding phone sales made since (losing interleaving
+  // documented in stockSync.ts). Local movements now go up as
+  // server-side increments against the last synced baseline, admin
+  // recounts absolutely, and products with no baseline omit stock.
+  // This needs a FRESH cloud snapshot every pass — the products node
+  // is small, and a stale baseline is the bug.
+  const baselinesToSet = new Map<string, number>();
   try {
+    await authReady(); // Rules require a device identity before any read/write.
     const products = getAllProducts() as Product[];
-    const pushed = await pushDelta(
-      'products',
-      cp('products'),
-      products,
-      (p) => String(p.id),
-      (p) => ({
+    const adminSets = takeAdminStockSets();
+    let cloudRows: Record<string, unknown> = {};
+    try {
+      const snap = await get(ref(dbInstance, cp('products')));
+      if (snap.exists() && snap.val() && typeof snap.val() === 'object') {
+        cloudRows = snap.val() as Record<string, unknown>;
+      }
+    } catch (err) {
+      // Read failure, NOT a write failure: nothing was pushed, so the
+      // baselines stay untouched and the next pass retries from the
+      // same state (mirrors pushDelta's -1 contract).
+      console.warn('[products] Could not read cloud snapshot for stock reconciliation:', err);
+      return { success: false, status: "OFFLINE" };
+    }
+    const updates: Record<string, unknown> = {};
+    for (const p of products) {
+      const key = String(p.id);
+      const rec = cloudRows[key];
+      const cloud: StockProductRow | null =
+        rec !== null && typeof rec === 'object'
+          ? {
+              id: p.id,
+              name: typeof (rec as Record<string, unknown>).name === 'string' ? String((rec as Record<string, unknown>).name) : '',
+              barcode: typeof (rec as Record<string, unknown>).barcode === 'string' ? String((rec as Record<string, unknown>).barcode) : '',
+              price: Number((rec as Record<string, unknown>).price) || 0,
+              stock: Number((rec as Record<string, unknown>).stock) || 0,
+              category: typeof (rec as Record<string, unknown>).category === 'string' ? String((rec as Record<string, unknown>).category) : 'General',
+              cost_price: Number((rec as Record<string, unknown>).cost_price) || 0,
+            }
+          : null;
+      const local: StockProductRow = {
         id: p.id,
         name: p.name,
         barcode: p.barcode,
         price: p.price,
         stock: p.stock,
         category: p.category,
-        cost_price: p.cost_price || 0
-      }),
-      { deleteMissing: false }
-    );
-    if (pushed >= 0) recordSyncSuccess('products');
+        cost_price: p.cost_price || 0,
+      };
+      const plan = planProductPush(
+        local,
+        cloud,
+        stockBaselines.get(key) ?? null,
+        adminSets.has(p.id),
+      );
+      const base = cp(`products/${plan.key}`);
+      if (plan.stockOp.kind === 'increment') {
+        updates[`${base}/stock`] = increment(plan.stockOp.delta);
+      } else if (plan.stockOp.kind === 'absolute') {
+        updates[`${base}/stock`] = plan.stockOp.stock;
+      }
+      if (plan.fields !== null) {
+        for (const [field, value] of Object.entries(plan.fields)) {
+          updates[`${base}/${field}`] = value;
+        }
+      }
+      if (plan.newBaseline !== null) baselinesToSet.set(plan.key, plan.newBaseline);
+    }
+    const keys = Object.keys(updates);
+    for (let i = 0; i < keys.length; i += CHUNK_SIZE) {
+      const chunk: Record<string, unknown> = {};
+      for (const k of keys.slice(i, i + CHUNK_SIZE)) {
+        chunk[k] = updates[k];
+      }
+      await update(ref(dbInstance), chunk);
+    }
+    // Only advance baselines once every chunk landed: a partially
+    // applied push must re-reconcile (or omit) next time, never
+    // re-apply the same increment.
+    for (const [key, baseline] of baselinesToSet) {
+      stockBaselines.set(key, baseline);
+    }
+    recordSyncSuccess('products');
     return { success: true, status: "ONLINE" };
   } catch (err) {
     console.error("Sync products failed:", err);
+    // A chunk may have landed while a later one failed: drop the
+    // baselines for this pass so the next push omits stock until
+    // ingest re-baselines, instead of re-applying an increment.
+    for (const key of baselinesToSet.keys()) stockBaselines.delete(key);
     recordFailedWrite('products');
     return { success: false, status: "OFFLINE" };
   }
@@ -1026,6 +1109,9 @@ export function setTenant(tenantId: string | null | undefined): void {
   lastPushedItemHashes.clear();
   lastPushedNodeHash.clear();
   lastIngestHash.clear();
+  stockBaselines.clear();
+  // Admin stock sets belong to the previous tenant's products.
+  takeAdminStockSets();
   console.log(`[Sync] Tenant routing: ${nextId ? `tenants/${nextId}` : 'legacy root (master)'}`);
 }
 
@@ -1065,15 +1151,34 @@ function ingestProducts(raw: unknown) {
       cost_price: Number(rec.cost_price) || 0,
     };
     if (existing) {
+      // Stock reconciliation (Phase 3): never let a cloud stock
+      // overwrite a local stock that moved since the baseline — that
+      // local movement is a sale/return/receipt not yet pushed, and
+      // adopting the cloud value would erase it locally before the
+      // push ever sees it. Other fields still adopt.
+      const decided = decideIngestStock(
+        cloudData.stock,
+        existing.stock,
+        stockBaselines.get(String(existing.id)) ?? null,
+      );
       const identical =
         existing.name === cloudData.name &&
         existing.price === cloudData.price &&
-        existing.stock === cloudData.stock &&
+        existing.stock === decided.stock &&
         existing.category === cloudData.category &&
         (existing.cost_price || 0) === cloudData.cost_price;
-      if (!identical) updateProduct(existing.id, cloudData);
+      if (!identical) {
+        updateProduct(
+          existing.id,
+          { ...cloudData, stock: decided.stock },
+          { fromSync: true },
+        );
+      }
+      stockBaselines.set(String(existing.id), decided.baseline);
     } else {
       addProduct(cloudData);
+      const created = getProductByBarcode(barcode) as Product | undefined;
+      if (created) stockBaselines.set(String(created.id), cloudData.stock);
     }
   }
 }

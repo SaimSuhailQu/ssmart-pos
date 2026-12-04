@@ -45,7 +45,7 @@
     // Google sign-in). Anonymous identities are denied here; the
     // laptop falls back to anonymous only so the shop keeps running
     // locally until the Google sign-in happens.
-    "sales":           { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "sales":           { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".indexOn": ["ts"] },
     "products":        { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
     "customers":       { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
     "customer_khata":  { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
@@ -119,7 +119,14 @@
         // Each user's shop data: only the owning Google account may
         // read/write it. This is what makes "each Gmail its own database".
         ".read": "auth != null && root.child('tenantOwners').child($tenantId).val() === auth.uid",
-        ".write": "auth != null && root.child('tenantOwners').child($tenantId).val() === auth.uid"
+        ".write": "auth != null && root.child('tenantOwners').child($tenantId).val() === auth.uid",
+        // Phase 3: the ts-range sales queries (orderByChild('ts')) need
+        // the same server-side index as the master sales node, or the
+        // range reads fall back to unindexed ordering. Index only —
+        // no permission change: child nodes inherit the rules above.
+        // NEEDS MANUAL DEPLOY with the rest of this file (see the
+        // header deploy order); nothing here is deployed by code.
+        "sales": { ".indexOn": ["ts"] }
       }
     },
 

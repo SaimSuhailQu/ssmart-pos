@@ -95,6 +95,8 @@ test('fresh-database init: full statement replay creates the whole schema', () =
     'idx_sales_user',
     'idx_sales_status',
     'idx_sales_timestamp',
+    'idx_sales_ts_status',
+    'idx_purchase_orders_vendor_status',
     'idx_cke_customer_ts',
     'idx_vendor_payments_vendor_ts',
     'idx_vendor_order_entries_vendor_ts',
