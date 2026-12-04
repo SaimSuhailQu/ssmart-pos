@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.41",
+      "version": "2.7.42",
       "versionDate": "2026-12-04",
-      "versionDescription": "The floating pill dock is always visible now: no collapse grip, same five icons and screens.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.41/ssmartpos.ipa",
+      "versionDescription": "The floating pill dock is always visible now: no collapse grip, same five icons and screens. Supersedes 2.7.41 before install.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.42/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.42 Released!",
+      "identifier": "release-v2.7.42",
+      "caption": "SSmart POS v2.7.42 Update — The floating pill dock is always visible now; supersedes 2.7.41 before install.",
+      "date": "2026-12-04",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.41 Released!",
       "identifier": "release-v2.7.41",

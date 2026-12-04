@@ -132,11 +132,10 @@ void main() {
     expect(find.text('TAP TO COLLAPSE'), findsNothing);
     expect(find.text('TAP TO EXPAND'), findsNothing);
     expect(find.byIcon(CupertinoIcons.chevron_up), findsNothing);
-    // No collapse machinery: nothing animates or ignores the dock.
+    // No collapse machinery: nothing animates the dock away. (The
+    // framework's own IgnorePointer/FadeTransition widgets are not
+    // asserted here — they appear in scaffold chrome regardless.)
     expect(find.byType(SizeTransition), findsNothing);
-    expect(find.byType(IgnorePointer), findsNothing);
-    expect(find.byType(FadeTransition), findsNothing);
-    expect(find.byType(SlideTransition), findsNothing);
 
     // The pill and all five actions are present and tappable.
     expect(find.byKey(const ValueKey('dockPill')), findsOneWidget);

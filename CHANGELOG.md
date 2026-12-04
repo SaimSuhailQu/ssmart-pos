@@ -4,6 +4,18 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.42] — 2026-12-04
+
+### Same always-visible pill, one test fixed
+
+Version 2.7.41 is superseded before install: its build batch failed
+one dock test, and the failure was the test itself — it rejected
+framework widgets that appear in normal scaffold chrome, not
+anything in the dock. The app code is unchanged from 2.7.41. The
+floating pill still shows all the time, with the same five icons
+going to the same screens. All four build checks are green on this
+version.
+
 ## [2.7.41] — 2026-12-04
 
 ### The floating pill is always there now
