@@ -4,6 +4,66 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.50] — 2026-12-05
+
+### Five-phase polish, speed and safety pass
+
+The queued optimisation list, built in order, on top of the 2.7.49
+unified day model (unchanged: Total Sale is bills plus unbilled
+sales from the closing count plus goods on credit; saved-cash
+payouts never change a day's sale).
+
+**Phase 1 — Dashboard and money display.** The Drive backup badge
+is now age-aware: green under a day old, amber up to three days,
+red beyond that or after a failed backup, so an old backup never
+shows a green tick. The sync label is compact (Live, 23m, 2h) and
+never clips. Money always reads whole rupees (Rs. 12,900, no
+.00) with the minus before Rs. (-Rs. 4,650). The Copy Note pill
+has even contrast edge to edge. The dashboard says "bills", the
+hero footer says "avg bill Rs. X", and the 7-day chart now uses
+the same sale engine as the hero, so a day with unbilled closing
+sales counts in the chart too.
+
+**Phase 2 — Cash and online pools.** Pool transfers are in: Cash
+to Online deposit, Online to Cash withdrawal, and Owner Draw,
+on the phone and the laptop, without ever changing Total Sale.
+The app follows the Pakistan business day across midnight, and
+opening a closing between midnight and 3am offers yesterday's
+date when yesterday has no closing yet. Refunding a bill from an
+already-closed day now posts to today's ledger on the laptop and
+never rewrites the counted drawer. (The phone refund writer is
+still to come.) One fix inside this release: the online shortage
+now compares the gross online take, matching the laptop.
+
+**Phase 3 — Two-device stock, speed and parity.** A real stock
+bug is fixed: the laptop's cloud push could overwrite a phone
+sale made at the same time, so stock now moves by deltas against
+a fresh cloud reading. The laptop and phone day engines are
+pinned to identical fixtures, including transfers, shortage
+days and refunds. The laptop database runs the production
+settings with faster indexed history, and home-screen Quick
+Entry links now wait for sign-in before opening.
+
+**Phase 4 — Backups and restores.** Saving a Daily Closing now
+triggers a silent Drive backup (at most once an hour, retried
+when back online), and the header backup time refreshes when it
+lands. Restores are guarded on both devices: a safety copy is
+saved first, and a corrupt, wrong-version or empty backup is
+refused with the shop data untouched.
+
+**Phase 5 — Counter and khata refinements.** Receiving a vendor
+order with a changed cost offers a one-tap weighted-average cost
+update, and any item priced at or below its cost shows red.
+Khata balances carry age badges (7d, 15d, 30d+) with an Overdue
+filter, and the WhatsApp reminder carries the full balance
+breakdown. Quick Entry understands counter shorthand (2.5k,
+500rs, common Roman Urdu phrasings), and a second identical
+khata or expense entry within two minutes asks before it posts.
+
+Needs your action: deploy the updated database rules (the pool
+transfers rule and the history index) from the Firebase console
+before pool transfers can save from the phone.
+
 ## [2.7.49] — 2026-12-05
 
 ### Same unified day model, the bracket fix corrected
