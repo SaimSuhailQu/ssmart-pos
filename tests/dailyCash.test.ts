@@ -3,6 +3,7 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import {
   isCashMethod,
   isOnlineMethod,
@@ -26,7 +27,16 @@ import {
   summarizeMonthCash,
   previousMonthKey,
   monthLastDayKey,
+  movementCashDelta,
+  movementOnlineDelta,
+  tryParseCashMovementKind,
+  cashMovementDescription,
+  refundMovesCash,
+  refundMovesOnline,
+  closedDayRefundPostsToToday,
   type DailyCashRows,
+  type CashMovement,
+  type SaleRefundRow,
 } from '../src/utils/dailyCash.ts';
 
 const day1 = '2026-11-28';
@@ -727,4 +737,215 @@ test('isSaleLinkedKhataEntry + saleLinkedUdhaarForDay: direct links and unmatche
   // Sale 1 linked by sale_id (900) + sale 2's unmatched credit leg
   // (500, no entry at all) + cash sale 3 contributes nothing.
   assert.equal(saleLinkedUdhaarForDay('2026-12-04', r), 1400);
+});
+
+test('movement deltas: deposit, withdrawal and owner draws', () => {
+  const deposit: CashMovement = { id: 'm1', kind: 'deposit', sourcePool: 'cash', amount: 1000, note: '', timestamp: '2026-11-28T12:00:00' };
+  assert.equal(movementCashDelta(deposit), -1000);
+  assert.equal(movementOnlineDelta(deposit), 1000);
+  assert.equal(cashMovementDescription(deposit), 'Cash → Online deposit');
+  const withdrawal: CashMovement = { ...deposit, kind: 'withdrawal' };
+  assert.equal(movementCashDelta(withdrawal), 1000);
+  assert.equal(movementOnlineDelta(withdrawal), -1000);
+  const drawCash: CashMovement = { ...deposit, kind: 'ownerDraw', sourcePool: 'cash', amount: 800 };
+  assert.equal(movementCashDelta(drawCash), -800);
+  assert.equal(movementOnlineDelta(drawCash), 0);
+  const drawOnline: CashMovement = { ...drawCash, sourcePool: 'online' };
+  assert.equal(movementCashDelta(drawOnline), 0);
+  assert.equal(movementOnlineDelta(drawOnline), -800);
+});
+
+test('tryParseCashMovementKind accepts stored spellings, rejects the rest', () => {
+  assert.equal(tryParseCashMovementKind('deposit'), 'deposit');
+  assert.equal(tryParseCashMovementKind('owner_draw'), 'ownerDraw');
+  assert.equal(tryParseCashMovementKind('ownerDraw'), 'ownerDraw');
+  assert.equal(tryParseCashMovementKind('withdrawal'), 'withdrawal');
+  assert.equal(tryParseCashMovementKind('teleport'), null);
+  assert.equal(tryParseCashMovementKind(null), null);
+});
+
+function movementRows(movements: CashMovement[], refunds: SaleRefundRow[] = []): DailyCashRows {
+  return {
+    sales: [
+      { id: 1, total: 5000, payment_method: 'Cash', timestamp: '2026-11-28T10:00:00', payments: [{ method: 'Cash', amount: 5000 }] },
+    ],
+    khata: [],
+    vendorPayments: [],
+    expenses: [],
+    closings: [],
+    adjustments: [],
+    movements,
+    refunds,
+  };
+}
+
+test('deposit moves cash to online and changes no sale figure', () => {
+  const base = summarizeDailyCash(day2, buildCashFlowEvents(movementRows([])), [], buildOnlineFlowEvents(movementRows([])), movementRows([]));
+  const moved = summarizeDailyCash(
+    day2,
+    buildCashFlowEvents(movementRows([{ id: 'm1', kind: 'deposit', sourcePool: 'cash', amount: 1000, note: 'bank', timestamp: '2026-11-29T12:00:00' }])),
+    [],
+    buildOnlineFlowEvents(movementRows([])),
+    movementRows([{ id: 'm1', kind: 'deposit', sourcePool: 'cash', amount: 1000, note: 'bank', timestamp: '2026-11-29T12:00:00' }]),
+  );
+  assert.equal(base.openingCash, 5000);
+  assert.equal(moved.movementCashNet, -1000);
+  assert.equal(moved.movementOnlineNet, 1000);
+  assert.equal(moved.closingCashBalance, 4000);
+  assert.equal(moved.closingOnlineBalance, 1000);
+  // INVARIANT: the day model is identical with and without it.
+  assert.equal(moved.extraCashSales, base.extraCashSales);
+  assert.equal(moved.extraOnlineSales, base.extraOnlineSales);
+  assert.equal(moved.effectiveCashSales, base.effectiveCashSales);
+  assert.equal(moved.totalSale, base.totalSale);
+  assert.equal(moved.expectedTillCash, base.expectedTillCash);
+});
+
+test('withdrawal and owner draws move only their pools', () => {
+  const r = movementRows([{ id: 'm1', kind: 'withdrawal', sourcePool: 'online', amount: 1500, note: '', timestamp: '2026-11-29T12:00:00' }]);
+  const s = summarizeDailyCash(day2, buildCashFlowEvents(r), [], buildOnlineFlowEvents(r), r);
+  assert.equal(s.closingCashBalance, 6500);
+  assert.equal(s.closingOnlineBalance, -1500);
+
+  const r2 = movementRows([
+    { id: 'm1', kind: 'ownerDraw', sourcePool: 'cash', amount: 800, note: '', timestamp: '2026-11-29T12:00:00' },
+    { id: 'm2', kind: 'ownerDraw', sourcePool: 'online', amount: 800, note: '', timestamp: '2026-11-29T12:30:00' },
+  ]);
+  const s2 = summarizeDailyCash(day2, buildCashFlowEvents(r2), [], buildOnlineFlowEvents(r2), r2);
+  assert.equal(s2.closingCashBalance, 4200);
+  assert.equal(s2.closingOnlineBalance, -800);
+  assert.equal(s2.movementCount, 2);
+});
+
+test('a transfer plus a closing leaves totalSale unchanged', () => {
+  const closings = [{ date: day2, total: 4000, cash_amount: 4000, online_amount: 0, timestamp: '2026-11-29T23:00:00' }];
+  const r = movementRows([], []);
+  r.sales.push({ id: 2, total: 2000, payment_method: 'Cash', timestamp: '2026-11-29T10:00:00', payments: [{ method: 'Cash', amount: 2000 }] });
+  const base = summarizeDailyCash(day2, buildCashFlowEvents(r), closings, buildOnlineFlowEvents(r), r);
+  assert.equal(base.extraCashSales, 2000);
+  assert.equal(base.totalSale, 4000);
+  const movedRows = movementRows([{ id: 'm1', kind: 'deposit', sourcePool: 'cash', amount: 1000, note: '', timestamp: '2026-11-29T12:00:00' }]);
+  movedRows.sales = r.sales;
+  const moved = summarizeDailyCash(day2, buildCashFlowEvents(movedRows), closings, buildOnlineFlowEvents(movedRows), movedRows);
+  assert.equal(moved.extraCashSales, 2000);
+  assert.equal(moved.totalSale, 4000);
+  assert.equal(moved.closingCashBalance, base.closingCashBalance - 1000);
+  assert.equal(moved.closingOnlineBalance, 1000);
+});
+
+test('an earlier-day movement rolls into the next opening, a prior-month one does not', () => {
+  const r = movementRows([{ id: 'm1', kind: 'deposit', sourcePool: 'cash', amount: 1000, note: '', timestamp: '2026-11-28T12:00:00' }]);
+  const s = summarizeDailyCash(day2, buildCashFlowEvents(r), [], buildOnlineFlowEvents(r), r);
+  assert.equal(s.openingCash, 4000);
+  assert.equal(s.openingOnline, 1000);
+
+  const r2 = movementRows([{ id: 'm1', kind: 'deposit', sourcePool: 'cash', amount: 1000, note: '', timestamp: '2026-10-31T12:00:00' }]);
+  const s2 = summarizeDailyCash(day2, buildCashFlowEvents(r2), [], buildOnlineFlowEvents(r2), r2);
+  assert.equal(s2.openingCash, 5000);
+  assert.equal(s2.openingOnline, 0);
+});
+
+test('a movement on a closed earlier day is not lost to the take', () => {
+  const closings = [{ date: day1, total: 4500, cash_amount: 4500, online_amount: 0, timestamp: '2026-11-28T23:00:00' }];
+  const r = movementRows([{ id: 'm1', kind: 'deposit', sourcePool: 'cash', amount: 1000, note: '', timestamp: '2026-11-28T12:00:00' }]);
+  const s = summarizeDailyCash(day2, buildCashFlowEvents(r), closings, buildOnlineFlowEvents(r), r);
+  assert.equal(s.openingCash, 3500);
+  assert.equal(s.openingOnline, 1000);
+});
+
+test('closedDayRefundPostsToToday: only a closed prior day posts to today', () => {
+  const closed = new Set([day1]);
+  assert.equal(closedDayRefundPostsToToday(day1, day2, closed), true);
+  assert.equal(closedDayRefundPostsToToday(day2, day2, closed), false);
+  assert.equal(closedDayRefundPostsToToday(day1, day2, new Set()), false);
+  assert.equal(closedDayRefundPostsToToday(day2, day1, closed), false);
+});
+
+test('cash refund hits today and leaves yesterday untouched', () => {
+  const closings = [{ date: day1, total: 5000, cash_amount: 5000, online_amount: 0, timestamp: '2026-11-28T23:00:00' }];
+  const yesterday = summarizeDailyCash(day1, buildCashFlowEvents(movementRows([])), closings, buildOnlineFlowEvents(movementRows([])), movementRows([]));
+  assert.equal(yesterday.closingCashTake, 5000);
+  assert.equal(yesterday.countedClosing, 5000);
+
+  const refund: SaleRefundRow = { saleId: 1, amount: 1200, paymentMethod: 'Cash', timestamp: '2026-11-29T12:00:00', note: 'Return of sale #1' };
+  const r = movementRows([], [refund]);
+  const today = summarizeDailyCash(day2, buildCashFlowEvents(r), closings, buildOnlineFlowEvents(r), r);
+  assert.equal(today.openingCash, 5000);
+  assert.equal(today.refundCashOut, 1200);
+  assert.equal(today.refundCashCount, 1);
+  assert.equal(today.closingCashBalance, 3800);
+  assert.equal(today.totalOut, 1200);
+
+  // Yesterday recomputed with the refund rows present is identical:
+  // the refund was never written onto its day.
+  const yesterdayAgain = summarizeDailyCash(day1, buildCashFlowEvents(r), closings, buildOnlineFlowEvents(r), r);
+  assert.equal(yesterdayAgain.closingCashTake, 5000);
+  assert.equal(yesterdayAgain.closingCashBalance, yesterday.closingCashBalance);
+});
+
+test('online and khata refund legs: online moves the online pool, khata moves none', () => {
+  const online = movementRows([], [{ saleId: 1, amount: 700, paymentMethod: 'Bank Transfer', timestamp: '2026-11-29T12:00:00' }]);
+  const s = summarizeDailyCash(day2, buildCashFlowEvents(online), [], buildOnlineFlowEvents(online), online);
+  assert.equal(s.refundOnlineOut, 700);
+  assert.equal(s.refundCashOut, 0);
+  assert.equal(s.closingOnlineBalance, -700);
+  assert.equal(s.closingCashBalance, 5000);
+
+  const khata = movementRows([], [{ saleId: 1, amount: 700, paymentMethod: 'Khata (Udhaar)', timestamp: '2026-11-29T12:00:00' }]);
+  const s2 = summarizeDailyCash(day2, buildCashFlowEvents(khata), [], buildOnlineFlowEvents(khata), khata);
+  assert.equal(s2.refundsToday.length, 1);
+  assert.equal(s2.refundCashOut, 0);
+  assert.equal(s2.refundOnlineOut, 0);
+  assert.equal(s2.closingCashBalance, 5000);
+  assert.equal(refundMovesCash('Cash'), true);
+  assert.equal(refundMovesOnline('Cash'), false);
+  assert.equal(refundMovesCash('Khata (Udhaar)'), false);
+  assert.equal(refundMovesOnline('Khata (Udhaar)'), false);
+});
+
+test('month summary folds movement and refund cash legs in', () => {
+  const r = movementRows([{ id: 'm1', kind: 'deposit', sourcePool: 'cash', amount: 1000, note: '', timestamp: '2026-11-28T12:00:00' }]);
+  const base = summarizeMonthCash(day1, buildCashFlowEvents(movementRows([])), []);
+  const moved = summarizeMonthCash(day1, buildCashFlowEvents(r), [], r.movements, r.refunds);
+  assert.equal(moved.cashOut, base.cashOut + 1000);
+  const refunded = summarizeMonthCash(
+    day1,
+    buildCashFlowEvents(movementRows([])),
+    [],
+    [],
+    [{ saleId: 1, amount: 1200, paymentMethod: 'Cash', timestamp: '2026-11-28T15:00:00' }],
+  );
+  assert.equal(refunded.cashOut, base.cashOut + 1200);
+});
+
+test('openings are computed live: a backdated event recalculates the next opening', () => {
+  // No cached opening snapshot exists on either platform: the
+  // summary walks the events it is handed on every call (see
+  // summarizeDailyCash), so a backdated edit changes the next
+  // opening on the very next computation.
+  const before = summarizeDailyCash(day2, buildCashFlowEvents(movementRows([])), []);
+  assert.equal(before.openingCash, 5000);
+  const backdated = movementRows([]);
+  backdated.sales.push({ id: 2, total: 1000, payment_method: 'Cash', timestamp: '2026-11-28T16:00:00', payments: [{ method: 'Cash', amount: 1000 }] });
+  const after = summarizeDailyCash(day2, buildCashFlowEvents(backdated), []);
+  assert.equal(after.openingCash, 6000);
+  const again = summarizeDailyCash(day2, buildCashFlowEvents(movementRows([])), []);
+  assert.equal(again.openingCash, before.openingCash);
+});
+
+test('Phase 2 store/sync wiring exists in source (tables + ingest)', () => {
+  // The desktop store cannot be exercised here (better-sqlite3 /
+  // Electron are unavailable in the unit-test profile), so this
+  // pins the wiring in source: the tables initDb creates and the
+  // sync node ingest mirrors. The pure-engine tests above prove
+  // the computation over rows shaped exactly like getDailyCashRows
+  // returns.
+  const dbSrc = fs.readFileSync(new URL('../src/db.ts', import.meta.url), 'utf8');
+  assert.match(dbSrc, /CREATE TABLE IF NOT EXISTS cash_movements/);
+  assert.match(dbSrc, /CREATE TABLE IF NOT EXISTS sale_refunds/);
+  assert.match(dbSrc, /upsertCloudCashMovement/);
+  assert.match(dbSrc, /closedDayRefundPostsToToday\(saleDay, today, closedDays\)/);
+  const syncSrc = fs.readFileSync(new URL('../src/syncEngine.ts', import.meta.url), 'utf8');
+  assert.match(syncSrc, /ingestNode\('cash_movements'/);
+  assert.match(syncSrc, /cash_movements: ingestCashMovements/);
 });

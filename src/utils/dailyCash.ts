@@ -34,6 +34,13 @@
  * - The desktop `daily_closings` table stores `online_amount`
  *   (ingested from the phone); `getDailyCashRows` must select it —
  *   see src/db.ts.
+ *
+ * Phase 2: pool transfers / owner draws live under `cash_movements`
+ * (RTDB node, mirrored into a local table by ingest, phone-written
+ * only) and closed-day refund outflows in the local-only
+ * `sale_refunds` table (written by `returnSaleItems`). Both fold
+ * into the pool balances in `summarizeDailyCash` without ever
+ * touching the day model, so totalSale cannot move.
  */
 
 export type CashFlowKind =
@@ -48,6 +55,101 @@ export type CashFlowKind =
   | 'onlineKhataLoan'
   | 'onlineVendorPayment'
   | 'onlineExpense';
+
+/** Phase 2 pool movement kinds (the desktop port of the phone's
+ * `CashMovementKind`): deposit = Cash → Online, withdrawal =
+ * Online → Cash, ownerDraw = out of one pool to the owner. */
+export type CashMovementKind = 'deposit' | 'withdrawal' | 'ownerDraw';
+
+/** One pool transfer / owner draw, as stored under `cash_movements`
+ * in RTDB and mirrored into the local `cash_movements` table. The
+ * amount is always positive; the direction comes from [kind] +
+ * [sourcePool]. INVARIANT: a movement NEVER affects totalSale,
+ * extraCashSales or extraOnlineSales — `dayAccountingFromParts`
+ * never sees movements; `summarizeDailyCash` folds the deltas into
+ * the carried-forward balances only, like drawer corrections. */
+export interface CashMovement {
+  id: string;
+  kind: CashMovementKind;
+  /** Owner-draw source pool: 'cash' or 'online'. */
+  sourcePool: string;
+  amount: number;
+  note: string;
+  timestamp: string;
+}
+
+/** Parses a stored movement kind; null when unrecognised — the
+ * caller skips the record instead of inventing a direction. */
+export function tryParseCashMovementKind(
+  raw: string | null | undefined,
+): CashMovementKind | null {
+  const v = (raw ?? '').trim().toLowerCase();
+  if (v === 'deposit' || v === 'cash_to_online') return 'deposit';
+  if (v === 'withdrawal' || v === 'online_to_cash') return 'withdrawal';
+  if (v === 'owner_draw' || v === 'ownerdraw' || v === 'draw') return 'ownerDraw';
+  return null;
+}
+
+/** Signed Cash Pool delta: deposit / cash owner draw remove cash,
+ * withdrawal adds it, an online owner draw touches no cash. */
+export function movementCashDelta(m: CashMovement): number {
+  if (m.kind === 'deposit') return -m.amount;
+  if (m.kind === 'withdrawal') return m.amount;
+  return m.sourcePool === 'cash' ? -m.amount : 0;
+}
+
+/** Signed Online Pool delta: the mirror of `movementCashDelta`. */
+export function movementOnlineDelta(m: CashMovement): number {
+  if (m.kind === 'deposit') return m.amount;
+  if (m.kind === 'withdrawal') return -m.amount;
+  return m.sourcePool === 'online' ? -m.amount : 0;
+}
+
+/** Plain-English direction label for a movement. */
+export function cashMovementDescription(m: CashMovement): string {
+  if (m.kind === 'deposit') return 'Cash → Online deposit';
+  if (m.kind === 'withdrawal') return 'Online → Cash withdrawal';
+  return m.sourcePool === 'online' ? 'Owner draw (online)' : 'Owner draw (cash)';
+}
+
+/** A refund outflow posted onto TODAY's ledger for a bill sold on an
+ * already-closed previous day (Phase 2, item 3a). Dated the day the
+ * money is handed back — never the sale's day — so the closed day's
+ * counted closing figures are never rewritten. [paymentMethod] is
+ * the refunded leg's method: it decides the pool, exactly like a
+ * sale leg. A khata/credit leg moves no pool money. */
+export interface SaleRefundRow {
+  saleId: number;
+  amount: number;
+  paymentMethod: string;
+  timestamp: string;
+  note?: string;
+}
+
+/** Whether a refund outflow moves drawer cash (its leg was cash). */
+export function refundMovesCash(paymentMethod: string | null | undefined): boolean {
+  return isCashMethod(paymentMethod);
+}
+
+/** Whether a refund outflow moves the online balance (its leg was
+ * online). Disjoint from `refundMovesCash`. */
+export function refundMovesOnline(
+  paymentMethod: string | null | undefined,
+): boolean {
+  return isOnlineMethod(paymentMethod);
+}
+
+/** Whether refunding a bill sold on [saleDay] must post onto TODAY's
+ * ledger: the sale day is strictly before [today] and that day
+ * already has a usable Daily Closing record. Same-day refunds keep
+ * current behaviour; a prior day with no closing is not closed. */
+export function closedDayRefundPostsToToday(
+  saleDay: string,
+  today: string,
+  closedDays: ReadonlySet<string>,
+): boolean {
+  return saleDay < today && closedDays.has(saleDay);
+}
 
 export interface CashFlowEvent {
   kind: CashFlowKind;
@@ -141,6 +243,22 @@ export interface DailyCashSummary {
    * (effective cash + effective online + udhaar bills). */
   totalSale: number;
   udhaarBills: number;
+  /** Phase 2 pool movements for this day: signed pool deltas, the
+   * count, and the day's movements (newest first). They fold into
+   * the carried-forward balances only — never into the day model. */
+  movementCashNet: number;
+  movementOnlineNet: number;
+  movementCount: number;
+  movementsToday: CashMovement[];
+  /** Phase 2 closed-day refund outflows posted onto this day: money
+   * handed back today for bills sold on already-closed days. They
+   * reduce the carried-forward balances and totalOut, never the
+   * till check or totalSale. */
+  refundCashOut: number;
+  refundCashCount: number;
+  refundOnlineOut: number;
+  refundOnlineCount: number;
+  refundsToday: SaleRefundRow[];
 }
 
 /** Whether a payment-method string means drawer cash. Empty / missing
@@ -433,6 +551,11 @@ export interface DailyCashRows {
     timestamp: string;
   }[];
   adjustments: { amount: number; reason: string; timestamp: string }[];
+  /** Phase 2: pool movements mirrored from `cash_movements`. */
+  movements?: CashMovement[];
+  /** Phase 2: closed-day refund outflows, written by
+   * `returnSaleItems` onto the refund day (today). */
+  refunds?: SaleRefundRow[];
 }
 
 /** Build the flat event list from the raw rows, applying the phone's
@@ -899,10 +1022,79 @@ export function summarizeDailyCash(
   closings: DailyCashRows['closings'],
   onlineEvents?: CashFlowEvent[],
   rows?: DailyCashRows,
+  movements?: CashMovement[],
+  refunds?: SaleRefundRow[],
 ): DailyCashSummary {
   // Day keys are YYYY-MM-DD, so string comparison is chronological.
   const monthStart = `${day.slice(0, 8)}01`;
   let hasHistory = false;
+
+  // Phase 2 pool deltas, per day: movements (signed per pool) and
+  // closed-day refund outflows (cash/online amounts handed back).
+  // Movements/refunds dated in an earlier month never enter this
+  // month's chain, and later days are ignored — the same
+  // month-boundary rule as the event walks below. When the caller
+  // passed `rows`, its movements/refunds stand in for the explicit
+  // lists (the Daily Cash view's single source); explicit lists
+  // win when both are given.
+  const movementList = movements ?? rows?.movements ?? [];
+  const refundList = refunds ?? rows?.refunds ?? [];
+  const movementCashByDay = new Map<string, number>();
+  const movementOnlineByDay = new Map<string, number>();
+  const refundCashByDay = new Map<string, number>();
+  const refundOnlineByDay = new Map<string, number>();
+  const movementsToday: CashMovement[] = [];
+  const refundsToday: SaleRefundRow[] = [];
+  let movementCashNet = 0;
+  let movementOnlineNet = 0;
+  let refundCashOut = 0;
+  let refundCashCount = 0;
+  let refundOnlineOut = 0;
+  let refundOnlineCount = 0;
+  for (const m of movementList) {
+    const d = dayKey(m.timestamp);
+    if (d === null || d < monthStart) continue;
+    const cashDelta = movementCashDelta(m);
+    const onlineDelta = movementOnlineDelta(m);
+    if (d === day) {
+      movementsToday.push(m);
+      movementCashNet += cashDelta;
+      movementOnlineNet += onlineDelta;
+    } else if (d < day) {
+      hasHistory = true;
+      movementCashByDay.set(d, (movementCashByDay.get(d) ?? 0) + cashDelta);
+      movementOnlineByDay.set(d, (movementOnlineByDay.get(d) ?? 0) + onlineDelta);
+    }
+  }
+  for (const r of refundList) {
+    const d = dayKey(r.timestamp);
+    if (d === null || r.amount <= 0 || d < monthStart) continue;
+    const movesCash = refundMovesCash(r.paymentMethod);
+    const movesOnline = refundMovesOnline(r.paymentMethod);
+    if (d === day) {
+      refundsToday.push(r);
+      if (movesCash) {
+        refundCashOut += r.amount;
+        refundCashCount++;
+      }
+      if (movesOnline) {
+        refundOnlineOut += r.amount;
+        refundOnlineCount++;
+      }
+    } else if (d < day) {
+      hasHistory = true;
+      if (movesCash) refundCashByDay.set(d, (refundCashByDay.get(d) ?? 0) + r.amount);
+      if (movesOnline) {
+        refundOnlineByDay.set(d, (refundOnlineByDay.get(d) ?? 0) + r.amount);
+      }
+    }
+  }
+  const movementTimeOf = (ts: string) => {
+    const t = Date.parse(ts);
+    return Number.isNaN(t) ? 0 : t;
+  };
+  movementsToday.sort((a, b) => movementTimeOf(b.timestamp) - movementTimeOf(a.timestamp));
+  refundsToday.sort((a, b) => movementTimeOf(b.timestamp) - movementTimeOf(a.timestamp));
 
   // Net cash per earlier day in this month, for the opening chain.
   const netsByDay = new Map<string, number>();
@@ -1076,9 +1268,18 @@ export function summarizeDailyCash(
   // The pool chain: every earlier day in this month contributes — a
   // closed day its typed take minus its saved-cash outflows, an
   // unclosed day its computed net. An earlier closing record is
-  // history even when the day has no events.
+  // history even when the day has no events. Pool movements and
+  // closed-day refunds dated on an earlier day move the pools
+  // whether or not that day is closed: a typed take anchors the
+  // day's SALES, not money moved after the count, so the deltas are
+  // added on top of the take (never folded into it, never lost).
   let opening = 0;
-  const poolDays = new Set<string>([...netsByDay.keys(), ...savedOutByDay.keys()]);
+  const poolDays = new Set<string>([
+    ...netsByDay.keys(),
+    ...savedOutByDay.keys(),
+    ...movementCashByDay.keys(),
+    ...refundCashByDay.keys(),
+  ]);
   for (const key of takesByDay.keys()) {
     if (key >= monthStart && key < day) {
       poolDays.add(key);
@@ -1087,10 +1288,12 @@ export function summarizeDailyCash(
   }
   for (const d of poolDays) {
     const take = takesByDay.get(d);
+    const moveDelta = movementCashByDay.get(d) ?? 0;
+    const refundDelta = refundCashByDay.get(d) ?? 0;
     if (take !== undefined) {
-      opening += take.cashTake - (savedOutByDay.get(d) ?? 0);
+      opening += take.cashTake - (savedOutByDay.get(d) ?? 0) + moveDelta - refundDelta;
     } else {
-      opening += netsByDay.get(d) ?? 0;
+      opening += (netsByDay.get(d) ?? 0) + moveDelta - refundDelta;
     }
   }
 
@@ -1098,21 +1301,33 @@ export function summarizeDailyCash(
   // closed day contributes its typed online take minus its online
   // outflows, an unclosed day its computed online in minus its
   // outflows. The walk runs only when the caller provided the online
-  // event list; without it the online figures stay zero.
+  // event list; without it the online figures stay zero. Movement
+  // and refund deltas enter the same way as on the cash side, so a
+  // deposit made on an earlier day is already in today's opening
+  // online.
   let openingOnline = 0;
   if (onlineEvents !== undefined) {
     const days = new Set<string>([
       ...onlineInByDay.keys(),
       ...onlineOutByDay.keys(),
       ...takesByDay.keys(),
+      ...movementOnlineByDay.keys(),
+      ...refundOnlineByDay.keys(),
     ]);
     for (const d of days) {
       if (d >= day || d < monthStart) continue;
       const take = takesByDay.get(d);
+      const moveDelta = movementOnlineByDay.get(d) ?? 0;
+      const refundDelta = refundOnlineByDay.get(d) ?? 0;
       if (take !== undefined) {
-        openingOnline += take.onlineTake - (onlineOutByDay.get(d) ?? 0);
+        openingOnline +=
+          take.onlineTake - (onlineOutByDay.get(d) ?? 0) + moveDelta - refundDelta;
       } else {
-        openingOnline += (onlineInByDay.get(d) ?? 0) - (onlineOutByDay.get(d) ?? 0);
+        openingOnline +=
+          (onlineInByDay.get(d) ?? 0) -
+          (onlineOutByDay.get(d) ?? 0) +
+          moveDelta -
+          refundDelta;
       }
     }
   }
@@ -1139,12 +1354,23 @@ export function summarizeDailyCash(
   });
 
   const totalIn = cashSales + khataReceived + adjustmentsIn;
-  const totalOut = khataLoans + vendorPayments + expenses + adjustmentsOut;
+  const totalOut =
+    khataLoans + vendorPayments + expenses + adjustmentsOut + refundCashOut;
   const net = totalIn - totalOut;
   // Drawer corrections are count adjustments, not flows: they move
   // the carried-forward balance but never the till check or the
-  // pool identity.
-  const closingCashBalance = accounting.closingCashBalance + adjustmentsIn - adjustmentsOut;
+  // pool identity. Pool movements and closed-day refunds are the
+  // same kind of post-model balance movement: they move the pools
+  // without ever entering `dayAccountingFromParts`, so totalSale
+  // and the extra-sales recovery cannot move.
+  const closingCashBalance =
+    accounting.closingCashBalance +
+    adjustmentsIn -
+    adjustmentsOut +
+    movementCashNet -
+    refundCashOut;
+  const closingOnlineBalance =
+    accounting.closingOnlineBalance + movementOnlineNet - refundOnlineOut;
   const onlineTotalIn = onlineSales + onlineKhataReceived;
   const onlineTotalOut = onlineKhataLoans + onlineVendorPayments + onlineExpenses;
 
@@ -1183,9 +1409,10 @@ export function summarizeDailyCash(
     totalOut,
     net,
     closingCash: closingCashBalance,
-    tomorrowOpeningCash: takeToday !== undefined
-      ? takeToday.cashTake - todaySavedCashOut
-      : closingCashBalance,
+    tomorrowOpeningCash:
+      takeToday !== undefined
+        ? takeToday.cashTake - todaySavedCashOut + movementCashNet - refundCashOut
+        : closingCashBalance,
     // The TODAY-SCOPED till gap: counted take minus what today's
     // recorded flows say the till should hold. Positive = extra /
     // unbilled cash sales; negative = short. NEVER computed against
@@ -1220,13 +1447,22 @@ export function summarizeDailyCash(
     expectedTillCash: accounting.expectedTillCash,
     expectedTillOnline: accounting.expectedTillOnline,
     closingCashBalance,
-    closingOnlineBalance: accounting.closingOnlineBalance,
+    closingOnlineBalance,
     onlineTotalIn,
     onlineTotalOut,
     onlineNet: onlineTotalIn - onlineTotalOut,
-    onlineClosing: accounting.closingOnlineBalance,
+    onlineClosing: closingOnlineBalance,
     totalSale: accounting.totalSale,
     udhaarBills: accounting.udhaarBills,
+    movementCashNet,
+    movementOnlineNet,
+    movementCount: movementsToday.length,
+    movementsToday,
+    refundCashOut,
+    refundCashCount,
+    refundOnlineOut,
+    refundOnlineCount,
+    refundsToday,
   };
 }
 
@@ -1284,6 +1520,8 @@ export function summarizeMonthCash(
   month: string,
   allEvents: CashFlowEvent[],
   closings: DailyCashRows['closings'],
+  movements?: CashMovement[],
+  refunds?: SaleRefundRow[],
 ): MonthCashSummary {
   const monthStart = `${month.slice(0, 8)}01`;
   const y = Number(monthStart.slice(0, 4));
@@ -1300,6 +1538,28 @@ export function summarizeMonthCash(
     const s = signed(e);
     if (s >= 0) cashIn += s;
     else cashOut += -s;
+  }
+
+  // Phase 2: the cash-pool leg of movements and closed-day refunds
+  // folds into the month's cash in/out (a deposit is cash out of
+  // the month's drawer, a withdrawal is cash in). Online legs never
+  // enter this cash-only summary.
+  for (const mv of movements ?? []) {
+    const d = dayKey(mv.timestamp);
+    if (d === null || d < monthStart || d >= nextMonth) continue;
+    hasActivity = true;
+    const delta = movementCashDelta(mv);
+    if (delta >= 0) cashIn += delta;
+    else cashOut += -delta;
+  }
+  for (const r of refunds ?? []) {
+    const d = dayKey(r.timestamp);
+    if (d === null || r.amount <= 0 || d < monthStart || d >= nextMonth) {
+      continue;
+    }
+    if (!refundMovesCash(r.paymentMethod)) continue;
+    hasActivity = true;
+    cashOut += r.amount;
   }
 
   let latest: DailyCashRows['closings'][number] | null = null;

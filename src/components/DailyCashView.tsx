@@ -8,6 +8,11 @@ import {
   previousMonthKey,
   monthLastDayKey,
   localDayKey,
+  cashMovementDescription,
+  movementCashDelta,
+  movementOnlineDelta,
+  displayPaymentMethod,
+  timeLabel,
   type CashFlowKind,
   type DailyCashRows,
 } from '../utils/dailyCash';
@@ -36,8 +41,10 @@ function shiftDay(day: string, delta: number): string {
 
 /** Desktop Daily Cash view: the same drawer computation as the phone's
  * Daily Cash page, over the laptop's local SQLite (its own sales plus
- * everything ingested from the phone). Corrections are entered on the
- * phone and mirrored here by sync — this view is read-only. */
+ * everything ingested from the phone). Corrections and pool
+ * transfers are entered on the phone and mirrored here by sync —
+ * this view is read-only. Closed-day refunds are written here by
+ * returns (see returnSaleItems) and read back through the same rows. */
 export const DailyCashView: React.FC = () => {
   const [rows, setRows] = useState<DailyCashRows | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -130,6 +137,8 @@ export const DailyCashView: React.FC = () => {
       previousMonthKey(selectedDay),
       events,
       rows.closings,
+      rows.movements,
+      rows.refunds,
     );
     return s.hasActivity ? s : null;
   }, [rows, events, selectedDay]);
@@ -285,6 +294,7 @@ export const DailyCashView: React.FC = () => {
                 {summary.savedExpenseCount > 0 && flowRow('Saved cash · expenses', summary.savedExpenses, summary.savedExpenseCount, 'entries', true)}
                 {summary.savedKhataLoanCount > 0 && flowRow('Saved cash · Udhaar given', summary.savedKhataLoans, summary.savedKhataLoanCount, 'entries', true)}
                 {summary.adjustmentOutCount > 0 && flowRow('Drawer corrections', summary.adjustmentsOut, summary.adjustmentOutCount, 'entries', true)}
+                {summary.refundCashCount > 0 && flowRow('Refunds (closed-day bills)', summary.refundCashOut, summary.refundCashCount, 'refunds', true)}
               </div>
               <div className="border-t border-canvas-card mt-2 pt-2 flex items-center justify-between">
                 <span className="text-sm font-bold text-content-primary">Total out</span>
@@ -313,6 +323,7 @@ export const DailyCashView: React.FC = () => {
                 {flowRow('Online vendor payments', summary.onlineVendorPayments, summary.onlineVendorPaymentCount, 'payments', true)}
                 {flowRow('Online Udhaar given', summary.onlineKhataLoans, summary.onlineKhataLoanCount, 'entries', true)}
                 {summary.onlineExpenseCount > 0 && flowRow('Online expenses', summary.onlineExpenses, summary.onlineExpenseCount, 'entries', true)}
+                {summary.refundOnlineCount > 0 && flowRow('Refunds (closed-day bills)', summary.refundOnlineOut, summary.refundOnlineCount, 'refunds', true)}
               </div>
               <div className="border-t border-canvas-card mt-2 pt-2 flex items-center justify-between">
                 <span className="text-sm font-bold text-content-primary">Total out</span>
@@ -358,6 +369,65 @@ export const DailyCashView: React.FC = () => {
             <p className="mt-2 text-xs text-content-tertiary">Opening {money(summary.openingCash)} cash · {money(summary.openingOnline)} online. The closing balance carries into tomorrow's opening.</p>
           </div>
 
+          {(summary.movementCount > 0 || summary.refundsToday.length > 0) && (
+            <div className="enterprise-card p-4">
+              {summary.movementCount > 0 && (
+                <>
+                  <p className="text-xs font-semibold tracking-wide text-content-tertiary">POOL TRANSFERS · THIS DAY</p>
+                  <div className="mt-2 divide-y divide-canvas-card">
+                    {summary.movementsToday.map((m) => {
+                      const cashDelta = movementCashDelta(m);
+                      const onlineDelta = movementOnlineDelta(m);
+                      return (
+                        <div key={m.id} className="flex items-center gap-3 py-2">
+                          <div className="flex-1 min-w-0">
+                            <p className="text-sm font-semibold text-content-primary truncate">{cashMovementDescription(m)}</p>
+                            <p className="text-xs text-content-tertiary">{timeLabel(m.timestamp)}{m.note ? ` · ${m.note}` : ''}</p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            {cashDelta !== 0 && (
+                              <p className={`text-sm font-bold ${cashDelta >= 0 ? 'text-status-emerald' : 'text-status-coral'}`}>
+                                Cash {cashDelta >= 0 ? '+' : '−'}{money(Math.abs(cashDelta))}
+                              </p>
+                            )}
+                            {onlineDelta !== 0 && (
+                              <p className={`text-sm font-bold ${onlineDelta >= 0 ? 'text-status-emerald' : 'text-status-coral'}`}>
+                                Online {onlineDelta >= 0 ? '+' : '−'}{money(Math.abs(onlineDelta))}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                  <div className="border-t border-canvas-card mt-2 pt-2">
+                    {flowRow('Cash pool net', summary.movementCashNet)}
+                    {flowRow('Online pool net', summary.movementOnlineNet)}
+                  </div>
+                  <p className="mt-2 text-xs text-content-tertiary">Transfers and owner draws move money between the pools and never change the day's Total Sale. Entered on the phone, mirrored here by sync.</p>
+                </>
+              )}
+              {summary.refundsToday.length > 0 && (
+                <>
+                  {summary.movementCount > 0 && <div className="mt-3" />}
+                  <p className="text-xs font-semibold tracking-wide text-content-tertiary">CLOSED-DAY REFUNDS · POSTED TODAY</p>
+                  <div className="mt-2 divide-y divide-canvas-card">
+                    {summary.refundsToday.map((r, i) => (
+                      <div key={i} className="flex items-center gap-3 py-2">
+                        <div className="flex-1 min-w-0">
+                          <p className="text-sm font-semibold text-content-primary truncate">Refund · Sale #{r.saleId}</p>
+                          <p className="text-xs text-content-tertiary">{displayPaymentMethod(r.paymentMethod)}{r.note ? ` · ${r.note}` : ''}</p>
+                        </div>
+                        <span className="text-sm font-bold text-status-coral">−{money(r.amount)}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <p className="mt-2 text-xs text-content-tertiary">Handed back today for bills sold on already-closed days — those days' counted closings are untouched.</p>
+                </>
+              )}
+            </div>
+          )}
+
           <div className="enterprise-card p-4">
             <p className="text-xs font-semibold tracking-wide text-content-tertiary">TODAY'S ENTRIES</p>
             {todaysEntries.length === 0 ? (
@@ -392,7 +462,7 @@ export const DailyCashView: React.FC = () => {
           <p className="text-xs text-content-tertiary text-center">
             Picked up automatically: cash and online sales, khata Wasool and Udhaar, vendor payments and expenses, split by today's drawer, saved cash and online.
             Khata-credit sales never touch the drawer. Saved-cash payouts deduct from the Cash Pool and never affect the day's sale.
-            Drawer corrections are entered on the phone and sync here.
+            Drawer corrections are entered on the phone and sync here. Pool transfers and owner draws move money between the pools without changing Total Sale; refunds of closed-day bills post onto today's ledger.
           </p>
         </>
       )}

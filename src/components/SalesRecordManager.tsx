@@ -5,7 +5,7 @@ import { toast } from '../state/toast';
 import { Search, Receipt, Calendar, User, Undo2, CheckCircle, ArrowRightLeft, DollarSign, X, ShoppingBag, Printer, Copy, Sparkles, PlusCircle, Trash2, ChevronLeft, ChevronRight, Download } from 'lucide-react';
 import { rowsToCsv, downloadCsv, exportTimestamp } from '../lib/csv';
 import { money } from '../core/format';
-import { displayPaymentMethod } from '../utils/dailyCash';
+import { displayPaymentMethod, closingTakesByDay, closedDayRefundPostsToToday, dayKey, localDayKey } from '../utils/dailyCash';
 
 export const SalesRecordManager: React.FC = () => {
   const [sales, setSales] = useState<Sale[]>([]);
@@ -24,6 +24,7 @@ export const SalesRecordManager: React.FC = () => {
   const [showManualClosingModal, setShowManualClosingModal] = useState(false);
   const [returnAllConfirmOpen, setReturnAllConfirmOpen] = useState(false);
   const [pendingDeleteSaleId, setPendingDeleteSaleId] = useState<number | null>(null);
+  const [closedDays, setClosedDays] = useState<Set<string>>(new Set());
   const [closingTotal, setClosingTotal] = useState('');
   const [closingCash, setClosingCash] = useState('');
   const [closingOnline, setClosingOnline] = useState('');
@@ -84,6 +85,15 @@ export const SalesRecordManager: React.FC = () => {
   useEffect(() => {
     loadPage(currentPage, debouncedQuery, statusFilter);
   }, [currentPage, debouncedQuery, statusFilter, loadPage]);
+
+  // Days with a usable Daily Closing record, for the closed-day
+  // return notice below. Fails silent: without closings the notice
+  // simply does not show, and returns behave as before.
+  useEffect(() => {
+    window.api.getDailyClosings()
+      .then((rows) => setClosedDays(new Set(closingTakesByDay(rows).keys())))
+      .catch(() => setClosedDays(new Set()));
+  }, []);
 
   /** Reload the current page + stats after a mutation. */
   const reloadPage = useCallback(() => loadPage(currentPage, debouncedQuery, statusFilter), [loadPage, currentPage, debouncedQuery, statusFilter]);
@@ -182,6 +192,16 @@ export const SalesRecordManager: React.FC = () => {
   // Filtering + paging happen server-side (v2.7.5); `sales` holds
   // only the current page, already filtered.
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+
+  // True when the open sale was sold on an already-closed previous
+  // day: returning it restocks and posts the refund onto today's
+  // ledger (see returnSaleItems), never onto that closed day.
+  const selectedSalePostsRefundToToday = (() => {
+    if (!selectedSale) return false;
+    const d = dayKey(selectedSale.timestamp);
+    if (d === null) return false;
+    return closedDayRefundPostsToToday(d, localDayKey(new Date()), closedDays);
+  })();
   const paginatedSales = sales;
 
   // Header stats come from SQL aggregates (getSalesStats), not from
@@ -677,6 +697,12 @@ export const SalesRecordManager: React.FC = () => {
                 </div>
               </div>
 
+              {selectedSalePostsRefundToToday && (
+                <div className="mb-3 rounded-xl border border-status-amber/30 bg-status-amber/10 px-3 py-2.5 text-xs text-content-primary">
+                  This bill is from a closed day ({dayKey(selectedSale.timestamp)}). Returning it restocks the items and posts the refund onto today's ledger — that day's counted closing stays untouched.
+                </div>
+              )}
+
               {/* Items List */}
               <div>
                 <div className="flex justify-between items-center mb-2.5">
@@ -952,7 +978,7 @@ export const SalesRecordManager: React.FC = () => {
         title="Full return"
         message={
           selectedSale
-            ? `Are you sure you want to process a full return for Order #${selectedSale.id}? This will restock all remaining items.`
+            ? `Are you sure you want to process a full return for Order #${selectedSale.id}? This will restock all remaining items.${selectedSalePostsRefundToToday ? ' The refund posts onto today\'s ledger; the closed day\'s counted closing stays untouched.' : ''}`
             : ''
         }
         confirmLabel="Return all"

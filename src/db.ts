@@ -26,6 +26,13 @@ import {
   SALES_TODAY_SQL,
   type SalesPageFilter,
 } from './utils/salesQueries';
+import {
+  closingTakesByDay,
+  closedDayRefundPostsToToday,
+  dayKey,
+  tryParseCashMovementKind,
+  type CashMovement,
+} from './utils/dailyCash';
 
 // Setup database in user data directory.
 //
@@ -248,6 +255,38 @@ export function initDb() {
       timestamp TEXT NOT NULL DEFAULT ''
     );
 
+    -- Pool transfers / owner draws (Phase 2), entered on the phone
+    -- (Daily Cash > Pool transfer) under the cash_movements RTDB
+    -- node and mirrored here by ingest ONLY. The desktop has no
+    -- write path for movements. Cloud keys are the phone's push ids,
+    -- so the local id is TEXT. The timestamp is noon local on the
+    -- movement day, so it buckets to that day.
+    CREATE TABLE IF NOT EXISTS cash_movements (
+      id TEXT PRIMARY KEY,
+      kind TEXT NOT NULL DEFAULT '',
+      source_pool TEXT NOT NULL DEFAULT 'cash',
+      amount REAL NOT NULL DEFAULT 0,
+      note TEXT NOT NULL DEFAULT '',
+      timestamp TEXT NOT NULL DEFAULT ''
+    );
+
+    -- Closed-day refund outflows (Phase 2): when a bill sold on an
+    -- already-closed day is returned here, the refund is posted onto
+    -- TODAY's ledger as one row per refunded payment leg, dated
+    -- today — never onto the sale's day, so the closed day's counted
+    -- closing is never rewritten. Local-only: like refund_amount
+    -- on the sale row, these rows are not pushed to the cloud.
+    -- The sale row itself keeps its original timestamp and carries
+    -- the refund in refund_amount/status, as before.
+    CREATE TABLE IF NOT EXISTS sale_refunds (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sale_id INTEGER NOT NULL DEFAULT 0,
+      amount REAL NOT NULL DEFAULT 0,
+      payment_method TEXT NOT NULL DEFAULT 'Cash',
+      timestamp TEXT NOT NULL DEFAULT '',
+      note TEXT NOT NULL DEFAULT ''
+    );
+
     -- Performance Indexes
     CREATE INDEX IF NOT EXISTS idx_products_barcode ON products(barcode);
     CREATE INDEX IF NOT EXISTS idx_products_name ON products(name);
@@ -274,6 +313,9 @@ export function initDb() {
     CREATE INDEX IF NOT EXISTS idx_daily_closings_date ON daily_closings(date);
     CREATE INDEX IF NOT EXISTS idx_items_to_bring_brought ON items_to_bring(is_brought);
     CREATE INDEX IF NOT EXISTS idx_daily_cash_adjustments_ts ON daily_cash_adjustments(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_cash_movements_ts ON cash_movements(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_sale_refunds_ts ON sale_refunds(timestamp);
+    CREATE INDEX IF NOT EXISTS idx_sale_refunds_sale_id ON sale_refunds(sale_id);
 
     -- Simple key/value store for terminal settings (printer transport, etc.)
     CREATE TABLE IF NOT EXISTS settings (
@@ -1532,6 +1574,20 @@ export function deleteSale(saleId: number) {
   return true;
 }
 
+/** Local-time `YYYY-MM-DD HH:MM:SS` stamp, so the first 10 characters
+ * are the local day key (see `dayKey` in utils/dailyCash.ts). SQLite
+ * CURRENT_TIMESTAMP / `toISOString()` are UTC and would bucket an
+ * evening entry onto the wrong local day. */
+function localTimestamp(date = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`;
+}
+
+/** Round to whole paisa (2 decimals) for split-refund legs. */
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
 export function returnSaleItems(saleId: number, returnsList: { productId: number, qtyToReturn: number }[]) {
   const selectSale = db.prepare('SELECT * FROM sales WHERE id = ?');
   const selectSaleItems = db.prepare('SELECT * FROM sale_items WHERE sale_id = ?');
@@ -1580,6 +1636,72 @@ export function returnSaleItems(saleId: number, returnsList: { productId: number
 
     // Update sale refund amount and status
     updateSaleRefund.run(totalRefundForThisReturn, newStatus, saleId);
+
+    // Phase 2 (3a): a return of a bill sold on an already-closed
+    // previous day posts the refund onto TODAY's ledger — one
+    // sale_refunds row per refunded payment leg, dated today — so
+    // the closed day's counted closing is never rewritten. The sale
+    // row above keeps its original timestamp and carries the refund
+    // in refund_amount/status, as before, and restocking above is
+    // unchanged. Same-day and unclosed-day returns post nothing
+    // extra: their refund already lands on the sale's own day.
+    // Khata/credit legs get a row too (audit trail); they move no
+    // pool money in the Daily Cash walk.
+    if (totalRefundForThisReturn > 0) {
+      const saleDay = dayKey(sale.timestamp);
+      const today = localTodayKey();
+      if (saleDay !== null) {
+        const closingRows = db
+          .prepare(
+            'SELECT date, total, cash_amount, online_amount, timestamp FROM daily_closings',
+          )
+          .all() as {
+          date: string;
+          total: number;
+          cash_amount: number;
+          online_amount: number;
+          timestamp: string;
+        }[];
+        const closedDays = new Set(closingTakesByDay(closingRows).keys());
+        if (closedDayRefundPostsToToday(saleDay, today, closedDays)) {
+          const legs = db
+            .prepare('SELECT method, amount FROM payments WHERE sale_id = ?')
+            .all(saleId) as { method: string; amount: number }[];
+          const refundTs = localTimestamp();
+          const insertRefund = db.prepare(
+            'INSERT INTO sale_refunds (sale_id, amount, payment_method, timestamp, note) VALUES (?, ?, ?, ?, ?)',
+          );
+          const note = `Return of sale #${saleId}`;
+          if (legs.length === 0) {
+            insertRefund.run(
+              saleId,
+              round2(totalRefundForThisReturn),
+              sale.payment_method || 'Cash',
+              refundTs,
+              note,
+            );
+          } else {
+            const legTotal = legs.reduce(
+              (sum, leg) => sum + (Number(leg.amount) || 0),
+              0,
+            );
+            let remaining = round2(totalRefundForThisReturn);
+            legs.forEach((leg, i) => {
+              const share =
+                legTotal > 0 ? (Number(leg.amount) || 0) / legTotal : 0;
+              const amt =
+                i === legs.length - 1
+                  ? remaining
+                  : round2(totalRefundForThisReturn * share);
+              remaining = round2(remaining - amt);
+              if (amt > 0) {
+                insertRefund.run(saleId, amt, leg.method, refundTs, note);
+              }
+            });
+          }
+        }
+      }
+    }
   });
 
   transaction();
@@ -2340,6 +2462,43 @@ export function deleteCloudDailyCashAdjustment(cloudId: string): boolean {
   return db.prepare('DELETE FROM daily_cash_adjustments WHERE id = ?').run(cloudId).changes > 0;
 }
 
+/** Ingest / Upsert a pool transfer / owner draw from Firebase into
+ * SQLite. Movements are entered on the phone only; this is a read
+ * mirror. Records with an unrecognised kind or a non-positive amount
+ * are skipped — the direction must never be guessed. */
+export function upsertCloudCashMovement(cloudId: string, rec: Record<string, unknown>): boolean {
+  if (!cloudId || !rec || typeof rec !== 'object') return false;
+  const kind = tryParseCashMovementKind(typeof rec.kind === 'string' ? rec.kind : typeof rec.type === 'string' ? rec.type : null);
+  if (kind === null) return false;
+  const amount = Number(rec.amount) || 0;
+  if (amount <= 0) return false;
+  const pool = typeof rec.source_pool === 'string' ? rec.source_pool : 'cash';
+  db.prepare(`
+    INSERT INTO cash_movements (id, kind, source_pool, amount, note, timestamp)
+    VALUES (?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      kind = excluded.kind,
+      source_pool = excluded.source_pool,
+      amount = excluded.amount,
+      note = excluded.note,
+      timestamp = excluded.timestamp
+  `).run(
+    cloudId,
+    kind,
+    pool === 'online' ? 'online' : 'cash',
+    amount,
+    typeof rec.note === 'string' ? rec.note : typeof rec.reason === 'string' ? rec.reason : '',
+    typeof rec.timestamp === 'string' ? rec.timestamp : '',
+  );
+  return true;
+}
+
+/** Delete a locally mirrored pool movement (phone deleted it in the cloud). */
+export function deleteCloudCashMovement(cloudId: string): boolean {
+  if (!cloudId) return false;
+  return db.prepare('DELETE FROM cash_movements WHERE id = ?').run(cloudId).changes > 0;
+}
+
 /** All rows the Daily Cash view computes from, in one round trip.
  * Sales carry their split-payment rows (attachSaleDetails attaches
  * them); khata and vendor payments carry joined names for the detail
@@ -2394,7 +2553,30 @@ export function getDailyCashRows(fromDayKey?: string, toDayKey?: string) {
   const adjustments = (
     db.prepare('SELECT amount, reason, timestamp FROM daily_cash_adjustments').all() as { amount: number; reason: string; timestamp: string }[]
   ).filter((a) => inRange(fromDayKey ?? '', a.timestamp));
-  return { sales, khata, vendorPayments, expenses, closings, adjustments };
+  const movements = (
+    db.prepare('SELECT id, kind, source_pool, amount, note, timestamp FROM cash_movements').all() as { id: string; kind: string; source_pool: string; amount: number; note: string; timestamp: string }[]
+  ).filter((m) => inRange(fromDayKey ?? '', m.timestamp)).map((m): CashMovement | null => {
+    const kind = tryParseCashMovementKind(m.kind);
+    if (kind === null || m.amount <= 0) return null;
+    return {
+      id: m.id,
+      kind,
+      sourcePool: m.source_pool === 'online' ? 'online' : 'cash',
+      amount: m.amount,
+      note: m.note,
+      timestamp: m.timestamp,
+    };
+  }).filter((m): m is CashMovement => m !== null);
+  const refunds = (
+    db.prepare('SELECT sale_id, amount, payment_method, timestamp, note FROM sale_refunds').all() as { sale_id: number; amount: number; payment_method: string; timestamp: string; note: string }[]
+  ).filter((r) => inRange(fromDayKey ?? '', r.timestamp)).map((r) => ({
+    saleId: r.sale_id,
+    amount: r.amount,
+    paymentMethod: r.payment_method,
+    timestamp: r.timestamp,
+    note: r.note,
+  }));
+  return { sales, khata, vendorPayments, expenses, closings, adjustments, movements, refunds };
 }
 
 export interface DailyClosingRow {
