@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.77] - 2026-12-05
+
+### Fixed
+
+- **Quick-khata customer names vanishing after a bill (reported as: names added in quick add customer showed on the Khata page but not when making a bill, and after a bill the record showed "Customer" even on the Khata page):** (1) the checkout customer picker now shows the same merged rows as the Khata page — a quick ledger appears under its real typed name (e.g. Ramzan) and the stray nameless record for the same key is hidden, so picking it passes the real name; search, the Walk-in row, and the typed quick-khata name field work exactly as before. (2) The 'Customer' fallback name is never stamped onto a ledger entry again — `khataSaleEntryJson` (fresh Khata sales and Move to Khata) and the manual khata-entry writer omit `quick_name` when the name is null, empty, or exactly 'Customer', so new entries inherit their display from older entries. (3) The ledger display derivation ignores `quick_name` values equal to 'Customer', so ledgers already poisoned by a stray-row bill (Ramzan's) immediately read their older real name again. No data is deleted or rewritten; no live-database surgery.
+
 ## [2.7.76] - 2026-12-05
 
 ### Changed

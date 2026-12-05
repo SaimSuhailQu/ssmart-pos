@@ -53,6 +53,43 @@ class QuickKhata {
     return '$keyPrefix${hash.toRadixString(16).padLeft(16, '0')}';
   }
 
+  /// The display fallback [CustomerModel.fromJson] stamps on a nameless
+  /// record. Never a real typed quick-khata name: writers must never
+  /// stamp it as a `quick_name`, and readers must never let it outrank
+  /// an older real name. (A bill picked from the nameless stray row
+  /// stamped exactly this value onto Ramzan's newest entry in
+  /// 2026-12-05, and the Khata page — which names a ledger from its
+  /// newest entry — flipped from "Ramzan" back to "Customer".)
+  static const String fallbackName = 'Customer';
+
+  /// True when [name] is a real typed name worth stamping or
+  /// displaying: non-empty and not the code fallback above.
+  static bool isUsableQuickName(String? name) =>
+      name != null && name.isNotEmpty && name != fallbackName;
+
+  /// Display name for a quick ledger from its kept (tombstone-filtered)
+  /// entries: the newest entry's usable `quick_name`, with the same
+  /// newest-wins / later-iteration-wins-on-ties rule the ledger stream
+  /// always used. Entries stamped with the fallback are skipped, so a
+  /// poisoned newest entry can't clobber an older real name; '' when
+  /// no entry carries a usable name (the caller falls back to the
+  /// generic label — no name is ever invented here).
+  static String displayNameFromEntries(
+    Iterable<Map<String, dynamic>> entries,
+  ) {
+    var displayName = '';
+    var newestTs = '';
+    for (final e in entries) {
+      final ts = e['timestamp']?.toString() ?? '';
+      final qn = e['quick_name']?.toString() ?? '';
+      if (isUsableQuickName(qn) && ts.compareTo(newestTs) >= 0) {
+        displayName = qn;
+        newestTs = ts;
+      }
+    }
+    return displayName;
+  }
+
   /// A synthetic customer row so the existing khata UI (details sheet,
   /// transaction dialog, checkout picker) can work with a quick ledger
   /// unchanged. Phone/email are empty on purpose: no WhatsApp, no

@@ -958,8 +958,6 @@ class FirebaseService {
 
         final deleted = deletedByCustomer[key] ?? const <String>{};
         final kept = <String, Map<String, dynamic>>{};
-        String displayName = '';
-        String newestTs = '';
         String lastTs = '';
 
         void addEntry(String entryRawKey, dynamic item) {
@@ -975,11 +973,6 @@ class FirebaseService {
           kept[entryRawKey] = e;
           final ts = e['timestamp']?.toString() ?? '';
           if (ts.compareTo(lastTs) > 0) lastTs = ts;
-          final qn = e['quick_name']?.toString() ?? '';
-          if (qn.isNotEmpty && ts.compareTo(newestTs) >= 0) {
-            displayName = qn;
-            newestTs = ts;
-          }
         }
 
         if (node is Map) {
@@ -990,6 +983,13 @@ class FirebaseService {
           }
         }
         if (kept.isEmpty) return;
+        // The display name comes from the newest entry carrying a
+        // usable quick_name; the 'Customer' fallback stamped by a
+        // bill picked from a nameless stray row is ignored, so a
+        // poisoned newest entry repairs to the older real name
+        // (Ramzan) with no data touched.
+        final displayName =
+            QuickKhata.displayNameFromEntries(kept.values);
         ledgers.add(QuickKhataLedger(
           key: key,
           displayName: displayName.isNotEmpty ? displayName : 'Quick khata',
@@ -1267,7 +1267,11 @@ class FirebaseService {
       // record. Sale-linked entries move no cash either way (the
       // 'Khata Bill #…' marker) — see khataEntryMovesCash.
       if (isQuick) 'quick': true,
-      if (isQuick && customerName != null && customerName.isNotEmpty)
+      // Never stamp the 'Customer' fallback (or an empty name): the
+      // entry then inherits its display from older entries instead of
+      // poisoning the newest-name derivation. See
+      // QuickKhata.isUsableQuickName.
+      if (isQuick && QuickKhata.isUsableQuickName(customerName))
         'quick_name': customerName,
     };
   }
@@ -3095,7 +3099,11 @@ class FirebaseService {
       // record. Manual cash Udhaar/Wasool entries move drawer cash
       // exactly like normal khata (khataEntryMovesCash).
       if (isQuickLedger) 'quick': true,
-      if (isQuickLedger) 'quick_name': customerName,
+      // Same guard as khataSaleEntryJson: never stamp the 'Customer'
+      // fallback — an entry with no usable name inherits its display
+      // from older entries instead of poisoning the derivation.
+      if (isQuickLedger && QuickKhata.isUsableQuickName(customerName))
+        'quick_name': customerName,
     });
 
     // Unpromoted quick ledgers have no customers/<key> row: every

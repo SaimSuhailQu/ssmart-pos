@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.76",
+      "version": "2.7.77",
       "versionDate": "2026-12-05",
-      "versionDescription": "SSmart POS v2.7.76 — Floating pill lowered from 12pt to 6pt above the screen bottom (the user's pick from the rendered designs); pill itself untouched.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.76/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.77 — Quick-khata customer names (e.g. Ramzan) show in the bill picker and stay on the Khata page after a bill; the 'Customer' fallback is never stamped onto ledger entries.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.77/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.77 Released!",
+      "identifier": "release-v2.7.77",
+      "caption": "SSmart POS v2.7.77 Update — Quick-khata names no longer vanish from the bill picker or Khata page after a bill; the fallback name is never stamped; poisoned displays repair.",
+      "date": "2026-12-05",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.76 Released!",
       "identifier": "release-v2.7.76",

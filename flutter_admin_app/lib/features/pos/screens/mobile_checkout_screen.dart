@@ -79,12 +79,19 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
   late final Stream<List<Product>> _productsStream;
   late final Stream<List<CustomerModel>> _customersStream;
 
+  /// Quick ledgers, for the customer picker: merged with the customers
+  /// stream through QuickKhata.mergeRows (the Khata page's pattern)
+  /// so quick ledgers appear under their real typed names.
+  late final Stream<List<QuickKhataLedger>> _quickLedgersStream;
+
   @override
   void initState() {
     super.initState();
     _productsStream = context.read<FirebaseService>().getProductsStream();
     _customersStream =
         context.read<FirebaseService>().getCustomersStream();
+    _quickLedgersStream =
+        context.read<FirebaseService>().getQuickKhataLedgersStream();
   }
 
   @override
@@ -681,7 +688,21 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
           initialData: fService.cachedCustomers,
           stream: _customersStream,
           builder: (context, snap) {
-            final allCustomers = snap.data ?? [];
+            final rawCustomers = snap.data ?? [];
+            // Quick ledgers ride a second stream nested here (the
+            // Khata page's pattern) so the picker shows merged rows:
+            // a quick ledger under its real typed name, with its
+            // stray nameless customers/<quickKey> record hidden.
+            // Otherwise the picker offers a "Customer" row whose
+            // bill stamps the fallback name onto the ledger and the
+            // Khata page flips back to "Customer" (2026-12-05).
+            return StreamBuilder<List<QuickKhataLedger>>(
+              stream: _quickLedgersStream,
+              builder: (context, quickSnap) {
+            final allCustomers = QuickKhata.mergeRows(
+              customers: rawCustomers,
+              ledgers: quickSnap.data ?? const [],
+            );
             final q = query.trim().toLowerCase();
             final customers = q.isEmpty
                 ? allCustomers
@@ -781,7 +802,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                       return ListTile(
                         leading: const Icon(CupertinoIcons.person_fill, color: AppTheme.textPrimary),
                         title: Text(c.name, style: const TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.bold)),
-                        subtitle: Text('${c.phone} • Udhaar: ${AppDateUtils.formatCurrency(c.balance)}', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+                        subtitle: Text(c.phone.isEmpty ? 'Udhaar: ${AppDateUtils.formatCurrency(c.balance)}' : '${c.phone} • Udhaar: ${AppDateUtils.formatCurrency(c.balance)}', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
                         onTap: () {
                           setState(() => _selectedCustomer = c);
                           setPayState(() {});
@@ -794,6 +815,8 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
               ],
             ),
           );
+              },
+            );
         },
         ),
         );
