@@ -4,6 +4,10 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.75] - 2026-12-05
+
+v2.7.74 is superseded before install: both its APK test runs failed on the same four new tests. Three harness causes remain after the .74 fixes: (1) the test providers sat inside `home:`, invisible to pushed/modal routes built by the Navigator above it — the fakes now wrap MaterialApp; (2) the card tap path awaits a haptic platform-channel tick before opening the details sheet (the v2.7.71 bug class), which never answers in the harness — the sheet test now opens the sheet with the card's long-press, which opens the same sheet synchronously; (3) the payment-sheet header Row overflows: the title measures ~324px in real Inter Bold 22pt against 350px of phone content width, so the X button was pushed partly off-screen on device too — the title is now wrapped in Flexible with ellipsis (no visual change when it fits; the X stays fully visible). The v2.7.73/v2.7.74 tags are not moved.
+
 ## [2.7.74] - 2026-12-05
 
 Test fixes only — v2.7.73 is superseded before install. No behavior change: the v2.7.73 APK test run failed on its four new tests alone (app code compiled, 713 other tests passed). Root causes, all in the test harness: the Settings entry sits below the fold of the long ListView, so the navigation test must scroll it into view (and the pushed Transactions screen needs a FirebaseService fake in the Provider tree); the payment-sheet test's barrier-tap coordinates missed because the sheet fills the small default test surface (it now closes via the sheet's own X button) and the sheet header Row overflows the narrow default surface (the test now uses a tall surface — a pre-existing layout squeeze, flagged, not changed); and the Move-to-Khata sheet test called a private static that does not exist on TransactionsScreen (it now opens the sheet by tapping the sale's card, the way the cashier does). The v2.7.73 tag is not moved.

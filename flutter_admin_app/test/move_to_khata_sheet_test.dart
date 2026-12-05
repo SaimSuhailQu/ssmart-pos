@@ -90,15 +90,17 @@ Future<void> _pumpDetails(
   _FakeFirebaseService service,
 ) async {
   await tester.pumpWidget(
-    MaterialApp(
-      home: Provider<FirebaseService>.value(
-        value: service,
-        child: const TransactionsScreen(),
-      ),
+    Provider<FirebaseService>.value(
+      value: service,
+      child: const MaterialApp(home: TransactionsScreen()),
     ),
   );
   await tester.pumpAndSettle();
-  await tester.tap(find.text('Sale #s1'));
+  // Long-press: the card's tap path awaits a haptic platform-channel
+  // tick before opening the sheet (the v2.7.71 bug class), which
+  // never answers in the test harness; long-press opens the same
+  // sheet synchronously.
+  await tester.longPress(find.text('Sale #s1'));
   await tester.pumpAndSettle();
   expect(find.text('Transaction Details'), findsOneWidget);
 }

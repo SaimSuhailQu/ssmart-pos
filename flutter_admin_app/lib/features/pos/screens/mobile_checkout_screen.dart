@@ -456,7 +456,19 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text('Complete Payment & Checkout', style: AppTheme.headlineMedium.copyWith(color: AppTheme.primaryCyan)),
+                      // The title is ~324px in real Inter Bold 22pt
+                      // (measured) against 350px of phone content
+                      // width: without the Flexible the X button is
+                      // pushed partly off-screen on device, and the
+                      // test fallback font overflows outright.
+                      Flexible(
+                        child: Text(
+                          'Complete Payment & Checkout',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppTheme.headlineMedium.copyWith(color: AppTheme.primaryCyan),
+                        ),
+                      ),
                       IconButton(
                         icon: const Icon(CupertinoIcons.xmark_circle, color: AppTheme.textSecondary),
                         onPressed: () => Navigator.pop(ctx),

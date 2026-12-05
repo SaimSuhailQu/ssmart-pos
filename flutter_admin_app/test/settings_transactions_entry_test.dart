@@ -66,17 +66,18 @@ void main() {
   });
 
   testWidgets('Settings Data entry opens All Transactions', (tester) async {
+    // Providers must wrap MaterialApp, not sit inside `home:`: a
+    // pushed route is built by the Navigator above `home`, so a
+    // provider below it is invisible to the pushed screen.
     await tester.pumpWidget(
-      MaterialApp(
-        home: MultiProvider(
-          providers: [
-            Provider<FirebaseService>.value(value: _FakeFirebaseService()),
-            Provider<AdminPasswordService>.value(
-              value: _FakeAdminPasswordService(),
-            ),
-          ],
-          child: const SettingsScreen(),
-        ),
+      MultiProvider(
+        providers: [
+          Provider<FirebaseService>.value(value: _FakeFirebaseService()),
+          Provider<AdminPasswordService>.value(
+            value: _FakeAdminPasswordService(),
+          ),
+        ],
+        child: const MaterialApp(home: SettingsScreen()),
       ),
     );
     await tester.pumpAndSettle();
