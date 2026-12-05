@@ -50,7 +50,17 @@ class DriveBackupResult {
   final String fileName;
   final int recordCount;
 
-  const DriveBackupResult({required this.fileName, required this.recordCount});
+  /// Sections the snapshot never read, with the raw read error each
+  /// reported. Empty on a complete backup. The backup screen shows
+  /// these in plain words; the payload carries them as the manifest
+  /// flag so a restore leaves them untouched.
+  final Map<String, String> skippedSections;
+
+  const DriveBackupResult({
+    required this.fileName,
+    required this.recordCount,
+    this.skippedSections = const {},
+  });
 }
 
 /// One file in the Drive backup folder, newest first as returned by
@@ -95,6 +105,7 @@ class DriveBackupStatus {
   static const String _lastFileKey = 'sspos_drive_backup_last_file';
   static const String _lastFailKey = 'sspos_drive_backup_last_fail';
   static const String _lastFailMsgKey = 'sspos_drive_backup_last_fail_msg';
+  static const String _lastSkippedKey = 'sspos_drive_backup_last_skipped';
   static final _storage = FlutterSecureStorage();
 
   /// Bumped after every [saveSuccess] / [recordFailure], even when
@@ -107,11 +118,17 @@ class DriveBackupStatus {
   final DateTime? lastFailure;
   final String? lastFailureMessage;
 
+  /// Sections the last successful backup could not read, with the
+  /// raw read error each reported. Empty on a complete backup — a
+  /// clean run clears the note left by an earlier partial one.
+  final Map<String, String> lastSkippedSections;
+
   const DriveBackupStatus({
     this.lastSuccess,
     this.lastFileName,
     this.lastFailure,
     this.lastFailureMessage,
+    this.lastSkippedSections = const {},
   });
 
   static Future<DriveBackupStatus> load() async {
@@ -123,24 +140,47 @@ class DriveBackupStatus {
       final failParsed =
           rawFail == null ? null : DateTime.tryParse(rawFail);
       final failMsg = await _storage.read(key: _lastFailMsgKey);
+      final skippedSections = <String, String>{};
+      final rawSkipped = await _storage.read(key: _lastSkippedKey);
+      if (rawSkipped != null) {
+        try {
+          final decoded = jsonDecode(rawSkipped);
+          if (decoded is Map) {
+            for (final entry in decoded.entries) {
+              skippedSections[entry.key.toString()] =
+                  entry.value.toString();
+            }
+          }
+        } catch (_) {
+          // A corrupt note settles to "no skips", never a crash.
+        }
+      }
       return DriveBackupStatus(
         lastSuccess: parsed,
         lastFileName: file,
         lastFailure: failParsed,
         lastFailureMessage: failMsg,
+        lastSkippedSections: skippedSections,
       );
     } catch (_) {
       return const DriveBackupStatus();
     }
   }
 
-  static Future<void> saveSuccess(String fileName) async {
+  static Future<void> saveSuccess(
+    String fileName, {
+    Map<String, String> skippedSections = const {},
+  }) async {
     try {
       await _storage.write(
         key: _lastOkKey,
         value: DateTime.now().toIso8601String(),
       );
       await _storage.write(key: _lastFileKey, value: fileName);
+      await _storage.write(
+        key: _lastSkippedKey,
+        value: jsonEncode(skippedSections),
+      );
     } catch (_) {
       // Best-effort only; the upload already succeeded.
     } finally {
@@ -228,8 +268,11 @@ class DriveBackupService {
   static Future<String> savePreRestoreSafetySnapshot(
     FirebaseService service,
   ) async {
-    final data = await _snapshotData(service);
-    final payload = buildSafetySnapshotPayload(data);
+    final snapshot = await _snapshotData(service);
+    final payload = buildSafetySnapshotPayload(
+      snapshot.data,
+      skippedSections: snapshot.skipped,
+    );
     try {
       final file = await writePreRestoreSafetySnapshot(jsonEncode(payload));
       return file.path;
@@ -359,11 +402,20 @@ class DriveBackupService {
   }) async {
     // Snapshot BEFORE any sign-in UI: a read failure must fail
     // before the user is asked for anything.
-    final data = await _snapshotData(service);
+    final snapshot = await _snapshotData(service);
+    final data = snapshot.data;
     final recordCount = _countRecords(data);
-    final manifest = buildManifest(data);
 
     final previous = await BackupHistoryStore.load();
+    // Skipped sections keep their last known manifest, so the
+    // history diff never reports their records as removed for one
+    // unreadable run; the baseline recovers the first run the
+    // section reads again.
+    final manifest = carryForwardSkippedManifest(
+      current: buildManifest(data),
+      previous: previous.manifest,
+      skipped: snapshot.skipped.keys.toSet(),
+    );
     final isFirst = previous.manifest.isEmpty && previous.entries.isEmpty;
     final changes = isFirst
         ? const <BackupChange>[]
@@ -381,6 +433,8 @@ class DriveBackupService {
       'exported_at': DateTime.now().toIso8601String(),
       'changes_since_last':
           isFirst ? 'initial' : changes.map((c) => c.toJson()).toList(),
+      if (snapshot.skipped.isNotEmpty)
+        'skipped_sections': snapshot.skipped,
       'data': data,
     };
 
@@ -397,7 +451,10 @@ class DriveBackupService {
     // Prune is best-effort: a prune failure must not report the
     // backup itself as failed.
     await _prune(token);
-    await DriveBackupStatus.saveSuccess(fileName);
+    await DriveBackupStatus.saveSuccess(
+      fileName,
+      skippedSections: snapshot.skipped,
+    );
     // The baseline advances only now: a failed upload must not eat
     // the changes it never delivered.
     await BackupHistoryStore.record(
@@ -411,37 +468,61 @@ class DriveBackupService {
         changes: changes,
       ),
     );
-    return DriveBackupResult(fileName: fileName, recordCount: recordCount);
+    return DriveBackupResult(
+      fileName: fileName,
+      recordCount: recordCount,
+      skippedSections: snapshot.skipped,
+    );
   }
 
   /// Whole-dataset snapshot. A node that cannot be read FAILS the
-  /// backup instead of being snapshotted as an `_error` marker the
-  /// way the share-sheet export degrades — a backup containing an
-  /// error marker as data would be worse than no backup.
-  static Future<Map<String, dynamic>> _snapshotData(
+  /// backup only when it is a core section (sales, products,
+  /// customers, khata, closings) — a snapshot missing those is not a
+  /// backup of the shop. Any other unreadable section is skipped and
+  /// recorded in the manifest flag ([SnapshotSections.skipped]) with
+  /// its raw read error, so one unreadable new node can never again
+  /// block the whole backup the way `cash_movements` did: its server
+  /// rules predate it, so the read is denied until the rules list
+  /// the node, and the rest of the shop still gets backed up. The
+  /// skipped section is omitted from the payload entirely — never
+  /// snapshotted as an `_error` marker that a restore could mistake
+  /// for data.
+  static Future<SnapshotSections> _snapshotData(
     FirebaseService service,
   ) async {
-    final Map<String, dynamic> data;
+    final Map<String, dynamic> fetched;
     try {
-      data = await service.fetchBusinessDataForExport();
+      fetched = await service.fetchBusinessDataForExport();
     } catch (e) {
       throw DriveBackupException(
         'Could not read the shop data for backup: $e',
         code: 'snapshot-failed',
       );
     }
-    final failed = data.entries
-        .where((e) => e.value is Map && (e.value as Map).containsKey('_error'))
-        .map((e) => e.key)
+    final sections = partitionSnapshotSections(fetched);
+    if (sections.skipped.isNotEmpty) {
+      // Diagnostics: the exact read error, unclassified, for the
+      // log — the screen shows the plain-words version.
+      for (final entry in sections.skipped.entries) {
+        debugPrint(
+          'Drive backup: section ${entry.key} unreadable: ${entry.value}',
+        );
+      }
+    }
+    final coreFailed = sections.skipped.keys
+        .where(backupCoreSections.contains)
         .toList();
-    if (failed.isNotEmpty) {
+    if (coreFailed.isNotEmpty) {
       throw DriveBackupException(
-        'Could not read these sections for backup: ${failed.join(', ')}. '
+        'Could not read these sections for backup: ${coreFailed.join(', ')}. '
         'Check the connection, then try again.',
         code: 'snapshot-failed',
       );
     }
-    return _toJsonable(data) as Map<String, dynamic>;
+    return SnapshotSections(
+      data: _toJsonable(sections.data) as Map<String, dynamic>,
+      skipped: sections.skipped,
+    );
   }
 
   /// Firebase snapshot values use `Map<dynamic, dynamic>`; JSON

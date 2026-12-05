@@ -285,5 +285,49 @@ void main() {
       final parsed = parseBackupSnapshot(jsonEncode(payload));
       expect(() => validateRestoreSnapshot(parsed), returnsNormally);
     });
+
+    test('skipped sections travel with the safety payload', () {
+      final payload = buildSafetySnapshotPayload(
+        {
+          'sales': {
+            's1': {'total': 100},
+          },
+          'products': {
+            'p1': {'name': 'Atta'},
+          },
+          'customers': {
+            'c1': {'name': 'Nayar'},
+          },
+          'customer_khata': {
+            'c1': {
+              'e1': {'amount': 640},
+            },
+          },
+        },
+        skippedSections: {
+          'cash_movements': 'denied',
+        },
+      );
+      final parsed = parseBackupSnapshot(jsonEncode(payload));
+      expect(parsed.skippedSections, {'cash_movements': 'denied'});
+      // A restore from the safety copy still leaves the flagged
+      // section untouched.
+      final plan = restorePlan(
+        parsed.data,
+        {'sales', 'cash_movements'},
+        parsed.skippedSections,
+      );
+      expect(plan.map((e) => e.key).toList(), ['sales']);
+      expect(() => validateRestoreSnapshot(parsed), returnsNormally);
+    });
+
+    test('no flag key when nothing was skipped', () {
+      final payload = buildSafetySnapshotPayload({
+        'sales': {
+          's1': {'total': 100},
+        },
+      });
+      expect(payload.containsKey('skipped_sections'), isFalse);
+    });
   });
 }

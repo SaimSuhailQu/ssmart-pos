@@ -4,6 +4,37 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.56] — 2026-12-05
+
+### Drive backup no longer blocked by one unreadable section
+
+Backing up failed with "Could not read these sections for backup:
+cash_movements", and the last phone backup stayed stuck on 30 Nov.
+The phone reads each section separately, and the cash_movements
+section cannot be read because the server rules on the live database
+predate it — they do not list that section yet. The backup now
+saves everything it can read and records the skipped section, with
+the exact read error, in the backup's own manifest instead of
+failing the whole backup. Restoring such a backup leaves the
+skipped section completely untouched in the live data — it is
+never wiped and never written. The backup screen names the
+skipped section in plain words. Reads of the core sections
+(sales, products, customers, khata, closings) still fail loudly,
+as before. The header badge recovers from Failed on the next
+successful backup. No server rules change is needed for the app
+fix to work; adding the cash_movements section to the rules is a
+separate one-line console step. The wasool and unbilled-cash
+formulas are untouched in this release.
+
+### Dashboard cards show the full hint
+
+The "Tap or hold for detail" hint under Total Online and Total
+Offline was cut in half at the bottom edge of the cards: the
+fixed grid height no longer fit the delta row plus the hint row.
+The Performance grid now sizes each row to its content, so the
+full hint renders inside the card at every screen width, and the
+same check covers the Total Udhaar and Total Expenses cards.
+
 ## [2.7.55] — 2026-12-05
 
 ### Same release, one test fixture fixed

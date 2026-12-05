@@ -138,6 +138,113 @@ List<BackupChange> diffManifests(
   return changes;
 }
 
+/// Nodes whose read failure must fail the whole backup loudly, never
+/// degrade: a snapshot missing any of these is not a backup of the
+/// shop. Every other exported node degrades to a manifest-flagged
+/// skip (see [partitionSnapshotSections]) when its read fails, so
+/// one unreadable new node can never again block the whole backup
+/// the way `cash_movements` did in v2.7.55 (its server rules predate
+/// it, so the read is denied until the rules list the node).
+const Set<String> backupCoreSections = <String>{
+  'sales',
+  'products',
+  'customers',
+  'customer_khata',
+  'daily_closings',
+};
+
+/// The split of a whole-dataset read into what could be snapshotted
+/// and what could not. [skipped] maps section name to the raw read
+/// error string, exactly as the read reported it — diagnostics, and
+/// the manifest flag that travels with the snapshot so a restore
+/// knows to leave the section untouched.
+class SnapshotSections {
+  final Map<String, dynamic> data;
+  final Map<String, String> skipped;
+
+  const SnapshotSections({required this.data, required this.skipped});
+}
+
+/// Splits a `fetchBusinessDataForExport` result. A section whose
+/// value is a `{'_error': ...}` marker (its read threw) becomes a
+/// skip carrying the raw error string — the marker itself must never
+/// reach a payload. A section that read as null (node exists but is
+/// empty — no transfers yet) snapshots as `{}`. Everything else
+/// passes through untouched.
+SnapshotSections partitionSnapshotSections(
+  Map<String, dynamic> fetched,
+) {
+  final data = <String, dynamic>{};
+  final skipped = <String, String>{};
+  for (final entry in fetched.entries) {
+    final value = entry.value;
+    if (value is Map && value.containsKey('_error')) {
+      skipped[entry.key] = value['_error'].toString();
+    } else if (value == null) {
+      data[entry.key] = <String, dynamic>{};
+    } else {
+      data[entry.key] = value;
+    }
+  }
+  return SnapshotSections(data: data, skipped: skipped);
+}
+
+/// Plain-words explanation of a skipped section, for the backup
+/// screen. A permission denial means the server rules do not list
+/// the node yet — named as such, never "check the connection". Any
+/// other error is quoted (truncated) so the exact cause stays
+/// visible instead of being guessed at.
+String skippedSectionMessage(String section, String rawError) {
+  final lower = rawError.toLowerCase();
+  if (lower.contains('permission-denied') ||
+      lower.contains('permission denied')) {
+    return '$section could not be read: the server rules do not list '
+        'it yet. It was left out of this backup; everything else '
+        'was saved.';
+  }
+  final quoted =
+      rawError.length > 120 ? '${rawError.substring(0, 120)}…' : rawError;
+  return '$section could not be read ($quoted). It was left out of '
+      'this backup; everything else was saved.';
+}
+
+/// Merges a fresh manifest with the previous baseline for skipped
+/// sections: a section that could not be read keeps its last known
+/// manifest, so the history diff never reports its records as
+/// "removed" just because one backup could not read them. The
+/// baseline then recovers on its own the first run the section reads
+/// again.
+Map<String, Map<String, String>> carryForwardSkippedManifest({
+  required Map<String, Map<String, String>> current,
+  required Map<String, Map<String, String>> previous,
+  required Set<String> skipped,
+}) {
+  final merged = Map<String, Map<String, String>>.from(current);
+  for (final key in skipped) {
+    final prev = previous[key];
+    if (prev != null) merged[key] = prev;
+  }
+  return merged;
+}
+
+/// The sections a restore may write, in snapshot order: allowlisted
+/// nodes minus manifest-flagged-skipped ones. A flagged section is
+/// never written even if the file also carries data for it — the
+/// flag means the snapshot never saw that section, so writing its
+/// stale copy would destroy live data the backup never captured.
+List<MapEntry<String, dynamic>> restorePlan(
+  Map<String, dynamic> data,
+  Set<String> allowlist,
+  Map<String, String> skippedSections,
+) =>
+    data.entries
+        .where(
+          (e) =>
+              allowlist.contains(e.key) &&
+              !skippedSections.containsKey(e.key),
+        )
+        .toList();
+
 /// A downloaded snapshot file, parsed and validated. [data] is the
 /// whole-dataset map exactly as stored — nodes outside the backup
 /// allowlist are preserved here; the restore screen filters them out
@@ -153,12 +260,18 @@ class ParsedBackupSnapshot {
   final int recordCount;
   final int format;
 
+  /// Sections the snapshot never read, with the raw read error each
+  /// reported: restoring must leave these sections completely
+  /// untouched. Empty for snapshots written before this flag existed.
+  final Map<String, String> skippedSections;
+
   const ParsedBackupSnapshot({
     required this.data,
     required this.exportedAt,
     required this.trigger,
     required this.recordCount,
     required this.format,
+    this.skippedSections = const {},
   });
 }
 
@@ -234,15 +347,22 @@ void validateRestoreSnapshot(ParsedBackupSnapshot snapshot) {
 /// it is never mistaken for a routine backup. No backup-format
 /// change: the file is readable by the same parser a Drive snapshot
 /// is. The shape is unit-tested (only `exported_at` varies); the file
-/// write itself is [writePreRestoreSafetySnapshot].
+/// write itself is [writePreRestoreSafetySnapshot]. [skippedSections]
+/// travels with the payload when the snapshot could not read a
+/// section, so restoring from the safety copy leaves that section
+/// untouched too.
 Map<String, dynamic> buildSafetySnapshotPayload(
-  Map<String, dynamic> data,
-) => <String, dynamic>{
+  Map<String, dynamic> data, {
+  Map<String, String> skippedSections = const {},
+}) =>
+    <String, dynamic>{
       'app': 'SSmart POS',
       'format': 1,
       'source': 'phone',
       'trigger': 'pre-restore',
       'exported_at': DateTime.now().toIso8601String(),
+      if (skippedSections.isNotEmpty)
+        'skipped_sections': skippedSections,
       'data': data,
     };
 
@@ -338,12 +458,23 @@ ParsedBackupSnapshot parseBackupSnapshot(String jsonText) {
   if (rawExported is String) exportedAt = DateTime.tryParse(rawExported);
   final rawTrigger = decoded['trigger'];
   final trigger = rawTrigger is String ? rawTrigger : null;
+  // Sections the snapshot never read: a map of section name to the
+  // raw read error. Malformed or absent settles to empty — snapshots
+  // written before this flag existed simply have no skips.
+  final skippedSections = <String, String>{};
+  final rawSkipped = decoded['skipped_sections'];
+  if (rawSkipped is Map) {
+    for (final entry in rawSkipped.entries) {
+      skippedSections[entry.key.toString()] = entry.value.toString();
+    }
+  }
   return ParsedBackupSnapshot(
     data: data,
     exportedAt: exportedAt,
     trigger: trigger,
     recordCount: countBackupRecords(data),
     format: 1,
+    skippedSections: skippedSections,
   );
 }
 

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ssmart_pos_admin/core/backup_history.dart';
 
@@ -107,6 +109,209 @@ void main() {
       expect(restored.isFirst, isFalse);
       expect(restored.changes.length, 1);
       expect(restored.changes.first.added, 2);
+    });
+  });
+
+  group('partitionSnapshotSections', () {
+    test('error markers become skips carrying the raw error string', () {
+      final parts = partitionSnapshotSections({
+        'sales': {
+          's1': {'total': 1},
+        },
+        'cash_movements': {
+          '_error':
+              '[firebase_database/permission-denied] Permission denied',
+        },
+      });
+      expect(parts.data.keys, ['sales']);
+      expect(parts.data.containsKey('cash_movements'), isFalse);
+      expect(
+        parts.skipped['cash_movements'],
+        contains('permission-denied'),
+      );
+      // The marker itself must never reach a payload.
+      expect(jsonEncode(parts.data), isNot(contains('_error')));
+    });
+
+    test('null sections snapshot as empty maps', () {
+      final parts = partitionSnapshotSections({
+        'cash_movements': null,
+        'sales': <String, dynamic>{},
+      });
+      expect(parts.data['cash_movements'], <String, dynamic>{});
+      expect(parts.skipped, isEmpty);
+    });
+
+    test('readable sections pass through untouched', () {
+      final parts = partitionSnapshotSections({
+        'sales': {
+          's1': {'total': 1},
+        },
+      });
+      expect(parts.data['sales'], {
+        's1': {'total': 1},
+      });
+      expect(parts.skipped, isEmpty);
+    });
+
+    test('core sections are exactly the fail-closed set', () {
+      expect(
+        backupCoreSections,
+        {'sales', 'products', 'customers', 'customer_khata',
+          'daily_closings'},
+      );
+    });
+  });
+
+  group('skippedSectionMessage', () {
+    test('permission denial names the server rules', () {
+      final message = skippedSectionMessage(
+        'cash_movements',
+        '[firebase_database/permission-denied] Permission denied',
+      );
+      expect(message, contains('cash_movements'));
+      expect(message, contains('server rules do not list'));
+      expect(message, contains('left out of this backup'));
+    });
+
+    test('other errors quote the cause instead of guessing', () {
+      final message = skippedSectionMessage(
+        'vendors',
+        'SocketException: Failed host lookup',
+      );
+      expect(message, contains('SocketException'));
+      expect(message, contains('left out of this backup'));
+    });
+  });
+
+  group('carryForwardSkippedManifest', () {
+    test('skipped sections keep the baseline, others diff normally', () {
+      final previous = {
+        'sales': {'s1': 'h1'},
+        'cash_movements': {'m1': 'h9'},
+      };
+      final current = {
+        'sales': {'s1': 'h1', 's2': 'h2'},
+      };
+      final merged = carryForwardSkippedManifest(
+        current: current,
+        previous: previous,
+        skipped: {'cash_movements'},
+      );
+      expect(merged['cash_movements'], {'m1': 'h9'});
+      final changes = diffManifests(previous, merged);
+      // No spurious "removed" for the unreadable section: only the
+      // added sale is reported.
+      expect(changes.map((c) => c.node), ['sales']);
+      expect(changes.first.added, 1);
+      expect(changes.first.removed, 0);
+    });
+  });
+
+  group('restorePlan', () {
+    test('flagged sections are never written, even with data present',
+        () {
+      final plan = restorePlan(
+        {
+          'sales': {
+            's1': {},
+          },
+          'cash_movements': {
+            'm1': {},
+          },
+          'licensing': {'x': 1},
+        },
+        {'sales', 'cash_movements'},
+        {'cash_movements': 'denied'},
+      );
+      expect(
+        plan.map((e) => e.key).toList(),
+        ['sales'],
+      );
+    });
+
+    test('preserves snapshot order for writable sections', () {
+      final plan = restorePlan(
+        {
+          'vendors': {},
+          'sales': {},
+          'expenses': {},
+        },
+        {'sales', 'vendors', 'expenses'},
+        {},
+      );
+      expect(
+        plan.map((e) => e.key).toList(),
+        ['vendors', 'sales', 'expenses'],
+      );
+    });
+  });
+
+  group('parseBackupSnapshot skipped_sections', () {
+    String flaggedJson() => jsonEncode({
+          'app': 'SSmart POS',
+          'format': 1,
+          'data': {
+            'sales': {
+              's1': {'total': 100},
+            },
+            'products': {
+              'p1': {'name': 'Atta'},
+            },
+            'customers': {
+              'c1': {'name': 'Nayar'},
+            },
+            'customer_khata': {
+              'c1': {
+                'e1': {'amount': 640},
+              },
+            },
+          },
+          'skipped_sections': {
+            'cash_movements':
+                '[firebase_database/permission-denied] Permission denied',
+          },
+        });
+
+    test('flag round-trips through the parser', () {
+      final parsed = parseBackupSnapshot(flaggedJson());
+      expect(
+        parsed.skippedSections['cash_movements'],
+        contains('permission-denied'),
+      );
+      expect(parsed.data.containsKey('cash_movements'), isFalse);
+    });
+
+    test('absent flag settles to empty, malformed flag settles to empty',
+        () {
+      final noFlag = parseBackupSnapshot(jsonEncode({
+        'app': 'SSmart POS',
+        'format': 1,
+        'data': {
+          'sales': {},
+        },
+      }));
+      expect(noFlag.skippedSections, isEmpty);
+      final badFlag = parseBackupSnapshot(jsonEncode({
+        'app': 'SSmart POS',
+        'format': 1,
+        'data': {
+          'sales': {},
+        },
+        'skipped_sections': 'not-a-map',
+      }));
+      expect(badFlag.skippedSections, isEmpty);
+    });
+
+    test('partial payload passes the integrity gate and restore gate',
+        () {
+      // validatedBackupJson is the exact gate the uploader runs
+      // over the bytes it uploads: a partial payload must pass it,
+      // and the restore gate must accept it (core records present).
+      final json = validatedBackupJson(jsonDecode(flaggedJson()));
+      final parsed = parseBackupSnapshot(json);
+      expect(parsed.skippedSections.keys, ['cash_movements']);
+      expect(() => validateRestoreSnapshot(parsed), returnsNormally);
     });
   });
 }

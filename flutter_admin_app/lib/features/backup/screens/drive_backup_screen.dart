@@ -87,7 +87,8 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
         SnackBar(
           content: Text(
             'Backed up to Google Drive — ${result.fileName} '
-            '(${result.recordCount} records).',
+            '(${result.recordCount} records).'
+            '${result.skippedSections.isEmpty ? '' : '\nSkipped: ${result.skippedSections.keys.join(', ')} — left out of this backup, see the note below.'}',
           ),
           backgroundColor: AppTheme.successGreen,
         ),
@@ -172,7 +173,8 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
           '${file.name}\n'
           'Saved ${_snapshotDateLabel(file)}\n'
           '${snapshot.recordCount} records'
-          '${snapshot.trigger == null ? '' : ' • ${_triggerLabel(snapshot.trigger!)}'}\n\n'
+          '${snapshot.trigger == null ? '' : ' • ${_triggerLabel(snapshot.trigger!)}'}'
+          '${snapshot.skippedSections.isEmpty ? '' : '\n\nThis backup is missing: ${snapshot.skippedSections.keys.join(', ')}. Restoring leaves the current data in those sections untouched.'}\n\n'
           'This replaces your current shop data — sales, customers, '
           'khata and everything else — with this snapshot. A safety '
           'copy of the current data is saved on this phone first, and '
@@ -207,7 +209,9 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
   /// to the REAL namespace, and the service rebinds so every
   /// collection re-reads the restored data. A failure part-way
   /// through the writes is reported honestly: the safety snapshots
-  /// saved just before are the way back.
+  /// saved just before are the way back. Sections the snapshot
+  /// never read (its manifest flag) are never written: live data in
+  /// those sections stays exactly as it is.
   Future<void> _performRestore(
     FirebaseService firebaseService,
     FirebaseDatabase database,
@@ -248,13 +252,15 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
         );
         return;
       }
-      final totalSections = snapshot.data.keys
-          .where((key) => _restoreAllowlist.contains(key))
-          .length;
+      final plan = restorePlan(
+        snapshot.data,
+        _restoreAllowlist,
+        snapshot.skippedSections,
+      );
+      final totalSections = plan.length;
       var wroteSections = 0;
       try {
-        for (final entry in snapshot.data.entries) {
-          if (!_restoreAllowlist.contains(entry.key)) continue;
+        for (final entry in plan) {
           final path = FirebasePaths.inNamespace(entry.key, false);
           await database.ref(path).set(entry.value);
           wroteSections++;
@@ -275,7 +281,8 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Restored ${snapshot.recordCount} records from ${file.name}.',
+            'Restored ${snapshot.recordCount} records from ${file.name}.'
+            '${snapshot.skippedSections.isEmpty ? '' : ' The ${snapshot.skippedSections.keys.join(', ')} section was missing from this backup and was left untouched.'}',
           ),
           backgroundColor: AppTheme.successGreen,
         ),
@@ -358,6 +365,32 @@ class _DriveBackupScreenState extends State<DriveBackupScreen> {
                     )
                   : const Text('Back up now'),
             ),
+            if (_status.lastSkippedSections.isNotEmpty) ...[
+              const SizedBox(height: 20),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color:
+                      AppTheme.warningOrange.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color:
+                        AppTheme.warningOrange.withValues(alpha: 0.4),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final entry
+                        in _status.lastSkippedSections.entries)
+                      Text(
+                        skippedSectionMessage(entry.key, entry.value),
+                        style: AppTheme.bodySmall,
+                      ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 20),
             Text(
               'The first backup asks you to sign in with Google and '

@@ -30,6 +30,7 @@ import 'package:ssmart_pos_admin/features/dashboard/widgets/dashboard_dock.dart'
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_hero_card.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_metric_card.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_sales_chart.dart';
+import 'package:ssmart_pos_admin/features/dashboard/widgets/performance_grid.dart';
 import 'package:ssmart_pos_admin/features/pos/screens/mobile_checkout_screen.dart';
 import 'package:ssmart_pos_admin/features/quick_entry/screens/quick_entry_screen.dart';
 import 'package:ssmart_pos_admin/features/transactions/screens/transactions_screen.dart';
@@ -1163,13 +1164,10 @@ class _DashboardScreenState extends State<DashboardScreen>
                     ),
                   ),
                   const SizedBox(height: 10),
-                  GridView.count(
-                    shrinkWrap: true,
-                    physics: const NeverScrollableScrollPhysics(),
-                    crossAxisCount: 2,
-                    mainAxisSpacing: 10,
-                    crossAxisSpacing: 10,
-                    childAspectRatio: 1.22,
+                  // Rows size to their content: a fixed grid aspect
+                  // ratio clipped the "Tap or hold for detail" hint
+                  // off the bottom of the Online/Offline cards.
+                  PerformanceGrid(
                     children: [
                       // Note: the card paints its own ▲/▼ marker, so the
                       // delta string here carries the text only. A tap
