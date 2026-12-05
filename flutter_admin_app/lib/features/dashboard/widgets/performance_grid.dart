@@ -30,17 +30,24 @@ class PerformanceGrid extends StatelessWidget {
     final rows = <Widget>[];
     for (var i = 0; i < children.length; i += 2) {
       final pair = children.sublist(i, math.min(i + 2, children.length));
+      // IntrinsicHeight bounds the row's height to its tallest
+      // child: a stretched Row inside a scroll view gets unbounded
+      // height constraints, which crashes layout. The intrinsic
+      // pass gives the row a finite height, so both cards stretch
+      // to the taller one and no content can clip.
       rows.add(
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(child: pair[0]),
-            SizedBox(width: spacing),
-            if (pair.length == 2)
-              Expanded(child: pair[1])
-            else
-              const Expanded(child: SizedBox()),
-          ],
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: pair[0]),
+              SizedBox(width: spacing),
+              if (pair.length == 2)
+                Expanded(child: pair[1])
+              else
+                const Expanded(child: SizedBox()),
+            ],
+          ),
         ),
       );
       if (i + 2 < children.length) rows.add(SizedBox(height: spacing));

@@ -4,6 +4,19 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.58] — 2026-12-05
+
+### Same release, grid layout crash fixed
+
+Version 2.7.57 is superseded before install: its new Performance
+grid crashed in layout — a stretched row inside a scroll view
+gets unbounded height, which Flutter refuses. The widget tests
+caught it (all five failed); the dashboard itself would have hit
+the same crash on opening. Rows are now height-bounded to their
+tallest child, so the cards stretch safely and the hint renders
+fully. No other code changed. Everything in the 2.7.56 entry
+still applies.
+
 ## [2.7.57] — 2026-12-05
 
 ### Same release, release metadata fixed
