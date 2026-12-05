@@ -4,6 +4,10 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.78] - 2026-12-05
+
+Test-harness fix only — v2.7.77 is superseded before install. No behavior change: both v2.7.77 APK runs failed on the two payment-sheet persistence tests alone (730 other tests passed). Root cause, in the test harness: `MobileCheckoutScreen.initState` now also subscribes to the quick-ledgers stream (the v2.7.77 picker merge), and the persistence test's `FirebaseService` fake did not implement `getQuickKhataLedgersStream`, so its `noSuchMethod` threw while building the provider scope. The fake now returns an empty quick-ledgers stream. The v2.7.77 tag is not moved.
+
 ## [2.7.77] - 2026-12-05
 
 ### Fixed

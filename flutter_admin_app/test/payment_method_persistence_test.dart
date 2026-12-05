@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/features/pos/screens/mobile_checkout_screen.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
@@ -33,6 +34,10 @@ class _FakeFirebaseService implements FirebaseService {
 
   @override
   Stream<List<CustomerModel>> getCustomersStream() => Stream.value(const []);
+
+  @override
+  Stream<List<QuickKhataLedger>> getQuickKhataLedgersStream() =>
+      Stream.value(const []);
 
   @override
   List<Product>? get cachedProducts => null;
