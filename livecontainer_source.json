@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.70",
+      "version": "2.7.71",
       "versionDate": "2026-12-05",
-      "versionDescription": "SSmart POS v2.7.70 \u2014 Test fixes only; v2.7.69 superseded before install. No behavior change.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.70/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.71 \u2014 Sheet-open fix: the haptic tick no longer gates opening the Cash/Online detail sheets. v2.7.70 superseded before install.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.71/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.71 Released!",
+      "identifier": "release-v2.7.71",
+      "caption": "SSmart POS v2.7.71 Update \u2014 Detail sheets open without waiting on the haptic tick; v2.7.70 superseded before install.",
+      "date": "2026-12-05",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.70 Released!",
       "identifier": "release-v2.7.70",

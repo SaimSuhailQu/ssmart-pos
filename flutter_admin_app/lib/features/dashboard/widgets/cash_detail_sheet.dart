@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
@@ -69,7 +71,10 @@ Future<void> showCashDetailSheet(
   required DateTime day,
   required CashDetailSide side,
 }) async {
-  await Haptics.tap();
+  // Fire-and-forget: the haptic tick must never gate opening the sheet
+  // (an awaited platform-channel future would stall the open if the
+  // channel ever hangs).
+  unawaited(Haptics.tap());
   if (!context.mounted) return;
   await showModalBottomSheet(
     context: context,
