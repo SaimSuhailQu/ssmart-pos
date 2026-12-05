@@ -10,15 +10,26 @@ import 'package:ssmart_pos_admin/services/firebase_service.dart';
 /// the action only for cash sales; picking a customer and confirming
 /// calls the service once with the sale id and the picked customer,
 /// and the sheet closes with a confirmation message.
+///
+/// The sheet is opened the way the cashier opens it: by tapping the
+/// sale's card in All Transactions. There is no public entry point
+/// to the private details sheet.
 class _FakeFirebaseService implements FirebaseService {
-  _FakeFirebaseService({required this.customers});
+  _FakeFirebaseService({required this.customers, required this.sales});
 
   final List<CustomerModel> customers;
+  final List<Sale> sales;
   final List<({String saleId, String customerId})> moves = [];
 
   @override
   // ignore: no_such_method_forbidden
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  Stream<List<Sale>> getSalesStream() => Stream.value(sales);
+
+  @override
+  List<Sale>? get cachedSales => sales;
 
   @override
   Stream<List<CustomerModel>> getCustomersStream() =>
@@ -77,25 +88,17 @@ CustomerModel _customer() => CustomerModel(
 Future<void> _pumpDetails(
   WidgetTester tester,
   _FakeFirebaseService service,
-  Sale sale,
 ) async {
   await tester.pumpWidget(
     MaterialApp(
       home: Provider<FirebaseService>.value(
         value: service,
-        child: Builder(
-          builder: (ctx) => Scaffold(
-            body: ElevatedButton(
-              onPressed: () => TransactionsScreen.showDetails(ctx, sale),
-              child: const Text('open details'),
-            ),
-          ),
-        ),
+        child: const TransactionsScreen(),
       ),
     ),
   );
   await tester.pumpAndSettle();
-  await tester.tap(find.text('open details'));
+  await tester.tap(find.text('Sale #s1'));
   await tester.pumpAndSettle();
   expect(find.text('Transaction Details'), findsOneWidget);
 }
@@ -103,16 +106,19 @@ Future<void> _pumpDetails(
 void main() {
   testWidgets('Move to Khata picks the sale customer and confirms once',
       (tester) async {
-    final service = _FakeFirebaseService(customers: [_customer()]);
-    await _pumpDetails(
-      tester,
-      service,
-      _sale(customerId: '42', customerName: 'Test Customer'),
+    final service = _FakeFirebaseService(
+      customers: [_customer()],
+      sales: [_sale(customerId: '42', customerName: 'Test Customer')],
     );
+    await _pumpDetails(tester, service);
 
-    // The sale's own customer is preselected in the picker.
+    // The Move button sits below the fold of the details sheet.
+    await tester.ensureVisible(find.text('Move to Khata'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Move to Khata'));
     await tester.pumpAndSettle();
+
+    // The sale's own customer is preselected in the picker.
     expect(find.text('Pick customer for Khata'), findsOneWidget);
     expect(find.text('Use Test Customer'), findsOneWidget);
 
@@ -148,10 +154,14 @@ void main() {
       points: 0,
       balance: 0,
     );
-    final service =
-        _FakeFirebaseService(customers: [_customer(), other]);
-    await _pumpDetails(tester, service, _sale());
+    final service = _FakeFirebaseService(
+      customers: [_customer(), other],
+      sales: [_sale()],
+    );
+    await _pumpDetails(tester, service);
 
+    await tester.ensureVisible(find.text('Move to Khata'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Move to Khata'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Other Customer'));
@@ -168,12 +178,11 @@ void main() {
 
   testWidgets('no Move to Khata button on a sale already on Khata',
       (tester) async {
-    final service = _FakeFirebaseService(customers: [_customer()]);
-    await _pumpDetails(
-      tester,
-      service,
-      _sale(method: 'Khata (Udhaar)'),
+    final service = _FakeFirebaseService(
+      customers: [_customer()],
+      sales: [_sale(method: 'Khata (Udhaar)')],
     );
+    await _pumpDetails(tester, service);
     expect(find.text('Move to Khata'), findsNothing);
     expect(find.text('Delete This Transaction'), findsOneWidget);
   });

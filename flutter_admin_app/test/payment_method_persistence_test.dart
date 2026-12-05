@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -75,16 +76,28 @@ Future<void> _openPaymentSheet(WidgetTester tester) async {
 }
 
 Future<void> _closePaymentSheet(WidgetTester tester) async {
-  // Tap the dimmed barrier above the sheet: the same dismiss the
-  // cashier uses when a save fails and the sheet must be reopened.
-  await tester.tapAt(const Offset(200, 40));
+  // The sheet's own X button: the barrier-tap coordinates depend on
+  // the sheet height, which fills the small default test surface.
+  await tester.tap(find.byIcon(CupertinoIcons.xmark_circle));
   await tester.pumpAndSettle();
   expect(find.text('Complete Payment & Checkout'), findsNothing);
+}
+
+/// The sheet header Row ('Complete Payment & Checkout' + X)
+/// overflows the narrow default test surface — a pre-existing
+/// layout squeeze, not the behaviour under test. A tall surface
+/// keeps the header inside the viewport.
+void _setTallSurface(WidgetTester tester) {
+  tester.view.physicalSize = const Size(1080, 1920);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
 }
 
 void main() {
   testWidgets('picked Khata method survives closing and reopening the sheet',
       (tester) async {
+    _setTallSurface(tester);
     await _pumpCheckout(tester);
 
     // Add the product, then open the payment sheet.
@@ -119,6 +132,7 @@ void main() {
   });
 
   testWidgets('a fresh sheet defaults to Cash', (tester) async {
+    _setTallSurface(tester);
     await _pumpCheckout(tester);
     await tester.tap(find.text('National Mixed Picle 400g'));
     await tester.pumpAndSettle();

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/features/settings/screens/settings_screen.dart';
+import 'package:ssmart_pos_admin/features/transactions/screens/transactions_screen.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/admin_password_service.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
@@ -10,10 +11,17 @@ import 'package:ssmart_pos_admin/services/firebase_service.dart';
 /// Settings → All Transactions (v2.7.73): the Transactions screen
 /// existed with no navigation reaching it. The Settings "Data"
 /// entry must open it.
+///
+/// The Settings screen is a long ListView: children below the fold
+/// are not materialised until scrolled into view, so the entry must
+/// be scrolled to before it can be tapped.
 class _FakeFirebaseService implements FirebaseService {
   @override
   // ignore: no_such_method_forbidden
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  List<Sale>? get cachedSales => const [];
 
   @override
   Stream<List<Sale>> getSalesStream() => Stream.value(const []);
@@ -26,6 +34,21 @@ class _FakeAdminPasswordService implements AdminPasswordService {
 
   @override
   Future<bool> hasPassword() async => false;
+
+  @override
+  Future<void> setPassword(String password) async {}
+
+  @override
+  Future<bool> verify(String password) async => false;
+
+  @override
+  Future<void> changePassword({
+    required String currentPassword,
+    required String newPassword,
+  }) async {}
+
+  @override
+  Future<void> clearPassword() async {}
 }
 
 void main() {
@@ -58,10 +81,14 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    await tester.scrollUntilVisible(
+      find.text('All Transactions'),
+      200,
+    );
     await tester.tap(find.text('All Transactions'));
     await tester.pumpAndSettle();
 
-    expect(find.text('All Transactions'), findsWidgets);
-    expect(find.text('No Transactions Yet'), findsOneWidget);
+    expect(find.byType(TransactionsScreen), findsOneWidget);
+    expect(find.text('All Transactions'), findsOneWidget);
   });
 }

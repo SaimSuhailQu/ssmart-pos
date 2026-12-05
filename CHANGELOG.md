@@ -4,6 +4,10 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.74] - 2026-12-05
+
+Test fixes only — v2.7.73 is superseded before install. No behavior change: the v2.7.73 APK test run failed on its four new tests alone (app code compiled, 713 other tests passed). Root causes, all in the test harness: the Settings entry sits below the fold of the long ListView, so the navigation test must scroll it into view (and the pushed Transactions screen needs a FirebaseService fake in the Provider tree); the payment-sheet test's barrier-tap coordinates missed because the sheet fills the small default test surface (it now closes via the sheet's own X button) and the sheet header Row overflows the narrow default surface (the test now uses a tall surface — a pre-existing layout squeeze, flagged, not changed); and the Move-to-Khata sheet test called a private static that does not exist on TransactionsScreen (it now opens the sheet by tapping the sale's card, the way the cashier does). The v2.7.73 tag is not moved.
+
 ## [2.7.73] - 2026-12-05
 
 ### Fixed
