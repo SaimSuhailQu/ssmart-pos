@@ -1,4 +1,7 @@
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ssmart_pos_admin/features/dashboard/screens/total_sale_history_screen.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
 import 'package:ssmart_pos_admin/models/expense.dart';
@@ -164,6 +167,71 @@ void main() {
       );
       // Only Dec 4 is in the window, and it has no records.
       expect(rows, isEmpty);
+    });
+  });
+
+  group('history row wasool reconciliation line (v2.7.54)', () {
+    testWidgets('Dec 4 row shows the wasool split and the 18,000 drawer',
+        (tester) async {
+      final sales = [
+        Sale(
+          id: 's-1',
+          subtotal: 14750,
+          tax: 0,
+          discount: 0,
+          total: 14750,
+          paymentMethod: 'Khata (Udhaar)',
+          amountTendered: 14750,
+          changeGiven: 0,
+          timestamp: '2026-12-04T12:00:00',
+          customerId: 'c1',
+          customerName: 'Jamshed Mamu',
+        ),
+      ];
+      final khata = [
+        KhataCashEntry(
+          customerId: 'c1',
+          key: 'w1',
+          type: 'PAYMENT',
+          amount: 12900,
+          paymentMethod: 'Cash',
+          timestamp: '2026-12-04T13:00:00',
+        ),
+      ];
+      final rows = totalSaleHistory(
+        now: DateTime(2026, 12, 5, 7),
+        sales: sales,
+        expenses: const [],
+        orders: const [],
+        khata: khata,
+        closings: [_closing(cash: 18000, online: 500, date: '2026-12-04')],
+      );
+      expect(rows, hasLength(1));
+      expect(rows.single.totals.totalSale, 20350);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TotalSaleHistoryScreen(rows: rows),
+        ),
+      );
+
+      // Sale decomposition unchanged.
+      expect(
+        find.text('Bills 14,750 + Unbilled cash 5,100 + Unbilled online 500'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('of which Udhaar 14,750 on credit'),
+        findsOneWidget,
+      );
+      // Wasool reconciliation: the drawer total at a glance.
+      expect(
+        find.text(
+          'Cash in 18,000 (unbilled 5,100 + wasool 12,900) • '
+          'Online in 500 (unbilled 500)',
+        ),
+        findsOneWidget,
+      );
     });
   });
 }

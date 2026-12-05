@@ -5,6 +5,7 @@ import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/widgets/graphite_page_route.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/daily_closings_screen.dart';
+import 'package:ssmart_pos_admin/features/dashboard/screens/day_udhaar_screen.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
 
 /// Total Sale history (v2.7.32): the days behind the hero number,
@@ -112,69 +113,103 @@ class TotalSaleHistoryScreen extends StatelessWidget {
                         ? 'Yesterday'
                         : _dateLabel(row.day);
                 final total = row.totals.totalSale;
-                return Container(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  decoration: GraphiteTheme.cardDecoration,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 14,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
+                // Tapping a row opens the day-udhaar verification list
+                // for that day: the entries behind its of-which line.
+                // The sale decomposition above it stays exactly as
+                // spec'd; the wasool line below it reconciles the
+                // drawer/online totals from the same day model.
+                return Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(18),
+                    onTap: () => graphitePush(
+                      context,
+                      DayUdhaarScreen(
+                        day: row.day,
+                        breakdown: row.udhaarBreakdown,
+                      ),
+                    ),
+                    child: Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      decoration: GraphiteTheme.cardDecoration,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 14,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Text(
-                              dateLabel,
-                              style: const TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w800,
-                                color: GraphiteTheme.ink,
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  dateLabel,
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w800,
+                                    color: GraphiteTheme.ink,
+                                  ),
+                                ),
                               ),
+                              const SizedBox(width: 8),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerRight,
+                                child: Text(
+                                  AppDateUtils.formatCurrency(total),
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                    color: total > 0
+                                        ? GraphiteTheme.success
+                                        : GraphiteTheme.ink,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            row.totals.breakdownLine(
+                              AppDateUtils.formatAmount,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: GraphiteTheme.slate,
                             ),
                           ),
-                          const SizedBox(width: 8),
-                          FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerRight,
-                            child: Text(
-                              AppDateUtils.formatCurrency(total),
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.w800,
-                                color: total > 0
-                                    ? GraphiteTheme.success
-                                    : GraphiteTheme.ink,
-                              ),
+                          const SizedBox(height: 4),
+                          Text(
+                            row.totals.ofWhichUdhaarLine(
+                              AppDateUtils.formatAmount,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: GraphiteTheme.slate,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            row.totals.inflowReconciliationLine(
+                              AppDateUtils.formatAmount,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: GraphiteTheme.slate,
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        row.totals.breakdownLine(AppDateUtils.formatAmount),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: GraphiteTheme.slate,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        row.totals
-                            .ofWhichUdhaarLine(AppDateUtils.formatAmount),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: GraphiteTheme.slate,
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 );
               },

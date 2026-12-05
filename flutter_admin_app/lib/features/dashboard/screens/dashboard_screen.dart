@@ -20,6 +20,7 @@ import 'package:ssmart_pos_admin/core/widgets/shimmer.dart';
 import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/daily_cash_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/daily_closings_screen.dart';
+import 'package:ssmart_pos_admin/features/dashboard/screens/day_udhaar_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/total_sale_history_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/cash_detail_sheet.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/cash_detail_view.dart';
@@ -666,6 +667,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                         khata: inputs.khata,
                         closings: inputs.closings,
                       );
+                      // The hero's "of which Udhaar" verification list:
+                      // the same computation as the hero figure, built
+                      // once here so the tap target and the line can
+                      // never disagree.
+                      final todayUdhaarBreakdown = dayUdhaarBreakdown(
+                        day: today,
+                        sales: allSales,
+                        khata: inputs.khata,
+                      );
                       return _buildDashboardContent(
                         todaysMetrics: todaysMetrics,
                         weeklyRevenue: weeklyRevenue,
@@ -674,6 +684,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         todayTotals: todayTotals,
                         yesterdayTotals: yesterdayTotals,
                         historyRows: historyRows,
+                        todayUdhaarBreakdown: todayUdhaarBreakdown,
                       );
                     },
                   );
@@ -919,6 +930,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     required DashboardDayTotals todayTotals,
     required DashboardDayTotals yesterdayTotals,
     required List<TotalSaleHistoryRow> historyRows,
+    required DayUdhaarBreakdown todayUdhaarBreakdown,
   }) {
     // Like-for-like: today's Total Sale against yesterday's Total
     // Sale, same formula both days. A quiet yesterday (0) shows a
@@ -1120,6 +1132,12 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ),
                 ofWhichUdhaar: todayTotals.ofWhichUdhaarLine(
                   AppDateUtils.formatAmount,
+                ),
+                onShowUdhaar: () => _go(
+                  DayUdhaarScreen(
+                    day: today,
+                    breakdown: todayUdhaarBreakdown,
+                  ),
                 ),
               ),
             ),

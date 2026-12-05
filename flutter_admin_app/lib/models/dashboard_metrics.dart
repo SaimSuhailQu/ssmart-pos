@@ -134,6 +134,40 @@ class DashboardDayTotals {
   String ofWhichUdhaarLine(String Function(double) formatAmount) {
     return 'of which Udhaar ${formatAmount(saleLinkedUdhaar)} on credit';
   }
+
+  /// The wasool reconciliation line (v2.7.54): the drawer/online
+  /// totals at a glance — each channel's effective in split into the
+  /// legs that make it up, from this SAME day model, display only,
+  /// never a second computation. Only nonzero legs are listed, so a
+  /// day with no wasool reads cleanly ("Cash in 5,100 (unbilled
+  /// 5,100)"); a day with no closing record reconciles from the
+  /// recorded figures (bills + wasool); a zero channel shows its
+  /// bare total with no parenthetical.
+  String inflowReconciliationLine(String Function(double) formatAmount) {
+    return '${_inflowSide('Cash in', accounting.effectiveCashIn, [
+          MapEntry('bills', accounting.cashBills),
+          MapEntry('unbilled', accounting.extraCashSales),
+          MapEntry('wasool', accounting.khataWasoolCash),
+        ], formatAmount)} • ${_inflowSide('Online in', accounting.effectiveOnlineIn, [
+          MapEntry('bills', accounting.onlineBills),
+          MapEntry('unbilled', accounting.extraOnlineSales),
+          MapEntry('wasool', accounting.khataWasoolOnline),
+        ], formatAmount)}';
+  }
+
+  String _inflowSide(
+    String label,
+    double total,
+    List<MapEntry<String, double>> legs,
+    String Function(double) formatAmount,
+  ) {
+    final shown = legs
+        .where((leg) => leg.value.abs() > 0.005)
+        .map((leg) => '${leg.key} ${formatAmount(leg.value)}')
+        .toList();
+    if (shown.isEmpty) return '$label ${formatAmount(total)}';
+    return '$label ${formatAmount(total)} (${shown.join(' + ')})';
+  }
 }
 
 /// The dashboard closing card's data: the computed drawer summary for
@@ -240,12 +274,20 @@ DashboardDayTotals dashboardDayTotals({
 }
 
 /// One row of the Total Sale history (v2.7.32): a day and its five
-/// plain numbers, exactly as the hero shows them for that day.
+/// plain numbers, exactly as the hero shows them for that day, plus
+/// the itemised udhaar breakdown behind the of-which line (v2.7.54),
+/// computed here from the same inputs so the verification list can
+/// never disagree with the row's figures.
 class TotalSaleHistoryRow {
   final DateTime day;
   final DashboardDayTotals totals;
+  final DayUdhaarBreakdown udhaarBreakdown;
 
-  const TotalSaleHistoryRow({required this.day, required this.totals});
+  const TotalSaleHistoryRow({
+    required this.day,
+    required this.totals,
+    required this.udhaarBreakdown,
+  });
 }
 
 /// The Total Sale history: [dashboardDayTotals] for each of the last
@@ -275,7 +317,17 @@ List<TotalSaleHistoryRow> totalSaleHistory({
       closings: closings,
     );
     if (totals.totalSale != 0 || totals.usedClosingRecord) {
-      rows.add(TotalSaleHistoryRow(day: day, totals: totals));
+      rows.add(
+        TotalSaleHistoryRow(
+          day: day,
+          totals: totals,
+          udhaarBreakdown: dayUdhaarBreakdown(
+            day: day,
+            sales: sales,
+            khata: khata,
+          ),
+        ),
+      );
     }
   }
   return rows;

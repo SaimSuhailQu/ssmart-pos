@@ -4,6 +4,39 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.54] — 2026-12-05
+
+### Day-udhaar verification list, honest closing headline, wasool reconciliation
+
+You asked whether there is a screen that shows a complete day's
+udhaar so the 14,750 can be verified — there wasn't, so this build
+adds one. Tapping the hero's "of which Udhaar" line, or any Total
+Sale History row, opens the day's udhaar entry by entry: customer,
+amount, time, and source (POS bill, Items-mode entry, Khata bill,
+or bill with no khata entry), summing exactly to the same figure
+the hero shows. Tapping an entry opens that customer's khata
+ledger. Direct money loans are not listed: this is goods sold on
+credit only, counted once each.
+
+The Daily Closing screen's headline was showing the counted
+cash + online (Rs. 18,500 on Dec 4) as if it were the day's sale.
+It now shows the unified Total Sale (Rs. 20,350 on Dec 4) —
+identical to the dashboard hero and the history row — with the
+counted closing (Rs. 18,000 cash in drawer + Rs. 500 online) as
+its own breakdown below, plus a today-scoped till-check line for
+cash and online. The closing header date can no longer clip to
+"Closing Sale: 202...": it reads "Closing — 4 Dec 2026" on its
+own line. The Copy Daily Closing Summary text is rewritten to
+the same reconciled format as the dashboard Copy Note. History
+log rows label their totals as counted closing.
+
+Total Sale History rows now carry a second reconciliation line
+so the drawer total is visible at a glance: "Cash in 18,000
+(unbilled 5,100 + wasool 12,900) • Online in 500 (unbilled
+500)". The sale decomposition line is unchanged. No total
+changed anywhere: the line is display-only reconciliation from
+the same day model.
+
 ## [2.7.53] — 2026-12-05
 
 ### Same five-phase pass, one build error fixed

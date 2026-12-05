@@ -41,8 +41,15 @@ class GraphiteHeroCard extends StatefulWidget {
   final String breakdown;
 
   /// Second line under [breakdown], e.g. "of which Udhaar 3,800 on
-  /// credit". Shown under the numeral in the same style.
+  /// credit". Shown under the numeral in the same style. Tapping it
+  /// opens the day-udhaar verification list ([onShowUdhaar]) — the
+  /// line is the figure's own audit trail.
   final String ofWhichUdhaar;
+
+  /// Opens the day-udhaar verification list for the hero's day. Null
+  /// when the caller cannot build the list: the line then stays
+  /// display-only.
+  final VoidCallback? onShowUdhaar;
 
   const GraphiteHeroCard({
     super.key,
@@ -56,6 +63,7 @@ class GraphiteHeroCard extends StatefulWidget {
     required this.onShowHistory,
     this.breakdown = '',
     this.ofWhichUdhaar = '',
+    this.onShowUdhaar,
   });
 
   @override
@@ -294,17 +302,26 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                   // The credit part of the recorded bills, always shown
                   // in the same style so the relationship is visible:
                   // udhaar is inside the bills, never added to the total.
+                  // Tapping it opens the day-udhaar verification list.
                   if (widget.ofWhichUdhaar.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 10),
-                      child: Text(
-                        widget.ofWhichUdhaar,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: GraphiteTheme.slate,
+                      child: GestureDetector(
+                        onTap: widget.onShowUdhaar == null
+                            ? null
+                            : () async {
+                                await Haptics.tap();
+                                widget.onShowUdhaar!();
+                              },
+                        child: Text(
+                          widget.ofWhichUdhaar,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: GraphiteTheme.slate,
+                          ),
                         ),
                       ),
                     ),

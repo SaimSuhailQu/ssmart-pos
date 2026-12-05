@@ -1977,6 +1977,95 @@ MonthCashSummary summarizeMonthCash(
   return null;
 }
 
+/// One component of a day's sale-linked udhaar: either a khata ledger
+/// entry recognised as sale-linked, or the credit leg of a sale with
+/// no khata entry at all. Direct money loans never appear here: the
+/// breakdown is goods sold on credit only (the locked spec), so a
+/// manual cash loan is absent by construction, not filtered out at
+/// display time.
+enum UdhaarBreakdownKind {
+  /// A khata LOAN entry recognised as sale-linked (predicate, key
+  /// prefix, or the smart-matching safety net).
+  saleLinkedEntry,
+
+  /// The credit leg of a sale with no khata entry: the sale total
+  /// minus its cash and online legs.
+  unmatchedSaleLeg,
+}
+
+class UdhaarBreakdownEntry {
+  final UdhaarBreakdownKind kind;
+  final double amount;
+
+  /// The customer node key, '' when the sale/entry names no customer.
+  final String customerId;
+
+  /// Display name for a name-only quick-khata ledger, '' otherwise.
+  final String quickName;
+
+  /// The sale's recorded customer name (legs only), '' otherwise.
+  final String fallbackName;
+
+  /// Raw stored timestamp (entry or sale), for display formatting.
+  final String timestamp;
+
+  /// Short source label: 'POS bill', 'Items-mode entry',
+  /// 'Khata bill', 'Khata entry', or 'Bill, no khata entry'.
+  final String source;
+
+  /// Khata entry key (entries) or sale id (legs), for widget keys.
+  final String entryKey;
+
+  const UdhaarBreakdownEntry({
+    required this.kind,
+    required this.amount,
+    required this.customerId,
+    required this.timestamp,
+    required this.source,
+    required this.entryKey,
+    this.quickName = '',
+    this.fallbackName = '',
+  });
+}
+
+/// The itemised day-udhaar verification list (v2.7.54): every
+/// component of [saleLinkedUdhaarForDay], in chronological order,
+/// summing EXACTLY to [total]. The day-udhaar screen renders this
+/// and nothing else — there is no second computation of the figure.
+class DayUdhaarBreakdown {
+  final DateTime day;
+  final List<UdhaarBreakdownEntry> entries;
+
+  const DayUdhaarBreakdown({required this.day, required this.entries});
+
+  double get total =>
+      entries.fold<double>(0.0, (sum, e) => sum + e.amount);
+
+  bool get isEmpty => entries.isEmpty;
+  bool get isNotEmpty => entries.isNotEmpty;
+}
+
+/// Source label for a sale-linked khata entry, from the same markers
+/// the sale-link predicate reads: a stored sale id means the desktop
+/// or POS bill wrote it, a `khata_sale_` key means the phone's
+/// Items-mode checkout wrote it, a 'Khata Bill #…' method means the
+/// phone marked it as a khata bill.
+String _udhaarEntrySource(KhataCashEntry entry) {
+  final saleId = entry.saleId;
+  if (saleId != null &&
+      saleId.toString().isNotEmpty &&
+      saleId.toString() != '0') {
+    return 'POS bill';
+  }
+  if (entry.key.trim().toLowerCase().startsWith('khata_sale_')) {
+    return 'Items-mode entry';
+  }
+  if (entry.paymentMethod.trim().toLowerCase().startsWith('khata bill')) {
+    return 'Khata bill';
+  }
+  return 'Khata entry';
+}
+
 /// Sale-linked udhaar for one day (v2.7.43, preserved verbatim in
 /// v2.7.44): goods sold on credit, counted exactly once. Entries the
 /// shared predicate recognises directly consume their sale first, so
@@ -1989,7 +2078,11 @@ MonthCashSummary summarizeMonthCash(
 /// exactly once instead of dropping it). Manual cash loans are
 /// never reclassified: a cash-moving or online-moving loan keeps
 /// deducting even when a same-amount sale exists that day.
-double saleLinkedUdhaarForDay({
+///
+/// v2.7.54 returns the components instead of just the total, so the
+/// day-udhaar verification screen can list exactly what the hero's
+/// "of which Udhaar" line is made of. The total is unchanged.
+DayUdhaarBreakdown dayUdhaarBreakdown({
   required DateTime day,
   required List<Sale> sales,
   required List<KhataCashEntry> khata,
@@ -2011,7 +2104,7 @@ double saleLinkedUdhaarForDay({
     return false;
   }
 
-  var saleLinkedUdhaar = 0.0;
+  final entries = <UdhaarBreakdownEntry>[];
   // Sales claimed by an explicit sale_id link: a linked entry whose
   // amount differs from its sale must not ALSO release the sale's
   // credit leg below (that would count the goods twice).
@@ -2020,7 +2113,17 @@ double saleLinkedUdhaarForDay({
     if (cashFlowDay(k.timestamp) != dayKey) continue;
     if (k.isPayment) continue;
     if (isSaleLinkedKhataEntry(k)) {
-      saleLinkedUdhaar += k.amount;
+      entries.add(
+        UdhaarBreakdownEntry(
+          kind: UdhaarBreakdownKind.saleLinkedEntry,
+          amount: k.amount,
+          customerId: k.customerId,
+          quickName: k.quickName,
+          timestamp: k.timestamp,
+          source: _udhaarEntrySource(k),
+          entryKey: k.key,
+        ),
+      );
       final saleId = k.saleId;
       if (saleId != null && saleId.toString().isNotEmpty) {
         claimedSaleIds.add(saleId.toString());
@@ -2071,7 +2174,19 @@ double saleLinkedUdhaarForDay({
     )) {
       continue;
     }
-    if (consumeMatchingSale(k)) saleLinkedUdhaar += k.amount;
+    if (consumeMatchingSale(k)) {
+      entries.add(
+        UdhaarBreakdownEntry(
+          kind: UdhaarBreakdownKind.saleLinkedEntry,
+          amount: k.amount,
+          customerId: k.customerId,
+          quickName: k.quickName,
+          timestamp: k.timestamp,
+          source: _udhaarEntrySource(k),
+          entryKey: k.key,
+        ),
+      );
+    }
   }
   // Every remaining sale's credit leg counts once. A sale recorded
   // on credit with NO khata entry at all is still goods sold on
@@ -2086,9 +2201,55 @@ double saleLinkedUdhaarForDay({
   for (final s in unmatchedSales) {
     if (claimedSaleIds.contains(s.id.toString())) continue;
     final leg = s.total - cashFromSale(s) - onlineFromSale(s);
-    if (leg > 0.005) saleLinkedUdhaar += leg;
+    if (leg > 0.005) {
+      entries.add(
+        UdhaarBreakdownEntry(
+          kind: UdhaarBreakdownKind.unmatchedSaleLeg,
+          amount: leg,
+          customerId: s.customerId ?? '',
+          fallbackName: s.customerName ?? '',
+          timestamp: s.timestamp,
+          source: 'Bill, no khata entry',
+          entryKey: s.id,
+        ),
+      );
+    }
   }
-  return saleLinkedUdhaar;
+  // Chronological order for the verification list (stable: ties keep
+  // insertion order). Unparseable timestamps sort last, never first.
+  final indexed = entries.indexed.toList();
+  indexed.sort((a, b) {
+    final ta = _breakdownTime(a.$2.timestamp);
+    final tb = _breakdownTime(b.$2.timestamp);
+    if (ta == null && tb == null) return a.$1.compareTo(b.$1);
+    if (ta == null) return 1;
+    if (tb == null) return -1;
+    final byTime = ta.compareTo(tb);
+    return byTime != 0 ? byTime : a.$1.compareTo(b.$1);
+  });
+  return DayUdhaarBreakdown(
+    day: dayKey,
+    entries: indexed.map((e) => e.$2).toList(),
+  );
+}
+
+/// Local wall-clock time of a stored timestamp, or null when it cannot
+/// be parsed — the same UTC-to-local rule [cashFlowDay] uses.
+DateTime? _breakdownTime(String timestamp) {
+  final parsed = AppDateUtils.parseDateTime(timestamp);
+  if (parsed == null) return null;
+  return parsed.isUtc ? parsed.toLocal() : parsed;
+}
+
+/// Sale-linked udhaar TOTAL for one day: [dayUdhaarBreakdown]'s total,
+/// so the hero, the history rows, and the verification list can never
+/// disagree — one computation, three readers.
+double saleLinkedUdhaarForDay({
+  required DateTime day,
+  required List<Sale> sales,
+  required List<KhataCashEntry> khata,
+}) {
+  return dayUdhaarBreakdown(day: day, sales: sales, khata: khata).total;
 }
 
 /// ONE single-source-of-truth day model (v2.7.44): the dashboard hero,

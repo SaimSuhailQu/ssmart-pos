@@ -56,7 +56,12 @@ class _KhataItemLine {
 }
 
 class CustomersKhataScreen extends StatefulWidget {
-  const CustomersKhataScreen({super.key});
+  /// When set (e.g. from the day-udhaar verification list), the list
+  /// opens pre-filtered to this search text so the customer's ledger
+  /// is one tap away. The user can clear it like any typed search.
+  final String? initialSearch;
+
+  const CustomersKhataScreen({super.key, this.initialSearch});
 
   @override
   State<CustomersKhataScreen> createState() => _CustomersKhataScreenState();
@@ -89,6 +94,11 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
   @override
   void initState() {
     super.initState();
+    final preset = widget.initialSearch?.trim() ?? '';
+    if (preset.isNotEmpty) {
+      _searchController.text = preset;
+      _searchQuery = preset;
+    }
     _customersStream = context.read<FirebaseService>().getCustomersStream();
     _quickStream =
         context.read<FirebaseService>().getQuickKhataLedgersStream();

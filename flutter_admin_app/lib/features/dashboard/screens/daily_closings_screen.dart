@@ -6,6 +6,8 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
+import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
+import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/widgets/error_widget.dart';
 import 'package:ssmart_pos_admin/widgets/loading_indicator.dart';
@@ -17,6 +19,235 @@ class DailyClosingsScreen extends StatefulWidget {
 
   @override
   State<DailyClosingsScreen> createState() => _DailyClosingsScreenState();
+}
+
+/// The selected-day summary card's header (v2.7.54): the date owns
+/// its own full-width line and the actions own theirs, so the date
+/// can never clip to "Closing Sale: 202..." — the v2.7.53 layout
+/// squeezed the title between the icon and the trash + Edit buttons.
+/// The title names a closing record for a date, never a money
+/// figure: "Closing — 4 Dec 2026". A standalone widget so the
+/// no-ellipsis guarantee is widget-testable without Firebase.
+class SelectedClosingHeader extends StatelessWidget {
+  final DateTime date;
+  final int entryCount;
+  final bool hasClosing;
+  final VoidCallback? onDelete;
+  final VoidCallback onEdit;
+
+  const SelectedClosingHeader({
+    super.key,
+    required this.date,
+    required this.entryCount,
+    required this.hasClosing,
+    required this.onDelete,
+    required this.onEdit,
+  });
+
+  static const _months = [
+    'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+    'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  ];
+
+  /// "Closing — 4 Dec 2026": a record for a date, never a figure.
+  String get dateLabel =>
+      'Closing — ${date.day} ${_months[date.month - 1]} ${date.year}';
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppTheme.successGreen.withValues(alpha: 0.15),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                CupertinoIcons.sparkles,
+                color: AppTheme.successGreen,
+                size: 20,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    dateLabel,
+                    // No ellipsis, ever: the line wraps instead of
+                    // clipping the date mid-number.
+                    maxLines: 2,
+                    style: const TextStyle(
+                      color: AppTheme.successGreen,
+                      fontSize: 14,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                  Text(
+                    hasClosing
+                        ? entryCount == 1
+                            ? '1 Closing Entry Recorded'
+                            : '$entryCount Closing Entries Recorded'
+                        : 'No Closing Logged Yet',
+                    style: const TextStyle(
+                      color: GraphiteTheme.slate,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            if (onDelete != null) ...[
+              IconButton(
+                icon: const Icon(
+                  CupertinoIcons.trash,
+                  color: AppTheme.errorRed,
+                  size: 18,
+                ),
+                tooltip: 'Delete Closing Record',
+                onPressed: onDelete,
+              ),
+              const SizedBox(width: 4),
+            ],
+            OutlinedButton.icon(
+              onPressed: onEdit,
+              icon: Icon(
+                hasClosing ? CupertinoIcons.pencil : CupertinoIcons.plus,
+                size: 13,
+                color: AppTheme.successGreen,
+              ),
+              label: Text(
+                hasClosing ? 'Edit' : 'Add Closing',
+                style: const TextStyle(
+                  color: AppTheme.successGreen,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              style: OutlinedButton.styleFrom(
+                side: const BorderSide(color: AppTheme.successGreen),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// One till-check line for the closing card: the counted take against
+/// today's expected till, from the ONE day model. Cash compares
+/// against bills + wasool − today's drawer payouts; online compares
+/// against the GROSS expected inflow (bills + wasool, no outflow
+/// subtraction — the take is gross money received).
+String tillCheckLine({
+  required String channel,
+  required double? counted,
+  required double expected,
+  required double shortage,
+}) {
+  final c = AppDateUtils.formatCurrency(counted ?? 0);
+  final e = AppDateUtils.formatCurrency(expected);
+  if (shortage > 0.005) {
+    return 'Till check $channel: short '
+        '${AppDateUtils.formatCurrency(shortage)} '
+        '(counted $c, expected $e)';
+  }
+  return 'Till check $channel: balanced (counted $c = expected $e)';
+}
+
+/// The reconciled Daily Closing summary text (v2.7.54): the unified
+/// Total Sale + breakdown from the ONE day model, then the counted
+/// closing and the till check, in the same shape as the dashboard
+/// Copy Note — the two can never disagree. Pure, so the Dec 4
+/// figures are unit-testable without pumping the screen.
+String closingSummaryText({
+  required DateTime date,
+  required DashboardDayTotals totals,
+  required double countedCash,
+  required double countedOnline,
+  String notes = '',
+}) {
+  final a = totals.accounting;
+  final fmt = AppDateUtils.formatCurrency;
+  final dateStr = '${date.day}/${date.month}/${date.year}';
+  final text = StringBuffer()
+    ..writeln('🏪 *SS MART*')
+    ..writeln('📅 *DAILY CLOSING SALES NOTE*')
+    ..writeln('──────────────────────')
+    ..writeln('🗓️ *Date:* $dateStr')
+    ..writeln('──────────────────────')
+    ..writeln('✨ *TOTAL SALE:* ${fmt(totals.totalSale)}')
+    ..writeln(
+      '• Recorded POS bills: ${fmt(a.recordedBills)} '
+      '(cash ${fmt(a.cashBills)} + online ${fmt(a.onlineBills)} + '
+      'udhaar ${fmt(a.udhaarBills)})',
+    )
+    ..writeln('• Unbilled cash sales (from closing): ${fmt(a.extraCashSales)}')
+    ..writeln(
+      '• Unbilled online sales (from closing): ${fmt(a.extraOnlineSales)}',
+    )
+    ..writeln(
+      '• of which Udhaar (already included in bills above): '
+      '${fmt(totals.saleLinkedUdhaar)}',
+    )
+    ..writeln('──────────────────────')
+    ..writeln('💵 *CASH IN:* ${fmt(totals.totalOffline)} (bills + unbilled + wasool)')
+    ..writeln('💳 *ONLINE IN:* ${fmt(totals.totalOnline)} (bills + unbilled + wasool)')
+    ..writeln(
+      '💸 *CASH OUT:* ${fmt(a.cashOut)} '
+      "(today's drawer ${fmt(a.todayCashOut)} + saved cash ${fmt(a.savedCashOut)})",
+    )
+    ..writeln('🌐 *ONLINE OUT:* ${fmt(a.onlineOut)}')
+    ..writeln('• Total Expenses: ${fmt(totals.expensesTotal)}')
+    ..writeln('• Vendor payments: ${fmt(totals.vendorPaymentsTotal)}')
+    ..writeln('• Total Udhaar: ${fmt(totals.saleLinkedUdhaar)}')
+    ..writeln('──────────────────────')
+    ..writeln(
+      '🧮 *COUNTED CLOSING:* Cash in Drawer ${fmt(countedCash)} • '
+      'Online / Bank ${fmt(countedOnline)} '
+      '(total ${fmt(countedCash + countedOnline)})',
+    );
+  if (totals.usedClosingRecord) {
+    text
+      ..writeln(
+        '• ${tillCheckLine(
+          channel: 'cash',
+          counted: a.closingCash,
+          expected: a.expectedTillCash,
+          shortage: a.cashShortage,
+        )}',
+      )
+      ..writeln(
+        '• ${tillCheckLine(
+          channel: 'online',
+          counted: a.closingOnline,
+          expected: a.onlineBills + a.khataWasoolOnline,
+          shortage: a.onlineShortage,
+        )}',
+      );
+  }
+  if (notes.isNotEmpty) text.writeln('📝 *Notes:* $notes');
+  text
+    ..writeln('──────────────────────')
+    ..write('✅ *Generated via SS MART Admin Mobile*');
+  return text.toString();
 }
 
 class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
@@ -31,11 +262,23 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
   /// fresh instance via setState; never .first-probe the live one.
   late Stream<List<DailyClosingModel>> _closingsStream;
 
+  /// Sales + dashboard inputs for the selected day's unified totals
+  /// (the headline reads the ONE day model, never the counted
+  /// closing sum alone): one instance each, created once, same
+  /// single-subscription reason as the closings stream. The full
+  /// sales stream — not the dashboard's windowed one — because the
+  /// selected day can be any date in the log.
+  late Stream<List<Sale>> _salesStream;
+  late Stream<DashboardInputs> _inputsStream;
+
   @override
   void initState() {
     super.initState();
     _closingsStream =
         context.read<FirebaseService>().getDailyClosingsStream();
+    _salesStream = context.read<FirebaseService>().getSalesStream();
+    _inputsStream =
+        context.read<FirebaseService>().getDashboardInputsStream();
   }
 
   Future<void> _refreshClosings() async {
@@ -213,9 +456,78 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                 child: _buildDateControlHeader(),
               ),
 
-              // Summary Card for Selected Date
+              // Summary Card for Selected Date. The unified day
+              // totals arrive on their own streams, nested around
+              // ONLY this card: the closing log below stays
+              // closings-only and never waits on the sales read.
+              // While the totals load, the card shows the counted
+              // closing with a loading headline slot — never a
+              // counted sum labelled as the day's Total Sale.
               SliverToBoxAdapter(
-                child: _buildSelectedDateSummaryCard(context, firebaseService, selectedDayClosings, selectedDateKey),
+                child: StreamBuilder<List<Sale>>(
+                  stream: _salesStream,
+                  builder: (context, salesSnapshot) {
+                    if (salesSnapshot.hasError &&
+                        !salesSnapshot.hasData) {
+                      return _buildSelectedDateSummaryCard(
+                        context,
+                        firebaseService,
+                        selectedDayClosings,
+                        null,
+                        true,
+                      );
+                    }
+                    if (!salesSnapshot.hasData) {
+                      return _buildSelectedDateSummaryCard(
+                        context,
+                        firebaseService,
+                        selectedDayClosings,
+                        null,
+                        false,
+                      );
+                    }
+                    return StreamBuilder<DashboardInputs>(
+                      stream: _inputsStream,
+                      builder: (context, inputsSnapshot) {
+                        if (inputsSnapshot.hasError &&
+                            !inputsSnapshot.hasData) {
+                          return _buildSelectedDateSummaryCard(
+                            context,
+                            firebaseService,
+                            selectedDayClosings,
+                            null,
+                            true,
+                          );
+                        }
+                        if (!inputsSnapshot.hasData) {
+                          return _buildSelectedDateSummaryCard(
+                            context,
+                            firebaseService,
+                            selectedDayClosings,
+                            null,
+                            false,
+                          );
+                        }
+                        final inputs = inputsSnapshot.data!;
+                        final totals = dashboardDayTotals(
+                          day: _selectedDate,
+                          sales: salesSnapshot.data!,
+                          expenses: inputs.expenses,
+                          orders: inputs.orders,
+                          khata: inputs.khata,
+                          closings: allClosings,
+                        );
+                        return _buildSelectedDateSummaryCard(
+                          context,
+                          firebaseService,
+                          selectedDayClosings,
+                          totals,
+                          false,
+                        );
+                      },
+                    );
+                  },
+                ),
               ),
 
               // Filter Tabs & Search
@@ -348,7 +660,8 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
     BuildContext context,
     FirebaseService firebaseService,
     List<DailyClosingModel> closings,
-    String dateKey,
+    DashboardDayTotals? totals,
+    bool totalsUnavailable,
   ) {
     double totalRevenue = 0.0;
     double cashAmount = 0.0;
@@ -377,89 +690,144 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Expanded(
-                    child: Row(
-                      children: [
-                        Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: AppTheme.successGreen.withValues(alpha: 0.15),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(CupertinoIcons.sparkles, color: AppTheme.successGreen, size: 20),
+              SelectedClosingHeader(
+                date: _selectedDate,
+                entryCount: closings.length,
+                hasClosing: primaryClosing != null,
+                onDelete: primaryClosing == null
+                    ? null
+                    : () => _confirmDeleteClosing(
+                          context,
+                          firebaseService,
+                          primaryClosing!,
                         ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Closing Sale: $dateKey',
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  color: AppTheme.successGreen,
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                              Text(
-                                closings.isEmpty
-                                    ? 'No Closing Logged Yet'
-                                    : '${closings.length} Closing Entry Recorded',
-                                style: const TextStyle(color: GraphiteTheme.slate, fontSize: 11),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Row(
-                    children: [
-                      if (primaryClosing != null) ...[
-                        IconButton(
-                          icon: const Icon(CupertinoIcons.trash, color: AppTheme.errorRed, size: 18),
-                          tooltip: 'Delete Closing Record',
-                          onPressed: () => _confirmDeleteClosing(context, firebaseService, primaryClosing!),
-                        ),
-                        const SizedBox(width: 4),
-                      ],
-                      OutlinedButton.icon(
-                        onPressed: () {
-                          ManualClosingDialog.show(
-                            context,
-                            closingId: primaryClosing?.id,
-                            initialDate: _selectedDate,
-                            initialTotal: primaryClosing?.total,
-                            initialCash: primaryClosing != null && primaryClosing.cashAmount > 0 ? primaryClosing.cashAmount : null,
-                            initialOnline: primaryClosing != null && primaryClosing.onlineAmount > 0 ? primaryClosing.onlineAmount : null,
-                            initialNotes: primaryClosing?.notes,
-                          );
-                        },
-                        icon: Icon(primaryClosing != null ? CupertinoIcons.pencil : CupertinoIcons.plus, size: 13, color: AppTheme.successGreen),
-                        label: Text(
-                          primaryClosing != null ? 'Edit' : 'Add Closing',
-                          style: const TextStyle(color: AppTheme.successGreen, fontSize: 12, fontWeight: FontWeight.bold),
-                        ),
-                        style: OutlinedButton.styleFrom(
-                          side: const BorderSide(color: AppTheme.successGreen),
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+                onEdit: () {
+                  ManualClosingDialog.show(
+                    context,
+                    closingId: primaryClosing?.id,
+                    initialDate: _selectedDate,
+                    initialTotal: primaryClosing?.total,
+                    initialCash: primaryClosing != null && primaryClosing.cashAmount > 0 ? primaryClosing.cashAmount : null,
+                    initialOnline: primaryClosing != null && primaryClosing.onlineAmount > 0 ? primaryClosing.onlineAmount : null,
+                    initialNotes: primaryClosing?.notes,
+                  );
+                },
               ),
               const SizedBox(height: 16),
 
-              // Total Net Sale Display
+              // Headline: the unified Total Sale for the selected day
+              // — the SAME figure as the dashboard hero and the Total
+              // Sale History row. The counted closing sum is NOT the
+              // sale: it is the breakdown below. While the day totals
+              // load, the headline slot shows a loading line, never a
+              // counted sum mislabelled as the sale; if the totals
+              // streams fail, the counted sum appears under its own
+              // honest label instead.
+              if (totals != null) ...[
+                const Text(
+                  'TOTAL SALE',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1.1,
+                    color: GraphiteTheme.slate,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  AppDateUtils.formatCurrency(totals.totalSale),
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w900,
+                    color: GraphiteTheme.ink,
+                    letterSpacing: 0.5,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  totals.breakdownLine(AppDateUtils.formatAmount),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: GraphiteTheme.slate,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  totals.ofWhichUdhaarLine(AppDateUtils.formatAmount),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: GraphiteTheme.slate,
+                  ),
+                ),
+              ] else if (totalsUnavailable) ...[
+                const Text(
+                  'COUNTED CLOSING',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1.1,
+                    color: GraphiteTheme.slate,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  AppDateUtils.formatCurrency(totalRevenue),
+                  style: const TextStyle(
+                    fontSize: 28,
+                    fontWeight: FontWeight.w900,
+                    color: GraphiteTheme.ink,
+                    letterSpacing: 0.5,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Day totals could not load — showing the counted closing only.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: GraphiteTheme.slate,
+                  ),
+                ),
+              ] else ...[
+                const Text(
+                  'TOTAL SALE',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1.1,
+                    color: GraphiteTheme.slate,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                const Row(
+                  children: [
+                    SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    SizedBox(width: 8),
+                    Text(
+                      'Loading day totals…',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: GraphiteTheme.slate,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 16),
+
+              // The counted closing: what was physically counted, kept
+              // visibly separate from the Total Sale headline above.
               const Text(
-                'NET DAILY CLOSING SALE',
+                'COUNTED CLOSING',
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.bold,
@@ -467,18 +835,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                   color: GraphiteTheme.slate,
                 ),
               ),
-              const SizedBox(height: 4),
-              Text(
-                AppDateUtils.formatCurrency(totalRevenue),
-                style: const TextStyle(
-                  fontSize: 28,
-                  fontWeight: FontWeight.w900,
-                  color: GraphiteTheme.ink,
-                  letterSpacing: 0.5,
-                  fontFeatures: [FontFeature.tabularFigures()],
-                ),
-              ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 8),
 
               // Breakdown Chips
               Container(
@@ -511,6 +868,41 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                 ),
               ),
 
+              // Till check, separated from the carried-forward
+              // balances: today-scoped only, never against the
+              // opening pile.
+              if (totals != null && primaryClosing != null) ...[
+                const SizedBox(height: 12),
+                Text(
+                  tillCheckLine(
+                    channel: 'cash',
+                    counted: totals.accounting.closingCash,
+                    expected: totals.accounting.expectedTillCash,
+                    shortage: totals.accounting.cashShortage,
+                  ),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: GraphiteTheme.slate,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  tillCheckLine(
+                    channel: 'online',
+                    counted: totals.accounting.closingOnline,
+                    expected: totals.accounting.onlineBills +
+                        totals.accounting.khataWasoolOnline,
+                    shortage: totals.accounting.onlineShortage,
+                  ),
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: GraphiteTheme.slate,
+                  ),
+                ),
+              ],
+
               if (primaryClosing != null && primaryClosing.notes.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Container(
@@ -539,24 +931,22 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
 
               const SizedBox(height: 12),
 
-              // Copy Closing Report Button
-              if (closings.isNotEmpty)
+              // Copy Closing Report Button: the reconciled summary —
+              // unified Total Sale + counted closing + till check, in
+              // the same shape as the dashboard Copy Note. Needs the
+              // day totals; hidden while they load.
+              if (closings.isNotEmpty && totals != null)
                 SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
                     onPressed: () {
-                      final dateStr = '${_selectedDate.day}/${_selectedDate.month}/${_selectedDate.year}';
-                      final text = '🏪 *SS MART*\n'
-                          '📅 *DAILY CLOSING SUMMARY*\n'
-                          '──────────────────────\n'
-                          '🗓️ *Date:* $dateStr\n'
-                          '✨ *TOTAL CLOSING SALE:* ${AppDateUtils.formatCurrency(totalRevenue)}\n'
-                          '──────────────────────\n'
-                          '💵 *Cash in Drawer:* ${AppDateUtils.formatCurrency(cashAmount)}\n'
-                          '💳 *Online / Bank:* ${AppDateUtils.formatCurrency(onlineAmount)}\n'
-                          '${primaryClosing?.notes.isNotEmpty == true ? '📝 *Notes:* ${primaryClosing!.notes}\n' : ''}'
-                          '──────────────────────\n'
-                          '✅ *Recorded via SS MART Admin*';
+                      final text = closingSummaryText(
+                        date: _selectedDate,
+                        totals: totals!,
+                        countedCash: cashAmount,
+                        countedOnline: onlineAmount,
+                        notes: primaryClosing?.notes ?? '',
+                      );
 
                       Clipboard.setData(ClipboardData(text: text));
                       ScaffoldMessenger.of(context).showSnackBar(
@@ -877,7 +1267,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                               child: Text(
                                 firstClosing?.notes.isNotEmpty == true
                                     ? firstClosing!.notes
-                                    : 'Cash: ${firstClosing == null ? 'Rs. 0' : AppDateUtils.formatCurrency(firstClosing.cashAmount)} • Online: ${firstClosing == null ? 'Rs. 0' : AppDateUtils.formatCurrency(firstClosing.onlineAmount)}',
+                                    : 'Counted closing · Cash: ${firstClosing == null ? 'Rs. 0' : AppDateUtils.formatCurrency(firstClosing.cashAmount)} • Online: ${firstClosing == null ? 'Rs. 0' : AppDateUtils.formatCurrency(firstClosing.onlineAmount)}',
                                 style: const TextStyle(color: GraphiteTheme.slate, fontSize: 12),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
