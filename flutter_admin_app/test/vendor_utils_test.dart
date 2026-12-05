@@ -19,6 +19,32 @@ void main() {
       expect(poList(null), isEmpty);
       expect(poList({'a': null, 'b': 5}), [5]);
     });
+
+    test('keyed-map rows take their Firebase key as id when id-less', () {
+      // The live PO #18 shape: payments stored as {recordId: {...}}
+      // with no `id` field inside. The key is the only identity.
+      final rows = poList({
+        '1796483696415': {'amount': 8800},
+        '1796483696500': {'id': 42, 'amount': 100},
+      });
+      expect(rows[0]['id'], '1796483696415');
+      expect(rows[0]['amount'], 8800);
+      // An existing inner id always wins over the key.
+      expect(rows[1]['id'], 42);
+      // The stored node is never mutated: the source map is untouched.
+      final source = {
+        '1796483696415': {'amount': 8800},
+      };
+      poList(source);
+      expect((source['1796483696415'] as Map).containsKey('id'), isFalse);
+    });
+
+    test('explicit null id is replaced by the map key', () {
+      final rows = poList({
+        'k1': {'id': null, 'amount': 5},
+      });
+      expect(rows[0]['id'], 'k1');
+    });
   });
 
   group('poPaymentStatus', () {
@@ -107,15 +133,18 @@ void main() {
       expect(resolveVendorRecordIndex([], 'abc'), -1);
     });
 
-    test('map-shaped list input via poList keeps positions', () {
-      // Firebase map nodes normalize in insertion order; an id-less
-      // row keeps its position for the fallback.
+    test('map-shaped list input via poList: keyed rows are found by key', () {
+      // Firebase map nodes normalize in insertion order, and a keyed
+      // row's identity is its map key — not its position. The sheet's
+      // `row['id'] ?? idx` rule therefore passes the key, and the
+      // positional fallback no longer applies to keyed rows.
       final rows = poList({
         'a': {'id': 11, 'amount': 10},
         'b': {'amount': 20},
       });
       expect(resolveVendorRecordIndex(rows, 11), 0);
-      expect(resolveVendorRecordIndex(rows, 1), 1);
+      expect(resolveVendorRecordIndex(rows, 'b'), 1);
+      expect(resolveVendorRecordIndex(rows, 1), -1);
     });
 
     test('non-map rows never match', () {
@@ -262,13 +291,48 @@ void main() {
       );
     });
 
-    test('record on a different vendor node is never selected', () {
+    test('unique holder beats a vendor mismatch (id match wins)', () {
+      // The vendor identity handed to the scan comes from the
+      // directly-addressed copy, which may be an empty duplicate shell
+      // whose vendor fields are stale. A single node holding the record
+      // is returned even when its vendor does not match that identity:
+      // the record id itself is the identity. (Previously this returned
+      // null and every edit/delete failed with "record not found"
+      // while the row was on screen — the PO #18 case.)
       final collection = {
         '18': {'id': 18, 'vendor_id': 25, 'vendor_name': 'Coca Cola', 'payments': []},
         '-push1': {
           'id': 99,
           'vendor_id': 7,
           'vendor_name': 'Pepsi',
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+      };
+      expect(
+        findPoKeyHoldingRecord(collection, 'payments', 1031756, '18',
+            vendorId: '25', vendorName: 'Coca Cola'),
+        '-push1',
+      );
+    });
+
+    test('several holders, none of the vendor: ambiguous is null', () {
+      // The vendor filter still guards when MULTIPLE nodes hold the
+      // record and none matches the requested vendor.
+      final collection = {
+        '-push1': {
+          'id': 28,
+          'vendor_id': 7,
+          'vendor_name': 'Pepsi',
+          'payments': [
+            {'id': 1031756, 'amount': 17525}
+          ],
+        },
+        '-push2': {
+          'id': 29,
+          'vendor_id': 8,
+          'vendor_name': 'Sprite',
           'payments': [
             {'id': 1031756, 'amount': 17525}
           ],
@@ -452,7 +516,9 @@ void main() {
             vendorId: '34', vendorName: 'Coca Cola Falak Naz Bahi'),
         isNull,
       );
-      // Single shared word can't join two different shops.
+      // A single shared word can't join two different shops — but
+      // that rule only disambiguates MULTIPLE holders. A unique holder
+      // is returned on the id match alone.
       final karyana = {
         '-push1': {
           'id': 5,
@@ -466,6 +532,29 @@ void main() {
       expect(
         findPoKeyHoldingRecord(karyana, 'payments', 7, '5',
             vendorId: '8', vendorName: 'Karyana'),
+        '-push1',
+      );
+      final karyanaTwo = {
+        '-push1': {
+          'id': 5,
+          'vendor_id': 9,
+          'vendor_name': 'City Karyana',
+          'payments': [
+            {'id': 7, 'amount': 100}
+          ],
+        },
+        '-push2': {
+          'id': 6,
+          'vendor_id': 10,
+          'vendor_name': 'New Karyana',
+          'payments': [
+            {'id': 7, 'amount': 100}
+          ],
+        },
+      };
+      expect(
+        findPoKeyHoldingRecord(karyanaTwo, 'payments', 7, '5',
+            vendorId: '8', vendorName: 'Karyana'),
         isNull,
       );
     });
@@ -474,6 +563,96 @@ void main() {
       expect(findPoKeyHoldingRecord(null, 'payments', 1, '18'), isNull);
       expect(findPoKeyHoldingRecord('nope', 'payments', 1, '18'), isNull);
       expect(findPoKeyHoldingRecord({}, 'payments', 1, '18'), isNull);
+    });
+  });
+
+  group('locate flow: empty direct copy + keyed-map holder (PO #18)', () {
+    // Pure-function composition of the exact path _locateVendorRecord
+    // takes: the directly-addressed copy is empty, the whole-collection
+    // scan must find the sibling holding the record, and the record
+    // must resolve on that sibling's rows. No Firebase harness exists
+    // in this repo (no mock database package), so the composition is
+    // tested at the helper level the service delegates to.
+    test('payment delete: empty copy, keyed holder, vendor mismatched', () {
+      final collection = {
+        '18': {
+          'id': 18,
+          'vendor_id': 25,
+          'vendor_name': 'Coca Cola',
+          'payments': <String, dynamic>{},
+        },
+        '-push9': {
+          'id': 18,
+          'vendor_id': 99,
+          'vendor_name': 'Unrelated Name',
+          'payments': {
+            '1796483696415': {
+              'amount': 8800,
+              'timestamp': '2026-12-05T20:14:00'
+            },
+            '1796483696500': {
+              'amount': 3000,
+              'timestamp': '2026-12-05T20:15:00'
+            },
+          },
+          'total_cost': 85491.0,
+        },
+      };
+      final directRows =
+          poList((collection['18'] as Map<String, dynamic>)['payments']);
+      expect(directRows, isEmpty);
+      expect(resolveVendorRecordIndex(directRows, 1796483696415), -1);
+
+      final holderKey = findPoKeyHoldingRecord(
+          collection, 'payments', 1796483696415, '18',
+          vendorId: '25', vendorName: 'Coca Cola');
+      expect(holderKey, '-push9');
+
+      final holderRows = poList(
+          (collection[holderKey] as Map<String, dynamic>)['payments']);
+      final idx = resolveVendorRecordIndex(holderRows, 1796483696415);
+      expect(idx, 0);
+      holderRows.removeAt(idx);
+      var paid = 0.0;
+      for (final row in holderRows) {
+        paid += poNum((row as Map)['amount']);
+      }
+      expect(paid, 3000);
+      expect(poPaymentStatus(85491, paid), 'Partially Paid');
+    });
+
+    test('payment update: keyed-map entry resolves, totals recompute', () {
+      final collection = {
+        '18': {
+          'id': 18,
+          'vendor_id': 25,
+          'vendor_name': 'Coca Cola',
+          'order_entries': <String, dynamic>{},
+        },
+        '-push9': {
+          'id': 18,
+          'vendor_id': 99,
+          'vendor_name': 'Other',
+          'order_entries': {
+            '1796483696415': {'amount': 17525},
+            '1796483696600': {'amount': 3000},
+          },
+        },
+      };
+      final holderKey = findPoKeyHoldingRecord(
+          collection, 'order_entries', '1796483696415', '18',
+          vendorId: '25', vendorName: 'Coca Cola');
+      expect(holderKey, '-push9');
+      final rows = poList(
+          (collection[holderKey] as Map<String, dynamic>)['order_entries']);
+      final idx = resolveVendorRecordIndex(rows, '1796483696415');
+      expect(idx, 0);
+      (rows[idx] as Map)['amount'] = 14525;
+      var total = 0.0;
+      for (final row in rows) {
+        total += poNum((row as Map)['amount']);
+      }
+      expect(total, 17525);
     });
   });
 }

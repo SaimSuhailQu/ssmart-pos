@@ -7,6 +7,7 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/admin_password_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/vendor_delete_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/features/settings/widgets/admin_password_dialogs.dart';
@@ -1720,7 +1721,23 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                             actionLabel:
                                                 'Delete this payment of ${AppDateUtils.formatCurrency(amount)} for $vendorName.',
                                           );
-                                          if (!allowed || !context.mounted) {
+                                          if (!context.mounted) {
+                                            return;
+                                          }
+                                          if (!allowed) {
+                                            // A refused gate must report
+                                            // instead of returning silently
+                                            // and leaving the row on screen
+                                            // with no explanation.
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              const SnackBar(
+                                                content: Text(
+                                                    'Admin password is required to undo a record older than 30 minutes.'),
+                                                backgroundColor:
+                                                    AppTheme.errorRed,
+                                              ),
+                                            );
                                             return;
                                           }
                                         }
@@ -1743,10 +1760,16 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                         if (confirm == true) {
                                           try {
                                             final targetKey = pay['po_key']?.toString() ?? poId.toString();
-                                            await firebaseService.deleteVendorPayment(
-                                              poId: targetKey,
-                                              paymentId: paymentId,
-                                              bypassTimeCheck: isOld,
+                                            // Bounded wait, like the PO
+                                            // sheet: a stalled delete must
+                                            // report instead of hanging
+                                            // silently with no message.
+                                            await awaitVendorDelete(
+                                              firebaseService.deleteVendorPayment(
+                                                poId: targetKey,
+                                                paymentId: paymentId,
+                                                bypassTimeCheck: isOld,
+                                              ),
                                             );
                                             if (context.mounted) {
                                               ScaffoldMessenger.of(context).showSnackBar(
@@ -2002,7 +2025,23 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                             actionLabel:
                                                 'Delete this order delivery of ${AppDateUtils.formatCurrency(amount)} for $vendorName.',
                                           );
-                                          if (!allowed || !context.mounted) {
+                                          if (!context.mounted) {
+                                            return;
+                                          }
+                                          if (!allowed) {
+                                            // A refused gate must report
+                                            // instead of returning silently
+                                            // and leaving the row on screen
+                                            // with no explanation.
+                                            ScaffoldMessenger.of(context)
+                                                .showSnackBar(
+                                              const SnackBar(
+                                                content: Text(
+                                                    'Admin password is required to undo a record older than 30 minutes.'),
+                                                backgroundColor:
+                                                    AppTheme.errorRed,
+                                              ),
+                                            );
                                             return;
                                           }
                                         }
@@ -2025,10 +2064,16 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                         if (confirm == true) {
                                           try {
                                             final targetKey = entry['po_key']?.toString() ?? poId.toString();
-                                            await firebaseService.deleteVendorOrderEntry(
-                                              poId: targetKey,
-                                              entryId: entryId,
-                                              bypassTimeCheck: isOld,
+                                            // Bounded wait, like the PO
+                                            // sheet: a stalled delete must
+                                            // report instead of hanging
+                                            // silently with no message.
+                                            await awaitVendorDelete(
+                                              firebaseService.deleteVendorOrderEntry(
+                                                poId: targetKey,
+                                                entryId: entryId,
+                                                bypassTimeCheck: isOld,
+                                              ),
                                             );
                                             if (context.mounted) {
                                               ScaffoldMessenger.of(context).showSnackBar(

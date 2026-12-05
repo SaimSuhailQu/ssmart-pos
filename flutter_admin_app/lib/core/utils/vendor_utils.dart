@@ -9,13 +9,30 @@ double poNum(dynamic v) {
 }
 
 /// Normalize a Firebase list-or-map node into a growable List.
+///
+/// Map entries keep their Firebase key as the row's identity: a map
+/// row without an `id` field takes its map key as its `id` (a copy is
+/// made — the stored node is never mutated). Without this, keyed-map
+/// rows lose their identity entirely and every id-based edit/delete
+/// fails with "record not found" even though the row is on screen:
+/// payments stored as `{recordId: {...}}` with no `id` field inside
+/// can only be found by their key. List rows pass through untouched,
+/// so the sheet's `row['id'] ?? idx` positional fallback for id-less
+/// list rows still applies.
 List<dynamic> poList(dynamic v) {
   final out = <dynamic>[];
   if (v is List) {
     out.addAll(v);
   } else if (v is Map) {
-    v.forEach((_, item) {
-      if (item != null) out.add(item);
+    v.forEach((key, item) {
+      if (item == null) return;
+      if (item is Map) {
+        final row = Map<String, dynamic>.from(item);
+        row['id'] ??= key.toString();
+        out.add(row);
+      } else {
+        out.add(item);
+      }
     });
   }
   return out;
@@ -24,10 +41,12 @@ List<dynamic> poList(dynamic v) {
 /// Resolve a record identifier passed by the UI into an index into a
 /// [poList]-normalized payments/entries list, or -1 when the record is
 /// not there. The sheet identifies a row as `row['id'] ?? idx`, so old
-/// records stored without an `id` field arrive here as their list
+/// list-stored records without an `id` field arrive here as their list
 /// index — and an id-only lookup could never find them, failing every
 /// edit/delete with "record not found" even though the row is on
-/// screen.
+/// screen. Map-stored rows instead arrive with their Firebase key as
+/// their `id` ([poList] injects it), so they are found by exact id
+/// match and never fall through to the positional rule below.
 ///
 /// 1. Exact id match first: a row whose `id?.toString()` equals
 ///    `target.toString()`. An id always wins over a position.
@@ -165,24 +184,31 @@ String? resolvePoChildKey(dynamic collectionValue, String poId) {
 ///
 /// Selection, in order:
 /// 1. Nodes whose [listField] contains a row whose `id` exactly equals
-///    [recordId] (string-compared, the resolver's rule). Id-exact
-///    only — never amount, date, or any other field.
-/// 2. When the requested PO's vendor identity is known ([vendorId] /
-///    [vendorName]), only nodes of the same vendor. Vendor rows are
-///    themselves duplicated in this data (several vendor rows for one
-///    supplier, e.g. 'Coca Cola' and 'Coca Cola Falak Naz Bahi'), so a
-///    vendor matches on equal id, equal normalized name, or when the
-///    shorter name's tokens are all contained in the longer name (the
-///    shorter name must have at least two tokens, so a lone shared
-///    word can't join two different shops). A genuinely different
-///    vendor never matches. When the vendor identity is unknown, this
-///    step is skipped and the preference/ambiguity rules below still
-///    guard.
-/// 3. A single remaining node wins outright. Several remaining nodes:
-///    the one whose KEY equals [poId] wins, then the one whose `id`
-///    field equals [poId]. Anything still ambiguous is null — never a
-///    guess, so the caller throws its diagnostic error instead of
-///    writing to the wrong node.
+///    [recordId] (string-compared, the resolver's rule; [poList]
+///    supplies the Firebase map key as the `id` of keyed-map rows, so
+///    records stored without an inner `id` field are found by key).
+///    Id-exact only — never amount, date, or any other field.
+/// 2. When exactly ONE node holds the record, it wins outright — the
+///    vendor filter below never vetoes a unique id match. The vendor
+///    identity handed in comes from the directly-addressed copy, which
+///    may be an empty duplicate shell whose vendor fields are stale or
+///    belong to a merged vendor row; it must not discard the one node
+///    that actually holds the record.
+/// 3. When SEVERAL nodes hold the record and the requested PO's vendor
+///    identity is known ([vendorId] / [vendorName]), only nodes of the
+///    same vendor. Vendor rows are themselves duplicated in this data
+///    (several vendor rows for one supplier, e.g. 'Coca Cola' and
+///    'Coca Cola Falak Naz Bahi'), so a vendor matches on equal id,
+///    equal normalized name, or when the shorter name's tokens are all
+///    contained in the longer name (the shorter name must have at
+///    least two tokens, so a lone shared word can't join two different
+///    shops). A genuinely different vendor never matches. When the
+///    vendor identity is unknown, this step is skipped and the
+///    preference/ambiguity rules below still guard.
+/// 4. Several remaining nodes: the one whose KEY equals [poId] wins,
+///    then the one whose `id` field equals [poId]. Anything still
+///    ambiguous is null — never a guess, so the caller throws its
+///    diagnostic error instead of writing to the wrong node.
 String? findPoKeyHoldingRecord(
   dynamic collectionValue,
   String listField,
@@ -223,8 +249,17 @@ String? findPoKeyHoldingRecord(
     final sameVendor = holders
         .where((h) => _sameVendor(h.value, wantVendorId, wantNameTokens))
         .toList();
-    if (sameVendor.isEmpty) return null;
-    candidates = sameVendor;
+    if (sameVendor.isNotEmpty) {
+      candidates = sameVendor;
+    } else if (holders.length != 1) {
+      // Several holders, none of the requested vendor: ambiguous,
+      // never a guess.
+      return null;
+    }
+    // Exactly one holder: the record-id match beats the vendor filter.
+    // The vendor identity comes from the directly-addressed copy, which
+    // may be an empty duplicate shell — it must never veto the single
+    // node that actually holds the record.
   }
 
   if (candidates.length == 1) return candidates.first.key;

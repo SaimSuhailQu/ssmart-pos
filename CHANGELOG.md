@@ -4,6 +4,14 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.80] - 2026-12-05
+
+### Fixed
+
+- **Vendor payment/bill edit and Undo failed with "record not found" while the rows were on screen (your video: "Payment record not found on PO #18 (looked for 1796483696415 among 0 records, 0 with IDs)"): the lookup now finds the copy holding the records.** Two causes, both in the lookup: (1) payments/bills stored as a keyed map (`{recordId: {...}}` with no `id` field inside) lost their identity when normalized, so the whole-collection scan could never match them — the map key is now the row's `id` (shared `poList` rule, applied in the PO model too, so the sheet passes the key instead of a position that only held on the copy the screen read); (2) the scan's vendor filter vetoed the single holding node when the directly-addressed copy was an empty duplicate shell with stale vendor fields — a unique id match now beats the vendor filter, which only disambiguates when several nodes hold the record. No data is deleted or rewritten; successful writes are unchanged, and the desktop (SQLite row ids) does not share this lookup.
+- **Vendors-list Undo could hang with no message (your Dec 3 video symptom):** the list-screen Undo deletes now use the same 30-second bounded wait as the PO details sheet, so a stalled delete reports "Couldn't reach the server — check connection and retry" instead of hanging silently. A refused admin-password gate now shows a plain message ("Admin password is required to undo a record older than 30 minutes.") instead of returning silently — on the list screen, the PO sheet Undo/Edit flows, and the PO-profile edit. The 30-minute grace rule itself is unchanged.
+- **Payment-row method text wrapped one character per line in your video ("P-a-i-d-v-i-a-C-a-s-h…"):** the PO-sheet payment card is restructured so the "Paid via …" line gets the full row width (amount and Edit/Undo move to a row below, unchanged in text and behavior); long methods like "Cash (Saved / Prev. Day)" now read on one or two normal lines.
+
 ## [2.7.79] - 2026-12-05
 
 ### Changed

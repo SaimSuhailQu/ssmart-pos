@@ -2058,7 +2058,19 @@ class VendorPODetailsSheet extends StatelessWidget {
                         isOldRecord: true,
                         actionLabel: 'Edit purchase order #${po.id}.',
                       );
-                      if (!allowed || !context.mounted) return;
+                      if (!context.mounted) return;
+                      if (!allowed) {
+                        // A refused gate must report instead of returning
+                        // silently.
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                                'Admin password is required to edit a record older than 30 minutes.'),
+                            backgroundColor: AppTheme.errorRed,
+                          ),
+                        );
+                        return;
+                      }
                       Navigator.pop(context);
                       onEdit(passwordGated: true);
                       return;
@@ -2298,7 +2310,20 @@ class VendorPODetailsSheet extends StatelessWidget {
                                       actionLabel:
                                           'Delete this order delivery of ${AppDateUtils.formatCurrency(amount)}.',
                                     );
-                                    if (!allowed || !context.mounted) return;
+                                    if (!context.mounted) return;
+                                    if (!allowed) {
+                                      // A refused gate must report instead
+                                      // of returning silently.
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                              'Admin password is required to undo a record older than 30 minutes.'),
+                                          backgroundColor: AppTheme.errorRed,
+                                        ),
+                                      );
+                                      return;
+                                    }
                                   }
                                   final fb = context.read<FirebaseService>();
                                   final confirm = await showDialog<bool>(
@@ -2404,62 +2429,58 @@ class VendorPODetailsSheet extends StatelessWidget {
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: AppTheme.successGreen.withValues(alpha: 0.2)),
                       ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Row(
-                              children: [
-                                const Icon(CupertinoIcons.checkmark_circle_fill, color: AppTheme.successGreen, size: 16),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Expanded(
-                                            child: Text('Paid via $method', style: const TextStyle(color: GraphiteTheme.ink, fontSize: 12, fontWeight: FontWeight.w600)),
-                                          ),
-                                          if (receiptUrl != null && receiptUrl.isNotEmpty) ...[
-                                            const SizedBox(width: 4),
-                                            InkWell(
-                                              onTap: () => _showImagePreviewDialog(context, receiptUrl, 'Payment Receipt #$paymentId'),
-                                              child: Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                decoration: BoxDecoration(
-                                                  color: AppTheme.successGreen.withValues(alpha: 0.2),
-                                                  borderRadius: BorderRadius.circular(4),
-                                                  border: Border.all(color: AppTheme.successGreen.withValues(alpha: 0.4)),
-                                                ),
-                                                child: const Row(
-                                                  mainAxisSize: MainAxisSize.min,
-                                                  children: [
-                                                    Icon(CupertinoIcons.doc_plaintext, size: 10, color: AppTheme.successGreen),
-                                                    SizedBox(width: 3),
-                                                    Text('Slip Receipt', style: TextStyle(color: AppTheme.successGreen, fontSize: 10, fontWeight: FontWeight.bold)),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ],
-                                      ),
-                                      if (notes.isNotEmpty)
-                                        Text(notes, style: const TextStyle(color: GraphiteTheme.slate, fontSize: 11)),
-                                      if (time.isNotEmpty)
-                                        Text(time.length > 16 ? time.substring(0, 16) : time, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 10)),
-                                    ],
+                          // Method line first, full width: it used to share
+                          // one Row with the amount and both buttons, and
+                          // a long method ("Cash (Saved / Prev. Day)") plus
+                          // the receipt chip squeezed it to one character
+                          // per line. It now gets the whole row.
+                          Row(
+                            children: [
+                              const Icon(CupertinoIcons.checkmark_circle_fill, color: AppTheme.successGreen, size: 16),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text('Paid via $method', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: GraphiteTheme.ink, fontSize: 12, fontWeight: FontWeight.w600)),
+                              ),
+                              if (receiptUrl != null && receiptUrl.isNotEmpty) ...[
+                                const SizedBox(width: 4),
+                                InkWell(
+                                  onTap: () => _showImagePreviewDialog(context, receiptUrl, 'Payment Receipt #$paymentId'),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.successGreen.withValues(alpha: 0.2),
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(color: AppTheme.successGreen.withValues(alpha: 0.4)),
+                                    ),
+                                    child: const Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(CupertinoIcons.doc_plaintext, size: 10, color: AppTheme.successGreen),
+                                        SizedBox(width: 3),
+                                        Text('Slip Receipt', style: TextStyle(color: AppTheme.successGreen, fontSize: 10, fontWeight: FontWeight.bold)),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ],
-                            ),
+                            ],
                           ),
+                          if (notes.isNotEmpty)
+                            Text(notes, style: const TextStyle(color: GraphiteTheme.slate, fontSize: 11)),
+                          if (time.isNotEmpty)
+                            Text(time.length > 16 ? time.substring(0, 16) : time, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 10)),
+                          const SizedBox(height: 6),
                           Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text('-${AppDateUtils.formatCurrency(amount)}', style: const TextStyle(color: AppTheme.successGreen, fontWeight: FontWeight.bold)),
-                              const SizedBox(width: 8),
-                              InkWell(
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  InkWell(
                                 onTap: () async {
                                   // Old payments need the admin password
                                   // first; young payments edit as before.
@@ -2473,7 +2494,20 @@ class VendorPODetailsSheet extends StatelessWidget {
                                       actionLabel:
                                           'Edit this payment of ${AppDateUtils.formatCurrency(amount)}.',
                                     );
-                                    if (!allowed || !context.mounted) return;
+                                    if (!context.mounted) return;
+                                    if (!allowed) {
+                                      // A refused gate must report instead
+                                      // of returning silently.
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                              'Admin password is required to edit a record older than 30 minutes.'),
+                                          backgroundColor: AppTheme.errorRed,
+                                        ),
+                                      );
+                                      return;
+                                    }
                                   }
                                   _showEditVendorPaymentDialog(
                                     context,
@@ -2515,7 +2549,20 @@ class VendorPODetailsSheet extends StatelessWidget {
                                       actionLabel:
                                           'Delete this payment of ${AppDateUtils.formatCurrency(amount)} via $method.',
                                     );
-                                    if (!allowed || !context.mounted) return;
+                                    if (!context.mounted) return;
+                                    if (!allowed) {
+                                      // A refused gate must report instead
+                                      // of returning silently.
+                                      ScaffoldMessenger.of(context)
+                                          .showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                              'Admin password is required to undo a record older than 30 minutes.'),
+                                          backgroundColor: AppTheme.errorRed,
+                                        ),
+                                      );
+                                      return;
+                                    }
                                   }
                                   final fb = context.read<FirebaseService>();
                                   final confirm = await showDialog<bool>(
@@ -2577,6 +2624,8 @@ class VendorPODetailsSheet extends StatelessWidget {
                               ),
                             ],
                           ),
+                        ],
+                      ),
                         ],
                       ),
                     );

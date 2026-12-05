@@ -1,3 +1,5 @@
+import 'package:ssmart_pos_admin/core/utils/vendor_utils.dart';
+
 class VendorModel {
   final int id;
   /// Realtime Database node key under `vendors/`. The authoritative path
@@ -157,15 +159,12 @@ class PurchaseOrderModel {
         ? json['contact_person'].toString().trim()
         : vendorName;
 
-    // Normalizing payments list
-    List<dynamic> paymentsList = [];
-    if (json['payments'] is List) {
-      paymentsList = json['payments'] as List;
-    } else if (json['payments'] is Map) {
-      (json['payments'] as Map).forEach((_, v) {
-        if (v != null) paymentsList.add(v);
-      });
-    }
+    // Normalizing payments list. Shared poList rule: a keyed-map row
+    // without an `id` field takes its Firebase key as its `id`, so the
+    // sheet's `row['id'] ?? idx` identification passes the key — the
+    // same identity the edit/delete lookup matches on — instead of a
+    // position that only holds on the copy the screen read.
+    final List<dynamic> paymentsList = poList(json['payments']);
 
     // Normalizing items list
     List<dynamic> itemsList = [];
@@ -177,15 +176,9 @@ class PurchaseOrderModel {
       });
     }
 
-    // Normalizing order entries list
-    List<dynamic> entriesList = [];
-    if (json['order_entries'] is List) {
-      entriesList = json['order_entries'] as List;
-    } else if (json['order_entries'] is Map) {
-      (json['order_entries'] as Map).forEach((_, v) {
-        if (v != null) entriesList.add(v);
-      });
-    }
+    // Normalizing order entries list. Same shared poList rule as
+    // payments: a keyed-map row takes its Firebase key as its `id`.
+    final List<dynamic> entriesList = poList(json['order_entries']);
 
     return PurchaseOrderModel(
       key: id.toString(),
