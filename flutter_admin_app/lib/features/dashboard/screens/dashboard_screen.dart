@@ -33,7 +33,6 @@ import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_sales_chart
 import 'package:ssmart_pos_admin/features/dashboard/widgets/performance_grid.dart';
 import 'package:ssmart_pos_admin/features/pos/screens/mobile_checkout_screen.dart';
 import 'package:ssmart_pos_admin/features/quick_entry/screens/quick_entry_screen.dart';
-import 'package:ssmart_pos_admin/features/transactions/screens/transactions_screen.dart';
 import 'package:ssmart_pos_admin/core/drive_backup_scheduler.dart';
 import 'package:ssmart_pos_admin/features/settings/screens/settings_screen.dart';
 import 'package:ssmart_pos_admin/features/catalog/screens/catalog_screen.dart';

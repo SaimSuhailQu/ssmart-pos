@@ -96,6 +96,14 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
   // Selected customer for this bill (null = Walk-in Cash Customer)
   CustomerModel? _selectedCustomer;
 
+  /// Payment method picked in the payment sheet, kept on State (not
+  /// local to [_openPaymentModal]) so a reopened sheet — e.g. after a
+  /// failed save closed the first one — still shows the method the
+  /// cashier picked, in step with [_selectedCustomer]. Reset only
+  /// when the sale completes or the cart empties (see the success
+  /// clear in [_finalizeSale] and the cart-sheet removal below).
+  String _selectedMethod = 'Cash';
+
   double get _subtotal => _cart.fold(0.0, (sum, item) => sum + item.total);
   double get _total => (_subtotal - _discount + _tax).clamp(0.0, double.infinity);
   int get _totalItemCount => _cart.fold(0, (sum, item) => sum + item.quantity);
@@ -312,7 +320,15 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                                             _cart.removeAt(index);
                                           }
                                         });
-                                        setState(() {});
+                                        setState(() {
+                                          // An emptied cart starts fresh:
+                                          // the next bill defaults to
+                                          // Cash instead of inheriting
+                                          // the previous bill's method.
+                                          if (_cart.isEmpty) {
+                                            _selectedMethod = 'Cash';
+                                          }
+                                        });
                                       },
                                     ),
                                     Text('${item.quantity}', style: const TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.bold, fontSize: 15)),
@@ -401,7 +417,10 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
   }
 
   void _openPaymentModal() {
-    String selectedMethod = 'Cash';
+    // The picked method lives on State ([_selectedMethod]), NOT here:
+    // a local would reset to 'Cash' on every reopen, silently
+    // re-bucketing a retried Khata sale as cash (2026-12-05, Rs. 300
+    // pickle sale). The field survives reopenings for the same cart.
     // One id per modal open = one id per checkout attempt. A retried
     // submit from this modal (validation fix, failed save, double
     // tap) carries the same id, so the writer returns the original
@@ -516,7 +535,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
 
                   // A Khata sale with no customer has nowhere to record
                   // the debt — say so in the modal, before Complete.
-                  if (isKhataPaymentMethod(selectedMethod) &&
+                  if (isKhataPaymentMethod(_selectedMethod) &&
                       _selectedCustomer == null) ...[
                     const Text(
                       'Required for Khata: pick the customer above, or the debt has no name in the ledger.',
@@ -535,7 +554,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                     spacing: 8,
                     runSpacing: 8,
                     children: ['Cash', 'Card', 'JazzCash', 'EasyPaisa', 'Bank Transfer', 'Khata (Udhaar)'].map((method) {
-                      final isSelected = selectedMethod == method;
+                      final isSelected = _selectedMethod == method;
                       return ChoiceChip(
                         label: Text(method),
                         selected: isSelected,
@@ -547,7 +566,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                           fontSize: 12,
                         ),
                         onSelected: (val) {
-                          if (val) setPayState(() => selectedMethod = method);
+                          if (val) setPayState(() => _selectedMethod = method);
                         },
                       );
                     }).toList(),
@@ -591,7 +610,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                   ),
                   const SizedBox(height: 8),
 
-                  if (selectedMethod == 'Cash' && change > 0) ...[
+                  if (_selectedMethod == 'Cash' && change > 0) ...[
                     Text(
                       'Change to return: ${AppDateUtils.formatCurrency(change)}',
                       style: const TextStyle(color: AppTheme.successGreen, fontWeight: FontWeight.bold, fontSize: 13),
@@ -617,7 +636,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                         modalCtx: ctx,
                         discount: curDiscount,
                         total: curTotal,
-                        paymentMethod: selectedMethod,
+                        paymentMethod: _selectedMethod,
                         amountTendered: tendered,
                         changeGiven: change,
                         clientTxId: clientTxId,
@@ -886,6 +905,9 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
         _discount = 0.0;
         _tax = 0.0;
         _selectedCustomer = null;
+        // Fresh bill, fresh method: the next checkout defaults to
+        // Cash instead of inheriting this bill's Khata selection.
+        _selectedMethod = 'Cash';
       });
 
       if (!context.mounted) return;

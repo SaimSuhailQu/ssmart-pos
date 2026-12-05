@@ -70,6 +70,46 @@ class Sale {
     );
   }
 
+  /// Copy of this sale re-bucketed as Khata (Udhaar): the method and
+  /// the first payment leg become 'Khata (Udhaar)', everything else —
+  /// totals, items, timestamp, customer, stock effect (none: this is
+  /// a record edit, not a new sale) — is unchanged. Used by "Move to
+  /// Khata" for sales the retry bug saved as Cash. Later legs, if a
+  /// split payment ever has them, are left exactly as recorded.
+  Sale withKhataMethod() {
+    const khataMethod = 'Khata (Udhaar)';
+    final legs = payments;
+    final updatedLegs = (legs == null || legs.isEmpty)
+        ? <PaymentDetail>[PaymentDetail(method: khataMethod, amount: total)]
+        : <PaymentDetail>[
+            for (var i = 0; i < legs.length; i++)
+              if (i == 0)
+                PaymentDetail(method: khataMethod, amount: legs[i].amount)
+              else
+                legs[i],
+          ];
+    return Sale(
+      id: id,
+      subtotal: subtotal,
+      tax: tax,
+      discount: discount,
+      total: total,
+      paymentMethod: khataMethod,
+      amountTendered: amountTendered,
+      changeGiven: changeGiven,
+      timestamp: timestamp,
+      storeBranch: storeBranch,
+      userId: userId,
+      userName: userName,
+      customerId: customerId,
+      customerName: customerName,
+      customerPhone: customerPhone,
+      items: items,
+      payments: updatedLegs,
+      clientTxId: clientTxId,
+    );
+  }
+
   /// Convert Sale to JSON for Firebase
   Map<String, dynamic> toJson() {
     // `ts` (epoch millis) is the canonical timestamp for future server-side

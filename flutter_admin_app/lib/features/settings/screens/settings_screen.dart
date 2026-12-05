@@ -12,6 +12,7 @@ import 'package:ssmart_pos_admin/features/licensing/screens/license_manager_scre
 import 'package:ssmart_pos_admin/features/printing/screens/printer_settings_screen.dart';
 import 'package:ssmart_pos_admin/features/quick_entry/screens/quick_entry_settings_screen.dart';
 import 'package:ssmart_pos_admin/features/settings/widgets/admin_password_dialogs.dart';
+import 'package:ssmart_pos_admin/features/transactions/screens/transactions_screen.dart';
 import 'package:ssmart_pos_admin/services/admin_password_service.dart';
 import 'package:ssmart_pos_admin/services/auth_service.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
@@ -221,6 +222,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onTap: _openAdminPassword,
           ),
           _section('Data'),
+          ListTile(
+            leading: const Icon(Icons.receipt_long_outlined),
+            title: const Text('All Transactions'),
+            subtitle: const Text(
+              'Every sale, with details, corrections and delete.',
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _open(const TransactionsScreen()),
+          ),
           ListTile(
             leading: const Icon(Icons.download_outlined),
             title: const Text('Export full data (backup file)'),

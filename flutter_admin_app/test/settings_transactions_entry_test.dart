@@ -1,0 +1,67 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/features/settings/screens/settings_screen.dart';
+import 'package:ssmart_pos_admin/models/sale.dart';
+import 'package:ssmart_pos_admin/services/admin_password_service.dart';
+import 'package:ssmart_pos_admin/services/firebase_service.dart';
+
+/// Settings → All Transactions (v2.7.73): the Transactions screen
+/// existed with no navigation reaching it. The Settings "Data"
+/// entry must open it.
+class _FakeFirebaseService implements FirebaseService {
+  @override
+  // ignore: no_such_method_forbidden
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  Stream<List<Sale>> getSalesStream() => Stream.value(const []);
+}
+
+class _FakeAdminPasswordService implements AdminPasswordService {
+  @override
+  // ignore: no_such_method_forbidden
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
+  @override
+  Future<bool> hasPassword() async => false;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() {
+    // Secure storage has no platform implementation in tests; the
+    // settings load path (backup flags, backup status, password
+    // check) must read "nothing stored" instead of throwing.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+      const MethodChannel('plugins.it_nomads.com/flutter_secure_storage'),
+      (MethodCall call) async => null,
+    );
+  });
+
+  testWidgets('Settings Data entry opens All Transactions', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: MultiProvider(
+          providers: [
+            Provider<FirebaseService>.value(value: _FakeFirebaseService()),
+            Provider<AdminPasswordService>.value(
+              value: _FakeAdminPasswordService(),
+            ),
+          ],
+          child: const SettingsScreen(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('All Transactions'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('All Transactions'), findsWidgets);
+    expect(find.text('No Transactions Yet'), findsOneWidget);
+  });
+}

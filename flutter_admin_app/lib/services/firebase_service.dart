@@ -1232,6 +1232,67 @@ class FirebaseService {
     return m.contains('khata') || m.contains('udhaar') || m.contains('loan');
   }
 
+  /// The ledger-entry JSON for a sale-linked Khata entry: the exact
+  /// shape [processMobileSale] step 3 writes, shared with
+  /// [moveSaleToKhata] so a corrected sale and a fresh Khata sale
+  /// produce indistinguishable ledger rows (same key shape, same
+  /// 'Khata Bill #…' marker, same sale timestamp/day). [notes] is
+  /// the fully formed note line; [createdAt] the recording moment.
+  static Map<String, dynamic> khataSaleEntryJson({
+    required String entryKey,
+    required String saleId,
+    required String customerId,
+    required double amount,
+    required String notes,
+    required String timestamp,
+    required String createdAt,
+    String? customerName,
+  }) {
+    final isQuick = QuickKhata.isQuickKey(customerId);
+    return {
+      'id': entryKey,
+      'sync_id': entryKey,
+      'customer_id': int.tryParse(customerId) ?? customerId,
+      'type': 'LOAN',
+      'amount': amount,
+      'payment_method': 'Khata Bill #$saleId',
+      'notes': notes,
+      'timestamp': timestamp,
+      // Recording moment for the 30-minute edit lock (the timestamp
+      // above is the picked entry date when backdating): see
+      // khataEntryRecordedAt.
+      'created_at': createdAt,
+      // Quick ledgers carry their typed name on every entry so Daily
+      // Cash and the ledger list can label them without a customer
+      // record. Sale-linked entries move no cash either way (the
+      // 'Khata Bill #…' marker) — see khataEntryMovesCash.
+      if (isQuick) 'quick': true,
+      if (isQuick && customerName != null && customerName.isNotEmpty)
+        'quick_name': customerName,
+    };
+  }
+
+  /// True when a customer's ledger snapshot already holds a
+  /// sale-linked entry for [saleId]: an entry key starting with
+  /// `khata_sale_<saleId>_` or the 'Khata Bill #<saleId>' method
+  /// marker. The [moveSaleToKhata] guard — a second entry for one
+  /// sale would double the debt, so it fails closed on any match.
+  static bool hasLinkedKhataEntry(dynamic entries, String saleId) {
+    if (entries is! Map) return false;
+    final keyPrefix = 'khata_sale_${saleId}_'.toLowerCase();
+    final marker = 'khata bill #$saleId';
+    for (final entry in entries.entries) {
+      final key = entry.key?.toString().toLowerCase() ?? '';
+      if (key.startsWith(keyPrefix)) return true;
+      final value = entry.value;
+      if (value is Map) {
+        final method = value['payment_method']?.toString().toLowerCase() ?? '';
+        if (method == marker) return true;
+      }
+    }
+    return false;
+  }
+
   /// Process & Complete a Mobile POS Sale Transaction.
   ///
   /// Returns the recorded sale plus [khataError] when the payment was
@@ -1370,28 +1431,16 @@ class FirebaseService {
         try {
           final String entryKey = 'khata_sale_${saleId}_${DateTime.now().millisecondsSinceEpoch}';
           final khataRef = _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
-          final isQuick = QuickKhata.isQuickKey(customerId);
-          await khataRef.set({
-            'id': entryKey,
-            'sync_id': entryKey,
-            'customer_id': int.tryParse(customerId) ?? customerId,
-            'type': 'LOAN',
-            'amount': total,
-            'payment_method': 'Khata Bill #$saleId',
-            'notes': 'Mobile POS Checkout: ${items.map((i) => '${i.quantity}x ${i.productName}').join(', ')}${khataNotes != null && khataNotes.isNotEmpty ? ' — $khataNotes' : ''}',
-            'timestamp': timestamp,
-            // Recording moment for the 30-minute edit lock (the
-            // timestamp above is the picked entry date when
-            // backdating): see khataEntryRecordedAt.
-            'created_at': DateTime.now().toIso8601String(),
-            // Quick ledgers carry their typed name on every entry so
-            // Daily Cash and the ledger list can label them without a
-            // customer record. Sale-linked entries move no cash either
-            // way (the 'Khata Bill #…' marker) — see khataEntryMovesCash.
-            if (isQuick) 'quick': true,
-            if (isQuick && customerName != null && customerName.isNotEmpty)
-              'quick_name': customerName,
-          });
+          await khataRef.set(khataSaleEntryJson(
+            entryKey: entryKey,
+            saleId: saleId,
+            customerId: customerId,
+            amount: total,
+            notes: 'Mobile POS Checkout: ${items.map((i) => '${i.quantity}x ${i.productName}').join(', ')}${khataNotes != null && khataNotes.isNotEmpty ? ' — $khataNotes' : ''}',
+            timestamp: timestamp,
+            createdAt: DateTime.now().toIso8601String(),
+            customerName: customerName,
+          ));
 
           // Compute exact balance from all entries (shared helper,
           // tombstoned entries excluded). Skipped for unpromoted quick
@@ -1426,6 +1475,160 @@ class FirebaseService {
   Future<void> deleteSale(String saleId) async {
     await _database.ref('${FirebasePaths.sales}/$saleId').remove();
     _cachedSales?.removeWhere((s) => s.id == saleId);
+  }
+
+  /// Move a cash sale onto Khata: re-bucket the sale record to
+  /// 'Khata (Udhaar)' and create the linked ledger entry for
+  /// [customerId], exactly as a fresh Khata checkout would have.
+  ///
+  /// Built for the payment-sheet retry bug (2026-12-05): the sheet
+  /// reset its method to Cash on reopen, so a Khata sale saved as
+  /// cash with no ledger trace. The correction must move the amount
+  /// between buckets without changing the day total or the stock:
+  /// no new sale is written, no stock move runs, and the entry
+  /// carries the sale's own timestamp so it counts on the sale's day.
+  ///
+  /// Fail-closed guards: the sale must exist and still be cash-like;
+  /// a sale that already has a linked khata entry for the customer
+  /// is refused (a second entry would double the debt), which also
+  /// makes a double-tap safe — the second attempt finds the first
+  /// attempt's entry and refuses. When the ledger write fails, the
+  /// sale record is rolled back to its original method so a
+  /// khata-method sale is never left without its ledger entry.
+  /// Returns the created ledger entry key.
+  Future<String> moveSaleToKhata({
+    required String saleId,
+    required String customerId,
+    String? customerName,
+    String? customerPhone,
+  }) async {
+    final sale = await getSaleById(saleId);
+    if (sale == null) {
+      throw StateError('Sale $saleId was not found.');
+    }
+    if (isKhataPaymentMethod(sale.paymentMethod)) {
+      throw StateError('Sale $saleId is already on Khata.');
+    }
+    if (!isCashMethod(sale.paymentMethod)) {
+      throw StateError(
+        'Only cash sales can be moved to Khata '
+        '(this one is ${sale.paymentMethod}).',
+      );
+    }
+    final legs = sale.payments;
+    if (legs != null && legs.isNotEmpty && !isCashMethod(legs.first.method)) {
+      throw StateError(
+        'Sale $saleId has an inconsistent payment record; refusing to move it.',
+      );
+    }
+    final existing = await _database
+        .ref(FirebasePaths.khataByCustomer(customerId))
+        .get();
+    if (existing.exists && hasLinkedKhataEntry(existing.value, saleId)) {
+      throw StateError(
+        'Sale $saleId already has a khata ledger entry for this customer.',
+      );
+    }
+
+    final moved = sale.withKhataMethod();
+    final originalMethod = sale.paymentMethod;
+    final originalPayments =
+        sale.payments?.map((p) => p.toJson()).toList();
+    final saleRef = _database.ref(FirebasePaths.saleById(saleId));
+    await saleRef.update({
+      'payment_method': moved.paymentMethod,
+      'payments': moved.payments!.map((p) => p.toJson()).toList(),
+      'customer_id': customerId,
+      if ((customerName ?? sale.customerName) != null)
+        'customer_name': customerName ?? sale.customerName,
+      if ((customerPhone ?? sale.customerPhone) != null)
+        'customer_phone': customerPhone ?? sale.customerPhone,
+    });
+
+    final entryKey =
+        'khata_sale_${saleId}_${DateTime.now().millisecondsSinceEpoch}';
+    try {
+      final itemsNote = (sale.items == null || sale.items!.isEmpty)
+          ? 'Mobile POS Checkout'
+          : 'Mobile POS Checkout: ${sale.items!.map((i) => '${i.quantity}x ${i.productName}').join(', ')}';
+      await _database.ref(FirebasePaths.khataEntry(customerId, entryKey)).set(
+            khataSaleEntryJson(
+              entryKey: entryKey,
+              saleId: saleId,
+              customerId: customerId,
+              amount: sale.total,
+              notes: itemsNote,
+              timestamp: sale.timestamp,
+              createdAt: DateTime.now().toIso8601String(),
+              customerName: customerName ?? sale.customerName,
+            ),
+          );
+    } catch (e) {
+      // Roll the sale record back: a khata-method sale with no ledger
+      // entry would strand the debt. Best-effort; the error surfaces.
+      try {
+        await saleRef.update({
+          'payment_method': originalMethod,
+          if (originalPayments != null) 'payments': originalPayments,
+        });
+      } catch (_) {}
+      rethrow;
+    }
+
+    // Balance recompute, same as processMobileSale step 3 (and just
+    // as tolerant: a stale stored balance is repaired by the next
+    // ledger read, a missing entry would strand the debt).
+    try {
+      if (!await _isUnpromotedQuickKey(customerId)) {
+        final snap = await _database
+            .ref(FirebasePaths.khataByCustomer(customerId))
+            .get();
+        if (snap.exists && snap.value != null) {
+          final double calcBal = khataBalanceFromEntries(
+            snap.value,
+            deletedKeys: await _deletedKhataKeys(customerId),
+          );
+          await _database
+              .ref('${FirebasePaths.customers}/$customerId')
+              .update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
+        }
+      }
+    } catch (e) {
+      print('Move-to-Khata balance recompute warning: $e');
+    }
+
+    final cached = _cachedSales;
+    if (cached != null) {
+      final index = cached.indexWhere((s) => s.id == saleId);
+      if (index >= 0) {
+        // The cached copy must match the record: same re-bucketed
+        // method/legs, plus the picked customer's attribution.
+        cached[index] = Sale(
+          id: moved.id,
+          subtotal: moved.subtotal,
+          tax: moved.tax,
+          discount: moved.discount,
+          total: moved.total,
+          paymentMethod: moved.paymentMethod,
+          amountTendered: moved.amountTendered,
+          changeGiven: moved.changeGiven,
+          timestamp: moved.timestamp,
+          storeBranch: moved.storeBranch,
+          userId: moved.userId,
+          userName: moved.userName,
+          customerId: customerId,
+          customerName: customerName ?? moved.customerName,
+          customerPhone: customerPhone ?? moved.customerPhone,
+          items: moved.items,
+          payments: moved.payments,
+          clientTxId: moved.clientTxId,
+        );
+      }
+    }
+    try {
+      BackupTriggerBus.onSaleSaved?.call();
+    } catch (_) {}
+    return entryKey;
   }
 
   /// Get real-time stream of dedicated Daily Closings

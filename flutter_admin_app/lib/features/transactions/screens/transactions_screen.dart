@@ -5,8 +5,11 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/receipt_printer_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
+import 'package:ssmart_pos_admin/models/customer.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/daily_closings_screen.dart';
@@ -748,6 +751,32 @@ class _TransactionDetailsSheet extends StatelessWidget {
 
                   const SizedBox(height: AppTheme.spacingXL),
 
+                  // Move to Khata: only cash sales can be re-bucketed.
+                  // A sale already on Khata has its ledger entry; the
+                  // button never appears for it.
+                  if (isCashMethod(sale.paymentMethod)) ...[
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () => _moveToKhata(context),
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: AppTheme.primaryCyan,
+                          side: const BorderSide(color: AppTheme.primaryCyan),
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(AppTheme.radiusM),
+                          ),
+                        ),
+                        icon: const Icon(CupertinoIcons.book, size: 16, color: AppTheme.primaryCyan),
+                        label: const Text(
+                          'Move to Khata',
+                          style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: AppTheme.primaryCyan),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
                   // Delete Transaction Button
                   SizedBox(
                     width: double.infinity,
@@ -839,6 +868,120 @@ class _TransactionDetailsSheet extends StatelessWidget {
     }
   }
 
+  /// Move this cash sale onto Khata: pick the customer (defaulting
+  /// to the sale's own, if any), confirm the exact effect, then
+  /// re-bucket the sale and create the linked ledger entry. The
+  /// sheet closes on success; the list stream picks up the change.
+  Future<void> _moveToKhata(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final navigator = Navigator.of(context);
+    final picked = await showModalBottomSheet<CustomerModel>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surfaceDark,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => _KhataCustomerPickerSheet(sale: sale),
+    );
+    if (picked == null || !context.mounted) return;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) {
+        var busy = false;
+        String? error;
+        return StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            backgroundColor: AppTheme.surfaceDark,
+            title: const Text('Move this sale to Khata?'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${AppDateUtils.formatCurrency(sale.total)} · ${AppDateUtils.formatDateTime(sale.timestamp)}',
+                  style: const TextStyle(
+                    color: AppTheme.textPrimary,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'From: ${sale.paymentMethod} → To: Khata (Udhaar) for ${picked.name}.',
+                  style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+                ),
+                const SizedBox(height: 8),
+                const Text(
+                  '• A ledger entry of the sale total is created for this customer.\n'
+                  '• The day’s totals move the amount from cash to udhaar; the day total does not change.\n'
+                  '• Stock is untouched.\n'
+                  '• The sale record stays; only its payment method changes.',
+                  style: TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(error!, style: const TextStyle(color: AppTheme.errorRed, fontSize: 13)),
+                ],
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: busy ? null : () => Navigator.pop(ctx, false),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        setDialogState(() {
+                          busy = true;
+                          error = null;
+                        });
+                        try {
+                          await ctx.read<FirebaseService>().moveSaleToKhata(
+                                saleId: sale.id,
+                                customerId: picked.dbKey,
+                                customerName: picked.name,
+                                customerPhone: picked.phone,
+                              );
+                          if (ctx.mounted) Navigator.pop(ctx, true);
+                        } catch (e) {
+                          if (ctx.mounted) {
+                            setDialogState(() {
+                              busy = false;
+                              error = e.toString();
+                            });
+                          }
+                        }
+                      },
+                child: busy
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Text('Move to Khata'),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+    if (confirmed == true && context.mounted) {
+      navigator.pop(); // Close the details sheet.
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            '${AppDateUtils.formatCurrency(sale.total)} moved to Khata for ${picked.name}.',
+          ),
+          backgroundColor: AppTheme.successGreen,
+        ),
+      );
+    }
+  }
+
   void _promptWhatsAppReceipt(BuildContext context) {
     final phoneCtrl = TextEditingController();
 
@@ -888,6 +1031,218 @@ class _TransactionDetailsSheet extends StatelessWidget {
             },
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// Customer picker for "Move to Khata": search the customer list,
+/// preselect the sale's own customer when it matches a record, and
+/// allow a typed quick-khata name (no customer record needed).
+/// Returns the picked customer, or null when dismissed.
+class _KhataCustomerPickerSheet extends StatefulWidget {
+  final Sale sale;
+
+  const _KhataCustomerPickerSheet({required this.sale});
+
+  @override
+  State<_KhataCustomerPickerSheet> createState() =>
+      _KhataCustomerPickerSheetState();
+}
+
+class _KhataCustomerPickerSheetState
+    extends State<_KhataCustomerPickerSheet> {
+  String _query = '';
+  String _quickName = '';
+  CustomerModel? _explicit;
+
+  CustomerModel? _matchFor(List<CustomerModel> all) {
+    final id = widget.sale.customerId;
+    if (id == null || id.isEmpty) return null;
+    for (final c in all) {
+      if (c.key == id || c.id == id) return c;
+    }
+    return null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final service = context.read<FirebaseService>();
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.7,
+      padding: const EdgeInsets.all(16),
+      child: StreamBuilder<List<CustomerModel>>(
+        initialData: service.cachedCustomers,
+        stream: service.getCustomersStream(),
+        builder: (context, snap) {
+          final all = snap.data ?? const <CustomerModel>[];
+          final q = _query.trim().toLowerCase();
+          final shown = q.isEmpty
+              ? all
+              : all
+                  .where((c) =>
+                      c.name.toLowerCase().contains(q) ||
+                      c.phone.toLowerCase().contains(q))
+                  .toList();
+          final selected = _explicit ?? _matchFor(all);
+          final quickReady =
+              QuickKhata.normalizeName(_quickName).isNotEmpty;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  const Text(
+                    'Pick customer for Khata',
+                    style: TextStyle(
+                      color: AppTheme.textPrimary,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 16,
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(CupertinoIcons.xmark_circle),
+                    onPressed: () => Navigator.pop(context),
+                  ),
+                ],
+              ),
+              if (widget.sale.customerName != null &&
+                  widget.sale.customerName!.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'Sale recorded for: ${widget.sale.customerName}',
+                    style: const TextStyle(
+                      color: AppTheme.textSecondary,
+                      fontSize: 13,
+                    ),
+                  ),
+                ),
+              const Divider(),
+              TextField(
+                style: const TextStyle(color: AppTheme.textPrimary),
+                decoration: InputDecoration(
+                  hintText: 'Search by name or phone…',
+                  prefixIcon: const Icon(
+                    CupertinoIcons.search,
+                    color: AppTheme.textSecondary,
+                  ),
+                  suffixIcon: _query.isNotEmpty
+                      ? IconButton(
+                          icon: const Icon(
+                            CupertinoIcons.xmark_circle_fill,
+                            color: AppTheme.textSecondary,
+                          ),
+                          onPressed: () => setState(() => _query = ''),
+                        )
+                      : null,
+                ),
+                onChanged: (val) => setState(() => _query = val),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                style: const TextStyle(color: AppTheme.textPrimary),
+                decoration: const InputDecoration(
+                  hintText: 'Quick khata name (no customer needed)…',
+                  prefixIcon: Icon(
+                    CupertinoIcons.bolt,
+                    color: AppTheme.textSecondary,
+                  ),
+                ),
+                onChanged: (val) => setState(() => _quickName = val),
+              ),
+              const SizedBox(height: 6),
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton(
+                  onPressed: quickReady
+                      ? () {
+                          final displayName =
+                              QuickKhata.normalizeName(_quickName);
+                          setState(() {
+                            _explicit = QuickKhata.asCustomer(
+                              key: QuickKhata.keyForName(displayName),
+                              displayName: displayName,
+                            );
+                          });
+                        }
+                      : null,
+                  child: Text(
+                    _quickName.trim().isEmpty
+                        ? 'Type a name for quick khata'
+                        : 'Use "$_quickName" for Quick Khata',
+                    style: const TextStyle(
+                      color: AppTheme.primaryCyan,
+                      fontSize: 12,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ),
+              ),
+              const Divider(),
+              Expanded(
+                child: shown.isEmpty
+                    ? const Center(
+                        child: Text(
+                          'No customers found.',
+                          style: TextStyle(color: AppTheme.textSecondary),
+                        ),
+                      )
+                    : ListView.builder(
+                        itemCount: shown.length,
+                        itemBuilder: (context, index) {
+                          final c = shown[index];
+                          final isSelected = selected != null &&
+                              (selected.key == c.key ||
+                                  selected.id == c.id);
+                          return ListTile(
+                            leading: const Icon(
+                              CupertinoIcons.person,
+                              color: AppTheme.textSecondary,
+                            ),
+                            title: Text(
+                              c.name,
+                              style: const TextStyle(
+                                color: AppTheme.textPrimary,
+                              ),
+                            ),
+                            subtitle: c.phone.isNotEmpty
+                                ? Text(
+                                    c.phone,
+                                    style: const TextStyle(
+                                      color: AppTheme.textSecondary,
+                                    ),
+                                  )
+                                : null,
+                            trailing: isSelected
+                                ? const Icon(
+                                    CupertinoIcons.checkmark_circle_fill,
+                                    color: AppTheme.primaryCyan,
+                                  )
+                                : null,
+                            onTap: () => setState(() => _explicit = c),
+                          );
+                        },
+                      ),
+              ),
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: selected == null
+                      ? null
+                      : () => Navigator.pop(context, selected),
+                  child: Text(
+                    selected == null
+                        ? 'Pick a customer first'
+                        : 'Use ${selected.name}',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
