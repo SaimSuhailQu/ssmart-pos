@@ -241,9 +241,30 @@ void main() {
       expect(dayHasNoActivityYet(totals: t, billCount: 1), isFalse);
     });
 
-    test('a recorded closing counts as activity even at zero', () {
+    test('a zero closing record is no closing, so the morning stays neutral',
+        () {
+      // closingTake: a record with a zero split and a zero total is
+      // not a usable closing — the day is treated as unclosed, the
+      // same rule closedDays and the closing card use.
       final t = dayTotals(closings: [zeroClosing()]);
       expect(t.totalSale, 0.0);
+      expect(t.usedClosingRecord, isFalse);
+      expect(dayHasNoActivityYet(totals: t, billCount: 0), isTrue);
+    });
+
+    test('a recorded nonzero closing counts as activity', () {
+      final t = dayTotals(
+        closings: [
+          DailyClosingModel(
+            id: 'c1',
+            date: '2026-11-28',
+            total: 500,
+            cashAmount: 500,
+            onlineAmount: 0,
+            timestamp: '2026-11-28T18:00:00',
+          ),
+        ],
+      );
       expect(t.usedClosingRecord, isTrue);
       expect(dayHasNoActivityYet(totals: t, billCount: 0), isFalse);
     });

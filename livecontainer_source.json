@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.59",
+      "version": "2.7.60",
       "versionDate": "2026-12-05",
-      "versionDescription": "No red -100% on an empty morning (neutral comparison until the first bill), and history rows show the payouts behind the unbilled figures (cash out / online out with their components). Supersedes 2.7.58 before install. Everything in the 2.7.56 entry still applies.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.59/ssmartpos.ipa",
+      "versionDescription": "No red -100% on an empty morning (neutral comparison until the first bill), and history rows show the payouts behind the unbilled figures (cash out / online out with their components). Supersedes 2.7.59 before install (test expectation corrected, no app change).",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.60/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.60 Released!",
+      "identifier": "release-v2.7.60",
+      "caption": "SSmart POS v2.7.60 Update — No red -100% on an empty morning, and history rows show the payouts behind the unbilled figures. Supersedes 2.7.59 before install.",
+      "date": "2026-12-05",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.59 Released!",
       "identifier": "release-v2.7.59",

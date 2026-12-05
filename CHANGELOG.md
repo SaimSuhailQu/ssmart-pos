@@ -4,6 +4,17 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.60] — 2026-12-05
+
+### Same release, one test expectation corrected
+
+Version 2.7.59 is superseded before install: one new unit test
+expected a recorded all-zero closing to count as activity, but the
+codebase rule — a zero closing is not a usable closing, the day is
+treated as unclosed — is correct and unchanged. The test now
+asserts that rule, plus a nonzero closing counting as activity. No
+app code changed. Everything in the 2.7.59 entry still applies.
+
 ## [2.7.59] — 2026-12-05
 
 ### No red −100% on an empty morning
