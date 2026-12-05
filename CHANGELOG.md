@@ -4,6 +4,18 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.55] — 2026-12-05
+
+### Same release, one test fixture fixed
+
+Version 2.7.54 is superseded before install: its Android batch
+failed exactly one unit test — the Dec 4 copy-text fixture
+omitted the Rs. 12,900 recorded khata wasool, so the (correct)
+engine read the whole Rs. 18,000 counted take as unbilled sales
+and the expected 20,350 came out 33,250. The fixture is fixed;
+no app code changed. Everything in the 2.7.54 entry still
+applies.
+
 ## [2.7.54] — 2026-12-05
 
 ### Day-udhaar verification list, honest closing headline, wasool reconciliation

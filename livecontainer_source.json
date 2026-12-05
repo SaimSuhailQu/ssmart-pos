@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.54",
+      "version": "2.7.55",
       "versionDate": "2026-12-05",
-      "versionDescription": "Day-udhaar verification list (tap the hero's of-which-Udhaar line or a history row to see every entry behind the figure, summing exactly to it), Daily Closing headline now the unified Total Sale with the counted closing as its own breakdown plus till check, closing header date never clips, and history rows show the wasool reconciliation so the drawer total reads at a glance.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.54/ssmartpos.ipa",
+      "versionDescription": "Day-udhaar verification list (tap the hero's of-which-Udhaar line or a history row to see every entry behind the figure, summing exactly to it), Daily Closing headline now the unified Total Sale with the counted closing as its own breakdown plus till check, closing header date never clips, and history rows show the wasool reconciliation so the drawer total reads at a glance. Supersedes 2.7.54 before install (one test fixture fixed, no app change).",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.55/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.55 Released!",
+      "identifier": "release-v2.7.55",
+      "caption": "SSmart POS v2.7.55 Update — Same day-udhaar verification list, unified closing headline, and wasool reconciliation as 2.7.54, with one test fixture fixed. Supersedes 2.7.54 before install.",
+      "date": "2026-12-05",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.54 Released!",
       "identifier": "release-v2.7.54",

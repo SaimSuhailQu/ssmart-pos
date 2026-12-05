@@ -85,7 +85,18 @@ DashboardDayTotals _dec4Totals() {
         },
       ]),
     ],
-    khata: const [],
+    khata: [
+      // Recorded khata wasool: without it the whole 18,000 counted
+      // take would (correctly) read as unbilled sales.
+      KhataCashEntry(
+        customerId: 'c1',
+        key: 'w1',
+        type: 'PAYMENT',
+        amount: 12900,
+        paymentMethod: 'Cash',
+        timestamp: '2026-12-04T13:00:00',
+      ),
+    ],
     closings: [_closing(cash: 18000, online: 500)],
   );
 }
