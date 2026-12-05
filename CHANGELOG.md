@@ -4,6 +4,17 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.57] — 2026-12-05
+
+### Same release, release metadata fixed
+
+Version 2.7.56 is superseded before install: its tag commit did
+not bump livecontainer_source.json, so the iOS release guard
+refused the tag batch, and one new widget test was missing an
+import. The store file is bumped in this commit and the import is
+fixed; no app code changed. Everything in the 2.7.56 entry still
+applies.
+
 ## [2.7.56] — 2026-12-05
 
 ### Drive backup no longer blocked by one unreadable section
