@@ -101,6 +101,13 @@ class CashFlowEvent {
   /// before (the v2.7.28 khata-ledger day-1 attribution stands).
   final bool isSavedCash;
 
+  /// The stored `daily_cash_adjustments` push-id behind this event, for
+  /// [CashFlowKind.adjustment] events only. It lets the Daily Cash
+  /// screen offer an audit-preserving Undo for exactly this correction:
+  /// the undo posts an equal-and-opposite correction and never edits or
+  /// deletes the original record. Null for every other kind.
+  final String? adjustmentId;
+
   const CashFlowEvent({
     required this.kind,
     required this.day,
@@ -109,6 +116,7 @@ class CashFlowEvent {
     this.detail,
     this.timestamp,
     this.isSavedCash = false,
+    this.adjustmentId,
   });
 }
 
@@ -185,6 +193,44 @@ class DailyCashAdjustment {
     );
   }
 }
+
+/// The equal-and-opposite correction that undoes one saved drawer
+/// correction. It is a NEW record under `daily_cash_adjustments`, posted
+/// for the same day as the original: the original is never edited or
+/// deleted, so history always shows both. [amount] is always the
+/// negation of the original's amount.
+class UndoDrawerCorrection {
+  final DateTime day;
+  final double amount;
+  final String reason;
+
+  const UndoDrawerCorrection({
+    required this.day,
+    required this.amount,
+    required this.reason,
+  });
+}
+
+/// The reason stored on an undo correction, so the undo is traceable to
+/// the record it reverses in plain words.
+String undoCorrectionReason(String originalReason) {
+  final trimmed = originalReason.trim();
+  return 'Undo of: ${trimmed.isEmpty ? 'Drawer correction' : trimmed}';
+}
+
+/// Builds the undo for a correction of [originalAmount] saved with
+/// [originalReason] on [day]. Pure: the original's values are only read,
+/// never changed, and the returned correction nets the pair to zero.
+UndoDrawerCorrection undoCorrectionFor({
+  required DateTime day,
+  required double originalAmount,
+  required String originalReason,
+}) =>
+    UndoDrawerCorrection(
+      day: day,
+      amount: -originalAmount,
+      reason: undoCorrectionReason(originalReason),
+    );
 
 /// A pool transfer or owner draw (Phase 2): money moving BETWEEN the
 /// cash and online pools, or OUT of a pool to the owner. Stored under
@@ -1640,6 +1686,7 @@ List<CashFlowEvent> buildCashFlowEvents({
       label: a.reason.isEmpty ? 'Drawer correction' : a.reason,
       detail: cashFlowTimeLabel(a.timestamp),
       timestamp: AppDateUtils.parseDateTime(a.timestamp),
+      adjustmentId: a.id,
     ));
   }
   return events;

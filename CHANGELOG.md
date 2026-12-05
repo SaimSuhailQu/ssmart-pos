@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.68] - 2026-12-05
+
+### Added
+
+- **Undo for drawer corrections:** each correction in the Daily Cash "Drawer corrections" card now has an Undo button. Tapping it shows a confirm screen stating the exact opposite effect (direction, amount, day, reason, and the closing balance before and after), and on confirm posts an equal-and-opposite correction for the same day with reason "Undo of: \<original reason\>". The original record is never edited or deleted — both stay in history. Undoing an undo posts another opposite correction, restoring the original amount. A double tap cannot post the undo twice (the button disables while the undo write is in flight). Unit tests pin the undo spec (opposite amount, same day, undo reason, original untouched, pair nets to zero, undo-of-undo restores) and widget tests pin the confirm screen text and its confirm/go-back behavior. Phone only: the desktop lists corrections read-only (entered on the phone) and picks the undo correction up through sync; no desktop writer was added.
+
 ## [2.7.67] - 2026-12-05
 
 ### Fixed

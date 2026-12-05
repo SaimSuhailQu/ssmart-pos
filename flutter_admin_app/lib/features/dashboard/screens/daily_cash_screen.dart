@@ -39,6 +39,11 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
   Timer? _loadTimer;
   bool _loadTimedOut = false;
 
+  /// Correction push-ids with an undo write in flight (v2.7.68): their
+  /// Undo button stays disabled until the opposite correction lands, so
+  /// a double tap cannot post the undo twice.
+  final Set<String> _undoingAdjustmentIds = {};
+
   void _startLoadTimer() {
     _loadTimer?.cancel();
     _loadTimedOut = false;
@@ -886,6 +891,21 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                       fontSize: 13,
                     ),
                   ),
+                  if (e.adjustmentId != null) ...[
+                    const SizedBox(width: 4),
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        foregroundColor: GraphiteTheme.slate,
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
+                        minimumSize: const Size(0, 28),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: _undoingAdjustmentIds.contains(e.adjustmentId)
+                          ? null
+                          : () => _undoCorrection(s, e),
+                      child: const Text('Undo', style: TextStyle(fontSize: 12)),
+                    ),
+                  ],
                 ],
               ),
             );
@@ -893,6 +913,61 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
         ],
       ),
     );
+  }
+
+  /// Posts the equal-and-opposite correction that undoes one saved drawer
+  /// correction (v2.7.68). The original record is never edited or deleted:
+  /// the undo is a new record for the same day, and both stay in history.
+  /// Undoing an undo is allowed — it posts another opposite correction,
+  /// restoring the original amount.
+  Future<void> _undoCorrection(DailyCashSummary s, CashFlowEvent e) async {
+    final id = e.adjustmentId;
+    if (id == null) return;
+    final undo = undoCorrectionFor(
+      day: e.day,
+      originalAmount: e.amount,
+      originalReason: e.label,
+    );
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => UndoCorrectionConfirmDialog(
+        undo: undo,
+        currentClosingBalance: s.closingCashBalance,
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _undoingAdjustmentIds.add(id));
+    try {
+      await context.read<FirebaseService>().addDailyCashAdjustment(
+            day: undo.day,
+            amount: undo.amount,
+            reason: undo.reason,
+          );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Correction undone: ${undo.amount >= 0 ? 'Cash added' : 'Cash removed'} '
+            '${_money(undo.amount.abs())} on ${_dateLabel(undo.day)}. '
+            'The original stays in history.',
+          ),
+          backgroundColor: AppTheme.successGreen,
+        ),
+      );
+    } catch (err) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Could not undo the correction: $err. If the database rules have not been deployed yet, deploy database.rules.json first.',
+          ),
+          backgroundColor: AppTheme.errorRed,
+          duration: const Duration(seconds: 6),
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _undoingAdjustmentIds.remove(id));
+    }
   }
 
   Widget _buildDetailList(DailyCashSummary s) {
@@ -1641,6 +1716,61 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Confirm screen for undoing one drawer correction (v2.7.68). States the
+/// exact opposite effect before anything is written: the direction and
+/// amount of the new correction, its reason, that the original stays in
+/// history, and the closing balance for the day before and after the undo.
+/// Kept as a standalone widget so tests can pump it without the screen's
+/// Firebase stream.
+class UndoCorrectionConfirmDialog extends StatelessWidget {
+  final UndoDrawerCorrection undo;
+  final double currentClosingBalance;
+
+  const UndoCorrectionConfirmDialog({
+    super.key,
+    required this.undo,
+    required this.currentClosingBalance,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final adds = undo.amount >= 0;
+    final money = (double v) =>
+        AppDateUtils.formatCurrency(v, symbol: 'Rs.');
+    final after = currentClosingBalance + undo.amount;
+    return AlertDialog(
+      backgroundColor: AppTheme.surfaceDark,
+      title: const Text('Undo this correction?'),
+      content: Text(
+        'This posts the opposite correction: '
+        '${adds ? 'Cash added' : 'Cash removed'} '
+        '${money(undo.amount.abs())} on '
+        '${DateFormat('EEEE, d MMM yyyy').format(undo.day)}.\n\n'
+        'Reason: ${undo.reason}\n\n'
+        'The original stays in history.\n\n'
+        'Closing balance for this day: '
+        '${money(currentClosingBalance)} → ${money(after)}.\n\n'
+        'The undo applies to this day and carries forward into every '
+        'later day, like the original.',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context, false),
+          child: const Text('Go back'),
+        ),
+        ElevatedButton(
+          style: ElevatedButton.styleFrom(
+            backgroundColor: AppTheme.primaryCyan,
+            foregroundColor: Colors.black,
+          ),
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Post undo'),
+        ),
+      ],
     );
   }
 }

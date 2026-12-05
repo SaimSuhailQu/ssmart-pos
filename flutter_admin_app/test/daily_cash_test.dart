@@ -1674,4 +1674,118 @@ void main() {
       expect(accounting.todayCashOut, 0);
     });
   });
+
+  group('drawer correction undo (v2.7.68)', () {
+    const day = DateTime(2026, 12, 5);
+
+    test('undo posts an equal-and-opposite correction for the same day',
+        () {
+      final undo = undoCorrectionFor(
+        day: day,
+        originalAmount: -5960,
+        originalReason: 'Cash count 28,500, re-baseline to physical count',
+      );
+      expect(undo.day, day);
+      expect(undo.amount, 5960);
+      expect(
+        undo.reason,
+        'Undo of: Cash count 28,500, re-baseline to physical count',
+      );
+    });
+
+    test('undo of a cash-added correction removes the same amount', () {
+      final undo = undoCorrectionFor(
+        day: day,
+        originalAmount: 1000,
+        originalReason: 'Float',
+      );
+      expect(undo.amount, -1000);
+      expect(undo.reason, 'Undo of: Float');
+    });
+
+    test('empty original reason falls back to the default label', () {
+      final undo = undoCorrectionFor(
+        day: day,
+        originalAmount: -500,
+        originalReason: '  ',
+      );
+      expect(undo.reason, 'Undo of: Drawer correction');
+    });
+
+    test('the original record is left untouched by building its undo', () {
+      const original = DailyCashAdjustment(
+        id: 'adj-1',
+        amount: -5960,
+        reason: 'Cash count 28,500',
+        timestamp: '2026-12-05T12:00:00',
+      );
+      undoCorrectionFor(
+        day: day,
+        originalAmount: original.amount,
+        originalReason: original.reason,
+      );
+      expect(original.id, 'adj-1');
+      expect(original.amount, -5960);
+      expect(original.reason, 'Cash count 28,500');
+      expect(original.timestamp, '2026-12-05T12:00:00');
+    });
+
+    test('an original plus its undo nets to zero', () {
+      const originalAmount = -5960.0;
+      final undo = undoCorrectionFor(
+        day: day,
+        originalAmount: originalAmount,
+        originalReason: 'Re-baseline',
+      );
+      expect(originalAmount + undo.amount, 0);
+    });
+
+    test('undoing an undo restores the original amount', () {
+      const originalAmount = -5960.0;
+      final undo = undoCorrectionFor(
+        day: day,
+        originalAmount: originalAmount,
+        originalReason: 'Re-baseline',
+      );
+      final undoOfUndo = undoCorrectionFor(
+        day: day,
+        originalAmount: undo.amount,
+        originalReason: undo.reason,
+      );
+      expect(undoOfUndo.amount, originalAmount);
+      expect(
+        originalAmount + undo.amount + undoOfUndo.amount,
+        originalAmount,
+      );
+    });
+
+    test('adjustment events carry the stored correction id', () {
+      final events = buildCashFlowEvents(
+        sales: const [],
+        expenses: const [],
+        orders: const [],
+        khata: const [],
+        customerNames: const {},
+        adjustments: const [
+          DailyCashAdjustment(
+            id: 'adj-9',
+            amount: -5960,
+            reason: 'Cash count 28,500',
+            timestamp: '2026-12-05T12:00:00',
+          ),
+        ],
+      );
+      final adjustment =
+          events.singleWhere((e) => e.kind == CashFlowKind.adjustment);
+      expect(adjustment.adjustmentId, 'adj-9');
+      expect(adjustment.day, DateTime(2026, 12, 5));
+      expect(adjustment.label, 'Cash count 28,500');
+      // Every other kind carries no correction id.
+      for (final e in events) {
+        if (e.kind != CashFlowKind.adjustment) {
+          expect(e.adjustmentId, isNull);
+        }
+      }
+    });
+  });
 }
