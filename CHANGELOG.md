@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.67] - 2026-12-05
+
+### Fixed
+
+- **"Back up now" stops asking for Google sign-in every time:** the manual backup now tries the saved sign-in first (the same silent reuse automatic backups already used) and only prompts when the saved session or Drive grant is gone. A silent failure falls back quietly to prompting; the owner-account check, cancel handling, and Drive app-data scope authorization are unchanged. Restore flows and automatic backups are untouched. Five unit tests pin the fallback order (silent token used without prompting; null/empty/throwing silent token falls back; prompting failure propagates).
+
 ## [2.7.66] - 2026-12-05
 
 ### Fixed

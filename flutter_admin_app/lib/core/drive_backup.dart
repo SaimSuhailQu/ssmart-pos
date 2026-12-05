@@ -30,7 +30,9 @@ import 'package:ssmart_pos_admin/services/firebase_service.dart';
 /// saved (one-hour debounce), plus one run a day when the app is
 /// opened. Automatic runs NEVER prompt: they use only a Drive
 /// permission granted earlier, silently skipping when there is none,
-/// so the first manual backup is what switches auto-backup on. The
+/// so the first manual backup is what switches auto-backup on. Manual
+/// runs reuse the saved sign-in the same way, prompting only when the
+/// saved session or Drive grant is gone. The
 /// Google session is deliberately left signed in after a backup for
 /// exactly that silent reuse; signing out of the app stays driven by
 /// FirebaseAuth, and every attempt re-checks the owner account.
@@ -393,6 +395,35 @@ class DriveBackupService {
     return _driveAccessToken();
   }
 
+  /// Token for manual backups: prefer the saved sign-in from an
+  /// earlier backup (no prompt); fall back to prompting sign-in only
+  /// when the saved session or Drive grant is gone. A silent failure
+  /// never surfaces an error — it just means "prompt". The owner
+  /// check still applies on both paths: the silent path returns null
+  /// for a non-owner account, and the prompting path throws.
+  static Future<String> _manualAccessToken() =>
+      resolveManualAccessToken(
+        silentToken: _silentAccessToken,
+        interactiveToken: _driveAccessToken,
+      );
+
+  /// Resolves the manual-backup token: silent first, prompting
+  /// fallback. Injectable providers so the order is unit-testable
+  /// without the GoogleSignIn singleton.
+  @visibleForTesting
+  static Future<String> resolveManualAccessToken({
+    required Future<String?> Function() silentToken,
+    required Future<String> Function() interactiveToken,
+  }) async {
+    try {
+      final token = await silentToken();
+      if (token != null && token.isNotEmpty) return token;
+    } catch (_) {
+      // A silent failure just means "prompt" — never surface it.
+    }
+    return interactiveToken();
+  }
+
   /// Shared run: snapshot, authorize, upload, prune, record history.
   /// Returns null only when the silent path has no usable grant.
   static Future<DriveBackupResult?> _run(
@@ -421,8 +452,9 @@ class DriveBackupService {
         ? const <BackupChange>[]
         : diffManifests(previous.manifest, manifest);
 
-    final token =
-        silent ? await _silentAccessToken() : await _driveAccessToken();
+    final token = silent
+        ? await _silentAccessToken()
+        : await _manualAccessToken();
     if (token == null) return null;
 
     final payload = <String, dynamic>{

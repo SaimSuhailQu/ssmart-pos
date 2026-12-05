@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ssmart_pos_admin/core/backup_history.dart';
 import 'package:ssmart_pos_admin/core/drive_backup.dart';
 
 DriveBackupFile _file(String id, String createdTime) => DriveBackupFile(
@@ -33,6 +34,61 @@ void main() {
       final doomed =
           selectDriveFilesToDelete(_newestFirst(5), keepNewest: 2);
       expect(doomed.map((f) => f.id).toList(), ['f2', 'f3', 'f4']);
+    });
+  });
+
+  group('resolveManualAccessToken', () {
+    test('uses the silent token and never prompts when it exists', () async {
+      var prompted = false;
+      final token = await DriveBackupService.resolveManualAccessToken(
+        silentToken: () async => 'silent-token',
+        interactiveToken: () async {
+          prompted = true;
+          return 'prompted-token';
+        },
+      );
+      expect(token, 'silent-token');
+      expect(prompted, isFalse);
+    });
+
+    test('falls back to prompting when the silent token is null', () async {
+      var prompted = false;
+      final token = await DriveBackupService.resolveManualAccessToken(
+        silentToken: () async => null,
+        interactiveToken: () async {
+          prompted = true;
+          return 'prompted-token';
+        },
+      );
+      expect(token, 'prompted-token');
+      expect(prompted, isTrue);
+    });
+
+    test('falls back to prompting when the silent token is empty', () async {
+      final token = await DriveBackupService.resolveManualAccessToken(
+        silentToken: () async => '',
+        interactiveToken: () async => 'prompted-token',
+      );
+      expect(token, 'prompted-token');
+    });
+
+    test('a silent failure falls back quietly to prompting', () async {
+      final token = await DriveBackupService.resolveManualAccessToken(
+        silentToken: () async => throw StateError('no session'),
+        interactiveToken: () async => 'prompted-token',
+      );
+      expect(token, 'prompted-token');
+    });
+
+    test('a prompting failure propagates', () async {
+      await expectLater(
+        DriveBackupService.resolveManualAccessToken(
+          silentToken: () async => null,
+          interactiveToken: () async =>
+              throw const DriveBackupException('nope', code: 'x'),
+        ),
+        throwsA(isA<DriveBackupException>()),
+      );
     });
   });
 }
