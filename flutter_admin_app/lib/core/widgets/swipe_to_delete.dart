@@ -41,9 +41,9 @@ class SwipeToDelete extends StatelessWidget {
       direction:
           enabled ? DismissDirection.endToStart : DismissDirection.none,
       confirmDismiss: (_) async {
-        await Haptics.medium();
+        Haptics.fire(Haptics.medium());
         final deleted = await onDelete();
-        if (deleted) await Haptics.heavy();
+        if (deleted) Haptics.fire(Haptics.heavy());
         return deleted;
       },
       background: Container(

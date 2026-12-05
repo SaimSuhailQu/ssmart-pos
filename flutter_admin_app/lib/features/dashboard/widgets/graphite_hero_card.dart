@@ -123,8 +123,8 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
         widget.revenue > 0 ? GraphiteTheme.success : GraphiteTheme.slateDim;
     return Pressable(
       haptic: false,
-      onLongPress: () async {
-        await Haptics.medium();
+      onLongPress: () {
+        Haptics.fire(Haptics.medium());
         widget.onShowHistory();
       },
       child: Container(
@@ -309,8 +309,8 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                       child: GestureDetector(
                         onTap: widget.onShowUdhaar == null
                             ? null
-                            : () async {
-                                await Haptics.tap();
+                            : () {
+                                Haptics.fire(Haptics.tap());
                                 widget.onShowUdhaar!();
                               },
                         child: Text(

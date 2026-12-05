@@ -69,8 +69,8 @@ class HeaderStatusCluster extends StatelessWidget {
             final backup = backupSnapshot.data;
             return GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () async {
-                await Haptics.tap();
+              onTap: () {
+                Haptics.fire(Haptics.tap());
                 if (!context.mounted) return;
                 _showStatusSheet(context, service, status, backup);
               },
@@ -393,7 +393,7 @@ class HeaderStatusCluster extends StatelessWidget {
                 const SizedBox(height: 16),
                 GestureDetector(
                   onTap: () async {
-                    await Haptics.medium();
+                    Haptics.fire(Haptics.medium());
                     if (!sheetContext.mounted) return;
                     Navigator.of(sheetContext).pop();
                     if (!context.mounted) return;

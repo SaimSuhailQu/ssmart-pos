@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
@@ -70,6 +71,10 @@ class CustomersKhataScreen extends StatefulWidget {
 class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
+  // Keystroke filter updates wait for a typing pause (v2.7.81):
+  // re-filtering the full customer + ledger lists on every keystroke
+  // stuttered.
+  final Debouncer _searchDebouncer = Debouncer();
 
   /// Created once in initState and reused by the StreamBuilder:
   /// creating it in build() would resubscribe — and replay the whole
@@ -119,6 +124,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
 
   @override
   void dispose() {
+    _searchDebouncer.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -407,11 +413,15 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                         controller: _searchController,
                         placeholder: 'Search name, phone or quick khata...',
                         onChanged: (value) {
-                          setState(() {
-                            _searchQuery = value;
+                          _searchDebouncer(() {
+                            if (!mounted) return;
+                            setState(() {
+                              _searchQuery = value;
+                            });
                           });
                         },
                         onSuffixTap: () {
+                          _searchDebouncer.cancel();
                           _searchController.clear();
                           setState(() {
                             _searchQuery = '';

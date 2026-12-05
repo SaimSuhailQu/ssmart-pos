@@ -10,6 +10,7 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/currency_formatter.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
@@ -34,6 +35,9 @@ class CatalogScreen extends StatefulWidget {
 class _CatalogScreenState extends State<CatalogScreen> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
+  // Keystroke filter updates wait for a typing pause (v2.7.81):
+  // re-filtering the full catalog on every keystroke stuttered.
+  final Debouncer _searchDebouncer = Debouncer();
   String _selectedCategory = 'All';
 
   /// When true, the list shows only out-of-stock & low-stock items.
@@ -83,6 +87,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   @override
   void dispose() {
+    _searchDebouncer.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -298,6 +303,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                               IconButton(
                                 icon: const Icon(CupertinoIcons.xmark_circle_fill, color: AppTheme.textSecondary, size: 18),
                                 onPressed: () {
+                                  _searchDebouncer.cancel();
                                   _searchController.clear();
                                   setState(() => _searchQuery = '');
                                 },
@@ -313,6 +319,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                                   builder: (ctx) => const BarcodeScannerSheet(),
                                 );
                                 if (scanned != null && scanned.isNotEmpty) {
+                                  _searchDebouncer.cancel();
                                   _searchController.text = scanned;
                                   setState(() => _searchQuery = scanned);
                                 }
@@ -321,7 +328,11 @@ class _CatalogScreenState extends State<CatalogScreen> {
                           ],
                         ),
                       ),
-                      onChanged: (val) => setState(() => _searchQuery = val),
+                      onChanged: (val) => _searchDebouncer(
+                        () {
+                          if (mounted) setState(() => _searchQuery = val);
+                        },
+                      ),
                     ),
                     const SizedBox(height: AppTheme.spacingS),
 
@@ -1470,7 +1481,7 @@ class _StockStepperState extends State<_StockStepper> {
     final next = widget.product.stock + _pending + delta;
     if (next < 0) return;
     setState(() => _pending += delta);
-    await Haptics.tap();
+    Haptics.fire(Haptics.tap());
     try {
       final p = widget.product;
       await context.read<FirebaseService>().saveProduct(

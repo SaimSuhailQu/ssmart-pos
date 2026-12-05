@@ -11,6 +11,18 @@ import 'package:flutter/services.dart';
 class Haptics {
   Haptics._();
 
+  /// Fire-and-forget: request the haptic and NEVER wait for the
+  /// platform channel to answer, and swallow channel errors. A slow
+  /// haptic tick on the device must never stall the tap, sheet, save,
+  /// or navigation that follows it (v2.7.81: every `await Haptics.*`
+  /// that gated a visible action was a stall — the tick is still
+  /// requested, only the wait is gone). The haptic vocabulary below
+  /// keeps returning Futures for callers that sequence knocks; every
+  /// UI call site goes through [fire].
+  static void fire(Future<void> haptic) {
+    haptic.then((_) {}, onError: (_) {});
+  }
+
   static Future<void> tap() => HapticFeedback.lightImpact();
   static Future<void> medium() => HapticFeedback.mediumImpact();
   static Future<void> heavy() => HapticFeedback.heavyImpact();

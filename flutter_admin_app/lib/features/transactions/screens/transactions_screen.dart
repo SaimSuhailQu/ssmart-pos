@@ -5,6 +5,7 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/receipt_printer_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
@@ -33,6 +34,9 @@ class TransactionsScreen extends StatefulWidget {
 class _TransactionsScreenState extends State<TransactionsScreen> {
   final _searchController = TextEditingController();
   String _searchQuery = '';
+  // Keystroke filter updates wait for a typing pause (v2.7.81):
+  // re-filtering the full sales list on every keystroke stuttered.
+  final Debouncer _searchDebouncer = Debouncer();
   String _selectedFilter = 'All';
 
   /// Client-side paging for the 'All' list (mirrors the desktop 50/page):
@@ -122,6 +126,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
 
   @override
   void dispose() {
+    _searchDebouncer.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -221,6 +226,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                         ? IconButton(
                             icon: const Icon(CupertinoIcons.xmark_circle_fill),
                             onPressed: () {
+                              _searchDebouncer.cancel();
                               _searchController.clear();
                               setState(() {
                                 _searchQuery = '';
@@ -230,9 +236,12 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
                         : null,
                   ),
                   onChanged: (value) {
-                    setState(() {
-                      _searchQuery = value;
-                      _visibleCount = _pageSize;
+                    _searchDebouncer(() {
+                      if (!mounted) return;
+                      setState(() {
+                        _searchQuery = value;
+                        _visibleCount = _pageSize;
+                      });
                     });
                   },
                 ),

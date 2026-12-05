@@ -162,7 +162,7 @@ class _ItemsToBringScreenState extends State<ItemsToBringScreen> {
                       return;
                     }
                     Navigator.pop(ctx);
-                    await Haptics.success();
+                    Haptics.fire(Haptics.success());
                     if (!context.mounted) return;
                     await context.read<FirebaseService>().saveItemToBring(
                       id: existing?.id,
@@ -203,7 +203,7 @@ class _ItemsToBringScreenState extends State<ItemsToBringScreen> {
             style: ElevatedButton.styleFrom(backgroundColor: GraphiteTheme.errorRed),
             onPressed: () async {
               Navigator.pop(ctx);
-              await Haptics.heavy();
+              Haptics.fire(Haptics.heavy());
               if (!context.mounted) return;
               await context.read<FirebaseService>().deleteItemToBring(item.id);
             },
@@ -337,7 +337,7 @@ class _ItemsToBringScreenState extends State<ItemsToBringScreen> {
                           return _ItemToBringCard(
                             item: item,
                             onToggle: (val) async {
-                              await Haptics.tap();
+                              Haptics.fire(Haptics.tap());
                               await firebaseService.toggleItemBrought(item.id, val);
                             },
                             onEdit: () => _showAddOrEditDialog(context, item),
@@ -471,8 +471,8 @@ class _ItemsToBringScreenState extends State<ItemsToBringScreen> {
     required VoidCallback onTap,
   }) {
     return GestureDetector(
-      onTap: () async {
-        await Haptics.tap();
+      onTap: () {
+        Haptics.fire(Haptics.tap());
         onTap();
       },
       child: Container(

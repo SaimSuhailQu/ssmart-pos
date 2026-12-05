@@ -5,6 +5,7 @@ import 'package:ssmart_pos_admin/core/backup_trigger_bus.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/khata_stream_builders.dart';
 import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_utils.dart' as vendor_utils;
@@ -753,71 +754,100 @@ class FirebaseService {
     });
   }
 
+  /// Combines a data `onValue` stream with a tombstone `onValue`
+  /// stream, caching the latest tombstone value (v2.7.81). The khata
+  /// streams used to run `await deletedRef.get()` inside `asyncMap`
+  /// on EVERY data event, so each emission waited on a network
+  /// round-trip before the screen could show it. Now both sides are
+  /// listeners: a data event emits at once from the cached
+  /// tombstones, and a tombstone event re-emits the current data
+  /// with the new filter. Until the first tombstone event arrives
+  /// the build runs with a null tombstone value, which the builders
+  /// treat as "no tombstones" — the same degrade the old per-event
+  /// fetch fallback produced. A tombstone-listener error degrades
+  /// the same way and re-emits; a data-stream error emits [empty].
+  /// Row building is pure (see khata_stream_builders.dart); this
+  /// only wires the two listeners and their lifecycle.
+  Stream<T> _streamWithCachedTombstones<T>({
+    required DatabaseReference dataRef,
+    required DatabaseReference deletedRef,
+    required T Function(dynamic data, dynamic deletedValue) build,
+    required T Function() empty,
+    required String errorLabel,
+  }) {
+    late final StreamController<T> controller;
+    StreamSubscription<DatabaseEvent>? dataSub;
+    StreamSubscription<DatabaseEvent>? deletedSub;
+    dynamic latestData;
+    var hasData = false;
+    dynamic latestDeleted;
+    var hasDeleted = false;
+
+    void emit() {
+      if (!hasData || controller.isClosed) return;
+      try {
+        controller.add(build(latestData, hasDeleted ? latestDeleted : null));
+      } catch (e) {
+        print('$errorLabel build error: $e');
+        if (!controller.isClosed) controller.add(empty());
+      }
+    }
+
+    controller = StreamController<T>(
+      onListen: () {
+        dataSub = dataRef.onValue.listen(
+          (event) {
+            latestData = event.snapshot.value;
+            hasData = true;
+            emit();
+          },
+          onError: (Object e) {
+            print('Error in $errorLabel: $e');
+            if (!controller.isClosed) controller.add(empty());
+          },
+        );
+        deletedSub = deletedRef.onValue.listen(
+          (event) {
+            latestDeleted = event.snapshot.value;
+            hasDeleted = true;
+            emit();
+          },
+          onError: (Object e) {
+            print('Error fetching deleted khata entries: $e');
+            hasDeleted = false;
+            latestDeleted = null;
+            emit();
+          },
+        );
+      },
+      onCancel: () async {
+        await dataSub?.cancel();
+        await deletedSub?.cancel();
+      },
+    );
+    return controller.stream;
+  }
+
   /// Get real-time stream of audit entries for a specific customer's khata
   Stream<List<Map<String, dynamic>>> getCustomerKhataStream(String customerId) {
     final khataRef = _database.ref(FirebasePaths.khataByCustomer(customerId));
-    final deletedRef = _database.ref(FirebasePaths.deletedKhataEntriesByCustomer(customerId));
+    final deletedRef =
+        _database.ref(FirebasePaths.deletedKhataEntriesByCustomer(customerId));
 
-    // Combine stream with deleted keys check to prevent resurrection
-    return khataRef.onValue.asyncMap((event) async {
-      final data = event.snapshot.value;
-      if (data == null) return <Map<String, dynamic>>[];
-
-      // Fetch tombstones for this customer
-      final Set<String> deletedKeys = {};
-      try {
-        final delSnap = await deletedRef.get();
-        if (delSnap.exists && delSnap.value != null) {
-          final delVal = delSnap.value;
-          if (delVal is Map) {
-            delVal.forEach((k, v) {
-              if (v == true || v != null) deletedKeys.add(k.toString());
-            });
-          }
-        }
-      } catch (e) {
-        print('Error fetching deleted khata entries: $e');
-      }
-
-      final Map<String, Map<String, dynamic>> uniqueMap = {};
-      void addIfValid(String rawKey, dynamic item) {
-        if (item is! Map) return;
-        final entry = Map<String, dynamic>.from(item);
-        final String rawK = rawKey;
-        final String syncId = entry['sync_id']?.toString() ?? '';
-        final String id = entry['id']?.toString() ?? '';
-        final String entryKey = syncId.isNotEmpty ? syncId : (id.isNotEmpty ? id : rawK);
-
-        // Filter out if marked deleted in tombstone
-        if (deletedKeys.contains(rawK) || 
-            (syncId.isNotEmpty && deletedKeys.contains(syncId)) ||
-            (id.isNotEmpty && deletedKeys.contains(id))) {
-          return;
-        }
-
-        entry['key'] = entryKey;
-        entry['raw_key'] = rawK;
-        uniqueMap[entryKey] = entry;
-      }
-
-      if (data is Map) {
-        data.forEach((k, v) => addIfValid(k.toString(), v));
-      } else if (data is List) {
-        for (int i = 0; i < data.length; i++) {
-          addIfValid(i.toString(), data[i]);
-        }
-      }
-      final list = uniqueMap.values.toList();
-      list.sort((a, b) {
-        final tA = a['timestamp']?.toString() ?? '';
-        final tB = b['timestamp']?.toString() ?? '';
-        return tB.compareTo(tA);
-      });
-      return list;
-    }).handleError((err) {
-      print('Error in customer khata stream: $err');
-      return <Map<String, dynamic>>[];
-    });
+    // Combine stream with deleted keys check to prevent resurrection.
+    // Tombstones ride a cached listener (see
+    // _streamWithCachedTombstones): a khata snapshot never waits on a
+    // per-event `.get()` round-trip before the screen can show it.
+    return _streamWithCachedTombstones<List<Map<String, dynamic>>>(
+      dataRef: khataRef,
+      deletedRef: deletedRef,
+      errorLabel: 'customer khata stream',
+      empty: () => <Map<String, dynamic>>[],
+      build: (data, deletedValue) => customerKhataEntriesFromData(
+        data,
+        deletedKeysFromValue(deletedValue),
+      ),
+    );
   }
 
   /// Real-time stream of EVERY khata entry across all customers, for the
@@ -828,79 +858,19 @@ class FirebaseService {
     final khataRef = _database.ref(FirebasePaths.khata);
     final deletedRef = _database.ref(FirebasePaths.deletedKhataEntries);
 
-    return khataRef.onValue.asyncMap((event) async {
-      final data = event.snapshot.value;
-      if (data == null) return <KhataCashEntry>[];
-
-      // Tombstones for all customers, fetched once per event.
-      final Map<String, Set<String>> deletedByCustomer = {};
-      try {
-        final delSnap = await deletedRef.get();
-        if (delSnap.exists && delSnap.value is Map) {
-          (delSnap.value as Map).forEach((custKey, v) {
-            if (v is Map) {
-              final keys = <String>{};
-              v.forEach((k, val) {
-                if (val == true || val != null) keys.add(k.toString());
-              });
-              deletedByCustomer[custKey.toString()] = keys;
-            }
-          });
-        }
-      } catch (e) {
-        print('Error fetching deleted khata entries: $e');
-      }
-
-      final entries = <KhataCashEntry>[];
-      final seen = <String>{};
-
-      void addCustomerEntries(String customerId, dynamic node) {
-        final deleted = deletedByCustomer[customerId] ?? const <String>{};
-        void addIfValid(String rawKey, dynamic item) {
-          if (item is! Map) return;
-          final entry = Map<String, dynamic>.from(item);
-          final syncId = entry['sync_id']?.toString() ?? '';
-          final id = entry['id']?.toString() ?? '';
-          final entryKey =
-              syncId.isNotEmpty ? syncId : (id.isNotEmpty ? id : rawKey);
-          if (deleted.contains(rawKey) ||
-              (syncId.isNotEmpty && deleted.contains(syncId)) ||
-              (id.isNotEmpty && deleted.contains(id))) {
-            return;
-          }
-          if (!seen.add('$customerId::$entryKey')) return;
-          final rawAmount = entry['amount'];
-          entries.add(KhataCashEntry(
-            customerId: customerId,
-            key: entryKey,
-            type: entry['type']?.toString() ?? 'LOAN',
-            amount: rawAmount is num
-                ? rawAmount.toDouble()
-                : (double.tryParse(rawAmount?.toString() ?? '') ?? 0.0),
-            paymentMethod: entry['payment_method']?.toString() ?? 'Cash',
-            timestamp: entry['timestamp']?.toString() ?? '',
-            saleId: entry['sale_id'],
-            quickName: entry['quick_name']?.toString() ?? '',
-          ));
-        }
-
-        if (node is Map) {
-          node.forEach((k, v) => addIfValid(k.toString(), v));
-        } else if (node is List) {
-          for (var i = 0; i < node.length; i++) {
-            addIfValid(i.toString(), node[i]);
-          }
-        }
-      }
-
-      if (data is Map) {
-        data.forEach((k, v) => addCustomerEntries(k.toString(), v));
-      }
-      return entries;
-    }).handleError((err) {
-      print('Error in all-khata stream: $err');
-      return <KhataCashEntry>[];
-    });
+    // Tombstones ride a cached listener (see
+    // _streamWithCachedTombstones): a khata snapshot never waits on a
+    // per-event `.get()` round-trip before the dashboard can recompute.
+    return _streamWithCachedTombstones<List<KhataCashEntry>>(
+      dataRef: khataRef,
+      deletedRef: deletedRef,
+      errorLabel: 'all-khata stream',
+      empty: () => <KhataCashEntry>[],
+      build: (data, deletedValue) => allKhataEntriesFromData(
+        data,
+        deletedByCustomerFromValue(deletedValue),
+      ),
+    );
   }
 
   /// True when [key] is a quick-khata ledger key with NO customer record
@@ -928,82 +898,19 @@ class FirebaseService {
     final khataRef = _database.ref(FirebasePaths.khata);
     final deletedRef = _database.ref(FirebasePaths.deletedKhataEntries);
 
-    return khataRef.onValue.asyncMap((event) async {
-      final data = event.snapshot.value;
-      if (data is! Map) return <QuickKhataLedger>[];
-
-      final Map<String, Set<String>> deletedByCustomer = {};
-      try {
-        final delSnap = await deletedRef.get();
-        if (delSnap.exists && delSnap.value is Map) {
-          (delSnap.value as Map).forEach((custKey, v) {
-            if (v is Map) {
-              final keys = <String>{};
-              v.forEach((k, val) {
-                if (val == true || val != null) keys.add(k.toString());
-              });
-              deletedByCustomer[custKey.toString()] = keys;
-            }
-          });
-        }
-      } catch (_) {
-        // Degrades to "no tombstones", like the other khata streams.
-      }
-
-      final ledgers = <QuickKhataLedger>[];
-      data.forEach((rawKey, node) {
-        final key = rawKey.toString();
-        if (!QuickKhata.isQuickKey(key)) return;
-        if (node is! Map && node is! List) return;
-
-        final deleted = deletedByCustomer[key] ?? const <String>{};
-        final kept = <String, Map<String, dynamic>>{};
-        String lastTs = '';
-
-        void addEntry(String entryRawKey, dynamic item) {
-          if (item is! Map) return;
-          final e = Map<String, dynamic>.from(item);
-          final syncId = e['sync_id']?.toString() ?? '';
-          final id = e['id']?.toString() ?? '';
-          if (deleted.contains(entryRawKey) ||
-              (syncId.isNotEmpty && deleted.contains(syncId)) ||
-              (id.isNotEmpty && deleted.contains(id))) {
-            return;
-          }
-          kept[entryRawKey] = e;
-          final ts = e['timestamp']?.toString() ?? '';
-          if (ts.compareTo(lastTs) > 0) lastTs = ts;
-        }
-
-        if (node is Map) {
-          node.forEach((k, v) => addEntry(k.toString(), v));
-        } else if (node is List) {
-          for (var i = 0; i < node.length; i++) {
-            addEntry(i.toString(), node[i]);
-          }
-        }
-        if (kept.isEmpty) return;
-        // The display name comes from the newest entry carrying a
-        // usable quick_name; the 'Customer' fallback stamped by a
-        // bill picked from a nameless stray row is ignored, so a
-        // poisoned newest entry repairs to the older real name
-        // (Ramzan) with no data touched.
-        final displayName =
-            QuickKhata.displayNameFromEntries(kept.values);
-        ledgers.add(QuickKhataLedger(
-          key: key,
-          displayName: displayName.isNotEmpty ? displayName : 'Quick khata',
-          balance: khataBalanceFromEntries(kept),
-          entryCount: kept.length,
-          lastTimestamp: lastTs,
-        ));
-      });
-      ledgers.sort((a, b) => b.lastTimestamp.compareTo(a.lastTimestamp));
-      return ledgers;
-    }).handleError((err) {
-      print('Error in quick khata stream: $err');
-      return <QuickKhataLedger>[];
-    });
+    // Tombstones ride a cached listener (see
+    // _streamWithCachedTombstones): a khata snapshot never waits on a
+    // per-event `.get()` round-trip before the ledgers can show.
+    return _streamWithCachedTombstones<List<QuickKhataLedger>>(
+      dataRef: khataRef,
+      deletedRef: deletedRef,
+      errorLabel: 'quick khata stream',
+      empty: () => <QuickKhataLedger>[],
+      build: (data, deletedValue) => quickKhataLedgersFromData(
+        data,
+        deletedByCustomerFromValue(deletedValue),
+      ),
+    );
   }
 
   /// Promote a quick ledger to a full customer, safely: the history is

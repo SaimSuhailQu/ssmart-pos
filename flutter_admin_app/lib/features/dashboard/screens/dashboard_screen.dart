@@ -10,6 +10,7 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/header_title_geometry.dart';
+import 'package:ssmart_pos_admin/core/utils/identity_memo.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/header_status_cluster.dart';
 import 'package:ssmart_pos_admin/core/widgets/demo_mode_banner.dart';
@@ -115,6 +116,15 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// entries, closing records) for the five plain numbers: one
   /// instance, created once, same reason as above.
   late final Stream<DashboardInputs> _dashboardInputsStream;
+
+  /// Memoized dashboard derivations (v2.7.81): the hero, chart,
+  /// history, and udhaar figures run the unified day engine ~50 times
+  /// over the full sales/khata/orders lists. They used to recompute on
+  /// EVERY build of this subtree — including header taps and scroll
+  /// state changes with unchanged snapshot data. Keyed by the list
+  /// instances plus the calendar day and hour, so a new emission
+  /// recomputes and any other rebuild reuses the same figures.
+  final _metricsMemo = IdentityMemo<_DashboardBundle>();
 
   /// The PKT business day the screen is currently showing, and the
   /// timer that fires at the next PKT midnight. A session left open
@@ -246,7 +256,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           .timeout(const Duration(seconds: 4));
       _salesStream = firebaseService.getDashboardSalesStream();
       _pktBusinessDay = pktBusinessDay(DateTime.now().toUtc());
-      await Haptics.success();
+      Haptics.fire(Haptics.success());
       if (mounted) setState(() => _refreshCycle++);
     } catch (_) {
       // Stream timeout or network fallback, state remains stable
@@ -442,7 +452,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           CupertinoDialogAction(
             isDestructiveAction: true,
             onPressed: () async {
-              await Haptics.medium();
+              Haptics.fire(Haptics.medium());
               if (!context.mounted) return;
               final auth = context.read<AuthService>();
               Navigator.pop(context);
@@ -452,6 +462,97 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
         ],
       ),
+    );
+  }
+
+  /// Every dashboard figure derived from the snapshot lists, computed
+  /// once per snapshot identity (v2.7.81). The day engine buckets by
+  /// calendar day and [_dayStats] by hour, so the memo key carries the
+  /// day bucket plus the hour: same lists + same day + same hour means
+  /// byte-identical figures, and any new emission or hour rollover
+  /// recomputes. No figure changes — only repeated work is skipped.
+  _DashboardBundle _dashboardBundle(
+    List<Sale> allSales,
+    DashboardInputs inputs,
+    DateTime now,
+  ) {
+    final today = DateTime(now.year, now.month, now.day);
+    final yesterday = today.subtract(const Duration(days: 1));
+    return _metricsMemo.get(
+      <Object?>[
+        allSales,
+        inputs.expenses,
+        inputs.orders,
+        inputs.khata,
+        inputs.closings,
+        today,
+        now.hour,
+      ],
+      () {
+        // The chart rows and the week summary line read the SAME
+        // unified day engine as the hero (weeklyChartRevenue /
+        // weekSummaryLine), never the sales-only DashboardMetrics
+        // summation, so the LAST 7 DAYS total includes unbilled
+        // closing sales exactly as the hero does.
+        final weeklyRevenue = weeklyChartRevenue(
+          now: now,
+          sales: allSales,
+          expenses: inputs.expenses,
+          orders: inputs.orders,
+          khata: inputs.khata,
+          closings: inputs.closings,
+          days: AppConstants.chartDaysHistory,
+        );
+        final weekSummary = weekSummaryLine(
+          allSales,
+          now,
+          expenses: inputs.expenses,
+          orders: inputs.orders,
+          khata: inputs.khata,
+          closings: inputs.closings,
+        );
+        // Computed here, where the inputs live, alongside the day
+        // totals — the history itself only opens on a hero long-press.
+        final historyRows = totalSaleHistory(
+          now: now,
+          sales: allSales,
+          expenses: inputs.expenses,
+          orders: inputs.orders,
+          khata: inputs.khata,
+          closings: inputs.closings,
+        );
+        // The hero's "of which Udhaar" verification list: the same
+        // computation as the hero figure, built once here so the tap
+        // target and the line can never disagree.
+        return _DashboardBundle(
+          todaysMetrics: DashboardMetrics.todayFromSales(allSales),
+          weeklyRevenue: weeklyRevenue,
+          weekSummary: weekSummary,
+          dayStats: _dayStats(allSales),
+          todayTotals: dashboardDayTotals(
+            day: today,
+            sales: allSales,
+            expenses: inputs.expenses,
+            orders: inputs.orders,
+            khata: inputs.khata,
+            closings: inputs.closings,
+          ),
+          yesterdayTotals: dashboardDayTotals(
+            day: yesterday,
+            sales: allSales,
+            expenses: inputs.expenses,
+            orders: inputs.orders,
+            khata: inputs.khata,
+            closings: inputs.closings,
+          ),
+          historyRows: historyRows,
+          todayUdhaarBreakdown: dayUdhaarBreakdown(
+            day: today,
+            sales: allSales,
+            khata: inputs.khata,
+          ),
+        );
+      },
     );
   }
 
@@ -517,7 +618,7 @@ class _DashboardScreenState extends State<DashboardScreen>
         '✅ *Generated via SS MART Admin Mobile*';
 
     await Clipboard.setData(ClipboardData(text: text));
-    await Haptics.success();
+    Haptics.fire(Haptics.success());
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(
@@ -614,81 +715,24 @@ class _DashboardScreenState extends State<DashboardScreen>
                       }
                       final inputs = inputsSnapshot.data!;
                       final now = DateTime.now();
-                      final todaysMetrics =
-                          DashboardMetrics.todayFromSales(allSales);
-                      // The chart rows and the week summary line read
-                      // the SAME unified day engine as the hero
-                      // (weeklyChartRevenue / weekSummaryLine), never
-                      // the sales-only DashboardMetrics summation, so
-                      // the LAST 7 DAYS total includes unbilled
-                      // closing sales exactly as the hero does.
-                      final weeklyRevenue = weeklyChartRevenue(
-                        now: now,
-                        sales: allSales,
-                        expenses: inputs.expenses,
-                        orders: inputs.orders,
-                        khata: inputs.khata,
-                        closings: inputs.closings,
-                        days: AppConstants.chartDaysHistory,
-                      );
-                      final weekSummary = weekSummaryLine(
+                      // One memoized pass over the full lists (see
+                      // _metricsMemo): every figure below derives from
+                      // the same snapshot data, so an unchanged
+                      // snapshot never recomputes on rebuild.
+                      final bundle = _dashboardBundle(
                         allSales,
+                        inputs,
                         now,
-                        expenses: inputs.expenses,
-                        orders: inputs.orders,
-                        khata: inputs.khata,
-                        closings: inputs.closings,
-                      );
-                      final dayStats = _dayStats(allSales);
-                      final today = DateTime(now.year, now.month, now.day);
-                      final yesterday = today.subtract(
-                        const Duration(days: 1),
-                      );
-                      final todayTotals = dashboardDayTotals(
-                        day: today,
-                        sales: allSales,
-                        expenses: inputs.expenses,
-                        orders: inputs.orders,
-                        khata: inputs.khata,
-                        closings: inputs.closings,
-                      );
-                      final yesterdayTotals = dashboardDayTotals(
-                        day: yesterday,
-                        sales: allSales,
-                        expenses: inputs.expenses,
-                        orders: inputs.orders,
-                        khata: inputs.khata,
-                        closings: inputs.closings,
-                      );
-                      // Computed here, where the inputs live, alongside
-                      // the day totals — the history itself only opens
-                      // on a hero long-press.
-                      final historyRows = totalSaleHistory(
-                        now: now,
-                        sales: allSales,
-                        expenses: inputs.expenses,
-                        orders: inputs.orders,
-                        khata: inputs.khata,
-                        closings: inputs.closings,
-                      );
-                      // The hero's "of which Udhaar" verification list:
-                      // the same computation as the hero figure, built
-                      // once here so the tap target and the line can
-                      // never disagree.
-                      final todayUdhaarBreakdown = dayUdhaarBreakdown(
-                        day: today,
-                        sales: allSales,
-                        khata: inputs.khata,
                       );
                       return _buildDashboardContent(
-                        todaysMetrics: todaysMetrics,
-                        weeklyRevenue: weeklyRevenue,
-                        weekSummary: weekSummary,
-                        hourlyRevenue: dayStats.hourly,
-                        todayTotals: todayTotals,
-                        yesterdayTotals: yesterdayTotals,
-                        historyRows: historyRows,
-                        todayUdhaarBreakdown: todayUdhaarBreakdown,
+                        todaysMetrics: bundle.todaysMetrics,
+                        weeklyRevenue: bundle.weeklyRevenue,
+                        weekSummary: bundle.weekSummary,
+                        hourlyRevenue: bundle.dayStats.hourly,
+                        todayTotals: bundle.todayTotals,
+                        yesterdayTotals: bundle.yesterdayTotals,
+                        historyRows: bundle.historyRows,
+                        todayUdhaarBreakdown: bundle.todayUdhaarBreakdown,
                       );
                     },
                   );
@@ -814,8 +858,8 @@ class _DashboardScreenState extends State<DashboardScreen>
           color: GraphiteTheme.platinumLight,
         ),
         offset: const Offset(0, 50),
-        onSelected: (value) async {
-          await Haptics.tap();
+        onSelected: (value) {
+          Haptics.fire(Haptics.tap());
           if (!context.mounted) return;
           if (value == 'settings') {
             _go(const SettingsScreen());
@@ -918,8 +962,8 @@ class _DashboardScreenState extends State<DashboardScreen>
       constraints: const BoxConstraints(minWidth: 40, minHeight: 48),
       icon: Icon(icon, color: GraphiteTheme.platinumLight),
       tooltip: tooltip,
-      onPressed: () async {
-        await Haptics.tap();
+      onPressed: () {
+        Haptics.fire(Haptics.tap());
         onTap();
       },
     );
@@ -1022,8 +1066,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                 final itemsSummary = extraCount > 0 ? '$firstThree +$extraCount more' : firstThree;
 
                 return GestureDetector(
-                  onTap: () async {
-                    await Haptics.tap();
+                  onTap: () {
+                    Haptics.fire(Haptics.tap());
                     _go(const ItemsToBringScreen());
                   },
                   child: Container(
@@ -1412,8 +1456,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                     ),
                   ),
                   GestureDetector(
-                    onTap: () async {
-                      await Haptics.medium();
+                    onTap: () {
+                      Haptics.fire(Haptics.medium());
                       _copyDailySummary(totals);
                     },
                     child: Container(
@@ -1605,8 +1649,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     VoidCallback onTap,
   ) {
     return GestureDetector(
-      onTap: () async {
-        await Haptics.tap();
+      onTap: () {
+        Haptics.fire(Haptics.tap());
         onTap();
       },
       child: Container(
@@ -1730,7 +1774,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   Future<void> _goCheckoutFromDock() async {
-    await Haptics.medium();
+    Haptics.fire(Haptics.medium());
     if (mounted) _go(const MobileCheckoutScreen());
   }
 
@@ -1811,8 +1855,8 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
             const SizedBox(height: AppTheme.spacingL),
             GestureDetector(
-              onTap: () async {
-                await Haptics.medium();
+              onTap: () {
+                Haptics.fire(Haptics.medium());
                 _handleRefresh();
               },
               child: Container(
@@ -1877,4 +1921,30 @@ class _DashboardScreenState extends State<DashboardScreen>
     ];
     return mo[m - 1];
   }
+}
+
+/// The dashboard's derived figures for one snapshot identity: every
+/// number the dashboard content reads, computed together so a
+/// memoized bundle can never show a hero from one snapshot and a
+/// chart from another.
+class _DashboardBundle {
+  final DashboardMetrics todaysMetrics;
+  final List<DailyRevenue> weeklyRevenue;
+  final String weekSummary;
+  final ({double yesterday, List<double> hourly}) dayStats;
+  final DashboardDayTotals todayTotals;
+  final DashboardDayTotals yesterdayTotals;
+  final List<TotalSaleHistoryRow> historyRows;
+  final DayUdhaarBreakdown todayUdhaarBreakdown;
+
+  const _DashboardBundle({
+    required this.todaysMetrics,
+    required this.weeklyRevenue,
+    required this.weekSummary,
+    required this.dayStats,
+    required this.todayTotals,
+    required this.yesterdayTotals,
+    required this.historyRows,
+    required this.todayUdhaarBreakdown,
+  });
 }

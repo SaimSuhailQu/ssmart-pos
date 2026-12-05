@@ -7,6 +7,7 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/admin_password_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_delete_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
@@ -32,8 +33,12 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
   final TextEditingController _poSearchController = TextEditingController();
   final TextEditingController _vendorSearchController = TextEditingController();
   String _poSearchQuery = '';
+  // Keystroke filter updates wait for a typing pause (v2.7.81):
+  // re-filtering the full PO list on every keystroke stuttered.
+  final Debouncer _poSearchDebouncer = Debouncer();
   String _poFilter = 'ALL'; // ALL, PENDING, RECEIVED, PAYABLE, PAID
   String _vendorSearchQuery = '';
+  final Debouncer _vendorSearchDebouncer = Debouncer();
   String _selectedCategory = 'ALL';
 
   final List<String> _vendorCategories = [
@@ -63,6 +68,8 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
 
   @override
   void dispose() {
+    _poSearchDebouncer.cancel();
+    _vendorSearchDebouncer.cancel();
     _tabController.dispose();
     _poSearchController.dispose();
     _vendorSearchController.dispose();
@@ -287,6 +294,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                         ? IconButton(
                             icon: const Icon(CupertinoIcons.clear_circled_solid, size: 18, color: Colors.white54),
                             onPressed: () {
+                              _poSearchDebouncer.cancel();
                               _poSearchController.clear();
                               setState(() => _poSearchQuery = '');
                             },
@@ -304,7 +312,11 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                       borderSide: const BorderSide(color: AppTheme.borderColor),
                     ),
                   ),
-                  onChanged: (val) => setState(() => _poSearchQuery = val),
+                  onChanged: (val) => _poSearchDebouncer(
+                    () {
+                      if (mounted) setState(() => _poSearchQuery = val);
+                    },
+                  ),
                 ),
               ),
               ),
@@ -700,6 +712,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           ? IconButton(
                               icon: const Icon(CupertinoIcons.clear_circled_solid, size: 18, color: Colors.white54),
                               onPressed: () {
+                                _vendorSearchDebouncer.cancel();
                                 _vendorSearchController.clear();
                                 setState(() => _vendorSearchQuery = '');
                               },
@@ -717,7 +730,13 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                         borderSide: const BorderSide(color: AppTheme.borderColor),
                       ),
                     ),
-                    onChanged: (val) => setState(() => _vendorSearchQuery = val),
+                    onChanged: (val) => _vendorSearchDebouncer(
+                      () {
+                        if (mounted) {
+                          setState(() => _vendorSearchQuery = val);
+                        }
+                      },
+                    ),
                   ),
                 ),
                 ),

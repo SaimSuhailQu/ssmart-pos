@@ -55,8 +55,8 @@ class GraphiteMetricCard extends StatelessWidget {
       onTap: onTap,
       onLongPress: onLongPress == null
           ? null
-          : () async {
-              await Haptics.medium();
+          : () {
+              Haptics.fire(Haptics.medium());
               onLongPress!();
             },
       child: Container(

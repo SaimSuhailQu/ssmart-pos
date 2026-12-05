@@ -59,9 +59,13 @@ class _PressableState extends State<Pressable>
     _controller.reverse();
   }
 
-  Future<void> _handleTap() async {
+  // The haptic tick is fire-and-forget: the tap runs at once and never
+  // waits for the platform channel to answer (v2.7.81 — awaiting the
+  // tick here stalled EVERY Pressable tap on a slow device, the same
+  // stall class as the v2.7.71 detail-sheet fix).
+  void _handleTap() {
     if (!widget.enabled || widget.onTap == null) return;
-    if (widget.haptic) await Haptics.tap();
+    if (widget.haptic) Haptics.fire(Haptics.tap());
     widget.onTap!();
   }
 

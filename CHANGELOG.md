@@ -4,6 +4,15 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.81] - 2026-12-05
+
+### Fixed
+
+- **The whole app felt laggy, with delays and hangs (your message: "the whole app feels laggy delays are there hangs etc"): taps and sheets no longer wait on the vibration tick.** Every tap used to `await` the haptic tick before doing anything — Pressable (18 usages app-wide) and 23 other tap/save/navigate sites — so a slow haptic channel on the phone stalled every tap. The tick is now fire-and-forget everywhere (`Haptics.fire`): the vibration still fires, only the wait is gone. Which haptic fires where is unchanged.
+- **Same lag report: the dashboard no longer recomputes its figures on every rebuild.** The hero, chart, history, and udhaar figures ran the unified day engine ~50 times over the full sales/khata/orders lists on EVERY build, including header taps with unchanged data. They are now memoized per snapshot identity (same lists + same day/hour reuse the same figures; any new data recomputes). No totals, rows, or order changed.
+- **Same lag report: khata screens no longer wait on a network round-trip per snapshot.** The three khata streams (customer khata, all khata entries, quick ledgers) fetched the deleted-entries tombstones with a fresh `.get()` on every snapshot event before emitting. Tombstones now ride a cached listener: snapshots emit at once, tombstone changes re-emit. Same rows, same tombstone rules, same order; the backfill gate is untouched and no migration runs.
+- **Same lag report: search fields no longer re-filter the full list on every keystroke.** Vendor, Transactions, Khata, and Catalog searches wait for a short typing pause before applying the filter; typed text still appears at once. Clear buttons and barcode scan apply immediately. Same rows, same order.
+
 ## [2.7.80] - 2026-12-05
 
 ### Fixed
