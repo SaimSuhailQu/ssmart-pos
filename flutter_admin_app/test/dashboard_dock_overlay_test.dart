@@ -2,17 +2,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/dashboard_dock.dart';
 
-/// The dashboard dock overlay contract (v2.7.61): the pill floats
-/// OVER the scrollable body in a Stack — never in a reserved
-/// bottomNavigationBar strip, where only the black page background
-/// could show around it — and the scroll content ends with clearance
-/// for the pill's full height plus the device bottom inset. The
-/// dashboard screen itself needs live Firebase streams, so this
-/// test pins the exact composition the screen uses (Stack +
-/// Positioned.fill content + bottom Positioned dock) and the
-/// clearance constant, against the real dock widget. Whether the
-/// pill sits over live content is a device check (scroll to the
-/// bottom: content visible around the pill, no black band).
+/// The dashboard dock overlay contract (v2.7.61, raised v2.7.66):
+/// the pill floats OVER the scrollable body in a Stack — never in a
+/// reserved bottomNavigationBar strip, where only the black page
+/// background could show around it — and the scroll content ends
+/// with clearance for the pill's full height plus the device bottom
+/// inset. The dock sits 12pt above the screen bottom (v2.7.66: it
+/// sat a little too low, crowding the home indicator), and the
+/// clearance carries the same 12pt. The dashboard screen itself
+/// needs live Firebase streams, so this test pins the exact
+/// composition the screen uses (Stack + Positioned.fill content +
+/// bottom Positioned dock) and the clearance constant, against the
+/// real dock widget. Whether the pill sits over live content is a
+/// device check (scroll to the bottom: content visible around the
+/// pill, no black band).
 void main() {
   testWidgets('dock overlays the scroll content in a Stack',
       (tester) async {
@@ -37,7 +40,9 @@ void main() {
               Positioned(
                 left: 0,
                 right: 0,
-                bottom: 0,
+                // Raised 12pt above the screen bottom (v2.7.66),
+                // matching the dashboard screen's dock Positioned.
+                bottom: 12,
                 child: DashboardDock(onAction: (_) {}),
               ),
             ],
@@ -61,6 +66,13 @@ void main() {
       }),
       isTrue,
     );
+    // The dock Positioned sits 12pt above the screen bottom
+    // (v2.7.66 raise), matching the dashboard screen.
+    final dockPositioned = stacks
+        .expand((s) => s.children)
+        .whereType<Positioned>()
+        .firstWhere((p) => p.child is DashboardDock);
+    expect(dockPositioned.bottom, 12.0);
     // No shadow paints black around the pill.
     final pill =
         tester.widget<Container>(find.byKey(const ValueKey('dockPill')));
@@ -71,7 +83,8 @@ void main() {
   });
 
   test('dock clearance matches the dock geometry', () {
-    // 48px segments + 12px pill padding + 18px outer padding.
-    expect(kDashboardDockClearance, 78.0);
+    // 48px segments + 12px pill padding + 18px outer padding +
+    // 12pt raise above the screen bottom (v2.7.66).
+    expect(kDashboardDockClearance, 90.0);
   });
 }

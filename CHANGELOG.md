@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.66] - 2026-12-05
+
+### Fixed
+
+- **Floating dock sits a little higher:** the dashboard dock pill is raised 12pt above the screen bottom (it crowded the home-indicator area) and the scroll-content bottom clearance grows by the same 12pt, so nothing is hidden behind the pill at max scroll. Pill itself unchanged — same fill, border, icons, no shadow, always visible. Widget test pins the dock's bottom offset (12pt) and the clearance constant (90.0).
+
 ## [2.7.65] - 2026-12-05
 
 Test fix only — v2.7.64 is superseded before install. No app code changed.
