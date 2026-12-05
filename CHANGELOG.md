@@ -4,6 +4,10 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.72] - 2026-12-05
+
+Repo hygiene only, no app behavior change. Checkout failed on device with `[firebase_database/permission-denied]` because the v2.7.36 checkout idempotency claims each attempt id in the `sale_tx` RTDB node before writing the sale, and `sale_tx` was listed in neither the live per-node rules nor `database.rules.json`. The live console allowance is applied separately by the owner; this release (1) adds `"sale_tx"` to `database.rules.json` with the same owner-only UID-lock read/write pattern as its sibling nodes so the gated rules file stays complete for the day it is deployed, and (2) corrects the false comment in `RtdbCheckoutTxStore` that claimed the `sale_tx` node needs no rules change. Idempotency fail-closed behavior is unchanged.
+
 ## [2.7.71] - 2026-12-05
 
 v2.7.70 is superseded before install: its APK test run failed on one wiring test — the sheet-open path never opened the sheet in the test harness. Root cause: `showCashDetailSheet` awaited the haptic platform-channel future before opening the sheet, which stalls the open when the channel never answers (as in the test harness). The haptic tick is now fire-and-forget (`unawaited`), so nothing gates opening the sheet; no behavior change on device. No other code changed.

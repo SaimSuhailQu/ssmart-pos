@@ -16,9 +16,11 @@ import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 ///
 /// The node lives under the DemoMode prefix like every other path
 /// (see [FirebasePaths]), so test-mode checkouts never claim
-/// production ids. The `sale_tx` node needs no rules change: it is
-/// covered by the same `auth != null` write access as the rest of the
-/// database. No read rule is needed beyond what the app already has.
+/// production ids. The `sale_tx` node MUST be listed in the database
+/// rules (see database.rules.json): checkout claims are denied with
+/// permission-denied when the node is unlisted, and the sale is never
+/// written. The gated owner-only rules file now lists it alongside
+/// `cash_movements`; the live per-node rules need the same entry.
 class RtdbCheckoutTxStore implements CheckoutTxStore {
   RtdbCheckoutTxStore(this._database);
 
