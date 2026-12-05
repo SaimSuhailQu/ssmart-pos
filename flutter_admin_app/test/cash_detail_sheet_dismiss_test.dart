@@ -8,9 +8,14 @@ import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 /// The three ways back from the Cash/Online detail sheets (v2.7.69):
 /// a visible close button, slide-down to dismiss, and the iOS-style
-/// left-edge swipe. The real service cannot be constructed in a test,
-/// so this fake answers the one detail stream; every other member
-/// falls through to noSuchMethod and is never called by this sheet.
+/// left-edge swipe.
+///
+/// The chrome tests pump [CashDetailSheetBody] directly as a route
+/// with a constructed summary, so they pin the dismissal gestures
+/// without depending on the bottom-sheet route or the Firebase
+/// stream. One wiring test at the bottom opens the real
+/// [showCashDetailSheet] path with a fake service and pins that the
+/// sheet and its close button appear.
 class _FakeFirebaseService implements FirebaseService {
   @override
   // ignore: no_such_method_forbidden
@@ -49,21 +54,24 @@ DailyCashSummary _summary() {
   );
 }
 
-Future<void> _pumpSheet(WidgetTester tester, CashDetailSide side) async {
+/// Pumps the sheet chrome as a pushed route with a constructed
+/// summary, so dismissals are plain route pops.
+Future<void> _pumpChrome(WidgetTester tester, CashDetailSide side) async {
   await tester.pumpWidget(
-    Provider<FirebaseService>.value(
-      value: _FakeFirebaseService(),
-      child: MaterialApp(
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => ElevatedButton(
-              onPressed: () => showCashDetailSheet(
-                context,
-                day: DateTime(2026, 12, 5),
-                side: side,
-              ),
-              child: const Text('open'),
-            ),
+    MaterialApp(
+      home: Scaffold(
+        body: Builder(
+          builder: (context) => ElevatedButton(
+            onPressed: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => CashDetailSheetBody(
+                    child: CashDetailView(summary: _summary(), side: side),
+                  ),
+                ),
+              );
+            },
+            child: const Text('open'),
           ),
         ),
       ),
@@ -83,7 +91,7 @@ void main() {
 
     testWidgets('X close button dismisses the $title sheet',
         (tester) async {
-      await _pumpSheet(tester, side);
+      await _pumpChrome(tester, side);
       expect(find.text(title), findsOneWidget);
       expect(find.byTooltip('Close'), findsOneWidget);
 
@@ -94,7 +102,7 @@ void main() {
 
     testWidgets('slide-down from the handle dismisses the $title sheet',
         (tester) async {
-      await _pumpSheet(tester, side);
+      await _pumpChrome(tester, side);
       expect(find.text(title), findsOneWidget);
 
       final scrollTop =
@@ -109,7 +117,7 @@ void main() {
 
     testWidgets('left-edge swipe-right dismisses the $title sheet',
         (tester) async {
-      await _pumpSheet(tester, side);
+      await _pumpChrome(tester, side);
       expect(find.text(title), findsOneWidget);
 
       await tester.dragFrom(const Offset(5, 300), const Offset(200, 0));
@@ -120,7 +128,7 @@ void main() {
     testWidgets(
         'a short rightward drag from the left edge does NOT dismiss '
         'the $title sheet', (tester) async {
-      await _pumpSheet(tester, side);
+      await _pumpChrome(tester, side);
       expect(find.text(title), findsOneWidget);
 
       await tester.dragFrom(const Offset(5, 300), const Offset(20, 0));
@@ -128,4 +136,32 @@ void main() {
       expect(find.text(title), findsOneWidget);
     });
   }
+
+  testWidgets(
+      'showCashDetailSheet opens the sheet with its close button',
+      (tester) async {
+    await tester.pumpWidget(
+      Provider<FirebaseService>.value(
+        value: _FakeFirebaseService(),
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => ElevatedButton(
+                onPressed: () => showCashDetailSheet(
+                  context,
+                  day: DateTime(2026, 12, 5),
+                  side: CashDetailSide.cash,
+                ),
+                child: const Text('open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CashDetailSheet), findsOneWidget);
+    expect(find.byTooltip('Close'), findsOneWidget);
+  });
 }

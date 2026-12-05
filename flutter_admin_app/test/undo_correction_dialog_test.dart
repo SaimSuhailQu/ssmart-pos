@@ -57,7 +57,7 @@ void main() {
 
     expect(find.text('Undo this correction?'), findsOneWidget);
     expect(
-      find.textContaining('Cash added Rs. 5,960 on Saturday, 5 December 2026'),
+      find.textContaining('Cash added Rs. 5,960 on Saturday, 5 Dec 2026'),
       findsOneWidget,
     );
     expect(
@@ -94,7 +94,7 @@ void main() {
     );
 
     expect(
-      find.textContaining('Cash removed Rs. 1,000 on Saturday, 5 December 2026'),
+      find.textContaining('Cash removed Rs. 1,000 on Saturday, 5 Dec 2026'),
       findsOneWidget,
     );
     expect(

@@ -60,7 +60,7 @@ class _CashDetailSheetState extends State<CashDetailSheet> {
 }
 
 /// Opens the Online/Offline cash detail for [day] as a bottom sheet
-/// in the existing card theme. The sheet body is [_CashDetailSheetBody],
+/// in the existing card theme. The sheet body is [CashDetailSheetBody],
 /// which owns the scroll linkage and the three ways back (v2.7.69):
 /// a visible close button, slide-down to dismiss, and the iOS-style
 /// left-edge swipe.
@@ -78,7 +78,7 @@ Future<void> showCashDetailSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (ctx) => _CashDetailSheetBody(
+    builder: (ctx) => CashDetailSheetBody(
       child: CashDetailSheet(day: day, side: side),
     ),
   );
@@ -86,7 +86,9 @@ Future<void> showCashDetailSheet(
 
 /// Sheet chrome for the cash detail (v2.7.69): the scrollable content
 /// plus the three ways back. The same builder serves both sides
-/// ([CashDetailSide.cash] and [CashDetailSide.online]).
+/// ([CashDetailSide.cash] and [CashDetailSide.online]). Public so
+/// widget tests can pump the chrome directly with a constructed
+/// summary, without the Firebase stream behind [CashDetailSheet].
 ///
 /// 1. **Close button** — an X overlaid at the top right, so the
 ///    content layout below does not shift.
@@ -100,16 +102,16 @@ Future<void> showCashDetailSheet(
 ///    The horizontal recognizer only wins drags that are
 ///    predominantly horizontal, so vertical scrolling and taps pass
 ///    through untouched.
-class _CashDetailSheetBody extends StatefulWidget {
+class CashDetailSheetBody extends StatefulWidget {
   final Widget child;
 
-  const _CashDetailSheetBody({required this.child});
+  const CashDetailSheetBody({super.key, required this.child});
 
   @override
-  State<_CashDetailSheetBody> createState() => _CashDetailSheetBodyState();
+  State<CashDetailSheetBody> createState() => _CashDetailSheetBodyState();
 }
 
-class _CashDetailSheetBodyState extends State<_CashDetailSheetBody> {
+class _CashDetailSheetBodyState extends State<CashDetailSheetBody> {
   static const _edgeWidth = 28.0;
   static const _swipeDismissThreshold = 60.0;
 

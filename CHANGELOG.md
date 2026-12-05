@@ -4,6 +4,10 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.70] - 2026-12-05
+
+Test fixes only — v2.7.69 is superseded before install. No behavior change: the sheet chrome widget was made public so the dismissal tests can pump it directly, the dismissal tests no longer depend on the bottom-sheet route plus the Firebase stream to assert the gestures, and two v2.7.68 undo-dialog expectations were corrected to the dialog's abbreviated date format ("5 Dec 2026", as rendered). The v2.7.69 APK test run failed on those test issues alone; app code compiled fine.
+
 ## [2.7.69] - 2026-12-05
 
 ### Fixed
