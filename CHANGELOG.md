@@ -4,6 +4,17 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.65] - 2026-12-05
+
+Test fix only — v2.7.64 is superseded before install. No app code changed.
+
+### Fixed
+
+- The new v2.7.64 history-wrap widget test used `AppDateUtils` without
+  importing it, so the test file did not compile and CI failed the APK
+  run (669 other tests passed). The import is added. The app fix
+  itself was unchanged and correct.
+
 ## [2.7.64] - 2026-12-05
 
 Display-only fix: the Total Sale History outflow line no longer clips.
