@@ -702,12 +702,13 @@ class _DashboardScreenState extends State<DashboardScreen>
           Positioned(
             left: 0,
             right: 0,
-            // Sits 6pt above the screen bottom (v2.7.76: lowered
-            // from the 12pt raise of v2.7.66 — the user picked 6pt
-            // from the rendered designs). Keep in step with
-            // kDashboardDockClearance, which carries the same 6pt
+            // Sits flush at the screen bottom (v2.7.79: resting just
+            // above the home indicator like YouTube's bar, per the
+            // user's direct instruction — the 6pt offset of v2.7.76
+            // did not rest like it). Keep in step with
+            // kDashboardDockClearance, which carries no offset now
             // so content still clears the pill at max scroll.
-            bottom: 6,
+            bottom: 0,
             child: _buildBottomActionBar(),
           ),
         ],

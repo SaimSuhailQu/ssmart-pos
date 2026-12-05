@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.78",
+      "version": "2.7.79",
       "versionDate": "2026-12-05",
-      "versionDescription": "SSmart POS v2.7.78 — Test-harness fix for the v2.7.77 picker tests; no behavior change from v2.7.77.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.78/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.79 — Floating pill flush at the bottom edge, resting just above the home indicator like YouTube's bar.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.79/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.79 Released!",
+      "identifier": "release-v2.7.79",
+      "caption": "SSmart POS v2.7.79 Update — Floating pill flush at the bottom edge, resting just above the home indicator like YouTube's bar.",
+      "date": "2026-12-05",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.78 Released!",
       "identifier": "release-v2.7.78",
