@@ -48,7 +48,6 @@ import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/auth_service.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/widgets/error_widget.dart';
-import 'package:ssmart_pos_admin/widgets/license_banner.dart';
 import 'package:ssmart_pos_admin/widgets/manual_closing_dialog.dart';
 
 /// Noir Graphite dashboard — "Option K (refined)" premium redesign.
@@ -577,7 +576,6 @@ class _DashboardScreenState extends State<DashboardScreen>
             child: Column(
         children: [
           const DemoModeBanner(),
-          const LicenseBanner(),
           const OfflineBanner(),
           Expanded(
             child: RefreshIndicator(

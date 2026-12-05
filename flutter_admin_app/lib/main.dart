@@ -1,7 +1,6 @@
 import 'package:firebase_core/firebase_core.dart' hide FirebaseService;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_database/firebase_database.dart';
-import 'package:flutter/cupertino.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
@@ -16,8 +15,7 @@ import 'package:ssmart_pos_admin/features/dashboard/screens/dashboard_screen.dar
 import 'package:ssmart_pos_admin/services/admin_password_service.dart';
 import 'package:ssmart_pos_admin/services/auth_service.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
-import 'package:ssmart_pos_admin/services/license_service.dart';
-import 'package:ssmart_pos_admin/widgets/license_gate.dart';
+import 'package:ssmart_pos_admin/widgets/logo_loading_screen.dart';
 
 void main() async {
   // Ensure Flutter bindings are initialized
@@ -250,7 +248,7 @@ class SSMartPOSAdminApp extends StatelessWidget {
 
                 // Show loading only when initially waiting and no cached/current user is known
                 if (snapshot.connectionState == ConnectionState.waiting && !snapshot.hasData && authService.currentUser == null) {
-                  return const _SplashScreen();
+                  return const LogoLoadingScreen();
                 }
 
                 // Navigate based on auth state
@@ -263,19 +261,22 @@ class SSMartPOSAdminApp extends StatelessWidget {
                     // Sign the non-owner out asynchronously; keep the splash
                     // up until authStateChanges re-emits the signed-out state.
                     authService.signOut();
-                    return const _SplashScreen();
+                    return const LogoLoadingScreen();
                   }
 
-                  // Gate the dashboard behind the license check (mirrors desktop LicenseGate).
-                  // DeepLinkHandler sits INSIDE the gate: it mounts only
-                  // once auth + license have resolved, and buffers any
-                  // cold-start widget link until the shell mounts (see
-                  // core/deep_link/deep_link_handler.dart).
-                  return MobileLicenseGate(
-                    licenseService: LicenseService(FirebaseDatabase.instance),
-                    child: DeepLinkHandler(
-                      child: const DashboardScreen(),
-                    ),
+                  // NOTE (v2.7.69): the license gate is bypassed for the
+                  // owner phone build — an owner session goes straight
+                  // to the dashboard and no license UI appears. The gate
+                  // itself (MobileLicenseGate, LicenseService,
+                  // lib/core/licensing/) is kept intact; to re-enable it,
+                  // wrap the DeepLinkHandler below in MobileLicenseGate
+                  // again. Desktop licensing is untouched.
+                  // DeepLinkHandler sits INSIDE the (bypassed) gate
+                  // position: it mounts only once auth has resolved, and
+                  // buffers any cold-start widget link until the shell
+                  // mounts (see core/deep_link/deep_link_handler.dart).
+                  return const DeepLinkHandler(
+                    child: DashboardScreen(),
                   );
                 } else {
                   return const LoginScreen();
@@ -283,67 +284,6 @@ class SSMartPOSAdminApp extends StatelessWidget {
               },
             );
           },
-        ),
-      ),
-    );
-  }
-}
-
-/// Splash screen shown while checking authentication state
-class _SplashScreen extends StatelessWidget {
-  const _SplashScreen();
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.backgroundLight,
-      body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            // Logo
-            ClipRRect(
-              borderRadius: BorderRadius.circular(AppTheme.radiusL),
-              child: Image.asset(
-                'assets/images/ss_mart_logo.png',
-                height: 100,
-                width: 100,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) => const Icon(
-                  CupertinoIcons.chart_bar_square_fill,
-                  size: 100,
-                  color: AppTheme.primaryBlue,
-                ),
-              ),
-            ),
-            const SizedBox(height: AppTheme.spacingL),
-
-            // App name
-            Text(
-              'SS MART Admin',
-              style: AppTheme.displayLarge,
-            ),
-            const SizedBox(height: AppTheme.spacingS),
-
-            // Subtitle
-            Text(
-              'Sales Monitoring Dashboard',
-              style: AppTheme.bodyMedium.copyWith(
-                color: AppTheme.textSecondary,
-              ),
-            ),
-            const SizedBox(height: AppTheme.spacingXL * 2),
-
-            // Loading indicator
-            const SizedBox(
-              width: 40,
-              height: 40,
-              child: CircularProgressIndicator(
-                strokeWidth: 3,
-                valueColor: AlwaysStoppedAnimation<Color>(AppTheme.primaryBlue),
-              ),
-            ),
-          ],
         ),
       ),
     );

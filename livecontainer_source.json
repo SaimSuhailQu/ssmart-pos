@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.68",
+      "version": "2.7.69",
       "versionDate": "2026-12-05",
-      "versionDescription": "SSmart POS v2.7.68 \u2014 Undo for drawer corrections: each correction can be reversed with an equal-and-opposite record; the original stays in history.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.68/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.69 \u2014 Three ways back from the Cash/Online detail sheets (X button, slide-down, left-edge swipe), and startup shows the SS Mart logo loading screen instead of the license gate.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.69/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.69 Released!",
+      "identifier": "release-v2.7.69",
+      "caption": "SSmart POS v2.7.69 Update \u2014 Cash/Online detail sheets close via X, slide-down, or left-edge swipe; startup shows the SS Mart logo loading screen instead of the license gate.",
+      "date": "2026-12-05",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.68 Released!",
       "identifier": "release-v2.7.68",

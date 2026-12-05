@@ -60,9 +60,10 @@ class _CashDetailSheetState extends State<CashDetailSheet> {
 }
 
 /// Opens the Online/Offline cash detail for [day] as a bottom sheet
-/// in the existing card theme. The sheet is scroll-controlled with a
-/// drag handle so the full breakdown stays reachable on small
-/// screens.
+/// in the existing card theme. The sheet body is [_CashDetailSheetBody],
+/// which owns the scroll linkage and the three ways back (v2.7.69):
+/// a visible close button, slide-down to dismiss, and the iOS-style
+/// left-edge swipe.
 Future<void> showCashDetailSheet(
   BuildContext context, {
   required DateTime day,
@@ -77,30 +78,141 @@ Future<void> showCashDetailSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (ctx) => SafeArea(
-      child: SingleChildScrollView(
-        padding: EdgeInsets.only(
-          left: 20,
-          right: 20,
-          top: 10,
-          bottom: MediaQuery.of(ctx).viewInsets.bottom + 28,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 36,
-              height: 4,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(2),
-                color: GraphiteTheme.slateDim,
-              ),
-            ),
-            const SizedBox(height: 16),
-            CashDetailSheet(day: day, side: side),
-          ],
-        ),
-      ),
+    builder: (ctx) => _CashDetailSheetBody(
+      child: CashDetailSheet(day: day, side: side),
     ),
   );
+}
+
+/// Sheet chrome for the cash detail (v2.7.69): the scrollable content
+/// plus the three ways back. The same builder serves both sides
+/// ([CashDetailSide.cash] and [CashDetailSide.online]).
+///
+/// 1. **Close button** — an X overlaid at the top right, so the
+///    content layout below does not shift.
+/// 2. **Slide-down to dismiss** — the content scrolls through a
+///    [DraggableScrollableSheet] with its scroll controller linked,
+///    so a downward drag at the top of the content dismisses the
+///    sheet instead of being swallowed by the scroll view.
+/// 3. **Left-edge swipe** — the iOS-style back swipe: a rightward
+///    drag that starts within [_edgeWidth] of the left edge
+///    dismisses the sheet on release past [_swipeDismissThreshold].
+///    The horizontal recognizer only wins drags that are
+///    predominantly horizontal, so vertical scrolling and taps pass
+///    through untouched.
+class _CashDetailSheetBody extends StatefulWidget {
+  final Widget child;
+
+  const _CashDetailSheetBody({required this.child});
+
+  @override
+  State<_CashDetailSheetBody> createState() => _CashDetailSheetBodyState();
+}
+
+class _CashDetailSheetBodyState extends State<_CashDetailSheetBody> {
+  static const _edgeWidth = 28.0;
+  static const _swipeDismissThreshold = 60.0;
+
+  bool _edgeSwipe = false;
+  double _edgeSwipeDx = 0;
+  double _headerDragDy = 0;
+
+  void _close() {
+    Haptics.tap();
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Stack(
+        children: [
+          DraggableScrollableSheet(
+            expand: false,
+            initialChildSize: 0.92,
+            minChildSize: 0.5,
+            maxChildSize: 1.0,
+            builder: (ctx, scrollController) => GestureDetector(
+              onHorizontalDragStart: (details) {
+                _edgeSwipe = details.globalPosition.dx <= _edgeWidth;
+                _edgeSwipeDx = 0;
+              },
+              onHorizontalDragUpdate: (details) {
+                if (_edgeSwipe) _edgeSwipeDx += details.delta.dx;
+              },
+              onHorizontalDragEnd: (_) {
+                if (_edgeSwipe && _edgeSwipeDx >= _swipeDismissThreshold) {
+                  _close();
+                }
+                _edgeSwipe = false;
+                _edgeSwipeDx = 0;
+              },
+              onHorizontalDragCancel: () {
+                _edgeSwipe = false;
+                _edgeSwipeDx = 0;
+              },
+              child: SingleChildScrollView(
+                controller: scrollController,
+                padding: EdgeInsets.only(
+                  left: 20,
+                  right: 20,
+                  top: 10,
+                  bottom: MediaQuery.of(ctx).viewInsets.bottom + 28,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // Drag handle: a downward drag here always
+                    // dismisses, whatever the sheet physics do with
+                    // drags that start on the scrollable content.
+                    // The 20px zone keeps the previous header height,
+                    // so the content below does not shift.
+                    GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onVerticalDragStart: (_) => _headerDragDy = 0,
+                      onVerticalDragUpdate: (details) {
+                        _headerDragDy += details.delta.dy;
+                      },
+                      onVerticalDragEnd: (_) {
+                        if (_headerDragDy > 60) _close();
+                        _headerDragDy = 0;
+                      },
+                      onVerticalDragCancel: () => _headerDragDy = 0,
+                      child: SizedBox(
+                        height: 20,
+                        child: Center(
+                          child: Container(
+                            width: 36,
+                            height: 4,
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(2),
+                              color: GraphiteTheme.slateDim,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    widget.child,
+                  ],
+                ),
+              ),
+            ),
+          ),
+          // Visible close button, overlaid so the content layout
+          // below does not shift. IconButton's 48px hit area clears
+          // the 44pt minimum.
+          Positioned(
+            top: 6,
+            right: 8,
+            child: IconButton(
+              icon: const Icon(Icons.close),
+              tooltip: 'Close',
+              color: GraphiteTheme.slate,
+              onPressed: _close,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }

@@ -39,7 +39,7 @@ Future<Future<bool?>> _showUndoDialog(
 }
 
 void main() {
-  const day = DateTime(2026, 12, 5);
+  final day = DateTime(2026, 12, 5);
 
   testWidgets(
       'undo confirm shows the exact opposite effect before saving, '

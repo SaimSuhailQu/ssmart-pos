@@ -1676,7 +1676,7 @@ void main() {
   });
 
   group('drawer correction undo (v2.7.68)', () {
-    const day = DateTime(2026, 12, 5);
+    final day = DateTime(2026, 12, 5);
 
     test('undo posts an equal-and-opposite correction for the same day',
         () {

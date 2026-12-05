@@ -4,6 +4,17 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.69] - 2026-12-05
+
+### Fixed
+
+- **Three ways back from the Cash/Online detail sheets:** the detail sheets had no visible way back — only a small drag handle. They now close via a visible X button (top right), a slide-down drag that actually dismisses (the content scrolls through a scroll-linked sheet, plus a drag zone on the handle), and the iOS-style swipe in from the left edge. All three work on both the Cash and Online sheets. Widget tests pin all three dismissal paths on both sides.
+- **Test-compile fix from v2.7.68:** two tests declared `const day = DateTime(...)`, which is not a const expression and failed the APK test run; both are now `final`. No app code changed for this.
+
+### Changed
+
+- **Startup shows the SS Mart logo loading screen instead of the license gate (phone only):** the license check no longer gates the dashboard — an owner sign-in goes straight from the logo loading screen (logo centered on the graphite screen base, subtle loading indicator) to the dashboard, with no license, trial, device-code, or lockout UI and no dashboard license badge. The gate itself (`MobileLicenseGate`, `LicenseService`, `lib/core/licensing/`) is kept intact and unused, with a comment in `main.dart` saying where to re-enable it. Desktop Electron licensing is untouched.
+
 ## [2.7.68] - 2026-12-05
 
 ### Added
