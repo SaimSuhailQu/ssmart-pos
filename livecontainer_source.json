@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.63",
+      "version": "2.7.64",
       "versionDate": "2026-12-05",
-      "versionDescription": "SSmart POS v2.7.63 — test fixes only: v2.7.62 superseded before install (five test assertions did not match the shipped app code). No app change.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.63/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.64 — the Total Sale History outflow line no longer clips: long rows wrap in full instead of cutting off mid-word. No totals changed.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.64/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.64 Released!",
+      "identifier": "release-v2.7.64",
+      "caption": "SSmart POS v2.7.64 Update — History rows with long payout lists now wrap in full instead of clipping mid-word. No totals changed.",
+      "date": "2026-12-05",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.63 Released!",
       "identifier": "release-v2.7.63",

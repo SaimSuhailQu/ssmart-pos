@@ -173,8 +173,6 @@ class TotalSaleHistoryScreen extends StatelessWidget {
                             row.totals.breakdownLine(
                               AppDateUtils.formatAmount,
                             ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -186,8 +184,6 @@ class TotalSaleHistoryScreen extends StatelessWidget {
                             row.totals.ofWhichUdhaarLine(
                               AppDateUtils.formatAmount,
                             ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -199,8 +195,6 @@ class TotalSaleHistoryScreen extends StatelessWidget {
                             row.totals.inflowReconciliationLine(
                               AppDateUtils.formatAmount,
                             ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -212,8 +206,6 @@ class TotalSaleHistoryScreen extends StatelessWidget {
                             row.totals.outflowReconciliationLine(
                               AppDateUtils.formatAmount,
                             ),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontSize: 12,
                               fontWeight: FontWeight.w600,

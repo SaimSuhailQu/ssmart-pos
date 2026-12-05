@@ -4,6 +4,22 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.64] - 2026-12-05
+
+Display-only fix: the Total Sale History outflow line no longer clips.
+
+### Fixed
+
+- The history row's outflow reconciliation line (vendors / expenses /
+  udhaar out / saved-cash legs) wrapped at two lines with an ellipsis,
+  so long rows — e.g. Thu 3 Dec, cash out 27,020 across three legs plus
+  online out 2,900 — cut off mid-word at the card edge. All four
+  subtext lines on the row now wrap onto as many lines as the card
+  width needs, with no truncation. No text, order, or figure changed;
+  no total or formula moved. A widget test with the long Dec 3 fixture
+  proves the full line renders with no ellipsis or overflow at phone
+  width, and the short Dec 4 / Dec 2 rows are unchanged.
+
 ## [2.7.63] - 2026-12-05
 
 Test fixes only — v2.7.62 is superseded before install. No app code changed.

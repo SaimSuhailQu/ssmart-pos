@@ -292,4 +292,103 @@ void main() {
       );
     });
   });
+
+  group('history row lines wrap instead of truncating (v2.7.64)', () {
+    testWidgets('long Dec 3 outflow line renders in full at phone width',
+        (tester) async {
+      // Narrow phone viewport, like the user's screenshot: the Dec 3
+      // outflow line needs three lines here and used to ellipsize
+      // mid-word at the card edge (maxLines: 2 + ellipsis).
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final rows = totalSaleHistory(
+        now: DateTime(2026, 12, 5, 7),
+        sales: [
+          Sale(
+            id: 's-3',
+            subtotal: 3020,
+            tax: 0,
+            discount: 0,
+            total: 3020,
+            paymentMethod: 'Cash',
+            amountTendered: 3020,
+            changeGiven: 0,
+            timestamp: '2026-12-03T10:00:00',
+          ),
+        ],
+        expenses: const [],
+        orders: [
+          _po(payments: [
+            {
+              'amount': 5260,
+              'payment_method': 'Cash',
+              'timestamp': '2026-12-03T15:00:00',
+            },
+            {
+              'amount': 19810,
+              'payment_method': 'Cash (Previous Day)',
+              'timestamp': '2026-12-03T16:00:00',
+            },
+            {
+              'amount': 2900,
+              'payment_method': 'Bank Transfer',
+              'timestamp': '2026-12-03T17:00:00',
+            },
+          ]),
+        ],
+        khata: [
+          KhataCashEntry(
+            customerId: 'c2',
+            key: 'l1',
+            type: 'LOAN',
+            amount: 1950,
+            paymentMethod: 'Cash',
+            timestamp: '2026-12-03T11:00:00',
+          ),
+        ],
+        closings: const [],
+      );
+      expect(rows, hasLength(1));
+      const outflowLine = 'Cash out 27,020 (vendors 5,260 + udhaar out '
+          '1,950 + saved-cash 19,810) • Online out 2,900 (vendors 2,900)';
+      expect(
+        rows.single.totals.outflowReconciliationLine(
+          AppDateUtils.formatAmount,
+        ),
+        outflowLine,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TotalSaleHistoryScreen(rows: rows),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // The full line is present, rendered without any ellipsis cap:
+      // every subtext line on the row wraps onto as many lines as the
+      // card width needs, so a long component list can never clip.
+      expect(find.text(outflowLine), findsOneWidget);
+      final lines = tester
+          .widgetList<Text>(find.byType(Text))
+          .where(
+            (w) =>
+                (w.data ?? '').startsWith('Bills ') ||
+                (w.data ?? '').startsWith('of which Udhaar') ||
+                (w.data ?? '').startsWith('Cash in ') ||
+                (w.data ?? '').startsWith('Cash out '),
+          )
+          .toList();
+      expect(lines, hasLength(4));
+      for (final line in lines) {
+        expect(line.maxLines, isNull);
+        expect(line.overflow, isNot(TextOverflow.ellipsis));
+      }
+      // No RenderFlex overflow from the taller card.
+      expect(tester.takeException(), isNull);
+    });
+  });
 }
