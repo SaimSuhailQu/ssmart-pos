@@ -12,12 +12,12 @@
       "developerName": "SSmart POS",
       "version": "2.7.71",
       "versionDate": "2026-12-05",
-      "versionDescription": "SSmart POS v2.7.71 \u2014 Sheet-open fix: the haptic tick no longer gates opening the Cash/Online detail sheets. v2.7.70 superseded before install.",
+      "versionDescription": "SSmart POS v2.7.71 — Sheet-open fix: the haptic tick no longer gates opening the Cash/Online detail sheets. v2.7.70 superseded before install.",
       "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.71/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
-      "size": 19647039,
+      "size": 19590027,
       "screenshotURLs": [
         "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png"
       ]
@@ -27,7 +27,7 @@
     {
       "title": "SSmart POS v2.7.71 Released!",
       "identifier": "release-v2.7.71",
-      "caption": "SSmart POS v2.7.71 Update \u2014 Detail sheets open without waiting on the haptic tick; v2.7.70 superseded before install.",
+      "caption": "SSmart POS v2.7.71 Update — Detail sheets open without waiting on the haptic tick; v2.7.70 superseded before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -36,7 +36,7 @@
     {
       "title": "SSmart POS v2.7.70 Released!",
       "identifier": "release-v2.7.70",
-      "caption": "SSmart POS v2.7.70 Update \u2014 Test fixes only; v2.7.69 superseded before install. No behavior change.",
+      "caption": "SSmart POS v2.7.70 Update — Test fixes only; v2.7.69 superseded before install. No behavior change.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -45,7 +45,7 @@
     {
       "title": "SSmart POS v2.7.69 Released!",
       "identifier": "release-v2.7.69",
-      "caption": "SSmart POS v2.7.69 Update \u2014 Cash/Online detail sheets close via X, slide-down, or left-edge swipe; startup shows the SS Mart logo loading screen instead of the license gate.",
+      "caption": "SSmart POS v2.7.69 Update — Cash/Online detail sheets close via X, slide-down, or left-edge swipe; startup shows the SS Mart logo loading screen instead of the license gate.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -54,7 +54,7 @@
     {
       "title": "SSmart POS v2.7.68 Released!",
       "identifier": "release-v2.7.68",
-      "caption": "SSmart POS v2.7.68 Update \u2014 Undo for drawer corrections: reverse any correction with an equal-and-opposite record, the original stays in history.",
+      "caption": "SSmart POS v2.7.68 Update — Undo for drawer corrections: reverse any correction with an equal-and-opposite record, the original stays in history.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -63,7 +63,7 @@
     {
       "title": "SSmart POS v2.7.67 Released!",
       "identifier": "release-v2.7.67",
-      "caption": "SSmart POS v2.7.67 Update \u2014 Back up now reuses the saved Google sign-in and only asks again when it has expired. Owner check and Drive permission unchanged.",
+      "caption": "SSmart POS v2.7.67 Update — Back up now reuses the saved Google sign-in and only asks again when it has expired. Owner check and Drive permission unchanged.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -72,7 +72,7 @@
     {
       "title": "SSmart POS v2.7.65 Released!",
       "identifier": "release-v2.7.65",
-      "caption": "SSmart POS v2.7.65 Update \u2014 Test fix only. v2.7.64 superseded before install.",
+      "caption": "SSmart POS v2.7.65 Update — Test fix only. v2.7.64 superseded before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -81,7 +81,7 @@
     {
       "title": "SSmart POS v2.7.64 Released!",
       "identifier": "release-v2.7.64",
-      "caption": "SSmart POS v2.7.64 Update \u2014 History rows with long payout lists now wrap in full instead of clipping mid-word. No totals changed.",
+      "caption": "SSmart POS v2.7.64 Update — History rows with long payout lists now wrap in full instead of clipping mid-word. No totals changed.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -90,7 +90,7 @@
     {
       "title": "SSmart POS v2.7.63 Released!",
       "identifier": "release-v2.7.63",
-      "caption": "SSmart POS v2.7.63 Update \u2014 Test fixes only. v2.7.62 superseded before install.",
+      "caption": "SSmart POS v2.7.63 Update — Test fixes only. v2.7.62 superseded before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -99,7 +99,7 @@
     {
       "title": "SSmart POS v2.7.60 Released!",
       "identifier": "release-v2.7.60",
-      "caption": "SSmart POS v2.7.60 Update \u2014 No red -100% on an empty morning, and history rows show the payouts behind the unbilled figures. Supersedes 2.7.59 before install.",
+      "caption": "SSmart POS v2.7.60 Update — No red -100% on an empty morning, and history rows show the payouts behind the unbilled figures. Supersedes 2.7.59 before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -108,7 +108,7 @@
     {
       "title": "SSmart POS v2.7.59 Released!",
       "identifier": "release-v2.7.59",
-      "caption": "SSmart POS v2.7.59 Update \u2014 No red -100% on an empty morning, and history rows show the payouts behind the unbilled figures. Supersedes 2.7.58 before install.",
+      "caption": "SSmart POS v2.7.59 Update — No red -100% on an empty morning, and history rows show the payouts behind the unbilled figures. Supersedes 2.7.58 before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -117,7 +117,7 @@
     {
       "title": "SSmart POS v2.7.58 Released!",
       "identifier": "release-v2.7.58",
-      "caption": "SSmart POS v2.7.58 Update \u2014 Drive backup no longer blocked by one unreadable section, and the dashboard cards show the full detail hint. Supersedes 2.7.57 before install.",
+      "caption": "SSmart POS v2.7.58 Update — Drive backup no longer blocked by one unreadable section, and the dashboard cards show the full detail hint. Supersedes 2.7.57 before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -126,7 +126,7 @@
     {
       "title": "SSmart POS v2.7.54 Released!",
       "identifier": "release-v2.7.54",
-      "caption": "SSmart POS v2.7.54 Update \u2014 Day-udhaar verification list, unified Total Sale headline on the Daily Closing screen, and wasool reconciliation on history rows.",
+      "caption": "SSmart POS v2.7.54 Update — Day-udhaar verification list, unified Total Sale headline on the Daily Closing screen, and wasool reconciliation on history rows.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -135,7 +135,7 @@
     {
       "title": "SSmart POS v2.7.53 Released!",
       "identifier": "release-v2.7.53",
-      "caption": "SSmart POS v2.7.53 Update \u2014 Same five-phase polish pass, with one release-build error fixed in the header status cluster. Supersedes 2.7.52 before install.",
+      "caption": "SSmart POS v2.7.53 Update — Same five-phase polish pass, with one release-build error fixed in the header status cluster. Supersedes 2.7.52 before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -144,7 +144,7 @@
     {
       "title": "SSmart POS v2.7.52 Released!",
       "identifier": "release-v2.7.52",
-      "caption": "SSmart POS v2.7.52 Update \u2014 Same five-phase polish pass, with one compile error fixed in the khata screen. Supersedes 2.7.51 before install.",
+      "caption": "SSmart POS v2.7.52 Update — Same five-phase polish pass, with one compile error fixed in the khata screen. Supersedes 2.7.51 before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -153,7 +153,7 @@
     {
       "title": "SSmart POS v2.7.51 Released!",
       "identifier": "release-v2.7.51",
-      "caption": "SSmart POS v2.7.51 Update \u2014 Same five-phase polish pass, with eleven test failures fixed including the verb-after-amount Quick Entry parser bug. Supersedes 2.7.50 before install.",
+      "caption": "SSmart POS v2.7.51 Update — Same five-phase polish pass, with eleven test failures fixed including the verb-after-amount Quick Entry parser bug. Supersedes 2.7.50 before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -162,7 +162,7 @@
     {
       "title": "SSmart POS v2.7.50 Released!",
       "identifier": "release-v2.7.50",
-      "caption": "SSmart POS v2.7.50 Update \u2014 Five-phase polish pass: age-aware backup badge, pool transfers, delta stock sync, backup on closing save, guarded restores, PO cost guard, khata age badges, Quick Entry shorthand.",
+      "caption": "SSmart POS v2.7.50 Update — Five-phase polish pass: age-aware backup badge, pool transfers, delta stock sync, backup on closing save, guarded restores, PO cost guard, khata age badges, Quick Entry shorthand.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -171,7 +171,7 @@
     {
       "title": "SSmart POS v2.7.49 Released!",
       "identifier": "release-v2.7.49",
-      "caption": "SSmart POS v2.7.49 Update \u2014 One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale. Supersedes 2.7.48 before install.",
+      "caption": "SSmart POS v2.7.49 Update — One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale. Supersedes 2.7.48 before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -180,7 +180,7 @@
     {
       "title": "SSmart POS v2.7.48 Released!",
       "identifier": "release-v2.7.48",
-      "caption": "SSmart POS v2.7.48 Update \u2014 One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale. Supersedes 2.7.47 before install.",
+      "caption": "SSmart POS v2.7.48 Update — One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale. Supersedes 2.7.47 before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -189,7 +189,7 @@
     {
       "title": "SSmart POS v2.7.47 Released!",
       "identifier": "release-v2.7.47",
-      "caption": "SSmart POS v2.7.47 Update \u2014 One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale. Supersedes 2.7.46 before install.",
+      "caption": "SSmart POS v2.7.47 Update — One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale. Supersedes 2.7.46 before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -198,7 +198,7 @@
     {
       "title": "SSmart POS v2.7.46 Released!",
       "identifier": "release-v2.7.46",
-      "caption": "SSmart POS v2.7.46 Update \u2014 One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale. Supersedes 2.7.45 before install.",
+      "caption": "SSmart POS v2.7.46 Update — One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale. Supersedes 2.7.45 before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -207,7 +207,7 @@
     {
       "title": "SSmart POS v2.7.45 Released!",
       "identifier": "release-v2.7.45",
-      "caption": "SSmart POS v2.7.45 Update \u2014 One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale. Supersedes 2.7.44 before install.",
+      "caption": "SSmart POS v2.7.45 Update — One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale. Supersedes 2.7.44 before install.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -216,7 +216,7 @@
     {
       "title": "SSmart POS v2.7.44 Released!",
       "identifier": "release-v2.7.44",
-      "caption": "SSmart POS v2.7.44 Update \u2014 One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale.",
+      "caption": "SSmart POS v2.7.44 Update — One day model: the closing count now moves the dashboard cards, Total Sale is bills plus unbilled sales plus credit goods, and saved-cash payouts never change a day's sale.",
       "date": "2026-12-05",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -225,7 +225,7 @@
     {
       "title": "SSmart POS v2.7.43 Released!",
       "identifier": "release-v2.7.43",
-      "caption": "SSmart POS v2.7.43 Update \u2014 Khata sales with only an implicit link now count in the dashboard Udhaar line, each sale exactly once.",
+      "caption": "SSmart POS v2.7.43 Update — Khata sales with only an implicit link now count in the dashboard Udhaar line, each sale exactly once.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -234,7 +234,7 @@
     {
       "title": "SSmart POS v2.7.42 Released!",
       "identifier": "release-v2.7.42",
-      "caption": "SSmart POS v2.7.42 Update \u2014 The floating pill dock is always visible now; supersedes 2.7.41 before install.",
+      "caption": "SSmart POS v2.7.42 Update — The floating pill dock is always visible now; supersedes 2.7.41 before install.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -243,7 +243,7 @@
     {
       "title": "SSmart POS v2.7.41 Released!",
       "identifier": "release-v2.7.41",
-      "caption": "SSmart POS v2.7.41 Update \u2014 The floating pill dock is always visible now, no collapse grip.",
+      "caption": "SSmart POS v2.7.41 Update — The floating pill dock is always visible now, no collapse grip.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -252,7 +252,7 @@
     {
       "title": "SSmart POS v2.7.40 Released!",
       "identifier": "release-v2.7.40",
-      "caption": "SSmart POS v2.7.40 Update \u2014 Pill dock press and tap, each on the piece that works.",
+      "caption": "SSmart POS v2.7.40 Update — Pill dock press and tap, each on the piece that works.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -261,7 +261,7 @@
     {
       "title": "SSmart POS v2.7.39 Released!",
       "identifier": "release-v2.7.39",
-      "caption": "SSmart POS v2.7.39 Update \u2014 Pill dock taps can no longer stall; supersedes 2.7.38.",
+      "caption": "SSmart POS v2.7.39 Update — Pill dock taps can no longer stall; supersedes 2.7.38.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -270,7 +270,7 @@
     {
       "title": "SSmart POS v2.7.38 Released!",
       "identifier": "release-v2.7.38",
-      "caption": "SSmart POS v2.7.38 Update \u2014 The pill dock hardened and its tests fixed; supersedes 2.7.37.",
+      "caption": "SSmart POS v2.7.38 Update — The pill dock hardened and its tests fixed; supersedes 2.7.37.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -279,7 +279,7 @@
     {
       "title": "SSmart POS v2.7.37 Released!",
       "identifier": "release-v2.7.37",
-      "caption": "SSmart POS v2.7.37 Update \u2014 The bottom bar is now a floating pill dock, same five icons and screens.",
+      "caption": "SSmart POS v2.7.37 Update — The bottom bar is now a floating pill dock, same five icons and screens.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -288,7 +288,7 @@
     {
       "title": "SSmart POS v2.7.36 Released!",
       "identifier": "release-v2.7.36",
-      "caption": "SSmart POS v2.7.36 Update \u2014 Shared ledger checks, safer backups, closing warnings, and no double billing on checkout.",
+      "caption": "SSmart POS v2.7.36 Update — Shared ledger checks, safer backups, closing warnings, and no double billing on checkout.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -297,7 +297,7 @@
     {
       "title": "SSmart POS v2.7.35 Released!",
       "identifier": "release-v2.7.35",
-      "caption": "SSmart POS v2.7.35 Update \u2014 Credit sales now count once in Total Sale; Udhaar shows as \u201cof which\u201d under Closing.",
+      "caption": "SSmart POS v2.7.35 Update — Credit sales now count once in Total Sale; Udhaar shows as “of which” under Closing.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -306,7 +306,7 @@
     {
       "title": "SSmart POS v2.7.34 Released!",
       "identifier": "release-v2.7.34",
-      "caption": "SSmart POS v2.7.34 Update \u2014 Khata entries can be dated to a previous day; Items entries take general items typed in by hand.",
+      "caption": "SSmart POS v2.7.34 Update — Khata entries can be dated to a previous day; Items entries take general items typed in by hand.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -315,7 +315,7 @@
     {
       "title": "SSmart POS v2.7.33 Released!",
       "identifier": "release-v2.7.33",
-      "caption": "SSmart POS v2.7.33 Update \u2014 Vendor and khata screens scroll as one, totals card included; Daily Closing card explains itself in plain lines, counted gap in words, drawer arithmetic shown.",
+      "caption": "SSmart POS v2.7.33 Update — Vendor and khata screens scroll as one, totals card included; Daily Closing card explains itself in plain lines, counted gap in words, drawer arithmetic shown.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -324,7 +324,7 @@
     {
       "title": "SSmart POS v2.7.32 Released!",
       "identifier": "release-v2.7.32",
-      "caption": "SSmart POS v2.7.32 Update \u2014 Long-press Total Sale for its history; tap Online/Offline for the full cash detail, negatives shown in red; Daily Closing card has dividers between sections.",
+      "caption": "SSmart POS v2.7.32 Update — Long-press Total Sale for its history; tap Online/Offline for the full cash detail, negatives shown in red; Daily Closing card has dividers between sections.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -333,7 +333,7 @@
     {
       "title": "SSmart POS v2.7.31 Released!",
       "identifier": "release-v2.7.31",
-      "caption": "SSmart POS v2.7.31 Update \u2014 Online opening now uses your closing numbers: each earlier day's take minus what went out online. Dec 3 opens at Rs. 2,770.",
+      "caption": "SSmart POS v2.7.31 Update — Online opening now uses your closing numbers: each earlier day's take minus what went out online. Dec 3 opens at Rs. 2,770.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -342,7 +342,7 @@
     {
       "title": "SSmart POS v2.7.30 Released!",
       "identifier": "release-v2.7.30",
-      "caption": "SSmart POS v2.7.30 Update \u2014 Dashboard in plain words: Total Sale, Total Online, Total Offline, Total Udhaar Khata, Total Expenses. Vendor payment screens scroll properly.",
+      "caption": "SSmart POS v2.7.30 Update — Dashboard in plain words: Total Sale, Total Online, Total Offline, Total Udhaar Khata, Total Expenses. Vendor payment screens scroll properly.",
       "date": "2026-12-04",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -351,7 +351,7 @@
     {
       "title": "SSmart POS v2.7.29 Released!",
       "identifier": "release-v2.7.29",
-      "caption": "SSmart POS v2.7.29 Update \u2014 Online opening now sums every earlier day in the month; a closing record holds only its own day",
+      "caption": "SSmart POS v2.7.29 Update — Online opening now sums every earlier day in the month; a closing record holds only its own day",
       "date": "2026-12-03",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -360,7 +360,7 @@
     {
       "title": "SSmart POS v2.7.28 Released!",
       "identifier": "release-v2.7.28",
-      "caption": "SSmart POS v2.7.28 Update \u2014 Cash (Tomorrow) is now Cash (Previous Day): it counts on the previous day",
+      "caption": "SSmart POS v2.7.28 Update — Cash (Tomorrow) is now Cash (Previous Day): it counts on the previous day",
       "date": "2026-12-03",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -369,7 +369,7 @@
     {
       "title": "SSmart POS v2.7.26 Released!",
       "identifier": "release-v2.7.26",
-      "caption": "SSmart POS v2.7.26 Update \u2014 Cash (Tomorrow) payments now count on the day they were paid, not the next day",
+      "caption": "SSmart POS v2.7.26 Update — Cash (Tomorrow) payments now count on the day they were paid, not the next day",
       "date": "2026-12-03",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -378,7 +378,7 @@
     {
       "title": "SSmart POS v2.7.25 Released!",
       "identifier": "release-v2.7.25",
-      "caption": "SSmart POS v2.7.25 Update \u2014 Daily Closing card gains an online in/out section; online payments now reduce the online balance",
+      "caption": "SSmart POS v2.7.25 Update — Daily Closing card gains an online in/out section; online payments now reduce the online balance",
       "date": "2026-12-03",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -387,7 +387,7 @@
     {
       "title": "SSmart POS v2.7.24 Released!",
       "identifier": "release-v2.7.24",
-      "caption": "SSmart POS v2.7.24 Update \u2014 Same person no longer shows twice in Customer Khata; total counts each person once",
+      "caption": "SSmart POS v2.7.24 Update — Same person no longer shows twice in Customer Khata; total counts each person once",
       "date": "2026-12-03",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -396,7 +396,7 @@
     {
       "title": "SSmart POS v2.7.23 Released!",
       "identifier": "release-v2.7.23",
-      "caption": "SSmart POS v2.7.23 Update \u2014 Old vendor payment edits now find the record even when duplicate PO copies exist",
+      "caption": "SSmart POS v2.7.23 Update — Old vendor payment edits now find the record even when duplicate PO copies exist",
       "date": "2026-12-03",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -405,7 +405,7 @@
     {
       "title": "SSmart POS v2.7.22 Released!",
       "identifier": "release-v2.7.22",
-      "caption": "SSmart POS v2.7.22 Update \u2014 Old vendor payment edits now find their record; record-not-found errors now say what was looked for",
+      "caption": "SSmart POS v2.7.22 Update — Old vendor payment edits now find their record; record-not-found errors now say what was looked for",
       "date": "2026-12-03",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -414,7 +414,7 @@
     {
       "title": "SSmart POS v2.7.21 Released!",
       "identifier": "release-v2.7.21",
-      "caption": "SSmart POS v2.7.21 Update \u2014 Command row removed from the vendor sheet; the command bar stays in the lightning button",
+      "caption": "SSmart POS v2.7.21 Update — Command row removed from the vendor sheet; the command bar stays in the lightning button",
       "date": "2026-12-03",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -423,7 +423,7 @@
     {
       "title": "SSmart POS v2.7.20 Released!",
       "identifier": "release-v2.7.20",
-      "caption": "SSmart POS v2.7.20 Update \u2014 Full AI command bar: type a vendor payment or bill, duplicate warnings, command row in the PO sheet",
+      "caption": "SSmart POS v2.7.20 Update — Full AI command bar: type a vendor payment or bill, duplicate warnings, command row in the PO sheet",
       "date": "2026-12-03",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -432,7 +432,7 @@
     {
       "title": "SSmart POS v2.7.19 Released!",
       "identifier": "release-v2.7.19",
-      "caption": "SSmart POS v2.7.19 Update \u2014 Bulk import for vendor bills & payments: paste CSV rows into a PO, preview, then import",
+      "caption": "SSmart POS v2.7.19 Update — Bulk import for vendor bills & payments: paste CSV rows into a PO, preview, then import",
       "date": "2026-12-02",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -441,7 +441,7 @@
     {
       "title": "SSmart POS v2.7.18 Released!",
       "identifier": "release-v2.7.18",
-      "caption": "SSmart POS v2.7.18 Update \u2014 Dashboard header is one full-width row: title left, Online / Synced / Drive status cluster right",
+      "caption": "SSmart POS v2.7.18 Update — Dashboard header is one full-width row: title left, Online / Synced / Drive status cluster right",
       "date": "2026-12-02",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -450,7 +450,7 @@
     {
       "title": "SSmart POS v2.7.17 Released!",
       "identifier": "release-v2.7.17",
-      "caption": "SSmart POS v2.7.17 Update \u2014 Dashboard header title centred while collapsed, slides to the left edge when tapped",
+      "caption": "SSmart POS v2.7.17 Update — Dashboard header title centred while collapsed, slides to the left edge when tapped",
       "date": "2026-12-02",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -459,7 +459,7 @@
     {
       "title": "SSmart POS v2.7.16 Released!",
       "identifier": "release-v2.7.16",
-      "caption": "SSmart POS v2.7.16 Update \u2014 Opening online row on the Daily Closing card: the online money carried into the day, next to Opening cash",
+      "caption": "SSmart POS v2.7.16 Update — Opening online row on the Daily Closing card: the online money carried into the day, next to Opening cash",
       "date": "2026-12-02",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -468,7 +468,7 @@
     {
       "title": "SSmart POS v2.7.15 Released!",
       "identifier": "release-v2.7.15",
-      "caption": "SSmart POS v2.7.15 Update \u2014 Old vendor records now open with an admin password instead of a 30-minute lock; backdated Pay / Add Bill / Create PO entry dates",
+      "caption": "SSmart POS v2.7.15 Update — Old vendor records now open with an admin password instead of a 30-minute lock; backdated Pay / Add Bill / Create PO entry dates",
       "date": "2026-12-02",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -477,7 +477,7 @@
     {
       "title": "SSmart POS v2.7.14 Released!",
       "identifier": "release-v2.7.14",
-      "caption": "SSmart POS v2.7.14 Update \u2014 Cash/Online rows show the closing entry\u2019s cash/online split",
+      "caption": "SSmart POS v2.7.14 Update — Cash/Online rows show the closing entry’s cash/online split",
       "date": "2026-12-02",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -486,7 +486,7 @@
     {
       "title": "SSmart POS v2.7.13 Released!",
       "identifier": "release-v2.7.13",
-      "caption": "SSmart POS v2.7.13 Update \u2014 counted closing chains to tomorrow\u2019s opening; Cash/Online split rows on the Daily Closing card",
+      "caption": "SSmart POS v2.7.13 Update — counted closing chains to tomorrow’s opening; Cash/Online split rows on the Daily Closing card",
       "date": "2026-12-02",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -495,7 +495,7 @@
     {
       "title": "SSmart POS v2.7.12 Released!",
       "identifier": "release-v2.7.12",
-      "caption": "SSmart POS v2.7.12 Update \u2014 Daily Cash crash hardening, Money/Items switch crash fixed, Items Subtotal, Total sale incl. drawer cash",
+      "caption": "SSmart POS v2.7.12 Update — Daily Cash crash hardening, Money/Items switch crash fixed, Items Subtotal, Total sale incl. drawer cash",
       "date": "2026-12-02",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -504,7 +504,7 @@
     {
       "title": "SSmart POS v2.7.11 Released!",
       "identifier": "release-v2.7.11",
-      "caption": "SSmart POS v2.7.11 Update \u2014 Khata Entry toggle labels fixed, plus Items mode for goods on credit without a bill",
+      "caption": "SSmart POS v2.7.11 Update — Khata Entry toggle labels fixed, plus Items mode for goods on credit without a bill",
       "date": "2026-12-01",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -513,7 +513,7 @@
     {
       "title": "SSmart POS v2.7.10 Released!",
       "identifier": "release-v2.7.10",
-      "caption": "SSmart POS v2.7.10 Update \u2014 quick khata: track udhaar under just a name, no customer record needed",
+      "caption": "SSmart POS v2.7.10 Update — quick khata: track udhaar under just a name, no customer record needed",
       "date": "2026-12-01",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -522,7 +522,7 @@
     {
       "title": "SSmart POS v2.7.9 Released!",
       "identifier": "release-v2.7.9",
-      "caption": "SSmart POS v2.7.9 Update \u2014 header toggle-back fixed, chevron clear of the icons, bottom dock is icons-only with color-coded glyphs",
+      "caption": "SSmart POS v2.7.9 Update — header toggle-back fixed, chevron clear of the icons, bottom dock is icons-only with color-coded glyphs",
       "date": "2026-12-01",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -531,7 +531,7 @@
     {
       "title": "SSmart POS v2.7.8 Released!",
       "identifier": "release-v2.7.8",
-      "caption": "SSmart POS v2.7.8 Update \u2014 header icons and bottom dock slide out on tap: tap SS MART for the header icons, tap the grip strip for the dock",
+      "caption": "SSmart POS v2.7.8 Update — header icons and bottom dock slide out on tap: tap SS MART for the header icons, tap the grip strip for the dock",
       "date": "2026-12-01",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -540,7 +540,7 @@
     {
       "title": "SSmart POS v2.7.7 Released!",
       "identifier": "release-v2.7.7",
-      "caption": "SSmart POS v2.7.7 Update \u2014 profile menu cleaned up: header, Settings, and Sign Out only; everything else lives in Settings",
+      "caption": "SSmart POS v2.7.7 Update — profile menu cleaned up: header, Settings, and Sign Out only; everything else lives in Settings",
       "date": "2026-12-01",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -549,7 +549,7 @@
     {
       "title": "SSmart POS v2.7.6 Released!",
       "identifier": "release-v2.7.6",
-      "caption": "SSmart POS v2.7.6 Update \u2014 Daily Closing Sales history refined: no-overlap rows, full Cash/Online figures, scrollable filters, dashboard card system",
+      "caption": "SSmart POS v2.7.6 Update — Daily Closing Sales history refined: no-overlap rows, full Cash/Online figures, scrollable filters, dashboard card system",
       "date": "2026-12-01",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -558,7 +558,7 @@
     {
       "title": "SSmart POS v2.7.5 Released!",
       "identifier": "release-v2.7.5",
-      "caption": "SSmart POS v2.7.5 Update \u2014 faster laptop, khata ledger fix, checkout guards, print-preview fix, Sync now button",
+      "caption": "SSmart POS v2.7.5 Update — faster laptop, khata ledger fix, checkout guards, print-preview fix, Sync now button",
       "date": "2026-12-01",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -567,7 +567,7 @@
     {
       "title": "SSmart POS v2.7.4 Released!",
       "identifier": "release-v2.7.4",
-      "caption": "SSmart POS v2.7.4 Update \u2014 Daily Cash restarts at Rs. 0 on the 1st of every month, automatically; previous-month summary card",
+      "caption": "SSmart POS v2.7.4 Update — Daily Cash restarts at Rs. 0 on the 1st of every month, automatically; previous-month summary card",
       "date": "2026-11-30",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -576,7 +576,7 @@
     {
       "title": "SSmart POS v2.7.3 Released!",
       "identifier": "release-v2.7.3",
-      "caption": "SSmart POS v2.7.3 Update \u2014 Daily Cash fresh start from 1 Dec 2026, same rule on phone and laptop",
+      "caption": "SSmart POS v2.7.3 Update — Daily Cash fresh start from 1 Dec 2026, same rule on phone and laptop",
       "date": "2026-11-30",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -585,7 +585,7 @@
     {
       "title": "SSmart POS v2.7.1 Released!",
       "identifier": "release-v2.7.1",
-      "caption": "SSmart POS v2.7.1 Update \u2014 one status pill, full Daily Closing card, one card system, calm no-sales hero",
+      "caption": "SSmart POS v2.7.1 Update — one status pill, full Daily Closing card, one card system, calm no-sales hero",
       "date": "2026-11-30",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -594,7 +594,7 @@
     {
       "title": "SSmart POS v2.7.0 Released!",
       "identifier": "release-v2.7.0",
-      "caption": "SSmart POS v2.7.0 Update \u2014 owner-only database lock, server-time sync, restore from Drive, recovery runbook",
+      "caption": "SSmart POS v2.7.0 Update — owner-only database lock, server-time sync, restore from Drive, recovery runbook",
       "date": "2026-11-30",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -603,7 +603,7 @@
     {
       "title": "SSmart POS v2.6.14 Released!",
       "identifier": "release-v2.6.14",
-      "caption": "SSmart POS v2.6.14 Update \u2014 automatic Drive backup, backup history, dashboard status, Settings screen",
+      "caption": "SSmart POS v2.6.14 Update — automatic Drive backup, backup history, dashboard status, Settings screen",
       "date": "2026-11-30",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -612,7 +612,7 @@
     {
       "title": "SSmart POS v2.6.13 Released!",
       "identifier": "release-v2.6.13",
-      "caption": "SSmart POS v2.6.13 Update \u2014 phone backup to Google Drive: one-tap snapshot of all shop data",
+      "caption": "SSmart POS v2.6.13 Update — phone backup to Google Drive: one-tap snapshot of all shop data",
       "date": "2026-11-30",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -621,7 +621,7 @@
     {
       "title": "SSmart POS v2.6.12 Released!",
       "identifier": "release-v2.6.12",
-      "caption": "SSmart POS v2.6.12 Update \u2014 daily cloud backup to Google Drive; test mode on phone and laptop; in-app backup restore",
+      "caption": "SSmart POS v2.6.12 Update — daily cloud backup to Google Drive; test mode on phone and laptop; in-app backup restore",
       "date": "2026-11-30",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -630,7 +630,7 @@
     {
       "title": "SSmart POS v2.6.11 Released!",
       "identifier": "release-v2.6.11",
-      "caption": "SSmart POS v2.6.11 Update \u2014 cloud-first customer sync: stale devices can't overwrite phone edits; deletes stay deleted",
+      "caption": "SSmart POS v2.6.11 Update — cloud-first customer sync: stale devices can't overwrite phone edits; deletes stay deleted",
       "date": "2026-11-30",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -639,7 +639,7 @@
     {
       "title": "SSmart POS v2.6.10 Released!",
       "identifier": "release-v2.6.10",
-      "caption": "SSmart POS v2.6.10 Update \u2014 robust cards, no overflowing text; Transactions paging; phone sync strip; laptop per-section sync times + Daily Records",
+      "caption": "SSmart POS v2.6.10 Update — robust cards, no overflowing text; Transactions paging; phone sync strip; laptop per-section sync times + Daily Records",
       "date": "2026-11-30",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -648,7 +648,7 @@
     {
       "title": "SSmart POS v2.6.9 Released!",
       "identifier": "release-v2.6.9",
-      "caption": "SSmart POS v2.6.9 Update \u2014 vendor Cash (Tomorrow) counts tomorrow's sale cash; khata cash loans deduct from today's drawer at once",
+      "caption": "SSmart POS v2.6.9 Update — vendor Cash (Tomorrow) counts tomorrow's sale cash; khata cash loans deduct from today's drawer at once",
       "date": "2026-11-29",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -657,7 +657,7 @@
     {
       "title": "SSmart POS v2.6.8 Released!",
       "identifier": "release-v2.6.8",
-      "caption": "SSmart POS v2.6.8 Update \u2014 audit round: Khata gate, offline banner, Daily Cash corrections, swipe-to-delete, export, stock stepper, barcode labels + bulk edit, desktop Daily Cash, bill name fix",
+      "caption": "SSmart POS v2.6.8 Update — audit round: Khata gate, offline banner, Daily Cash corrections, swipe-to-delete, export, stock stepper, barcode labels + bulk edit, desktop Daily Cash, bill name fix",
       "date": "2026-11-29",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -666,7 +666,7 @@
     {
       "title": "SSmart POS v2.6.7 Released!",
       "identifier": "release-v2.6.7",
-      "caption": "SSmart POS v2.6.7 Update \u2014 iPhone prints via Android relay, one bill design + 0310-8868690, Refresh crash fixed, Khata total scrolls away",
+      "caption": "SSmart POS v2.6.7 Update — iPhone prints via Android relay, one bill design + 0310-8868690, Refresh crash fixed, Khata total scrolls away",
       "date": "2026-11-29",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -675,7 +675,7 @@
     {
       "title": "SSmart POS v2.6.6 Released!",
       "identifier": "release-v2.6.6",
-      "caption": "SSmart POS v2.6.6 Update \u2014 Daily Cash page, USB OTG printing, Khata Give Loan first + default",
+      "caption": "SSmart POS v2.6.6 Update — Daily Cash page, USB OTG printing, Khata Give Loan first + default",
       "date": "2026-11-29",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -684,7 +684,7 @@
     {
       "title": "SSmart POS v2.6.5 Released!",
       "identifier": "release-v2.6.5",
-      "caption": "SSmart POS v2.6.5 Update \u2014 Build fix: laptop installer ships again",
+      "caption": "SSmart POS v2.6.5 Update — Build fix: laptop installer ships again",
       "date": "2026-10-25",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -693,7 +693,7 @@
     {
       "title": "SSmart POS v2.6.4 Released!",
       "identifier": "release-v2.6.4",
-      "caption": "SSmart POS v2.6.4 Update \u2014 Desktop ingest, sync health, and scoped sales views",
+      "caption": "SSmart POS v2.6.4 Update — Desktop ingest, sync health, and scoped sales views",
       "date": "2026-10-25",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -702,7 +702,7 @@
     {
       "title": "SSmart POS v2.6.3 Released!",
       "identifier": "release-v2.6.3",
-      "caption": "SSmart POS v2.6.3 Update \u2014 Test fix on top of v2.6.2",
+      "caption": "SSmart POS v2.6.3 Update — Test fix on top of v2.6.2",
       "date": "2026-10-25",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -711,7 +711,7 @@
     {
       "title": "SSmart POS v2.6.2 Released!",
       "identifier": "release-v2.6.2",
-      "caption": "SSmart POS v2.6.2 Update \u2014 Lower data usage, part 2",
+      "caption": "SSmart POS v2.6.2 Update — Lower data usage, part 2",
       "date": "2026-10-25",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -720,7 +720,7 @@
     {
       "title": "SSmart POS v2.6.1 Released!",
       "identifier": "release-v2.6.1",
-      "caption": "SSmart POS v2.6.1 Update \u2014 Lower data usage",
+      "caption": "SSmart POS v2.6.1 Update — Lower data usage",
       "date": "2026-10-24",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -729,7 +729,7 @@
     {
       "title": "SSmart POS v2.6.0 Released!",
       "identifier": "release-v2.6.0",
-      "caption": "SSmart POS v2.6.0 Update \u2014 Production hardening",
+      "caption": "SSmart POS v2.6.0 Update — Production hardening",
       "date": "2026-10-24",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -738,7 +738,7 @@
     {
       "title": "SSmart POS v2.5.16 Released!",
       "identifier": "release-v2.5.16",
-      "caption": "SSmart POS v2.5.16 Update \u2014 Sync production hardening",
+      "caption": "SSmart POS v2.5.16 Update — Sync production hardening",
       "date": "2026-10-24",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -747,7 +747,7 @@
     {
       "title": "SSmart POS v2.5.5 Released!",
       "identifier": "release-v2.5.5",
-      "caption": "SSmart POS v2.5.5 Update \u2014 Quick Entry in bottom bar",
+      "caption": "SSmart POS v2.5.5 Update — Quick Entry in bottom bar",
       "date": "2026-10-12",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -756,7 +756,7 @@
     {
       "title": "SSmart POS v2.5.4 Released!",
       "identifier": "release-v2.5.4",
-      "caption": "SSmart POS v2.5.4 Update \u2014 Quick Entry menu + AI settings",
+      "caption": "SSmart POS v2.5.4 Update — Quick Entry menu + AI settings",
       "date": "2026-10-12",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -765,7 +765,7 @@
     {
       "title": "SSmart POS v2.5.3 Released!",
       "identifier": "release-v2.5.3",
-      "caption": "SSmart POS v2.5.3 Update \u2014 widget rendering fix",
+      "caption": "SSmart POS v2.5.3 Update — widget rendering fix",
       "date": "2026-10-12",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -774,7 +774,7 @@
     {
       "title": "SSmart POS v2.5.2 Released!",
       "identifier": "release-v2.5.2",
-      "caption": "SSmart POS v2.5.2 Update \u2014 widget install fix",
+      "caption": "SSmart POS v2.5.2 Update — widget install fix",
       "date": "2026-10-12",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -783,7 +783,7 @@
     {
       "title": "SSmart POS v2.5.1 Released!",
       "identifier": "release-v2.5.1",
-      "caption": "SSmart POS v2.5.1 Update \u2014 Quick Entry build fixes",
+      "caption": "SSmart POS v2.5.1 Update — Quick Entry build fixes",
       "date": "2026-10-12",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -792,7 +792,7 @@
     {
       "title": "SSmart POS v2.5.0 Released!",
       "identifier": "release-v2.5.0",
-      "caption": "SSmart POS v2.5.0 Update \u2014 Quick Entry + iOS widget + AI fallback",
+      "caption": "SSmart POS v2.5.0 Update — Quick Entry + iOS widget + AI fallback",
       "date": "2026-10-12",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -801,7 +801,7 @@
     {
       "title": "SSmart POS v2.4.13 Released!",
       "identifier": "release-v2.4.13",
-      "caption": "SSmart POS v2.4.13 Update \u2014 Live bidirectional product catalog sync with desktop POS scanner",
+      "caption": "SSmart POS v2.4.13 Update — Live bidirectional product catalog sync with desktop POS scanner",
       "date": "2026-10-11",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -810,7 +810,7 @@
     {
       "title": "SSmart POS v2.4.11 Released!",
       "identifier": "release-v2.4.11",
-      "caption": "SSmart POS v2.4.11 Update \u2014 swipe actions removed",
+      "caption": "SSmart POS v2.4.11 Update — swipe actions removed",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -819,7 +819,7 @@
     {
       "title": "SSmart POS v2.4.10 Released!",
       "identifier": "release-v2.4.10",
-      "caption": "SSmart POS v2.4.10 Update \u2014 swipe actions hidden until swiped",
+      "caption": "SSmart POS v2.4.10 Update — swipe actions hidden until swiped",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -828,7 +828,7 @@
     {
       "title": "SSmart POS v2.4.9 Released!",
       "identifier": "release-v2.4.9",
-      "caption": "SSmart POS v2.4.9 Update \u2014 swipe actions restyled",
+      "caption": "SSmart POS v2.4.9 Update — swipe actions restyled",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -837,7 +837,7 @@
     {
       "title": "SSmart POS v2.4.8 Released!",
       "identifier": "release-v2.4.8",
-      "caption": "SSmart POS v2.4.8 Update \u2014 swipe action colors fixed",
+      "caption": "SSmart POS v2.4.8 Update — swipe action colors fixed",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -846,7 +846,7 @@
     {
       "title": "SSmart POS v2.4.7 Released!",
       "identifier": "release-v2.4.7",
-      "caption": "SSmart POS v2.4.7 Update \u2014 daily closings screen fixes",
+      "caption": "SSmart POS v2.4.7 Update — daily closings screen fixes",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -855,7 +855,7 @@
     {
       "title": "SSmart POS v2.4.6 Released!",
       "identifier": "release-v2.4.6",
-      "caption": "SSmart POS v2.4.6 Update \u2014 swipe-back gesture fixed everywhere",
+      "caption": "SSmart POS v2.4.6 Update — swipe-back gesture fixed everywhere",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -864,7 +864,7 @@
     {
       "title": "SSmart POS v2.4.5 Released!",
       "identifier": "release-v2.4.5",
-      "caption": "SSmart POS v2.4.5 Update \u2014 iOS build hotfix",
+      "caption": "SSmart POS v2.4.5 Update — iOS build hotfix",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -873,7 +873,7 @@
     {
       "title": "SSmart POS v2.4.4 Released!",
       "identifier": "release-v2.4.4",
-      "caption": "SSmart POS v2.4.4 Update \u2014 swipe actions, double-tap hero, success animations",
+      "caption": "SSmart POS v2.4.4 Update — swipe actions, double-tap hero, success animations",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -882,7 +882,7 @@
     {
       "title": "SSmart POS v2.4.3 Released!",
       "identifier": "release-v2.4.3",
-      "caption": "SSmart POS v2.4.3 Update \u2014 PDF export fixed + swipe back gesture",
+      "caption": "SSmart POS v2.4.3 Update — PDF export fixed + swipe back gesture",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -891,7 +891,7 @@
     {
       "title": "SSmart POS v2.4.2 Released!",
       "identifier": "release-v2.4.2",
-      "caption": "SSmart POS v2.4.2 Update \u2014 New hero widget design + smoother animations across the app",
+      "caption": "SSmart POS v2.4.2 Update — New hero widget design + smoother animations across the app",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -900,7 +900,7 @@
     {
       "title": "SSmart POS v2.4.1 Released!",
       "identifier": "release-v2.4.1",
-      "caption": "SSmart POS v2.4.1 Update \u2014 Semantic colors: green for good, red for bad across the app",
+      "caption": "SSmart POS v2.4.1 Update — Semantic colors: green for good, red for bad across the app",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
@@ -909,7 +909,7 @@
     {
       "title": "SSmart POS v2.4.0 Released!",
       "identifier": "release-v2.4.0",
-      "caption": "SSmart POS v2.4.0 Update \u2014 Crimson editorial theme, Customer Khata fixes & record delete/edit reliability",
+      "caption": "SSmart POS v2.4.0 Update — Crimson editorial theme, Customer Khata fixes & record delete/edit reliability",
       "date": "2026-10-07",
       "tintColor": "E63946",
       "appID": "com.ssmartpos",
