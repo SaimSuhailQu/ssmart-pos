@@ -325,6 +325,7 @@ void main() {
           counted: 500,
           expected: 0,
           online: true,
+          subject: 'Typed',
         ),
         'Typed is Rs. 500 more than expected — that extra is '
         'unbilled online sales from the closing count.',
@@ -337,6 +338,7 @@ void main() {
           counted: 200,
           expected: 500,
           online: true,
+          subject: 'Typed',
         ),
         'Typed is Rs. 300 less than expected — today\'s online '
         'receipts are short by that much.',
@@ -352,6 +354,7 @@ void main() {
           counted: 500,
           expected: 0,
           online: true,
+          subject: 'Typed',
         ),
         'Typed is Rs. 500 more than expected — that extra is '
         'unbilled online sales from the closing count.',

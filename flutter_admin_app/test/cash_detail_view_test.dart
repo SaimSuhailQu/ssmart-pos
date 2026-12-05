@@ -155,9 +155,19 @@ void main() {
       expect(find.text('Cash Khata Wasool'), findsOneWidget);
       expect(find.text('Total Offline In'), findsOneWidget);
       expect(find.text('Rs. 1,670'), findsOneWidget);
-      expect(find.text('Rs. 1,120'), findsOneWidget);
-      final counted =
-          tester.widget<Text>(find.text('Rs. 1,120'));
+      // Rs. 1,120 renders twice in this fixture, legitimately: the
+      // counted closing in the 22pt till figure, and today's net
+      // cash (1,670 in − 550 out) in the balance block. Scope the
+      // till-figure assertion to the 22pt text.
+      expect(find.text('Rs. 1,120'), findsNWidgets(2));
+      final counted = tester.widget<Text>(
+        find.byWidgetPredicate(
+          (w) =>
+              w is Text &&
+              w.data == 'Rs. 1,120' &&
+              w.style?.fontSize == 22.0,
+        ),
+      );
       expect(counted.style?.fontSize, 22.0);
       expect(find.text('Vendor payments'), findsOneWidget);
       expect(find.text('Expenses'), findsOneWidget);

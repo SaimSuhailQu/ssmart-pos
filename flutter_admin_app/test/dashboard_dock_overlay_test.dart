@@ -52,9 +52,13 @@ void main() {
     expect(find.byKey(const ValueKey('dockPill')), findsOneWidget);
     final stacks = tester.widgetList<Stack>(find.byType(Stack));
     expect(
-      stacks.any(
-        (s) => s.children.isNotEmpty && s.children.last is DashboardDock,
-      ),
+      stacks.any((s) {
+        if (s.children.isEmpty) return false;
+        final last = s.children.last;
+        // The dock is Positioned inside the Stack; the Positioned
+        // wrapper is a layout detail, the dock is its child.
+        return last is Positioned && last.child is DashboardDock;
+      }),
       isTrue,
     );
     // No shadow paints black around the pill.

@@ -4,6 +4,20 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.63] - 2026-12-05
+
+Test fixes only — v2.7.62 is superseded before install. No app code changed.
+
+### Fixed
+
+- Fixed five test assertions from v2.7.61 that did not match the shipped app
+  code: the online till-gap tests now pass the `Typed` subject the real call
+  site uses, the dock-overlay test unwraps the `Positioned` around the dock,
+  and the detail-sheet test scopes the counted-closing figure to its 22pt
+  till figure (the same Rs. 1,120 legitimately also appears as today's net
+  cash in the balance block). CI caught all five; the app itself was
+  unchanged and correct.
+
 ## [2.7.62] - 2026-12-05
 
 Test fixes only — v2.7.61 is superseded before install. No app code changed.
