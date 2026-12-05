@@ -702,12 +702,12 @@ class _DashboardScreenState extends State<DashboardScreen>
           Positioned(
             left: 0,
             right: 0,
-            // Raised 12pt above the screen bottom (v2.7.66): the
-            // pill sat a little too low, crowding the home
-            // indicator. Keep in step with kDashboardDockClearance,
-            // which carries the same 12pt so content still clears
-            // the pill at max scroll.
-            bottom: 12,
+            // Sits 6pt above the screen bottom (v2.7.76: lowered
+            // from the 12pt raise of v2.7.66 — the user picked 6pt
+            // from the rendered designs). Keep in step with
+            // kDashboardDockClearance, which carries the same 6pt
+            // so content still clears the pill at max scroll.
+            bottom: 6,
             child: _buildBottomActionBar(),
           ),
         ],

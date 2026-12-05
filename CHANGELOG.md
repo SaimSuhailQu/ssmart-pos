@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.76] - 2026-12-05
+
+### Changed
+
+- **Floating pill lowered from 12pt to 6pt above the screen bottom (the user's pick, option B, from the three rendered designs):** the dock `Positioned(bottom:)` goes 12 → 6 and `kDashboardDockClearance` goes 90.0 → 84.0 so content clearance tracks the new offset. The pill itself is exactly untouched — same fill, border, icons, no shadow, always visible, overlay unchanged. The 12pt raise (v2.7.66) sat a little too high for the user; 6pt keeps daylight above the home indicator with half the gap.
+
 ## [2.7.75] - 2026-12-05
 
 v2.7.74 is superseded before install: both its APK test runs failed on the same four new tests. Three harness causes remain after the .74 fixes: (1) the test providers sat inside `home:`, invisible to pushed/modal routes built by the Navigator above it — the fakes now wrap MaterialApp; (2) the card tap path awaits a haptic platform-channel tick before opening the details sheet (the v2.7.71 bug class), which never answers in the harness — the sheet test now opens the sheet with the card's long-press, which opens the same sheet synchronously; (3) the payment-sheet header Row overflows: the title measures ~324px in real Inter Bold 22pt against 350px of phone content width, so the X button was pushed partly off-screen on device too — the title is now wrapped in Flexible with ellipsis (no visual change when it fits; the X stays fully visible). The v2.7.73/v2.7.74 tags are not moved.
