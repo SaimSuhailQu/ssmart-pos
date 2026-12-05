@@ -144,18 +144,42 @@ class DashboardDayTotals {
   /// recorded figures (bills + wasool); a zero channel shows its
   /// bare total with no parenthetical.
   String inflowReconciliationLine(String Function(double) formatAmount) {
-    return '${_inflowSide('Cash in', accounting.effectiveCashIn, [
+    return '${_reconciliationSide('Cash in', accounting.effectiveCashIn, [
           MapEntry('bills', accounting.cashBills),
           MapEntry('unbilled', accounting.extraCashSales),
           MapEntry('wasool', accounting.khataWasoolCash),
-        ], formatAmount)} • ${_inflowSide('Online in', accounting.effectiveOnlineIn, [
+        ], formatAmount)} • ${_reconciliationSide('Online in', accounting.effectiveOnlineIn, [
           MapEntry('bills', accounting.onlineBills),
           MapEntry('unbilled', accounting.extraOnlineSales),
           MapEntry('wasool', accounting.khataWasoolOnline),
         ], formatAmount)}';
   }
 
-  String _inflowSide(
+  /// The outflow reconciliation line (v2.7.59): the payouts that
+  /// feed the unbilled computation — each channel's total, ALWAYS
+  /// shown (a 0 reads as 0, proving nothing was counted), with the
+  /// nonzero components behind it, from this SAME day model,
+  /// display only, never a second computation. Cash shows the
+  /// today's-drawer legs (vendors / expenses / udhaar out) plus the
+  /// saved-cash leg where nonzero; online shows its three legs.
+  /// Zero legs are omitted, matching the inflow line's convention.
+  /// Saved-cash outflows never enter the unbilled figures, so a
+  /// saved-cash payout leaves the sale total unchanged — the line
+  /// shows it so the user can see exactly that.
+  String outflowReconciliationLine(String Function(double) formatAmount) {
+    return '${_reconciliationSide('Cash out', accounting.cashOut, [
+          MapEntry('vendors', accounting.todayVendorPayments),
+          MapEntry('expenses', accounting.todayExpenses),
+          MapEntry('udhaar out', accounting.todayKhataLoans),
+          MapEntry('saved-cash', accounting.savedCashOut),
+        ], formatAmount)} • ${_reconciliationSide('Online out', accounting.onlineOut, [
+          MapEntry('vendors', accounting.onlineVendorPayments),
+          MapEntry('expenses', accounting.onlineExpenses),
+          MapEntry('udhaar out', accounting.onlineKhataLoans),
+        ], formatAmount)}';
+  }
+
+  String _reconciliationSide(
     String label,
     double total,
     List<MapEntry<String, double>> legs,
@@ -272,6 +296,20 @@ DashboardDayTotals dashboardDayTotals({
     usedClosingRecord: accounting.hasClosing,
   );
 }
+
+/// True when the day has no trading activity yet: no sale value, no
+/// bills, and no closing record. On such a morning the vs-yesterday
+/// comparison is meaningless — 0 against yesterday's take reads as
+/// a 100% collapse — so the dashboard renders it neutrally (no red,
+/// no down triangle) until the first activity lands. The delta math
+/// itself is untouched; only the display is gated.
+bool dayHasNoActivityYet({
+  required DashboardDayTotals totals,
+  required int billCount,
+}) =>
+    totals.totalSale.abs() < 0.005 &&
+    billCount == 0 &&
+    !totals.usedClosingRecord;
 
 /// One row of the Total Sale history (v2.7.32): a day and its five
 /// plain numbers, exactly as the hero shows them for that day, plus

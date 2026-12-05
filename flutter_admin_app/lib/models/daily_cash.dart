@@ -2291,6 +2291,23 @@ class DayAccounting {
   final double todayCashOut;
   final double savedCashOut;
   final double onlineOut;
+
+  /// Outflow components behind [todayCashOut], [savedCashOut] and
+  /// [onlineOut], from the same accumulation — display only, for
+  /// the history row's outflow reconciliation line. The three
+  /// aggregates above are their sums; nothing is computed twice.
+  /// [savedCashOut] is carried whole as the saved-cash leg (its own
+  /// vendor/expense/loan split is not shown separately).
+  final double todayVendorPayments;
+  final double todayExpenses;
+  final double todayKhataLoans;
+  final double savedVendorPayments;
+  final double savedExpenses;
+  final double savedKhataLoans;
+  final double onlineVendorPayments;
+  final double onlineExpenses;
+  final double onlineKhataLoans;
+
   final double? closingCash;
   final double? closingOnline;
   final double openingCash;
@@ -2330,6 +2347,15 @@ class DayAccounting {
     required this.todayCashOut,
     required this.savedCashOut,
     required this.onlineOut,
+    required this.todayVendorPayments,
+    required this.todayExpenses,
+    required this.todayKhataLoans,
+    required this.savedVendorPayments,
+    required this.savedExpenses,
+    required this.savedKhataLoans,
+    required this.onlineVendorPayments,
+    required this.onlineExpenses,
+    required this.onlineKhataLoans,
     required this.closingCash,
     required this.closingOnline,
     required this.openingCash,
@@ -2402,6 +2428,15 @@ class DayAccounting {
     required double todayCashOut,
     required double savedCashOut,
     required double onlineOut,
+    double todayVendorPayments = 0.0,
+    double todayExpenses = 0.0,
+    double todayKhataLoans = 0.0,
+    double savedVendorPayments = 0.0,
+    double savedExpenses = 0.0,
+    double savedKhataLoans = 0.0,
+    double onlineVendorPayments = 0.0,
+    double onlineExpenses = 0.0,
+    double onlineKhataLoans = 0.0,
     double? closingCash,
     double? closingOnline,
     double openingCash = 0.0,
@@ -2452,6 +2487,15 @@ class DayAccounting {
       todayCashOut: todayCashOut,
       savedCashOut: savedCashOut,
       onlineOut: onlineOut,
+      todayVendorPayments: todayVendorPayments,
+      todayExpenses: todayExpenses,
+      todayKhataLoans: todayKhataLoans,
+      savedVendorPayments: savedVendorPayments,
+      savedExpenses: savedExpenses,
+      savedKhataLoans: savedKhataLoans,
+      onlineVendorPayments: onlineVendorPayments,
+      onlineExpenses: onlineExpenses,
+      onlineKhataLoans: onlineKhataLoans,
       closingCash: closingCash,
       closingOnline: closingOnline,
       openingCash: openingCash,
@@ -2505,6 +2549,17 @@ DayAccounting computeDayAccounting({
   var todayCashOut = 0.0;
   var savedCashOut = 0.0;
   var onlineOut = 0.0;
+  // Component splits for the history row's outflow line: the same
+  // accumulation, kept per source so the display never recomputes.
+  var todayVendorPayments = 0.0;
+  var todayExpenses = 0.0;
+  var todayKhataLoans = 0.0;
+  var savedVendorPayments = 0.0;
+  var savedExpenses = 0.0;
+  var savedKhataLoans = 0.0;
+  var onlineVendorPayments = 0.0;
+  var onlineExpenses = 0.0;
+  var onlineKhataLoans = 0.0;
   for (final k in khata) {
     if (cashFlowDay(k.timestamp) != dayKey) continue;
     if (k.isPayment) {
@@ -2529,18 +2584,21 @@ DayAccounting computeDayAccounting({
         saleId: k.saleId,
       )) {
         savedCashOut += k.amount;
+        savedKhataLoans += k.amount;
       } else if (khataEntryMovesCash(
         type: k.type,
         paymentMethod: k.paymentMethod,
         saleId: k.saleId,
       )) {
         todayCashOut += k.amount;
+        todayKhataLoans += k.amount;
       } else if (khataEntryMovesOnline(
         type: k.type,
         paymentMethod: k.paymentMethod,
         saleId: k.saleId,
       )) {
         onlineOut += k.amount;
+        onlineKhataLoans += k.amount;
       }
     }
   }
@@ -2548,10 +2606,13 @@ DayAccounting computeDayAccounting({
     if (cashFlowDay(e.timestamp) != dayKey) continue;
     if (isOnlineMethod(e.paymentMethod)) {
       onlineOut += e.amount;
+      onlineExpenses += e.amount;
     } else if (isPreviousDayCashMethod(e.paymentMethod)) {
       savedCashOut += e.amount;
+      savedExpenses += e.amount;
     } else {
       todayCashOut += e.amount;
+      todayExpenses += e.amount;
     }
   }
   for (final po in orders) {
@@ -2567,10 +2628,13 @@ DayAccounting computeDayAccounting({
       final method = pay['payment_method']?.toString();
       if (isOnlineMethod(method)) {
         onlineOut += amount;
+        onlineVendorPayments += amount;
       } else if (isPreviousDayCashMethod(method)) {
         savedCashOut += amount;
+        savedVendorPayments += amount;
       } else if (isCashMethod(method)) {
         todayCashOut += amount;
+        todayVendorPayments += amount;
       }
       // Methods matching neither bucket (e.g. 'Visa', 'Raast') move
       // no money in either bucket — the known method hole, preserved
@@ -2588,6 +2652,15 @@ DayAccounting computeDayAccounting({
     todayCashOut: todayCashOut,
     savedCashOut: savedCashOut,
     onlineOut: onlineOut,
+    todayVendorPayments: todayVendorPayments,
+    todayExpenses: todayExpenses,
+    todayKhataLoans: todayKhataLoans,
+    savedVendorPayments: savedVendorPayments,
+    savedExpenses: savedExpenses,
+    savedKhataLoans: savedKhataLoans,
+    onlineVendorPayments: onlineVendorPayments,
+    onlineExpenses: onlineExpenses,
+    onlineKhataLoans: onlineKhataLoans,
     closingCash: take?.cash,
     closingOnline: take?.online,
     openingCash: openingCash,

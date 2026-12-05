@@ -207,6 +207,19 @@ class TotalSaleHistoryScreen extends StatelessWidget {
                               color: GraphiteTheme.slate,
                             ),
                           ),
+                          const SizedBox(height: 4),
+                          Text(
+                            row.totals.outflowReconciliationLine(
+                              AppDateUtils.formatAmount,
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: GraphiteTheme.slate,
+                            ),
+                          ),
                         ],
                       ),
                     ),

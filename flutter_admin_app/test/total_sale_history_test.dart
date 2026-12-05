@@ -234,4 +234,62 @@ void main() {
       );
     });
   });
+
+  group('history row outflow reconciliation line (v2.7.59)', () {
+    testWidgets('Dec 4 row shows cash out 0 and the online vendor payout',
+        (tester) async {
+      final rows = totalSaleHistory(
+        now: DateTime(2026, 12, 5, 7),
+        sales: [
+          Sale(
+            id: 's-1',
+            subtotal: 14750,
+            tax: 0,
+            discount: 0,
+            total: 14750,
+            paymentMethod: 'Khata (Udhaar)',
+            amountTendered: 14750,
+            changeGiven: 0,
+            timestamp: '2026-12-04T12:00:00',
+            customerId: 'c1',
+            customerName: 'Jamshed Mamu',
+          ),
+        ],
+        expenses: const [],
+        orders: [
+          _po(payments: [
+            {
+              'amount': 2000,
+              'payment_method': 'Bank Transfer',
+              'timestamp': '2026-12-04T15:00:00',
+            },
+          ]),
+        ],
+        khata: [
+          KhataCashEntry(
+            customerId: 'c1',
+            key: 'w1',
+            type: 'PAYMENT',
+            amount: 12900,
+            paymentMethod: 'Cash',
+            timestamp: '2026-12-04T13:00:00',
+          ),
+        ],
+        closings: [_closing(cash: 18000, online: 500, date: '2026-12-04')],
+      );
+      expect(rows, hasLength(1));
+      expect(rows.single.totals.totalSale, 20350);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TotalSaleHistoryScreen(rows: rows),
+        ),
+      );
+
+      expect(
+        find.text('Cash out 0 • Online out 2,000 (vendors 2,000)'),
+        findsOneWidget,
+      );
+    });
+  });
 }

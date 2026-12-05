@@ -104,4 +104,59 @@ void main() {
       expect(find.text('TOTAL UDHAAR'), findsOneWidget);
     });
   });
+
+  group('empty-morning delta', () {
+    Future<void> pumpPair(WidgetTester tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: SizedBox(
+                width: 393,
+                child: PerformanceGrid(
+                  children: [
+                    // Empty morning: neutral, no alarm.
+                    GraphiteMetricCard(
+                      label: 'Total Online',
+                      value: 'Rs. 0',
+                      delta: '— vs yesterday',
+                      deltaDirection: DeltaDirection.none,
+                      icon: CupertinoIcons.money_dollar_circle_fill,
+                      hint: 'Tap or hold for detail',
+                    ),
+                    // First activity landed: the normal delta.
+                    GraphiteMetricCard(
+                      label: 'Total Offline',
+                      value: 'Rs. 12,900',
+                      delta: '100.0% vs yesterday',
+                      deltaDirection: DeltaDirection.down,
+                      icon: CupertinoIcons.doc_text_fill,
+                      hint: 'Tap or hold for detail',
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+    }
+
+    testWidgets('empty card shows no red triangle, active card does',
+        (tester) async {
+      await pumpPair(tester);
+
+      expect(find.text('— vs yesterday'), findsOneWidget);
+      // Exactly one down triangle: the active card's. The empty
+      // card renders no glyph at all.
+      expect(find.text('▼'), findsOneWidget);
+      expect(find.text('▲'), findsNothing);
+      // The neutral delta is slate, never the danger red.
+      final neutral = tester.widget<Text>(find.text('— vs yesterday'));
+      expect(neutral.style?.color, GraphiteTheme.deltaFlat.color);
+      final active = tester.widget<Text>(find.text('100.0% vs yesterday'));
+      expect(active.style?.color, GraphiteTheme.deltaDown.color);
+    });
+  });
 }

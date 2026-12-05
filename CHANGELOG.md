@@ -4,6 +4,34 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.59] — 2026-12-05
+
+### No red −100% on an empty morning
+
+On a just-opened shop with no bills yet, Total Online and Total
+Offline showed a red "▼ 100.0% vs yesterday" — true arithmetic,
+a false alarm. When today has no activity yet (no sale total, no
+bills, and no closing recorded), both cards now show a neutral
+"— vs yesterday" in slate, with no triangle and no red. The hero
+card's pill reads flat the same way. The delta maths itself is
+unchanged: the normal green/red comparison resumes with the first
+bill of the day.
+
+### History rows show the payouts behind the unbilled figures
+
+Each Total Sale History row now carries an outflow line under the
+inflow line, e.g. "Cash out 0 • Online out 2,000 (vendors 2,000)".
+The channel totals always show — a 0 reads as 0, proving nothing
+was counted — with the nonzero parts behind them: vendors,
+expenses and udhaar-out for each channel, and the saved-cash leg
+on the cash side where nonzero. The figures are the same
+today/saved/online outflows the unbilled computation uses, so a
+payout entered as Today's Drawer moves the row's cash-out and
+unbilled figures together; a saved-cash payout is shown and
+leaves the sale total unchanged. Display only — no total changes.
+Everything in the 2.7.56 entry still applies; 2.7.58 is superseded
+before install.
+
 ## [2.7.58] — 2026-12-05
 
 ### Same release, grid layout crash fixed

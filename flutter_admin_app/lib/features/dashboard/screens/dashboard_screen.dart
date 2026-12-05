@@ -941,6 +941,15 @@ class _DashboardScreenState extends State<DashboardScreen>
             yesterdayTotals.totalSale *
             100
         : 0.0;
+    // An empty morning must not read as a collapse: with no bills,
+    // no closing, and no sale yet, the vs-yesterday comparison is
+    // meaningless, so the hero pill and both Performance cards
+    // render neutrally until the first activity lands. The delta
+    // math above is untouched — only the display is gated.
+    final todayIsEmpty = dayHasNoActivityYet(
+      totals: todayTotals,
+      billCount: todaysMetrics.transactionCount,
+    );
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final dateLabel =
@@ -1115,13 +1124,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                 // the recorded-bills-only average), so the footer
                 // can never disagree with the hero number on a day
                 // with unbilled closing sales. The card rounds the
-                // average to whole rupees for display.
+                // average to whole rupees for display. An empty
+                // morning passes a flat 0.0 so the pill reads
+                // neutral slate, never a red collapse.
                 billCount: todaysMetrics.transactionCount,
                 averageBill: todaysMetrics.transactionCount > 0
                     ? todayTotals.totalSale /
                         todaysMetrics.transactionCount
                     : 0,
-                deltaPct: deltaPct,
+                deltaPct: todayIsEmpty ? 0.0 : deltaPct,
                 dateLabel: dateLabel,
                 hourlyRevenue: hourlyRevenue,
                 yesterdayRevenue: yesterdayTotals.totalSale,
@@ -1180,12 +1191,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                         ),
                         animatedValue: todayTotals.totalOnline,
                         valueFormat: AppDateUtils.formatCurrency,
-                        delta:
-                            '${_pct(todayTotals.totalOnline, yesterdayTotals.totalOnline).abs().toStringAsFixed(1)}% vs yesterday',
-                        deltaDirection: _deltaDirection(
-                          todayTotals.totalOnline,
-                          yesterdayTotals.totalOnline,
-                        ),
+                        delta: todayIsEmpty
+                            ? '— vs yesterday'
+                            : '${_pct(todayTotals.totalOnline, yesterdayTotals.totalOnline).abs().toStringAsFixed(1)}% vs yesterday',
+                        deltaDirection: todayIsEmpty
+                            ? DeltaDirection.none
+                            : _deltaDirection(
+                                todayTotals.totalOnline,
+                                yesterdayTotals.totalOnline,
+                              ),
                         valueColor: GraphiteTheme.success,
                         icon: CupertinoIcons.money_dollar_circle_fill,
                         onTap: () => showCashDetailSheet(
@@ -1207,12 +1221,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                         ),
                         animatedValue: todayTotals.totalOffline,
                         valueFormat: AppDateUtils.formatCurrency,
-                        delta:
-                            '${_pct(todayTotals.totalOffline, yesterdayTotals.totalOffline).abs().toStringAsFixed(1)}% vs yesterday',
-                        deltaDirection: _deltaDirection(
-                          todayTotals.totalOffline,
-                          yesterdayTotals.totalOffline,
-                        ),
+                        delta: todayIsEmpty
+                            ? '— vs yesterday'
+                            : '${_pct(todayTotals.totalOffline, yesterdayTotals.totalOffline).abs().toStringAsFixed(1)}% vs yesterday',
+                        deltaDirection: todayIsEmpty
+                            ? DeltaDirection.none
+                            : _deltaDirection(
+                                todayTotals.totalOffline,
+                                yesterdayTotals.totalOffline,
+                              ),
                         icon: CupertinoIcons.doc_text_fill,
                         onTap: () => showCashDetailSheet(
                           context,
