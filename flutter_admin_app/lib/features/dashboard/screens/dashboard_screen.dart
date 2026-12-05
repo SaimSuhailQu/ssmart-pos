@@ -565,10 +565,16 @@ class _DashboardScreenState extends State<DashboardScreen>
         ),
         title: _buildHeaderTitle(authService),
       ),
-      // Primary action + quick actions live in a bottom-docked bar so they
-      // never float over (or get overlapped by) dashboard content.
-      bottomNavigationBar: _buildBottomActionBar(),
-      body: Column(
+      // The dock is a TRUE overlay, not a Scaffold bottomNavigationBar
+      // strip: it floats over the scrollable body in a Stack, so the
+      // page content itself shows around the pill instead of a black
+      // band. The scroll content carries bottom clearance (see
+      // _buildDashboardContent) so the last content is never hidden
+      // behind the pill. The dock stays always visible, no collapse.
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: Column(
         children: [
           const DemoModeBanner(),
           const LicenseBanner(),
@@ -692,6 +698,15 @@ class _DashboardScreenState extends State<DashboardScreen>
                 },
               ),
             ),
+          ),
+        ],
+      ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: _buildBottomActionBar(),
           ),
         ],
       ),
@@ -1304,6 +1319,13 @@ class _DashboardScreenState extends State<DashboardScreen>
             ),
           ),
           const SizedBox(height: AppTheme.spacingL),
+          // Bottom clearance for the overlaid dock: the last content
+          // must scroll fully clear of the pill (dock height plus
+          // the device bottom inset the dock's SafeArea reserves).
+          SizedBox(
+            height: kDashboardDockClearance +
+                MediaQuery.paddingOf(context).bottom,
+          ),
         ],
       ),
     );
@@ -1437,12 +1459,12 @@ class _DashboardScreenState extends State<DashboardScreen>
                 ),
                 const SizedBox(height: 5),
                 _closingFigureRow(
-                  'Unbilled cash (closing)',
+                  'Unbilled cash',
                   cardTotals.accounting.extraCashSales,
                 ),
                 const SizedBox(height: 5),
                 _closingFigureRow(
-                  'Unbilled online (closing)',
+                  'Unbilled online',
                   cardTotals.accounting.extraOnlineSales,
                 ),
                 const SizedBox(height: 5),
@@ -1633,135 +1655,30 @@ class _DashboardScreenState extends State<DashboardScreen>
         : formatted;
   }
 
+  /// The Daily Closing breakdown: two distinct containers, CASH
+  /// then ONLINE, each with its flow grid, count line, and balance
+  /// roll-forward ([ClosingCashSection]/[ClosingOnlineSection]).
+  /// The formula paragraphs live behind the (i) button in the cash
+  /// container, not in the card body.
   Widget _closingBreakdown(DailyCashSummary s) {
-    final chip = _differenceChip(s);
-    final todayNetCash = s.effectiveCashIn - s.cashOutTotal;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: ClosingColumn(
-                head: 'CASH IN',
-                rows: [
-                  ('Cash bills', s.cashSales),
-                  ('Unbilled cash (closing)', s.extraCashSales),
-                  ('Khata Wasool', s.khataReceived),
-                  if (s.adjustmentsIn > 0) ('Corrections', s.adjustmentsIn),
-                ],
-                totalLabel: 'Total in',
-                total: s.effectiveCashIn + s.adjustmentsIn,
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: ClosingColumn(
-                head: 'CASH OUT',
-                rows: [
-                  ('Vendor payments', s.todayVendorPayments),
-                  ('Expenses', s.todayExpenses),
-                  ('Udhaar out', s.todayKhataLoans),
-                  if (s.savedCashOut > 0)
-                    ('Saved cash out', s.savedCashOut),
-                  if (s.adjustmentsOut > 0)
-                    ('Corrections', s.adjustmentsOut),
-                ],
-                totalLabel: 'Total out',
-                total: s.totalOut,
-              ),
-            ),
-          ],
-        ),
-        // Divider between the cash columns and the till-check rows.
-        const SizedBox(height: 5),
-        const ClosingCaption(cashColumnsCaption),
-        const ClosingDivider(),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: _expectedCounted('EXPECTED (TODAY)', s.expectedTillCash),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: _expectedCounted('COUNTED', s.countedClosing),
-            ),
-            if (chip != null) ...[
-              const SizedBox(width: 10),
-              chip,
-            ],
-          ],
-        ),
-        if (s.countedClosing == null) ...[
-          const SizedBox(height: 6),
-          const Text(
-            'No count recorded for this day yet.',
-            style: TextStyle(
-              fontSize: 11,
-              fontWeight: FontWeight.w500,
-              color: GraphiteTheme.slate,
-            ),
-          ),
-        ] else ...[
-          // The gap in words, cause never asserted: the chip shows
-          // the signed figure, this line says what it means.
-          const SizedBox(height: 6),
-          ClosingCaption(
-            countedGapCaption(s.countedClosing!, s.expectedTillCash),
-          ),
-        ],
-        const SizedBox(height: 5),
-        ClosingCaption(
-          expectedArithmeticCaption(online: false),
-        ),
-        const ClosingDivider(),
-        _closingFigureRow('Opening cash', s.openingCash),
-        const SizedBox(height: 8),
-        _closingFigureRow('Today net cash', todayNetCash),
-        const SizedBox(height: 8),
-        _closingFigureRow('Closing cash balance', s.closingCashBalance),
-        const SizedBox(height: 5),
-        ClosingCaption(
-          balanceArithmeticCaption(online: false),
-        ),
-        if (s.closingCashBalance < 0) ...[
-          const SizedBox(height: 2),
-          ClosingCaption(
-            negativeExpectedCaption(online: false),
-            color: GraphiteTheme.danger,
-          ),
-        ],
-        // Online mirror of the cash block above (v2.7.25): online
-        // payments reduce the online balance, never the drawer.
-        ClosingOnlineSection(
-          onlineSales: s.onlineSales,
-          extraOnlineSales: s.extraOnlineSales,
-          onlineKhataReceived: s.onlineKhataReceived,
-          onlineVendorPayments: s.onlineVendorPayments,
-          onlineExpenses: s.onlineExpenses,
-          onlineKhataLoans: s.onlineKhataLoans,
-          onlineTotalIn: s.effectiveOnlineIn,
-          onlineTotalOut: s.onlineTotalOut,
-          typedOnlineClosing:
-              s.hasClosingRecord ? s.closingOnlineTake : null,
-          expectedTillOnline: s.expectedTillOnline,
-          openingOnline: s.openingOnline,
-          closingOnlineBalance: s.closingOnlineBalance,
-        ),
+        ClosingCashSection(summary: s),
+        const SizedBox(height: 12),
+        ClosingOnlineSection(summary: s),
       ],
     );
   }
 
   Widget _closingFigureRow(String label, double value) {
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
           child: Text(
+            // Labels wrap: no label may ever truncate.
             label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
@@ -1782,84 +1699,11 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  Widget _expectedCounted(String label, double? value) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: GraphiteTheme.metricLabel,
-        ),
-        const SizedBox(height: 3),
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          alignment: Alignment.centerLeft,
-          child: Text(
-            // The full formatter, not 'Rs. ' + number half: a
-            // negative expected must read "-Rs. …", never "Rs. -…".
-            value == null ? '—' : AppDateUtils.formatCurrency(value),
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-              // A negative expected is shown in red, like the detail
-              // view: money spent beyond what came in.
-              color: value != null && value < 0
-                  ? GraphiteTheme.danger
-                  : GraphiteTheme.ink,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  /// The today-scoped till gap: counted take minus what today's
-  /// recorded flows say the till should hold. Short (counted below
-  /// the till) is red, balanced or over is green. Null when no count
-  /// was recorded. Never computed against opening + todayIn.
-  Widget? _differenceChip(DailyCashSummary s) {
-    final counted = s.countedClosing;
-    final diff = s.countedDifference;
-    if (counted == null || diff == null) return null;
-    final shortfall = diff;
-    final Color color;
-    final String text;
-    if (shortfall == 0) {
-      color = GraphiteTheme.success;
-      text = 'Balanced';
-    } else if (shortfall < 0) {
-      color = GraphiteTheme.errorRed;
-      text = '−Rs. ${_wholeRs(shortfall.abs())}';
-    } else {
-      color = GraphiteTheme.success;
-      text = '+Rs. ${_wholeRs(shortfall)}';
-    }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: color.withValues(alpha: 0.35)),
-      ),
-      child: Text(
-        text,
-        maxLines: 1,
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w800,
-          color: color,
-        ),
-      ),
-    );
-  }
-
   /// Bottom-docked action bar: the five icon-only shortcuts (Make Bill /
   /// POS, Quick Entry, Khata, Expenses, Vendors) as a floating pill dock
-  /// ([DashboardDock]), always visible, always within thumb reach and
-  /// never overlapping dashboard content — the bar stays in Scaffold
-  /// layout flow.
+  /// ([DashboardDock]), always visible, always within thumb reach. It
+  /// overlays the scrollable body (see [build]) — never a reserved
+  /// strip — and the scroll content carries clearance for it.
   Widget _buildBottomActionBar() {
     return DashboardDock(onAction: _onDockAction);
   }

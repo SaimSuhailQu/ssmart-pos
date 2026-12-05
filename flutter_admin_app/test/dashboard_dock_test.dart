@@ -31,13 +31,18 @@ void main() {
     await _pumpDock(tester);
 
     // The capsule: fully rounded, graphite surface, hairline border,
-    // soft drop shadow.
+    // NO drop shadow — the shadow painted a black band around the
+    // pill. The inside (fill, border) is untouched.
     final pill = tester.widget<Container>(find.byKey(const ValueKey('dockPill')));
     final decoration = pill.decoration! as BoxDecoration;
     expect(decoration.borderRadius, BorderRadius.circular(999));
     expect(decoration.color, GraphiteTheme.graphiteCard);
     expect(decoration.border?.top.color, GraphiteTheme.cardBorder);
-    expect(decoration.boxShadow, hasLength(1));
+    expect(
+      decoration.boxShadow,
+      anyOf(isNull, isEmpty),
+      reason: 'no shadow may paint black around the pill',
+    );
 
     // Floating gaps: 16px of screen background on each side. (A second
     // zero-padding ancestor comes from the scaffold chrome.)

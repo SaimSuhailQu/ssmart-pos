@@ -863,8 +863,13 @@ export function dayAccountingFromParts(parts: {
       ? 0
       : Math.max(0, parts.onlineBills + parts.khataWasoolOnline - closingOnlineTake);
   const expectedTillCash = parts.cashBills + parts.khataWasoolCash - parts.todayCashOut;
-  const expectedTillOnline =
-      parts.onlineBills + parts.khataWasoolOnline - parts.onlineOut;
+  // The online till check compares the typed take against the GROSS
+  // recorded inflow (bills + Wasool) with NO outflow subtraction:
+  // the take is gross money received, before online payouts.
+  // Subtracting onlineOut invented a meaningless gap (Dec 4: typed
+  // 500 against −2,000). Mirrors the phone's DayAccounting.fromParts;
+  // display-only — no total, balance, or shortage reads this field.
+  const expectedTillOnline = parts.onlineBills + parts.khataWasoolOnline;
   return {
     day: parts.day,
     openingCash: parts.openingCash,
@@ -1097,8 +1102,15 @@ export function summarizeDailyCash(
   refundsToday.sort((a, b) => movementTimeOf(b.timestamp) - movementTimeOf(a.timestamp));
 
   // Net cash per earlier day in this month, for the opening chain.
+  // adjustmentNetByDay: net drawer corrections per earlier day. A
+  // correction is a count adjustment recorded apart from the typed
+  // take, so on a CLOSED day it rides on top of the take exactly
+  // like a movement or refund. Unclosed days already carry
+  // corrections inside netsByDay (signed amounts), so only the
+  // closed-day branch reads this map.
   const netsByDay = new Map<string, number>();
   const savedOutByDay = new Map<string, number>();
+  const adjustmentNetByDay = new Map<string, number>();
 
   let cashSales = 0;
   let cashSaleCount = 0;
@@ -1139,6 +1151,12 @@ export function summarizeDailyCash(
       if (e.day < monthStart) continue;
       hasHistory = true;
       netsByDay.set(e.day, (netsByDay.get(e.day) ?? 0) + signed(e));
+      if (e.kind === 'adjustment') {
+        adjustmentNetByDay.set(
+          e.day,
+          (adjustmentNetByDay.get(e.day) ?? 0) + e.amount,
+        );
+      }
       if (e.isSavedCash) {
         savedOutByDay.set(e.day, (savedOutByDay.get(e.day) ?? 0) + e.amount);
       }
@@ -1277,6 +1295,7 @@ export function summarizeDailyCash(
   const poolDays = new Set<string>([
     ...netsByDay.keys(),
     ...savedOutByDay.keys(),
+    ...adjustmentNetByDay.keys(),
     ...movementCashByDay.keys(),
     ...refundCashByDay.keys(),
   ]);
@@ -1291,7 +1310,16 @@ export function summarizeDailyCash(
     const moveDelta = movementCashByDay.get(d) ?? 0;
     const refundDelta = refundCashByDay.get(d) ?? 0;
     if (take !== undefined) {
-      opening += take.cashTake - (savedOutByDay.get(d) ?? 0) + moveDelta - refundDelta;
+      // Closed day: typed take, minus saved-cash outflows, PLUS net
+      // drawer corrections (counted in this day's closing balance
+      // and otherwise lost from every later opening), plus movement
+      // and refund deltas on top.
+      opening +=
+        take.cashTake -
+        (savedOutByDay.get(d) ?? 0) +
+        (adjustmentNetByDay.get(d) ?? 0) +
+        moveDelta -
+        refundDelta;
     } else {
       opening += (netsByDay.get(d) ?? 0) + moveDelta - refundDelta;
     }
@@ -1409,9 +1437,21 @@ export function summarizeDailyCash(
     totalOut,
     net,
     closingCash: closingCashBalance,
+    // Tomorrow's opening is the pool through today: the opening
+    // carried into this day plus the day's own contribution. Without
+    // the opening term this returned only the day's contribution and
+    // dropped every earlier day's money, disagreeing with both the
+    // closing balance and the pool chain above (which sums
+    // contributions across days). Mirrors the phone's
+    // DailyCashSummary.tomorrowOpeningCash getter.
     tomorrowOpeningCash:
       takeToday !== undefined
-        ? takeToday.cashTake - todaySavedCashOut + movementCashNet - refundCashOut
+        ? opening +
+            takeToday.cashTake -
+            todaySavedCashOut +
+            (adjustmentsIn - adjustmentsOut) +
+            movementCashNet -
+            refundCashOut
         : closingCashBalance,
     // The TODAY-SCOPED till gap: counted take minus what today's
     // recorded flows say the till should hold. Positive = extra /

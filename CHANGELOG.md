@@ -4,6 +4,83 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.61] — 2026-12-05
+
+### Money sheets that show every working, a plain till check, and a floating dock
+
+Version 2.7.60 is superseded before install. Everything in the
+2.7.56–2.7.60 entries still applies.
+
+**"This is the reason i asked for user friendly details" — workings
+on the money sheets.** The Offline/Online Cash detail sheets now
+list every component feeding the balances: saved-cash payouts
+itemised by vendor/expense with a saved-cash tag, pool transfers
+in/out, drawer corrections, and closed-day refunds — each breaking
+down a figure already counted above, never added again. The sheet's
+own balance caption now holds exactly including these rows. Display
+only; no formula changed.
+
+**The missing Rs 5,000 (Hafiz Bilal, Cash (Previous Day), Dec 4).**
+Traced end to end — payment write, PO read, event bucketing, pool
+chain — no drop point was proven in the main path for a correctly
+stored record. One real hole was found and fixed: a record stored
+under the display label 'Cash (Saved / Prev. Day)' matched neither
+bucket and vanished from every total; the saved-cash test now
+recognises that label too. Whether the live 5,000 is stored under
+that label is not proven from code alone — the device check decides:
+the detail sheet must list the 5,000 payout row and Dec 5 must open
+at 29,160 once it is counted.
+
+**"Do you think this is easy to interpret and user friendly?" —
+detail-sheet fixes.** No label or header truncates any more: labels
+wrap at every width. The chain gap is fixed: a drawer correction on
+a closed day was counted in that day's balance and dropped from
+every later opening (Dec 4 closed at 34,460, Dec 5 opened at
+34,160 — 300 vanished); closed-day contributions now carry
+corrections, movements, refunds and saved payouts, and
+opening(n+1) equals closing(n). The same fix was mirrored on the
+desktop. Negative balances carry one plain line: across this month
+so far, that much more money has gone out than has come in.
+
+**Online till check fixed (real bug).** Closing Online is gross
+money received before online payouts, but the till check compared
+it against bills + wasool − online out, inventing a gap (Dec 4:
+typed 500 vs expected −2,000, "2,500 more than expected"). The till
+check now compares the typed take against recorded online inflows
+only: Dec 4 reads Expected Rs. 0, Typed Rs. 500, "+Rs. 500
+unbilled". The pool, shortage, extra-sales and balance formulas are
+exactly unchanged — the regression figures do not move.
+
+**Daily Closing card redesigned to the 3-second-scan layout.** The
+six repetitive formula paragraphs moved out of the card body into
+an (i) dialog in the card header. CASH and ONLINE are now two
+distinct containers with prominent headers. Each has a Today's
+Flow grid (Bills / Unbilled / Wasool / Total In vs Vendors /
+Expenses / Udhaar / Total Out), a count line (Drawer Count /
+Received Online with a green "+Rs. X unbilled" pill, red only on a
+real shortage), and a Balance Roll-Forward (Opening; today's
+drawer cash; saved-cash payouts only when over Rs. 0; Closing
+Balance). Labels renamed: "Unbilled online (closing)" is now
+"Unbilled online", "EXPECTED (TODAY)" is "RECORDED / EXPECTED" on
+the detail sheet. Every line comes from the existing day-model
+fields; no new maths, no hard-coded figures.
+
+**Bottom dock floats.** The floating pill's drop shadow — the black
+band seen around it — is removed, and the dock now overlays the
+scrollable dashboard body instead of sitting in its own strip
+below the content, so the page itself shows around the pill. The
+pill's inside (fill, border, icons, order, spacing, shape) is
+exactly untouched, it stays always visible, and the scroll content
+carries clearance so nothing hides behind it. (An earlier backwards
+reading of this request was corrected before shipping: nothing
+inside the pill was changed.)
+
+**Refunds note, stated honestly.** The workings rows for closed-day
+refunds are built and tested, but no phone caller loads refunds
+into the day computation today (the refund writer is desktop-only),
+so those rows stay empty on the phone until refunds are loaded.
+Nothing was invented to fill them.
+
 ## [2.7.60] — 2026-12-05
 
 ### Same release, one test expectation corrected

@@ -212,11 +212,13 @@ test('saved-cash payment on a closed day deducts from the pool without touching 
   ];
   const events = buildCashFlowEvents(r);
   const day1Summary = summarizeDailyCash(day1, events, closings);
-  // The take stands; the saved payout comes off tomorrow's opening.
+  // The take stands; the saved payout comes off tomorrow's opening —
+  // and the day's +2000/-500 corrections carry into tomorrow too,
+  // exactly as they fold into the carried balance.
   assert.equal(day1Summary.countedClosing, 8000);
-  assert.equal(day1Summary.tomorrowOpeningCash, 8000 - 1500);
+  assert.equal(day1Summary.tomorrowOpeningCash, 8000 - 1500 + 1500);
   const day2Summary = summarizeDailyCash(day2, events, closings);
-  assert.equal(day2Summary.openingCash, 6500);
+  assert.equal(day2Summary.openingCash, 8000);
 });
 
 test('saved-cash events never enter another month through the chain', () => {
@@ -361,12 +363,57 @@ test('counted closing chains to the next day opening', () => {
   assert.equal(day1Summary.countedClosing, 8000);
   // Today-scoped till gap: 8000 - (6000 + 1000 - 2800).
   assert.equal(day1Summary.countedDifference, 3800);
-  assert.equal(day1Summary.tomorrowOpeningCash, 8000);
+  // Tomorrow opens at the carried balance: the take plus the
+  // +2000/-500 corrections — corrections never vanish overnight.
+  assert.equal(day1Summary.tomorrowOpeningCash, 9500);
   const day2Summary = summarizeDailyCash(day2, events, closings);
-  assert.equal(day2Summary.openingCash, 8000);
+  assert.equal(day2Summary.openingCash, 9500);
   assert.equal(day2Summary.hasHistory, true);
-  assert.equal(day2Summary.closingCash, 8000);
-  assert.equal(day2Summary.tomorrowOpeningCash, 8000);
+  assert.equal(day2Summary.closingCash, 9500);
+  assert.equal(day2Summary.tomorrowOpeningCash, 9500);
+});
+
+test('chain identity: corrections, saved payouts, movements and refunds all carry into the next opening', () => {
+  const r: DailyCashRows = {
+    sales: [
+      { id: 1, total: 10000, payment_method: 'Cash', timestamp: '2026-12-01T10:00:00' },
+      { id: 2, total: 14750, payment_method: 'Khata (Udhaar)', timestamp: '2026-12-04T12:00:00' },
+    ],
+    khata: [
+      { customer_name: 'Jamshed', type: 'PAYMENT', amount: 12900, payment_method: 'Cash', timestamp: '2026-12-04T13:00:00' },
+    ],
+    vendorPayments: [
+      { vendor_name: 'Hafiz Bilal', po_id: 18, amount: 2000, payment_method: 'Bank Transfer', timestamp: '2026-12-04T15:00:00' },
+      { vendor_name: 'Hafiz Bilal', po_id: 18, amount: 5000, payment_method: 'Cash (Previous Day)', timestamp: '2026-12-04T18:30:00' },
+    ],
+    expenses: [],
+    closings: [
+      { date: '2026-12-01', total: 10000, cash_amount: 10000, online_amount: 0, timestamp: '2026-12-01T21:00:00' },
+      { date: '2026-12-04', total: 18500, cash_amount: 18000, online_amount: 500, timestamp: '2026-12-04T21:00:00' },
+    ],
+    adjustments: [
+      { amount: 300, reason: 'Found cash', timestamp: '2026-12-04T17:00:00' },
+    ],
+    movements: [
+      { id: 'm1', kind: 'deposit', sourcePool: '', amount: 1000, note: '', timestamp: '2026-12-04T16:00:00' },
+    ],
+    refunds: [
+      { saleId: 9, amount: 400, paymentMethod: 'Cash', timestamp: '2026-12-04T19:00:00' },
+    ],
+  };
+  const dec4 = summarizeDailyCash('2026-12-04', buildCashFlowEvents(r), r.closings, buildOnlineFlowEvents(r), r);
+  const dec5 = summarizeDailyCash('2026-12-05', buildCashFlowEvents(r), r.closings, buildOnlineFlowEvents(r), r);
+  // Dec 4: opening 10,000 + effective in 18,000 − saved 5,000
+  // + correction 300 − deposit 1,000 − refund 400 = 21,900.
+  assert.equal(dec4.savedCashOut, 5000);
+  assert.equal(dec4.closingCash, 21900);
+  assert.equal(dec4.tomorrowOpeningCash, 21900);
+  assert.equal(dec5.openingCash, 21900);
+  assert.equal(dec5.openingCash, dec4.closingCash);
+  // Online side likewise: 500 − 2,000 + 1,000 = −500.
+  assert.equal(dec4.onlineClosing, -500);
+  assert.equal(dec5.openingOnline, -500);
+  assert.equal(dec5.openingOnline, dec4.onlineClosing);
 });
 
 test('no counted closing falls back to the computed chain', () => {
@@ -402,7 +449,10 @@ test('with a counted closing, today payment is already reflected in the count', 
     { date: day1, total: 6000, cash_amount: 8000, online_amount: 0, timestamp: '2026-11-28T21:00:00' },
   ];
   const s = summarizeDailyCash(day2, buildCashFlowEvents(r), closings);
-  assert.equal(s.openingCash, 8000);
+  // The chain carries the take PLUS the day's net corrections
+  // (+2000/−500): 8000 + 1500. The extra Cash payment is already
+  // reflected in the count, so it adds nothing on top.
+  assert.equal(s.openingCash, 9500);
 });
 
 test('month-start opening is zero despite a counted November closing', () => {
@@ -452,16 +502,18 @@ test('closed days net their takes to the pool; nets after the last take still co
   ];
   const events = buildCashFlowEvents(rows());
   // Pool rule (v2.7.44): each closed day nets its take — takes are
-  // today's cash only, excluding carried-over cash, so they add.
-  assert.equal(summarizeDailyCash('2026-11-30', events, closings).openingCash, 17000);
+  // today's cash only, excluding carried-over cash, so they add —
+  // plus day 1's net corrections (+2000/−500), which ride on top
+  // of its take: 8000 + 9000 + 1500.
+  assert.equal(summarizeDailyCash('2026-11-30', events, closings).openingCash, 18500);
   // A cash sale on day 2 still counts toward day 3 when day 2 has
-  // no count of its own: take + later net.
+  // no count of its own: day 1 take + its corrections + later net.
   const onlyDay1: DailyCashRows['closings'] = [
     { date: day1, total: 6000, cash_amount: 8000, online_amount: 0, timestamp: '2026-11-28T21:00:00' },
   ];
   const r = rows();
   r.sales.push({ id: 9, total: 100, payment_method: 'Cash', timestamp: '2026-11-29T09:00:00', payments: [] });
-  assert.equal(summarizeDailyCash('2026-11-30', buildCashFlowEvents(r), onlyDay1).openingCash, 8100);
+  assert.equal(summarizeDailyCash('2026-11-30', buildCashFlowEvents(r), onlyDay1).openingCash, 9600);
 });
 
 test('countedClosingsByDay: latest record wins, non-positive ignored', () => {
@@ -506,10 +558,10 @@ test('dayAccountingFromParts: Dec 4 regression, exact spec figures', () => {
   assert.equal(a.cashShortage, 0);
   assert.equal(a.onlineShortage, 0);
   assert.equal(a.expectedTillCash, 12900);
-  // Today's online flows net to -2000 (the online vendor payment):
-  // the till check compares the typed 500 against that, never
-  // against the opening.
-  assert.equal(a.expectedTillOnline, -2000);
+  // The online till check compares the typed 500 against the GROSS
+  // recorded inflow (0 bills + 0 wasool): the 2,000 online vendor
+  // payment is never subtracted from the expected take.
+  assert.equal(a.expectedTillOnline, 0);
   assert.equal(a.closingCashBalance, 33640);
   assert.equal(a.closingOnlineBalance, -4150);
   // Pool identity, shortage and non-shortage alike. Cash: the take

@@ -155,73 +155,71 @@ void main() {
   group('online section captions', () {
     testWidgets('negative online balance explains itself in red',
         (tester) async {
+      final s = _summary(
+        openingOnline: 2770,
+        onlineVendorPayments: 2900,
+        closingOnlineTake: 0,
+        expectedTillOnline: 0,
+        closingOnlineBalance: -130,
+        hasClosingRecord: true,
+      );
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: ClosingOnlineSection(
-              onlineSales: 0,
-              onlineKhataReceived: 0,
-              onlineVendorPayments: 2900,
-              onlineExpenses: 0,
-              onlineKhataLoans: 0,
-              onlineTotalIn: 0,
-              onlineTotalOut: 2900,
-              typedOnlineClosing: 0,
-              expectedTillOnline: -2900,
-              openingOnline: 2770,
-              closingOnlineBalance: -130,
-            ),
+            body: ClosingOnlineSection(summary: s),
           ),
         ),
       );
 
       expect(
-        find.text(negativeExpectedCaption(online: true)),
+        find.text(negativeBalanceCaption(online: true, balance: -130)),
         findsOneWidget,
       );
-      expect(
-        find.text(expectedArithmeticCaption(online: true)),
-        findsOneWidget,
-      );
-      expect(find.text(onlineColumnsCaption), findsOneWidget);
       final figure = tester.widget<Text>(find.text('-Rs. 130'));
       expect(figure.style?.color, GraphiteTheme.danger);
-      // Three dividers: above the columns, above the till figures,
-      // above the balance rows.
-      expect(find.byType(Divider), findsNWidgets(3));
+      // The formula paragraphs live behind the (i) dialog now, not
+      // in the section body.
+      expect(find.text(onlineColumnsCaption), findsNothing);
+      expect(
+        find.text(expectedArithmeticCaption(online: true)),
+        findsNothing,
+      );
+      expect(
+        find.text(balanceArithmeticCaption(online: true)),
+        findsNothing,
+      );
     });
 
     testWidgets('positive online balance has no negative line',
         (tester) async {
+      final s = _summary(
+        onlineSales: 5310,
+        onlineKhataReceived: 1000,
+        onlineVendorPayments: 2000,
+        onlineExpenses: 700,
+        onlineKhataLoans: 350,
+        effectiveOnlineIn: 6310,
+        closingOnlineTake: 6310,
+        expectedTillOnline: 6310,
+        closingOnlineBalance: 3260,
+        hasClosingRecord: true,
+      );
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: ClosingOnlineSection(
-              onlineSales: 5310,
-              extraOnlineSales: 0,
-              onlineKhataReceived: 1000,
-              onlineVendorPayments: 2000,
-              onlineExpenses: 700,
-              onlineKhataLoans: 350,
-              onlineTotalIn: 6310,
-              onlineTotalOut: 3050,
-              typedOnlineClosing: 6310,
-              expectedTillOnline: 3260,
-              openingOnline: 0,
-              closingOnlineBalance: 3260,
-            ),
+            body: ClosingOnlineSection(summary: s),
           ),
         ),
       );
 
       expect(
-        find.text(negativeExpectedCaption(online: true)),
+        find.text(negativeBalanceCaption(online: true, balance: 3260)),
         findsNothing,
       );
-      expect(find.text(onlineColumnsCaption), findsOneWidget);
+      expect(find.text(onlineColumnsCaption), findsNothing);
       expect(
         find.text(balanceArithmeticCaption(online: true)),
-        findsOneWidget,
+        findsNothing,
       );
     });
   });
@@ -245,8 +243,10 @@ void main() {
         find.text(expectedArithmeticCaption(online: true)),
         findsOneWidget,
       );
+      // The detail sheet states its own balance identity, not the
+      // card's carried-forward formula.
       expect(
-        find.text(balanceArithmeticCaption(online: true)),
+        find.text(sheetBalanceCaption(online: true)),
         findsOneWidget,
       );
       expect(
@@ -276,13 +276,102 @@ void main() {
       );
 
       expect(
-        find.text(negativeExpectedCaption(online: false)),
+        find.text(negativeBalanceCaption(online: false, balance: -400)),
         findsOneWidget,
       );
       expect(find.text(cashColumnsCaption), findsOneWidget);
       expect(
         find.text(expectedArithmeticCaption(online: false)),
         findsOneWidget,
+      );
+    });
+  });
+
+  group('till gap caption states what the gap is', () {
+    test('cash surplus is unbilled sales, never an anomaly', () {
+      expect(
+        tillGapCaption(
+          counted: 1120,
+          expected: 450,
+          online: false,
+        ),
+        'Counted is Rs. 670 more than expected — that extra is '
+        'unbilled cash sales from the closing count.',
+      );
+    });
+
+    test('cash shortfall is a shortage', () {
+      expect(
+        tillGapCaption(
+          counted: 300,
+          expected: 450,
+          online: false,
+        ),
+        'Counted is Rs. 150 less than expected — the drawer is '
+        'short by that much.',
+      );
+    });
+
+    test('equal counts match', () {
+      expect(
+        tillGapCaption(counted: 450, expected: 450, online: false),
+        'Counted matches expected.',
+      );
+    });
+
+    test('online surplus is unbilled sales, never an anomaly', () {
+      expect(
+        tillGapCaption(
+          counted: 500,
+          expected: 0,
+          online: true,
+        ),
+        'Typed is Rs. 500 more than expected — that extra is '
+        'unbilled online sales from the closing count.',
+      );
+    });
+
+    test('online shortfall is a shortage', () {
+      expect(
+        tillGapCaption(
+          counted: 200,
+          expected: 500,
+          online: true,
+        ),
+        'Typed is Rs. 300 less than expected — today\'s online '
+        'receipts are short by that much.',
+      );
+    });
+
+    test('online surplus against a gross expected is the unbilled take', () {
+      // Typed 500 against gross expected 0 with a 2,000 payout on
+      // the day: the payout enters neither side of the till check,
+      // so the whole gap is the unbilled recovery.
+      expect(
+        tillGapCaption(
+          counted: 500,
+          expected: 0,
+          online: true,
+        ),
+        'Typed is Rs. 500 more than expected — that extra is '
+        'unbilled online sales from the closing count.',
+      );
+    });
+
+  group('negative balance caption', () {
+    test('online negative balance states the month-so-far meaning', () {
+      expect(
+        negativeBalanceCaption(online: true, balance: -4150),
+        'Online balance is -Rs. 4,150: across this month so far, '
+        'Rs. 4,150 more online money has gone out than has come in.',
+      );
+    });
+
+    test('cash negative balance states the month-so-far meaning', () {
+      expect(
+        negativeBalanceCaption(online: false, balance: -400),
+        'Cash balance is -Rs. 400: across this month so far, '
+        'Rs. 400 more cash has gone out than has come in.',
       );
     });
   });

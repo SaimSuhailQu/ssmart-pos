@@ -5,6 +5,14 @@ import 'package:flutter/material.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 
+/// Vertical clearance scrollable content under the dock needs so
+/// its last row is never hidden behind the pill: the 48px segments
+/// + 12px pill padding + 18px outer padding (10 top, 8 bottom).
+/// The dock's own SafeArea adds the device bottom inset on top of
+/// this; callers add `MediaQuery.paddingOf(context).bottom` beside
+/// it. Keep in step with the paddings in [_DashboardDockState].
+const double kDashboardDockClearance = 78.0;
+
 /// The five dashboard dock destinations, in dock order.
 ///
 /// The dock navigates AWAY from the dashboard, so no action is ever a
@@ -95,16 +103,13 @@ class _DashboardDockState extends State<DashboardDock> {
             key: const ValueKey('dockPill'),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
             decoration: BoxDecoration(
+              // No drop shadow: the shadow painted a black band
+              // around the pill over the page background. The pill
+              // floats on its fill + hairline border alone; the
+              // wrapper outside it is already transparent.
               color: GraphiteTheme.graphiteCard,
               borderRadius: BorderRadius.circular(999),
               border: Border.all(color: GraphiteTheme.cardBorder),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x80000000),
-                  blurRadius: 24,
-                  offset: Offset(0, 8),
-                ),
-              ],
             ),
             child: Row(
               children: [

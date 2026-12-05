@@ -79,6 +79,16 @@ void main() {
       expect(isCashMethod('Bank Transfer'), isFalse);
       expect(isCashMethod('Khata (Udhaar)'), isFalse);
     });
+
+    test('the display label for saved cash still buckets as saved cash',
+        () {
+      // 'Cash (Saved / Prev. Day)' is the DISPLAY form and must
+      // never be stored — but if any writer ever stores it, the
+      // record must bucket as saved cash rather than vanishing
+      // from every bucket.
+      expect(isPreviousDayCashMethod('Cash (Saved / Prev. Day)'), isTrue);
+      expect(isCashMethod('Cash (Saved / Prev. Day)'), isTrue);
+    });
   });
 
   group('cashFromSale', () {
@@ -1171,10 +1181,11 @@ void main() {
       expect(a.cashShortage, 0);
       expect(a.onlineShortage, 0);
       expect(a.expectedTillCash, 12900);
-      // Today's online flows net to -2000 (the online vendor
-      // payment): the till check compares the typed 500 against
-      // that, never against the opening.
-      expect(a.expectedTillOnline, -2000);
+      // The online till check compares the typed 500 against the
+      // GROSS recorded inflow (0 bills + 0 wasool): the 2,000
+      // online vendor payment is never subtracted from the expected
+      // take.
+      expect(a.expectedTillOnline, 0);
       expect(a.closingCashBalance, 33640);
       expect(a.closingOnlineBalance, -4150);
       expect(a.cashTillIdentityHolds, isTrue);
@@ -1255,8 +1266,9 @@ void main() {
       );
       expect(a.onlineShortage, 4000);
       expect(a.onlineTillIdentityHolds, isTrue);
-      // The net till figure still subtracts the outflow.
-      expect(a.expectedTillOnline, 2500);
+      // The till check uses the same gross inflow as the shortage:
+      // the 2,000 outflow is never subtracted from the expected take.
+      expect(a.expectedTillOnline, 4500);
       // The carried-forward balance is opening + effective in − out
       // (2500), NOT opening + take − out: the 4000 shortage stays in
       // it. What the pool chain carries to tomorrow's opening is
@@ -1281,7 +1293,7 @@ void main() {
       expect(a.onlineTillIdentityHolds, isTrue);
       expect(a.extraOnlineSales, 500);
       expect(a.effectiveOnlineIn, 5000);
-      expect(a.expectedTillOnline, 2500);
+      expect(a.expectedTillOnline, 4500);
       expect(a.closingOnlineBalance, 3000);
       expect(a.openingOnline + (a.closingOnline ?? 0) - a.onlineOut, 3000);
     });
@@ -1401,6 +1413,265 @@ void main() {
       );
       expect(a.totalSale, 1000);
       expect(a.closingCashBalance, 500);
+    });
+  });
+
+  group('pool chain carries every movement (v2.7.61)', () {
+    DailyClosingModel closing({
+      required String date,
+      required double cash,
+      required double online,
+    }) =>
+        DailyClosingModel(
+          id: 'c-$date',
+          date: date,
+          total: cash + online,
+          cashAmount: cash,
+          onlineAmount: online,
+          timestamp: '${date}T21:00:00',
+        );
+
+    PurchaseOrderModel poWithPayments(
+      List<Map<String, dynamic>> payments,
+    ) =>
+        PurchaseOrderModel(
+          id: 18,
+          vendorId: 34,
+          vendorName: 'Hafiz Bilal',
+          contactPerson: '',
+          phone: '',
+          email: '',
+          notes: '',
+          status: 'open',
+          totalCost: 20000,
+          paidAmount: 0,
+          paymentStatus: 'unpaid',
+          timestamp: '2026-11-20T09:00:00',
+          items: const [],
+          payments: payments,
+          orderEntries: const [],
+        );
+
+    // Dec 4 as the shop lived it: a khata sale, 12,900 cash Wasool,
+    // a 5,000 saved-cash vendor payout at 18:30, a 2,000 online
+    // vendor payout, a +300 drawer correction, a 1,000 cash→online
+    // deposit, and a 400 cash refund for a closed day's bill. Dec 1
+    // anchors the chain with a counted 10,000.
+    ({List<CashFlowEvent> events, List<CashFlowEvent> onlineEvents})
+    buildInputs({required bool withSavedPayment}) {
+      final payments = <Map<String, dynamic>>[
+        {
+          'amount': 2000,
+          'payment_method': 'Bank Transfer',
+          'timestamp': '2026-12-04T15:00:00',
+        },
+      ];
+      if (withSavedPayment) {
+        payments.add({
+          'amount': 5000,
+          'payment_method': 'Cash (Previous Day)',
+          'timestamp': '2026-12-04T18:30:00',
+        });
+      }
+      final sales = [
+        Sale(
+          id: 's-1',
+          subtotal: 10000,
+          tax: 0,
+          discount: 0,
+          total: 10000,
+          paymentMethod: 'Cash',
+          amountTendered: 10000,
+          changeGiven: 0,
+          timestamp: '2026-12-01T10:00:00',
+        ),
+        Sale(
+          id: 's-2',
+          subtotal: 14750,
+          tax: 0,
+          discount: 0,
+          total: 14750,
+          paymentMethod: 'Khata (Udhaar)',
+          amountTendered: 14750,
+          changeGiven: 0,
+          timestamp: '2026-12-04T12:00:00',
+          customerId: 'c1',
+          customerName: 'Jamshed Mamu',
+        ),
+      ];
+      final khata = [
+        KhataCashEntry(
+          customerId: 'c1',
+          key: 'w1',
+          type: 'PAYMENT',
+          amount: 12900,
+          paymentMethod: 'Cash',
+          timestamp: '2026-12-04T13:00:00',
+        ),
+      ];
+      final orders = [poWithPayments(payments)];
+      final adjustments = [
+        const DailyCashAdjustment(
+          id: 'a1',
+          amount: 300,
+          reason: 'Found cash',
+          timestamp: '2026-12-04T17:00:00',
+        ),
+      ];
+      final events = buildCashFlowEvents(
+        sales: sales,
+        expenses: const [],
+        orders: orders,
+        khata: khata,
+        customerNames: const {},
+        adjustments: adjustments,
+      );
+      final onlineEvents = buildOnlineFlowEvents(
+        sales: sales,
+        expenses: const [],
+        orders: orders,
+        khata: khata,
+        customerNames: const {},
+      );
+      return (events: events, onlineEvents: onlineEvents);
+    }
+
+    Map<DateTime, DailyClosingModel> closings() => latestClosingsByDay([
+          closing(date: '2026-12-01', cash: 10000, online: 0),
+          closing(date: '2026-12-04', cash: 18000, online: 500),
+        ]);
+
+    List<CashMovement> movements() => [
+          const CashMovement(
+            id: 'm1',
+            kind: CashMovementKind.deposit,
+            sourcePool: '',
+            amount: 1000,
+            note: '',
+            timestamp: '2026-12-04T16:00:00',
+          ),
+        ];
+
+    List<SaleRefundOutflow> refunds() => [
+          const SaleRefundOutflow(
+            saleId: 's-9',
+            amount: 400,
+            paymentMethod: 'Cash',
+            timestamp: '2026-12-04T19:00:00',
+          ),
+        ];
+
+    test('a closed day with a correction opens the next day whole', () {
+      final inputs = buildInputs(withSavedPayment: true);
+      final s4 = summarizeDailyCash(
+        DateTime(2026, 12, 4),
+        inputs.events,
+        closingRecordsByDay: closings(),
+        onlineEvents: inputs.onlineEvents,
+        movements: movements(),
+        refunds: refunds(),
+      );
+      final s5 = summarizeDailyCash(
+        DateTime(2026, 12, 5),
+        inputs.events,
+        closingRecordsByDay: closings(),
+        onlineEvents: inputs.onlineEvents,
+        movements: movements(),
+        refunds: refunds(),
+      );
+      // Dec 4: opening 10,000 + effective in 18,000 − saved 5,000
+      // + correction 300 − deposit 1,000 − refund 400 = 21,900.
+      expect(s4.closingCashBalance, 21900);
+      expect(s4.tomorrowOpeningCash, 21900);
+      // The chain must agree exactly: no 300 vanishes overnight.
+      expect(s5.openingCash, 21900);
+      expect(s5.openingCash, s4.closingCashBalance);
+      // Online side likewise: 500 − 2,000 + 1,000 = −500.
+      expect(s4.closingOnlineBalance, -500);
+      expect(s5.openingOnline, -500);
+      expect(s5.openingOnline, s4.closingOnlineBalance);
+    });
+
+    test('a saved-cash vendor payment reduces the next opening exactly',
+        () {
+      final withPayment = buildInputs(withSavedPayment: true);
+      final withoutPayment = buildInputs(withSavedPayment: false);
+      DailyCashSummary summarize(
+        ({List<CashFlowEvent> events, List<CashFlowEvent> onlineEvents})
+            inputs,
+        DateTime day,
+      ) =>
+          summarizeDailyCash(
+            day,
+            inputs.events,
+            closingRecordsByDay: closings(),
+            onlineEvents: inputs.onlineEvents,
+            movements: movements(),
+            refunds: refunds(),
+          );
+      final s4 = summarize(DateTime(2026, 12, 4), withPayment);
+      final s5 = summarize(DateTime(2026, 12, 5), withPayment);
+      final s5b = summarize(DateTime(2026, 12, 5), withoutPayment);
+      final s4b = summarize(DateTime(2026, 12, 4), withoutPayment);
+
+      // The payout is visible on its own day, flagged saved-cash.
+      expect(s4.savedCashOut, 5000);
+      expect(
+        s4.todaysEvents.any((e) =>
+            e.kind == CashFlowKind.vendorPayment &&
+            e.amount == 5000 &&
+            e.isSavedCash),
+        isTrue,
+      );
+      // It deducts from the pool on its entry date: the next
+      // opening drops by exactly 5,000 — and the sale never moves
+      // (the summarize path carries no udhaar term, so the sale is
+      // effective cash in + effective online in).
+      expect(s5.openingCash, s5b.openingCash - 5000);
+      expect(
+        s4.effectiveCashIn + s4.effectiveOnlineIn,
+        s4b.effectiveCashIn + s4b.effectiveOnlineIn,
+      );
+      expect(s4.effectiveCashIn + s4.effectiveOnlineIn, 18500);
+    });
+
+    test('a payout stored under the display label still buckets saved',
+        () {
+      final events = buildCashFlowEvents(
+        sales: const [],
+        expenses: const [],
+        orders: [
+          poWithPayments([
+            {
+              'amount': 5000,
+              'payment_method': 'Cash (Saved / Prev. Day)',
+              'timestamp': '2026-12-04T18:30:00',
+            },
+          ]),
+        ],
+        khata: const [],
+        customerNames: const {},
+        adjustments: const [],
+      );
+      expect(events, hasLength(1));
+      expect(events.single.isSavedCash, isTrue);
+      final accounting = computeDayAccounting(
+        day: DateTime(2026, 12, 4),
+        sales: const [],
+        expenses: const [],
+        orders: [
+          poWithPayments([
+            {
+              'amount': 5000,
+              'payment_method': 'Cash (Saved / Prev. Day)',
+              'timestamp': '2026-12-04T18:30:00',
+            },
+          ]),
+        ],
+        khata: const [],
+      );
+      expect(accounting.savedCashOut, 5000);
+      expect(accounting.todayCashOut, 0);
     });
   });
 }

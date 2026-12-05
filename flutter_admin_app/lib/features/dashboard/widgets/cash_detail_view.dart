@@ -38,6 +38,44 @@ class CashDetailView extends StatelessWidget {
 
   String get _title => _isOnline ? 'Online Cash' : 'Offline Cash';
 
+  /// Today's saved-cash outflows, itemised: the vendor/expense/loan
+  /// events flagged saved-cash, newest first (the order
+  /// [summarizeDailyCash] sorts them in). A subset of the 'Saved
+  /// cash out' aggregate row — never added again.
+  List<CashFlowEvent> get _savedCashOutflows => summary.todaysEvents
+      .where((e) =>
+          e.isSavedCash &&
+          (e.kind == CashFlowKind.vendorPayment ||
+              e.kind == CashFlowKind.expense ||
+              e.kind == CashFlowKind.khataLoan))
+      .toList();
+
+  /// Today's drawer corrections, itemised, signed as stored.
+  List<CashFlowEvent> get _adjustmentEvents => summary.todaysEvents
+      .where((e) => e.kind == CashFlowKind.adjustment)
+      .toList();
+
+  /// Today's pool movements that touch the cash pool, in stream
+  /// order (newest first).
+  List<CashMovement> get _cashMovements => summary.movementsToday
+      .where((m) => movementCashDelta(m).abs() > 0.005)
+      .toList();
+
+  /// Today's pool movements that touch the online pool.
+  List<CashMovement> get _onlineMovements => summary.movementsToday
+      .where((m) => movementOnlineDelta(m).abs() > 0.005)
+      .toList();
+
+  /// Today's closed-day refunds that move drawer cash / online
+  /// money respectively.
+  List<SaleRefundOutflow> get _cashRefunds => summary.refundsToday
+      .where((r) => refundMovesCash(r.paymentMethod))
+      .toList();
+
+  List<SaleRefundOutflow> get _onlineRefunds => summary.refundsToday
+      .where((r) => refundMovesOnline(r.paymentMethod))
+      .toList();
+
   @override
   Widget build(BuildContext context) {
     final day = summary.day;
@@ -94,7 +132,7 @@ class CashDetailView extends StatelessWidget {
             rows: [
               ('Online POS Bills', summary.onlineSales),
               (
-                'Unbilled Online Sales (from Daily Closing)',
+                'Unbilled online',
                 summary.extraOnlineSales,
               ),
               ('Online Khata Wasool', summary.onlineKhataReceived),
@@ -119,7 +157,7 @@ class CashDetailView extends StatelessWidget {
             rows: [
               ('Cash POS Bills', summary.cashSales),
               (
-                'Unbilled Cash Sales (from Daily Closing)',
+                'Unbilled cash',
                 summary.extraCashSales,
               ),
               ('Cash Khata Wasool', summary.khataReceived),
@@ -140,10 +178,69 @@ class CashDetailView extends StatelessWidget {
                 ('Saved cash out', summary.savedCashOut),
               if (summary.adjustmentsOut > 0)
                 ('Corrections', summary.adjustmentsOut),
+              if (summary.refundCashOut > 0)
+                ('Refunds', summary.refundCashOut),
             ],
             totalLabel: 'Total out',
             total: outTotal,
           ),
+          // Workings: every saved-cash payout and every drawer
+          // correction, itemised. Both break down figures already
+          // counted in the columns above.
+          if (_savedCashOutflows.isNotEmpty) ...[
+            const ClosingDivider(),
+            _workingsColumn(
+              head: 'SAVED-CASH PAYOUTS',
+              rows: [
+                for (final e in _savedCashOutflows)
+                  (
+                    '${e.label}${e.detail != null && e.detail!.isNotEmpty ? ' · ${e.detail}' : ''}',
+                    e.amount,
+                  ),
+              ],
+              totalLabel: 'Total saved-cash out',
+              total: summary.savedCashOut,
+            ),
+          ],
+          if (_adjustmentEvents.isNotEmpty) ...[
+            const ClosingDivider(),
+            _workingsColumn(
+              head: 'DRAWER CORRECTIONS',
+              rows: [
+                for (final e in _adjustmentEvents)
+                  (
+                    '${e.label}${e.detail != null && e.detail!.isNotEmpty ? ' · ${e.detail}' : ''}',
+                    e.amount,
+                  ),
+              ],
+              totalLabel: 'Net corrections',
+              total: summary.adjustmentsIn - summary.adjustmentsOut,
+            ),
+          ],
+          // Refund itemisation: a breakdown of the 'Refunds' row in
+          // CASH OUT above (refunds sit inside Total out), so the
+          // rows here carry positive amounts.
+          if (_cashRefunds.isNotEmpty) ...[
+            const ClosingDivider(),
+            _workingsColumn(
+              head: 'CLOSED-DAY REFUNDS',
+              rows: [
+                for (final r in _cashRefunds)
+                  (
+                    'Refund — sale #${r.saleId}${r.note.isNotEmpty ? ' — ${r.note}' : ''} · ${cashFlowTimeLabel(r.timestamp)}',
+                    r.amount,
+                  ),
+              ],
+              totalLabel: 'Refunds',
+              total: summary.refundCashOut,
+            ),
+          ],
+          if (_savedCashOutflows.isNotEmpty ||
+              _adjustmentEvents.isNotEmpty ||
+              _cashRefunds.isNotEmpty) ...[
+            const SizedBox(height: 5),
+            const ClosingCaption(breakdownSubsetCaption),
+          ],
         ],
         const SizedBox(height: 5),
         ClosingCaption(
@@ -154,7 +251,7 @@ class CashDetailView extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             Expanded(
-              child: _tillFigure('EXPECTED (TODAY)', expectedTill),
+              child: _tillFigure('RECORDED / EXPECTED', expectedTill),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -180,9 +277,10 @@ class CashDetailView extends StatelessWidget {
         ] else ...[
           const SizedBox(height: 6),
           ClosingCaption(
-            countedGapCaption(
-              counted,
-              expectedTill,
+            tillGapCaption(
+              counted: counted,
+              expected: expectedTill,
+              online: _isOnline,
               subject: _isOnline ? 'Typed' : 'Counted',
             ),
           ),
@@ -201,16 +299,58 @@ class CashDetailView extends StatelessWidget {
           _isOnline ? "Today's net online" : "Today's net cash",
           todayNet,
         ),
+        // Pool movements and closed-day refunds move the balance
+        // but sit outside the in/out columns: they are shown here,
+        // itemised, so opening + net + transfers − refunds ==
+        // closing holds exactly on screen.
+        if ((_isOnline ? _onlineMovements : _cashMovements).isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _workingsColumn(
+            head: 'POOL TRANSFERS',
+            rows: [
+              for (final m in _isOnline ? _onlineMovements : _cashMovements)
+                (
+                  '${cashMovementDescription(m)}${m.note.isNotEmpty ? ' — ${m.note}' : ''} · ${cashFlowTimeLabel(m.timestamp)}',
+                  _isOnline
+                      ? movementOnlineDelta(m)
+                      : movementCashDelta(m),
+                ),
+            ],
+            totalLabel: 'Net pool transfers',
+            total: _isOnline
+                ? summary.movementOnlineNet
+                : summary.movementCashNet,
+          ),
+        ],
+        // Online refunds sit OUTSIDE the online out column (which
+        // excludes them), so they are shown here, signed, completing
+        // the identity. Cash refunds sit INSIDE Total out above and
+        // are itemised there instead — showing them here too would
+        // subtract them twice.
+        if (_isOnline && _onlineRefunds.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          _workingsColumn(
+            head: 'CLOSED-DAY REFUNDS',
+            rows: [
+              for (final r in _onlineRefunds)
+                (
+                  'Refund — sale #${r.saleId}${r.note.isNotEmpty ? ' — ${r.note}' : ''} · ${cashFlowTimeLabel(r.timestamp)}',
+                  -r.amount,
+                ),
+            ],
+            totalLabel: 'Refunds',
+            total: -summary.refundOnlineOut,
+          ),
+        ],
         const SizedBox(height: 8),
         Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
               child: Text(
                 _isOnline
                     ? 'Closing online balance'
                     : 'Closing cash balance',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w800,
@@ -231,12 +371,12 @@ class CashDetailView extends StatelessWidget {
         ),
         const SizedBox(height: 5),
         ClosingCaption(
-          balanceArithmeticCaption(online: _isOnline),
+          sheetBalanceCaption(online: _isOnline),
         ),
         if (balance < 0) ...[
           const SizedBox(height: 2),
           ClosingCaption(
-            negativeExpectedCaption(online: _isOnline),
+            negativeBalanceCaption(online: _isOnline, balance: balance),
             color: GraphiteTheme.danger,
           ),
         ],
@@ -248,10 +388,9 @@ class CashDetailView extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        // The label wraps: no header may ever truncate.
         Text(
           label,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
           style: GraphiteTheme.metricLabel,
         ),
         const SizedBox(height: 3),
@@ -275,12 +414,11 @@ class CashDetailView extends StatelessWidget {
 
   Widget _figureRow(String label, double value) {
     return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Expanded(
           child: Text(
             label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 13,
               fontWeight: FontWeight.w700,
@@ -300,4 +438,89 @@ class CashDetailView extends StatelessWidget {
       ],
     );
   }
+
+  /// A workings/breakdown column: the [ClosingColumn] layout (head,
+  /// rows, divider, bold total) with labels that always wrap and a
+  /// total formatted with the full currency formatter, so a negative
+  /// total reads "-Rs. …", never "Rs. -…".
+  Widget _workingsColumn({
+    required String head,
+    required List<(String, double)> rows,
+    required String totalLabel,
+    required double total,
+  }) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(head, style: GraphiteTheme.metricLabel),
+        for (final row in rows) ...[
+          const SizedBox(height: 7),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Text(
+                  row.$1,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w500,
+                    color: GraphiteTheme.platinum.withValues(alpha: 0.72),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                _wholeRs(row.$2),
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: GraphiteTheme.ink,
+                ),
+              ),
+            ],
+          ),
+        ],
+        const SizedBox(height: 9),
+        Container(
+          height: 1,
+          color: GraphiteTheme.platinum.withValues(alpha: 0.08),
+        ),
+        const SizedBox(height: 8),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(
+                totalLabel,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: GraphiteTheme.ink,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              AppDateUtils.formatCurrency(total),
+              style: const TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w800,
+                color: GraphiteTheme.ink,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+/// Whole rupees for the workings rows, same rule as the closing
+/// columns: "11,200" reads cleaner than "11,200.00"; paisa is kept
+/// when present; the sign of a negative value is kept.
+String _wholeRs(double value) {
+  final formatted = AppDateUtils.formatAmount(value);
+  return formatted.endsWith('.00')
+      ? formatted.substring(0, formatted.length - 3)
+      : formatted;
 }

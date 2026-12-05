@@ -626,17 +626,29 @@ class DailyCashSummary {
   /// computed online closing (opening + online net).
   double get onlineClosing => closingOnlineBalance;
 
-  /// Tomorrow's opening cash is the day's pool contribution: the
-  /// counted take minus the day's saved-cash outflows when a closing
-  /// record exists, else the computed carried-forward balance — so a
-  /// vendor payment made today automatically reduces tomorrow's cash
-  /// unless today's count, taken after the payment, supersedes it.
-  /// Pool movements and closed-day refunds posted today move the
-  /// pools too, so they enter the closed-day figure the same way
-  /// the pool chain does (see [summarizeDailyCash]).
+  /// Tomorrow's opening cash is the pool through today: the opening
+  /// carried INTO this day plus the day's pool contribution (the
+  /// counted take minus the day's saved-cash outflows, drawer
+  /// corrections, movements and refunds) when a closing record
+  /// exists, else the computed carried-forward balance — so a vendor
+  /// payment made today automatically reduces tomorrow's cash unless
+  /// today's count, taken after the payment, supersedes it. The
+  /// opening term is load-bearing: without it the getter returned
+  /// only the day's own contribution and dropped every earlier day's
+  /// money from tomorrow's opening, disagreeing with both
+  /// [closingCashBalance] and the pool chain in [summarizeDailyCash]
+  /// (which sums contributions across days). Pool movements,
+  /// closed-day refunds and drawer corrections posted today move the
+  /// pools too, so they enter the closed-day figure the same way the
+  /// pool chain does.
   DateTime get tomorrow => DateTime(day.year, day.month, day.day + 1);
   double get tomorrowOpeningCash => hasClosingRecord
-      ? closingCashTake - savedCashOut + movementCashNet - refundCashOut
+      ? openingCash +
+          closingCashTake -
+          savedCashOut +
+          (adjustmentsIn - adjustmentsOut) +
+          movementCashNet -
+          refundCashOut
       : closingCashBalance;
 
   /// The TODAY-SCOPED till gap: counted take minus what today's
@@ -694,7 +706,11 @@ bool isCashMethod(String? method) {
 /// cash belonging to the PREVIOUS day ("kal", the day that went away).
 /// Matches BOTH the old stored string 'Cash (Tomorrow)' and the
 /// stored string 'Cash (Previous Day)' (case-insensitive, trimmed),
-/// so existing records re-bucket without any data migration.
+/// so existing records re-bucket without any data migration. The
+/// DISPLAY string 'Cash (Saved / Prev. Day)' is also recognised:
+/// it must never be stored, but if any writer ever stores it, the
+/// record must still bucket as saved cash — never silently vanish
+/// from every bucket, as an unrecognised method would.
 ///
 /// Bucketing (v2.7.44): khata ledger entries with this method keep
 /// their timestamp-day placement (the v2.7.28 day-1 attribution —
@@ -705,7 +721,9 @@ bool isCashMethod(String? method) {
 /// them would inflate yesterday's sale).
 bool isPreviousDayCashMethod(String? method) {
   final m = (method ?? '').trim().toLowerCase();
-  return m == 'cash (tomorrow)' || m == 'cash (previous day)';
+  return m == 'cash (tomorrow)' ||
+      m == 'cash (previous day)' ||
+      m == 'cash (saved / prev. day)';
 }
 
 /// Display form of a payment-method string: both stored forms of the
@@ -992,6 +1010,15 @@ DailyCashSummary summarizeDailyCash(
   var savedExpenseCount = 0;
   var savedKhataLoanCount = 0;
   final savedOutByDay = <DateTime, double>{};
+  // Net drawer corrections per earlier day, for the pool chain: a
+  // correction is a count adjustment recorded apart from the typed
+  // take, so on a CLOSED day it must ride on top of the take exactly
+  // like a movement or refund — the take anchors the day's sales,
+  // not post-count corrections. Unclosed days already carry
+  // corrections inside netsByDay (signed amounts), so only the
+  // closed-day branch reads this map; adding it there too would
+  // double-count.
+  final adjustmentNetByDay = <DateTime, double>{};
   final todays = <CashFlowEvent>[];
 
   double signed(CashFlowEvent e) =>
@@ -1010,6 +1037,10 @@ DailyCashSummary summarizeDailyCash(
       hasHistory = true;
       final d = DateTime(e.day.year, e.day.month, e.day.day);
       netsByDay[d] = (netsByDay[d] ?? 0.0) + signed(e);
+      if (e.kind == CashFlowKind.adjustment) {
+        adjustmentNetByDay[d] =
+            (adjustmentNetByDay[d] ?? 0.0) + e.amount;
+      }
       if (e.isSavedCash) {
         savedOutByDay[d] = (savedOutByDay[d] ?? 0.0) + e.amount;
       }
@@ -1214,9 +1245,10 @@ DailyCashSummary summarizeDailyCash(
   }
 
   // The pool chain: every earlier day in this month contributes —
-  // a closed day its typed take minus its saved-cash outflows, an
-  // unclosed day its computed net. An earlier closing record is
-  // history even when the day has no events. Pool movements and
+  // a closed day its typed take minus its saved-cash outflows plus
+  // its net drawer corrections, an unclosed day its computed net
+  // (which already carries its corrections, signed). An earlier
+  // closing record is history even when the day has no events. Pool movements and
   // closed-day refunds dated on an earlier day move the pools
   // whether or not that day is closed: a typed take anchors the
   // day's SALES, not money moved after the count, so the deltas are
@@ -1225,6 +1257,7 @@ DailyCashSummary summarizeDailyCash(
   final poolDays = <DateTime>{
     ...netsByDay.keys,
     ...savedOutByDay.keys,
+    ...adjustmentNetByDay.keys,
     ...movementCashByDay.keys,
     ...refundCashByDay.keys,
   };
@@ -1240,8 +1273,16 @@ DailyCashSummary summarizeDailyCash(
     final moveDelta = movementCashByDay[d] ?? 0.0;
     final refundDelta = refundCashByDay[d] ?? 0.0;
     if (take != null) {
-      opening +=
-          take.cash - (savedOutByDay[d] ?? 0.0) + moveDelta - refundDelta;
+      // Closed day: typed take, minus saved-cash outflows (pool
+      // money, never drawer money), PLUS net drawer corrections
+      // (they are counted in this day's closing balance and would
+      // otherwise vanish from every later opening), plus movement
+      // and refund deltas on top.
+      opening += take.cash -
+          (savedOutByDay[d] ?? 0.0) +
+          (adjustmentNetByDay[d] ?? 0.0) +
+          moveDelta -
+          refundDelta;
     } else {
       opening += (netsByDay[d] ?? 0.0) + moveDelta - refundDelta;
     }
@@ -2328,8 +2369,14 @@ class DayAccounting {
   final double cashShortage;
   final double onlineShortage;
 
-  /// What the till/online balance should hold from TODAY's recorded
-  /// flows alone: bills + Wasool − today's outflows.
+  /// What the till should hold from TODAY's recorded flows alone:
+  /// bills + Wasool − today's outflows (cash). The online figure is
+  /// the GROSS recorded inflow — online bills + Wasool, with NO
+  /// outflow subtraction: the typed online take is gross money
+  /// received before online payouts, so comparing it against a net
+  /// figure invented a meaningless gap (Dec 4: typed 500 against
+  /// −2,000). The shortage basis ([onlineShortage]) was always
+  /// gross; the till check now matches it.
   final double expectedTillCash;
   final double expectedTillOnline;
 
@@ -2462,18 +2509,21 @@ class DayAccounting {
     final effectiveOnlineSales = onlineBills + extraOnlineSales;
     final effectiveOnlineIn = effectiveOnlineSales + khataWasoolOnline;
     final expectedTillCash = cashBills + khataWasoolCash - todayCashOut;
-    final expectedTillOnline = onlineBills + khataWasoolOnline - onlineOut;
+    // The online till check compares the typed take against the
+    // GROSS recorded inflow (bills + Wasool) with NO outflow
+    // subtraction: the take is gross money received, before online
+    // payouts. Subtracting onlineOut invented a meaningless gap
+    // (Dec 4: typed 500 against −2,000 → "2,500 more than
+    // expected"). The shortage below uses the same gross basis, so
+    // the till check and the shortage can never disagree. The
+    // desktop mirror (dayAccountingFromParts in
+    // src/utils/dailyCash.ts) uses the identical formula; no total
+    // moves — [expectedTillOnline] feeds display only (the till
+    // check), never totalSale, the balances, or the shortages.
+    final expectedTillOnline = onlineBills + khataWasoolOnline;
     final cashShortage = hasClosing
         ? math.max(0.0, expectedTillCash - takeCash)
         : 0.0;
-    // The online take is GROSS money received, BEFORE online
-    // outflows, so the shortage compares it against the gross
-    // expected inflow (bills + Wasool) with NO outflow subtraction
-    // — the desktop mirror (dayAccountingFromParts in
-    // src/utils/dailyCash.ts). Subtracting onlineOut here broke
-    // [onlineTillIdentityHolds] whenever onlineOut > 0.
-    // [expectedTillOnline] above legitimately subtracts onlineOut:
-    // it is the net till figure, not the shortage basis.
     final onlineShortage = hasClosing
         ? math.max(0.0, (onlineBills + khataWasoolOnline) - takeOnline)
         : 0.0;
