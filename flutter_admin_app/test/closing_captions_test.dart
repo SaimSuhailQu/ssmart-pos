@@ -357,6 +357,7 @@ void main() {
         'unbilled online sales from the closing count.',
       );
     });
+  });
 
   group('negative balance caption', () {
     test('online negative balance states the month-so-far meaning', () {

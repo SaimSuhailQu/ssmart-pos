@@ -1609,10 +1609,10 @@ void main() {
             movements: movements(),
             refunds: refunds(),
           );
-      final s4 = summarize(DateTime(2026, 12, 4), withPayment);
-      final s5 = summarize(DateTime(2026, 12, 5), withPayment);
-      final s5b = summarize(DateTime(2026, 12, 5), withoutPayment);
-      final s4b = summarize(DateTime(2026, 12, 4), withoutPayment);
+      final s4 = summarize(withPayment, DateTime(2026, 12, 4));
+      final s5 = summarize(withPayment, DateTime(2026, 12, 5));
+      final s5b = summarize(withoutPayment, DateTime(2026, 12, 5));
+      final s4b = summarize(withoutPayment, DateTime(2026, 12, 4));
 
       // The payout is visible on its own day, flagged saved-cash.
       expect(s4.savedCashOut, 5000);

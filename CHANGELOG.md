@@ -4,6 +4,18 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.62] - 2026-12-05
+
+Test fixes only — v2.7.61 is superseded before install. No app code changed.
+
+### Fixed
+
+- Fixed the new tests from v2.7.61 so they compile: the closing-captions test was
+  missing a group close, one daily-cash test called its helper with the arguments
+  the wrong way round, and the desktop chain test was missing the `payments`
+  field the strict typecheck requires. CI caught all three; the app itself was
+  unchanged and correct.
+
 ## [2.7.61] — 2026-12-05
 
 ### Money sheets that show every working, a plain till check, and a floating dock

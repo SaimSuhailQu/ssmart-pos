@@ -376,8 +376,8 @@ test('counted closing chains to the next day opening', () => {
 test('chain identity: corrections, saved payouts, movements and refunds all carry into the next opening', () => {
   const r: DailyCashRows = {
     sales: [
-      { id: 1, total: 10000, payment_method: 'Cash', timestamp: '2026-12-01T10:00:00' },
-      { id: 2, total: 14750, payment_method: 'Khata (Udhaar)', timestamp: '2026-12-04T12:00:00' },
+      { id: 1, total: 10000, payment_method: 'Cash', timestamp: '2026-12-01T10:00:00', payments: [{ method: 'Cash', amount: 10000 }] },
+      { id: 2, total: 14750, payment_method: 'Khata (Udhaar)', timestamp: '2026-12-04T12:00:00', payments: [{ method: 'Khata (Udhaar)', amount: 14750 }] },
     ],
     khata: [
       { customer_name: 'Jamshed', type: 'PAYMENT', amount: 12900, payment_method: 'Cash', timestamp: '2026-12-04T13:00:00' },
