@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.88] - 2026-12-06
+
+### Fixed
+
+- **Same billing flash + refresh hang fixes, test failures corrected (supersedes v2.7.87 before install).** v2.7.87's app code compiled and 776 tests passed, but 4 new tests failed: the detach-grace test raced the async listener-cancel bookkeeping (the grace timer was scheduled only after the cancel future resolved, so it fired after the new listener arrived), and the three dashboard refresh tests hung on `close()` of a never-listened single-subscription stream. Listener bookkeeping is now synchronous and the tests use broadcast streams. The v2.7.86 fixes themselves are unchanged: no false "No products in catalog." flash, instant billing reopen, and swipe-down refresh no longer rebuilds the whole dashboard.
+
 ## [2.7.87] - 2026-12-06
 
 ### Fixed

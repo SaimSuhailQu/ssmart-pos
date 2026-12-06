@@ -33,7 +33,10 @@ void main() {
   group('dashboardSalesStreamForRefresh (v2.7.86)', () {
     test('same business day: no stream call, no probe, returns null',
         () async {
-      final controller = StreamController<List<Sale>>();
+      // Broadcast: close() on a never-listened single-subscription
+      // controller never completes (the done event waits for a
+      // listener), which hung these tests for the full 30s timeout.
+      final controller = StreamController<List<Sale>>.broadcast();
       final fake = _CountingFakeFirebaseService(controller);
       // 10:00 UTC = 15:00 PKT; 12:00 UTC = 17:00 PKT: same PKT day.
       final shownDay = pktBusinessDay(DateTime.utc(2026, 12, 6, 10));
@@ -51,7 +54,7 @@ void main() {
 
     test('rolled-over day: recreates the stream, still without probing',
         () async {
-      final controller = StreamController<List<Sale>>();
+      final controller = StreamController<List<Sale>>.broadcast();
       final fake = _CountingFakeFirebaseService(controller);
       final shownDay = pktBusinessDay(DateTime.utc(2026, 12, 6, 10));
       // 20:00 UTC = 01:00 PKT next day: the business day rolled over.
@@ -69,7 +72,7 @@ void main() {
     });
 
     test('exactly at PKT midnight: the new day recreates', () async {
-      final controller = StreamController<List<Sale>>();
+      final controller = StreamController<List<Sale>>.broadcast();
       final fake = _CountingFakeFirebaseService(controller);
       final shownDay = pktBusinessDay(DateTime.utc(2026, 12, 6, 10));
       // 19:00 UTC = 00:00 PKT next day: midnight exactly.

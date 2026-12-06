@@ -354,9 +354,14 @@ class IncrementalCollection<T> {
         );
       }
     };
-    controller.onCancel = () async {
-      await sub.cancel();
+    controller.onCancel = () {
+      // Bookkeeping is synchronous: the listener count drops and the
+      // detach grace starts the moment the listener leaves, not after
+      // the (unobservable) cancel future resolves. Cancelling the live
+      // subscription stops delivery at once; its completion future
+      // carries no state the detach decision needs.
       _listeners--;
+      sub.cancel();
       if (_listeners <= 0) {
         _detachTimer?.cancel();
         _detachTimer = Timer(detachGrace, _detach);
