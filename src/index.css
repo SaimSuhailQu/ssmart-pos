@@ -18,12 +18,10 @@
   }
 
   body {
-    @apply text-slate-100 font-sans antialiased overflow-hidden select-none;
+    @apply text-content-primary font-sans antialiased overflow-hidden select-none;
     background-color: #070708;
     background-image:
-      radial-gradient(ellipse 80% 50% at 50% -20%, rgba(237, 237, 234, 0.05), transparent),
-      radial-gradient(ellipse 60% 40% at 10% 20%, rgba(237, 237, 234, 0.025), transparent),
-      radial-gradient(ellipse 50% 50% at 90% 80%, rgba(142, 142, 147, 0.04), transparent);
+      radial-gradient(ellipse 80% 50% at 50% -20%, rgba(237, 237, 234, 0.07), rgba(142, 142, 147, 0.04) 45%, transparent 70%);
     background-attachment: fixed;
     min-height: 100vh;
   }
@@ -114,36 +112,37 @@
       0 6px 20px 0 rgba(0, 0, 0, 0.3);
   }
 
-  /* QuickLiquid Regular - Primary Cards, Panes, Drawers */
+  /* QuickLiquid Regular - Primary Cards, Panes, Drawers (Noir Graphite:
+     phone heroGradient #17171A -> #101012, platinum 13% border, top
+     hairline highlight at 35% platinum). */
   .liquid-glass-regular,
   .enterprise-card,
   .glass-panel {
     background: linear-gradient(
-      135deg,
-      rgba(255, 255, 255, 0.12) 0%,
-      rgba(255, 255, 255, 0.03) 30%,
-      rgba(15, 23, 42, 0.65) 60%,
-      rgba(9, 13, 22, 0.82) 100%
+      180deg,
+      #17171A 0%,
+      #101012 100%
     );
     backdrop-filter: blur(24px) saturate(190%) brightness(1.06);
     -webkit-backdrop-filter: blur(24px) saturate(190%) brightness(1.06);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    box-shadow: 
-      inset 0 1.5px 1px 0 rgba(255, 255, 255, 0.45),
+    border: 1px solid rgba(237, 237, 234, 0.13);
+    box-shadow:
+      inset 0 1px 0 0 rgba(237, 237, 234, 0.35),
       inset 0 -1px 1px 0 rgba(0, 0, 0, 0.35),
       0 16px 48px -6px rgba(0, 0, 0, 0.55),
       0 0 0 1px rgba(255, 255, 255, 0.05);
   }
 
-  /* QuickLiquid Thick / Ultra - Modals, Dialogs, Sticky Overlays */
+  /* QuickLiquid Thick / Ultra - Modals, Dialogs, Sticky Overlays (neutral
+     graphite fills; same blur/saturation/shadow treatment). */
   .liquid-glass-thick,
   .enterprise-surface-elevated {
     background: linear-gradient(
       135deg,
       rgba(255, 255, 255, 0.16) 0%,
       rgba(255, 255, 255, 0.04) 35%,
-      rgba(18, 24, 38, 0.78) 65%,
-      rgba(11, 15, 25, 0.9) 100%
+      rgba(27, 27, 30, 0.78) 65%,
+      rgba(16, 16, 18, 0.9) 100%
     );
     backdrop-filter: blur(36px) saturate(210%) brightness(1.08);
     -webkit-backdrop-filter: blur(36px) saturate(210%) brightness(1.08);
@@ -163,12 +162,12 @@
     background: linear-gradient(
       135deg,
       rgba(255, 255, 255, 0.12) 0%,
-      rgba(30, 41, 59, 0.75) 100%
+      rgba(27, 27, 30, 0.75) 100%
     );
     backdrop-filter: blur(14px) saturate(180%);
     -webkit-backdrop-filter: blur(14px) saturate(180%);
     border: 1px solid rgba(255, 255, 255, 0.18);
-    color: #f1f5f9;
+    color: #F5F5F4;
     box-shadow: 
       inset 0 1px 0.8px 0 rgba(255, 255, 255, 0.35),
       0 2px 8px 0 rgba(0, 0, 0, 0.25);
@@ -181,7 +180,7 @@
     background: linear-gradient(
       135deg,
       rgba(255, 255, 255, 0.2) 0%,
-      rgba(39, 53, 79, 0.85) 100%
+      rgba(27, 27, 30, 0.85) 100%
     );
     border-color: rgba(255, 255, 255, 0.35);
     box-shadow: 
@@ -227,11 +226,11 @@
 
   /* Enterprise Scannable Table Header with liquid sheen */
   .enterprise-table-header {
-    background: rgba(11, 17, 32, 0.85);
+    background: #141416;
     backdrop-filter: blur(12px);
     -webkit-backdrop-filter: blur(12px);
     border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-    color: #94a3b8;
+    color: #8E8E93;
     text-transform: uppercase;
     font-size: 0.7rem;
     font-weight: 700;
@@ -240,12 +239,12 @@
 
   /* QuickLiquid Specular Bezel Input Fields */
   .glass-input {
-    background: rgba(9, 13, 22, 0.7);
+    background: rgba(16, 16, 18, 0.7);
     backdrop-filter: blur(12px) saturate(140%);
     -webkit-backdrop-filter: blur(12px) saturate(140%);
     border: 1px solid rgba(255, 255, 255, 0.12);
     box-shadow: inset 0 1px 2px 0 rgba(0, 0, 0, 0.4);
-    color: #f8fafc;
+    color: #F5F5F4;
     transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
   }
 
@@ -258,6 +257,36 @@
     outline: none;
   }
 
+  /* Primary action button — phone primaryButtonDecoration (Noir Graphite):
+     platinum gradient, black extrabold text, platinum glow. Disabled state
+     keeps the graphite card fill so the gradient never reads as active. */
+  .btn-checkout-platinum {
+    background: linear-gradient(180deg, #FFFFFF 0%, #D9D9DC 100%);
+    color: #0A0A0B;
+    font-weight: 800;
+    border-radius: 10px;
+    border: 1px solid rgba(237, 237, 234, 0.35);
+    box-shadow: 0 6px 20px rgba(237, 237, 234, 0.22);
+  }
+  .btn-checkout-platinum:hover:not(:disabled) {
+    filter: brightness(1.05);
+  }
+  .btn-checkout-platinum:disabled {
+    background: #141416;
+    color: #6E6E72;
+    border-color: rgba(237, 237, 234, 0.09);
+    box-shadow: none;
+  }
+
+  /* Active bottom-nav item — platinum wash + platinum ring, ink text.
+     Inset ring (not a border) so switching active item never shifts layout.
+     Inactive items use text-content-muted (#8E8E93) at the call site. */
+  .nav-item-active {
+    background: rgba(237, 237, 234, 0.08);
+    box-shadow: inset 0 0 0 1px rgba(237, 237, 234, 0.13), 0 1px 4px rgba(0, 0, 0, 0.25);
+    color: #F5F5F4;
+  }
+
   /* Custom Webkit Scrollbar */
   ::-webkit-scrollbar {
     width: 6px;
@@ -267,12 +296,12 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background: rgba(148, 163, 184, 0.2);
+    background: rgba(237, 237, 234, 0.2);
     border-radius: 9999px;
     transition: background-color 0.2s ease;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: rgba(148, 163, 184, 0.4);
+    background: rgba(237, 237, 234, 0.4);
   }
 }
 

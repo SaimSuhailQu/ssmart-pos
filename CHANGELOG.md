@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.91] - 2026-12-07
+
+### Fixed
+
+- **Desktop theme now matches the phone, everything same as mobile.** The laptop POS screen used the phone's Noir Graphite tokens only in part: navy glass gradients, blue-grey scrollbars and table headers, and a blue-tinted body text made it read blue next to the phone's neutral graphite. Now the backdrop is flat graphite with only the faint platinum top aura, cards and glass panels use the phone's graphite gradients and platinum borders, scrollbars and the slate scale are neutral, the CHECKOUT button is the phone's platinum-gradient button, the active nav item is a platinum wash, and the drive-backup warning reads amber like the phone's warnings. Layout, labels, numbers, and the font stack are unchanged, and no totals, rows, or order changed.
+
 ## [2.7.90] - 2026-12-06
 
 ### Fixed

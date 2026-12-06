@@ -103,11 +103,11 @@ module.exports = {
             border: 'rgba(244, 63, 94, 0.28)',
           },
           slate: {
-            DEFAULT: '#64748b',
-            light: '#f1f5f9',
-            dark: '#334155',
-            bg: 'rgba(100, 116, 139, 0.12)',
-            border: 'rgba(100, 116, 139, 0.28)',
+            DEFAULT: '#8E8E93',
+            light: '#D8D8D6',
+            dark: '#3F3F46',
+            bg: 'rgba(142, 142, 147, 0.12)',
+            border: 'rgba(142, 142, 147, 0.28)',
           }
         }
       },

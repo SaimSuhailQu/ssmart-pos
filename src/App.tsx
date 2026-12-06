@@ -660,8 +660,8 @@ const AppContent: React.FC = () => {
           onClick={() => posActions.setView('POS')} 
           className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
             viewMode === 'POS' 
-              ? 'bg-brand-200 text-canvas shadow-sm' 
-              : 'text-content-secondary hover:text-white hover:bg-canvas-card/60'
+              ? 'nav-item-active' 
+              : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
           }`}
         >
           <LayoutGrid size={15} /> POS Terminal
@@ -671,14 +671,14 @@ const AppContent: React.FC = () => {
           onClick={() => posActions.setView('SALES_RECORD')} 
           className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
             viewMode === 'SALES_RECORD' 
-              ? 'bg-brand-200 text-canvas shadow-sm' 
-              : 'text-content-secondary hover:text-white hover:bg-canvas-card/60'
+              ? 'nav-item-active' 
+              : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
           }`}
         >
           <History size={15} /> Sales Records
         </button>
 
-        <div className="h-4 w-[1px] bg-canvas-card mx-1.5" />
+        <div className="h-4 w-[1px] bg-[rgba(255,255,255,0.11)] mx-1.5" />
 
         {/* Admin and Manager exclusive tabs */}
         {(currentUser.role === 'Admin' || currentUser.role === 'Manager') && (
@@ -690,8 +690,8 @@ const AppContent: React.FC = () => {
               }} 
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 relative cursor-pointer ${
                 viewMode === 'INVENTORY' 
-                  ? 'bg-brand-200 text-canvas shadow-sm' 
-                  : 'text-content-secondary hover:text-white hover:bg-canvas-card/60'
+                  ? 'nav-item-active' 
+                  : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
               }`}
             >
               <PackageOpen size={15} /> Inventory
@@ -713,8 +713,8 @@ const AppContent: React.FC = () => {
               onClick={() => posActions.setView('CUSTOMERS')} 
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
                 viewMode === 'CUSTOMERS' 
-                  ? 'bg-brand-200 text-canvas shadow-sm' 
-                  : 'text-content-secondary hover:text-white hover:bg-canvas-card/60'
+                  ? 'nav-item-active' 
+                  : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
               }`}
             >
               <Users size={15} /> Customers & Khata
@@ -723,8 +723,8 @@ const AppContent: React.FC = () => {
               onClick={() => posActions.setView('VENDORS')} 
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
                 viewMode === 'VENDORS' 
-                  ? 'bg-brand-200 text-canvas shadow-sm' 
-                  : 'text-content-secondary hover:text-white hover:bg-canvas-card/60'
+                  ? 'nav-item-active' 
+                  : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
               }`}
             >
               <Truck size={15} /> Vendors & POs
@@ -733,8 +733,8 @@ const AppContent: React.FC = () => {
               onClick={() => posActions.setView('BARCODE_PRINT')} 
               className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
                 viewMode === 'BARCODE_PRINT' 
-                  ? 'bg-violet-600 text-white shadow-sm' 
-                  : 'text-content-secondary hover:text-white hover:bg-canvas-card/60'
+                  ? 'nav-item-active' 
+                  : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
               }`}
             >
               <Printer size={15} /> Barcode Printer
@@ -748,8 +748,8 @@ const AppContent: React.FC = () => {
             onClick={() => posActions.setView('ANALYTICS')} 
             className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
               viewMode === 'ANALYTICS' 
-                ? 'bg-brand-200 text-canvas shadow-sm' 
-                : 'text-content-secondary hover:text-white hover:bg-canvas-card/60'
+                ? 'nav-item-active' 
+                : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
             }`}
           >
             <BarChart3 size={15} /> Financials
@@ -760,8 +760,8 @@ const AppContent: React.FC = () => {
           onClick={() => posActions.setView('EXPENSES')} 
           className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
             viewMode === 'EXPENSES' 
-              ? 'bg-brand-200 text-canvas shadow-sm' 
-              : 'text-content-secondary hover:text-white hover:bg-canvas-card/60'
+              ? 'nav-item-active' 
+              : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
           }`}
         >
           <DollarSign size={15} /> Expenses
@@ -771,8 +771,8 @@ const AppContent: React.FC = () => {
           onClick={() => posActions.setView('DAILY_CASH')} 
           className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
             viewMode === 'DAILY_CASH' 
-              ? 'bg-brand-200 text-canvas shadow-sm' 
-              : 'text-content-secondary hover:text-white hover:bg-canvas-card/60'
+              ? 'nav-item-active' 
+              : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
           }`}
         >
           <Wallet size={15} /> Daily Cash
@@ -782,8 +782,8 @@ const AppContent: React.FC = () => {
           onClick={() => posActions.setView('DAILY_RECORDS')} 
           className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
             viewMode === 'DAILY_RECORDS' 
-              ? 'bg-brand-200 text-canvas shadow-sm' 
-              : 'text-content-secondary hover:text-white hover:bg-canvas-card/60'
+              ? 'nav-item-active' 
+              : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
           }`}
         >
           <ClipboardList size={15} /> Daily Records
@@ -821,8 +821,8 @@ const AppContent: React.FC = () => {
                       : 'No Drive backup yet. Click to back up now.'
             }
           >
-            <Cloud size={13} className={cloudBackup.lastUploadAt ? 'text-status-emerald' : 'text-content-secondary'} />
-            <span>
+            <Cloud size={13} className={!cloudBackup.configured ? 'text-status-amber' : cloudBackup.lastUploadAt ? 'text-status-emerald' : 'text-content-secondary'} />
+            <span className={!cloudBackup.configured ? 'text-status-amber' : undefined}>
               {cloudBackupBusy
                 ? 'Backing up…'
                 : !cloudBackup.configured
@@ -887,7 +887,7 @@ const AppContent: React.FC = () => {
         </button>
 
         {/* User Session & Logout */}
-        <div className="flex items-center gap-2 pl-2 border-l border-canvas-card">
+        <div className="flex items-center gap-2 pl-2 border-l border-[rgba(255,255,255,0.11)]">
           <span className="text-xs text-content-secondary font-medium hidden sm:inline">
             <span className="text-content-primary font-semibold">{currentUser.name}</span> ({currentUser.role})
           </span>
@@ -1158,7 +1158,7 @@ const AppContent: React.FC = () => {
                 onClick={() => setIsCatalogOpen(!isCatalogOpen)}
                 className={`px-3.5 py-1.5 rounded-lg font-medium transition-all flex items-center gap-2 text-xs cursor-pointer ${
                   isCatalogOpen 
-                    ? 'bg-brand-200 text-canvas shadow-sm'
+                    ? 'nav-item-active'
                     : 'text-content-secondary hover:text-white bg-canvas-card/80 border border-canvas-hover hover:border-canvas-hover'
                 }`}
               >
@@ -1365,7 +1365,7 @@ const AppContent: React.FC = () => {
                 });
               }}
               disabled={cart.length === 0}
-              className="w-full py-3 rounded-lg font-extrabold text-canvas bg-brand-200 hover:bg-brand-100 disabled:bg-canvas-card disabled:text-content-muted transition-all flex justify-center items-center gap-2 cursor-pointer disabled:cursor-not-allowed shadow-[0_4px_16px_rgba(237,237,234,0.22)] active:scale-[0.99]"
+              className="btn-checkout-platinum w-full py-3 font-extrabold transition-all flex justify-center items-center gap-2 cursor-pointer disabled:cursor-not-allowed active:scale-[0.99]"
             >
               <Printer size={18} />
               <span className="tracking-wide text-xs uppercase font-bold">{t('CHECKOUT (F1 / Space)')}</span>

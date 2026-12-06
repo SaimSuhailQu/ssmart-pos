@@ -189,7 +189,7 @@ export const LicenseGate: React.FC<LicenseGateProps> = ({ children }) => {
   // Subtle badge for licensed devices; calls out Master (seller) access.
   const licensedBadge =
     license.status === 'licensed' ? (
-      <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-2 px-3 py-1.5 rounded-full bg-status-emerald/15 backdrop-blur-md border border-status-emerald/30 text-status-emerald text-[11px] font-semibold shadow-xl whitespace-nowrap">
+      <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#151517]/95 backdrop-blur-md border border-[rgba(255,255,255,0.14)] text-status-emerald text-[11px] font-semibold shadow-xl whitespace-nowrap">
         <ShieldCheck size={12} className="shrink-0" />
         <span>
           {license.isMaster ? 'Master Access' : 'Licensed'}

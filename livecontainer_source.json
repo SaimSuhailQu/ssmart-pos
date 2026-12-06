@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.90",
-      "versionDate": "2026-12-06",
-      "versionDescription": "SSmart POS v2.7.90 — Laptop Google sign-in now sticks: a completed sign-in saves and verifies its session, shows as signed in at once, and survives restarts; failed sign-ins say why instead of pretending.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.90/ssmartpos.ipa",
+      "version": "2.7.91",
+      "versionDate": "2026-12-07",
+      "versionDescription": "SSmart POS v2.7.91 — Desktop theme now matches the phone, everything same as mobile: flat graphite, platinum accents, no blue anywhere.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.91/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.91 Released!",
+      "identifier": "release-v2.7.91",
+      "caption": "SSmart POS v2.7.91 Update — Desktop theme now matches the phone, everything same as mobile: flat graphite, platinum accents, no blue anywhere.",
+      "date": "2026-12-07",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.90 Released!",
       "identifier": "release-v2.7.90",
