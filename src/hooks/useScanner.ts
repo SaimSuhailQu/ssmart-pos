@@ -30,8 +30,9 @@ export function useScanner(
         return;
       }
 
-      console.log('[Scanner KeyDown]', { key: e.key, code: e.code, isPosSearchBar, targetTag: target?.tagName });
-
+      // (v2.7.93: the per-keystroke debug log that used to sit here
+      // is gone — it fired on every key press on the busiest screen
+      // and buried real diagnostics in noise.)
       const now = Date.now();
       const timeDiff = now - lastKeyTime.current;
       lastKeyTime.current = now;

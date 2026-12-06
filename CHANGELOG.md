@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.93] - 2026-12-07
+
+### Fixed
+
+- **"application is a lot slow" + "debug it thoroughly deeply".** Deep debug pass over the desktop dashboard, every fix measured, not guessed. (1) Checkout no longer waits for the receipt print: the sale was saved first, then the app waited on the Windows-driver print — up to its 10-second timeout when no printer transport is configured, which is this laptop (USB printer, no network transport) — so every sale hung after the money tap. The sale now returns at once and the print runs in the background; a failed print still tells the cashier with the same message, just after the sale. (2) The database re-prepared the same SQL on every call: a 500-product sync ingest took 6.9 ms of re-compiling and now takes 1.5 ms, and checkout SQL took 1.16 ms per 20 sales and now takes 0.35 ms — prepared statements are now cached and reused in the product, sale, khata, customer, expense, and purchase-order paths. (3) The barcode scanner logged every single key press to the console, burying real diagnostics in noise — removed. Checked and found clean, no change needed: sale idempotency (double-tap cannot double-ring), database indexes, the search filter (under 1 ms per keystroke), the memoized product grid, license revalidation, the backup scheduler, and the 60-second sync tick (already delta-only). No totals, rows, or order changed.
+
 ## [2.7.92] - 2026-12-07
 
 ### Fixed

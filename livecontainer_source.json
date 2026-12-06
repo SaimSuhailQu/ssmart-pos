@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.92",
+      "version": "2.7.93",
       "versionDate": "2026-12-07",
-      "versionDescription": "SSmart POS v2.7.92 — Bottom pill sits in its own band below the nav and hides nothing, Inter font same as the phone, phone icons on the nav, and POS Terminal + Sales Records share one pill. Supersedes v2.7.91 — do not install that version.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.92/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.93 — Checkout no longer waits for the receipt print (the sale returns at once; a failed print is reported after), and the database reuses prepared statements so sync ingests and checkout run several times faster. No totals, rows, or order changed.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.93/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.93 Released!",
+      "identifier": "release-v2.7.93",
+      "caption": "SSmart POS v2.7.93 Update — Checkout returns at once instead of waiting on the receipt print; sync ingests and checkout SQL run several times faster.",
+      "date": "2026-12-07",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.92 Released!",
       "identifier": "release-v2.7.92",

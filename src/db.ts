@@ -6,6 +6,7 @@ import { Product, CartItem, PaymentEntry, Payment, Sale, SaleItem, SaleItemDetai
 import { hashPin, authenticatePin, toSafeUser, isHashed } from './main/security/pinAuth';
 import { validatePin } from './core/validation';
 import { findDuplicateSaleTx, recordSaleTx } from './core/saleTx';
+import { createStatementCache } from './core/statementCache';
 import type { SaleTxStore } from './core/saleTx';
 import { isRealCustomerPhone } from './core/customerSync';
 import {
@@ -52,6 +53,15 @@ fs.mkdirSync(appDataDir, { recursive: true });
 const dbPath = path.join(appDataDir, 'mart-pos.db');
 
 export const db = new Database(dbPath);
+
+// Prepared-statement cache for the hot paths (v2.7.93) — see
+// src/core/statementCache.ts. Lazily prepared on first use, which is
+// always after initDb()'s migrations in this process (one Database
+// handle per launch), so no statement can predate a schema change.
+// Only the functions below use it: per-row ingest loops and checkout.
+// One-shot reads (getAll*) and dynamic-SQL paths keep fresh prepares:
+// their cost is the table scan, not the compile.
+const stmt = createStatementCache((sql: string) => db.prepare(sql));
 
 export function initDb() {
   db.pragma('journal_mode = WAL');
@@ -686,7 +696,7 @@ export function initDb() {
 
 // Data Access Methods
 export function getProductByBarcode(barcode: string) {
-  return db.prepare('SELECT * FROM products WHERE barcode = ?').get(barcode);
+  return stmt('SELECT * FROM products WHERE barcode = ?').get(barcode);
 }
 
 export function bulkUpdateProducts(updates: Array<{ id: number; cost_price: number; price: number; stock: number; category?: string }>) {
@@ -709,14 +719,14 @@ export function getAllProducts() {
 }
 
 export function saveSale(items: CartItem[], paymentData: { subtotal: number; tax: number; discount: number; total: number; payments: PaymentEntry[]; change: number; userId?: number; customerId?: number; clientTxId?: string }) {
-  const insertSale = db.prepare('INSERT INTO sales (subtotal, tax, discount, total, payment_method, amount_tendered, change_given, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-  const insertSaleItem = db.prepare('INSERT INTO sale_items (sale_id, product_id, qty, price, product_name) VALUES (?, ?, ?, ?, ?)');
-  const insertPayment = db.prepare('INSERT INTO payments (sale_id, method, amount) VALUES (?, ?, ?)');
-  const updateStock = db.prepare('UPDATE products SET stock = stock - ? WHERE id = ?');
-  const insertKhata = db.prepare('INSERT INTO customer_khata_entries (customer_id, sale_id, type, amount, notes, payment_method, sync_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
-  const updateCustomerBalance = db.prepare('UPDATE customers SET balance = balance + ? WHERE id = ?');
-  const findSaleTx = db.prepare('SELECT sale_id FROM sale_tx WHERE tx_id = ?');
-  const insertSaleTx = db.prepare('INSERT INTO sale_tx (tx_id, sale_id) VALUES (?, ?)');
+  const insertSale = stmt('INSERT INTO sales (subtotal, tax, discount, total, payment_method, amount_tendered, change_given, user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+  const insertSaleItem = stmt('INSERT INTO sale_items (sale_id, product_id, qty, price, product_name) VALUES (?, ?, ?, ?, ?)');
+  const insertPayment = stmt('INSERT INTO payments (sale_id, method, amount) VALUES (?, ?, ?)');
+  const updateStock = stmt('UPDATE products SET stock = stock - ? WHERE id = ?');
+  const insertKhata = stmt('INSERT INTO customer_khata_entries (customer_id, sale_id, type, amount, notes, payment_method, sync_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const updateCustomerBalance = stmt('UPDATE customers SET balance = balance + ? WHERE id = ?');
+  const findSaleTx = stmt('SELECT sale_id FROM sale_tx WHERE tx_id = ?');
+  const insertSaleTx = stmt('INSERT INTO sale_tx (tx_id, sale_id) VALUES (?, ?)');
 
   // The claim store over the two statements above: the duplicate
   // check runs inside the transaction below, before any write, and
@@ -840,7 +850,7 @@ export function capitalizeWords(str: string): string {
 
 export function addProduct(product: Omit<Product, 'id'>) {
   const formattedName = capitalizeWords(product.name?.trim() || '');
-  const insert = db.prepare('INSERT INTO products (name, barcode, price, stock, category, cost_price) VALUES (?, ?, ?, ?, ?, ?)');
+  const insert = stmt('INSERT INTO products (name, barcode, price, stock, category, cost_price) VALUES (?, ?, ?, ?, ?, ?)');
   const info = insert.run(formattedName, product.barcode, product.price, product.stock, product.category, product.cost_price || 0);
   return info.lastInsertRowid;
 }
@@ -904,7 +914,7 @@ export function takeAdminStockSets(): Map<number, number> {
 
 export function updateProduct(id: number, product: Omit<Product, 'id'>, opts?: { fromSync?: boolean }) {
   const formattedName = capitalizeWords(product.name?.trim() || '');
-  const update = db.prepare('UPDATE products SET name = ?, barcode = ?, price = ?, stock = ?, category = ?, cost_price = ? WHERE id = ?');
+  const update = stmt('UPDATE products SET name = ?, barcode = ?, price = ?, stock = ?, category = ?, cost_price = ? WHERE id = ?');
   const info = update.run(formattedName, product.barcode, product.price, product.stock, product.category, product.cost_price || 0, id);
   if (!opts?.fromSync) noteAdminStockSet(id, product.stock);
   return info.changes > 0;
@@ -918,7 +928,7 @@ export function updateProduct(id: number, product: Omit<Product, 'id'>, opts?: {
  * selling price. Returns false when no product has that id.
  */
 export function updateProductCostPrice(id: number, costPrice: number) {
-  const update = db.prepare('UPDATE products SET cost_price = ? WHERE id = ?');
+  const update = stmt('UPDATE products SET cost_price = ? WHERE id = ?');
   const info = update.run(costPrice, id);
   return info.changes > 0;
 }
@@ -990,18 +1000,18 @@ export function upsertCustomer(c: { id?: number, name: string, phone?: string, e
 
   let existing: Customer | undefined = undefined;
   if (c.id && c.id > 0) {
-    existing = db.prepare('SELECT * FROM customers WHERE id = ?').get(c.id) as Customer | undefined;
+    existing = stmt('SELECT * FROM customers WHERE id = ?').get(c.id) as Customer | undefined;
   }
   // Phone matching is identity matching: only a real number may merge
   // rows. Placeholders ("0", "00", all-zero numbers) are stored when no
   // number is known, and matching on them merged unrelated customers
   // into one row (v2.6.11: Nayar / Babu Papr Wala, both phone "0").
   if (!existing && isRealCustomerPhone(cleanPhone)) {
-    existing = db.prepare('SELECT * FROM customers WHERE phone = ?').get(cleanPhone) as Customer | undefined;
+    existing = stmt('SELECT * FROM customers WHERE phone = ?').get(cleanPhone) as Customer | undefined;
   }
 
   if (existing) {
-    db.prepare(`
+    stmt(`
       UPDATE customers
       SET name = ?, phone = COALESCE(?, phone), email = ?, points = ?, updated_at = ?
       WHERE id = ?
@@ -1010,20 +1020,20 @@ export function upsertCustomer(c: { id?: number, name: string, phone?: string, e
   } else {
     if (c.id && c.id > 0) {
       try {
-        db.prepare(`
+        stmt(`
           INSERT INTO customers (id, name, phone, email, points, balance, updated_at)
           VALUES (?, ?, ?, ?, ?, ?, ?)
         `).run(c.id, c.name, cleanPhone, c.email || '', points, balance, stamp);
         return c.id;
       } catch {
-        const res = db.prepare(`
+        const res = stmt(`
           INSERT INTO customers (name, phone, email, points, balance, updated_at)
           VALUES (?, ?, ?, ?, ?, ?)
         `).run(c.name, cleanPhone, c.email || '', points, balance, stamp);
         return res.lastInsertRowid as number;
       }
     } else {
-      const res = db.prepare(`
+      const res = stmt(`
         INSERT INTO customers (name, phone, email, points, balance, updated_at)
         VALUES (?, ?, ?, ?, ?, ?)
       `).run(c.name, cleanPhone, c.email || '', points, balance, stamp);
@@ -1071,7 +1081,7 @@ export function getAllCustomerKhataEntries() {
 }
 
 export function recalculateCustomerBalance(customerId: number) {
-  const row = db.prepare(`
+  const row = stmt(`
     SELECT 
       COALESCE(SUM(CASE WHEN type = 'LOAN' THEN amount ELSE -amount END), 0) as balance
     FROM customer_khata_entries
@@ -1079,7 +1089,7 @@ export function recalculateCustomerBalance(customerId: number) {
   `).get(customerId) as { balance: number } | undefined;
 
   const balance = row ? row.balance : 0;
-  db.prepare('UPDATE customers SET balance = ? WHERE id = ?').run(balance, customerId);
+  stmt('UPDATE customers SET balance = ? WHERE id = ?').run(balance, customerId);
   return balance;
 }
 
@@ -1096,10 +1106,10 @@ export function upsertCloudKhataEntry(entry: Record<string, unknown>) {
   if (custId <= 0) return false;
 
   // Make sure customer exists in customers table
-  const custExists = db.prepare('SELECT id FROM customers WHERE id = ?').get(custId);
+  const custExists = stmt('SELECT id FROM customers WHERE id = ?').get(custId);
   if (!custExists) {
     try {
-      db.prepare('INSERT OR IGNORE INTO customers (id, name, phone, email, points, balance) VALUES (?, ?, NULL, ?, 0, 0)')
+      stmt('INSERT OR IGNORE INTO customers (id, name, phone, email, points, balance) VALUES (?, ?, NULL, ?, 0, 0)')
         .run(custId, entry.customer_name || `Customer #${custId}`, '');
     } catch {
       // ignore
@@ -1118,7 +1128,7 @@ export function upsertCloudKhataEntry(entry: Record<string, unknown>) {
   if (entry.sale_id) {
     const sId = Number(entry.sale_id);
     if (!isNaN(sId) && sId > 0) {
-      const saleExists = db.prepare('SELECT id FROM sales WHERE id = ?').get(sId);
+      const saleExists = stmt('SELECT id FROM sales WHERE id = ?').get(sId);
       if (saleExists) {
         saleId = sId;
       }
@@ -1128,8 +1138,8 @@ export function upsertCloudKhataEntry(entry: Record<string, unknown>) {
   const timePrefix = timestamp.substring(0, 19);
 
   // Check if entry already exists by sync_id OR by (customer_id, type, amount, timestamp)
-  const existing = (syncId ? db.prepare('SELECT id FROM customer_khata_entries WHERE sync_id = ?').get(syncId) : null) ||
-                   db.prepare(`
+  const existing = (syncId ? stmt('SELECT id FROM customer_khata_entries WHERE sync_id = ?').get(syncId) : null) ||
+                   stmt(`
                      SELECT id FROM customer_khata_entries 
                      WHERE customer_id = ? AND type = ? AND ABS(amount - ?) < 0.001 
                        AND (timestamp LIKE ? OR timestamp = ?)
@@ -1137,12 +1147,12 @@ export function upsertCloudKhataEntry(entry: Record<string, unknown>) {
 
   if (existing) {
     if (syncId) {
-      db.prepare('UPDATE customer_khata_entries SET sync_id = ? WHERE id = ? AND (sync_id IS NULL OR sync_id = ?)').run(syncId, (existing as { id: number }).id, syncId);
+      stmt('UPDATE customer_khata_entries SET sync_id = ? WHERE id = ? AND (sync_id IS NULL OR sync_id = ?)').run(syncId, (existing as { id: number }).id, syncId);
     }
     return false;
   }
 
-  db.prepare(`
+  stmt(`
     INSERT INTO customer_khata_entries (customer_id, sale_id, type, amount, notes, payment_method, timestamp, sync_id)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(sync_id) DO UPDATE SET
@@ -1159,8 +1169,8 @@ export function upsertCloudKhataEntry(entry: Record<string, unknown>) {
 
 export function addCustomerLoanPayment(data: { customerId: number, amount: number, paymentMethod?: string, notes?: string }) {
   const syncId = `khata_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const insertKhata = db.prepare('INSERT INTO customer_khata_entries (customer_id, type, amount, notes, payment_method, sync_id) VALUES (?, ?, ?, ?, ?, ?)');
-  const updateBalance = db.prepare('UPDATE customers SET balance = balance - ? WHERE id = ?');
+  const insertKhata = stmt('INSERT INTO customer_khata_entries (customer_id, type, amount, notes, payment_method, sync_id) VALUES (?, ?, ?, ?, ?, ?)');
+  const updateBalance = stmt('UPDATE customers SET balance = balance - ? WHERE id = ?');
 
   const transaction = db.transaction(() => {
     insertKhata.run(data.customerId, 'PAYMENT', data.amount, data.notes || 'Loan Repayment (Udhaar Wasool)', data.paymentMethod || 'Cash', syncId);
@@ -1173,8 +1183,8 @@ export function addCustomerLoanPayment(data: { customerId: number, amount: numbe
 
 export function addCustomerLoanEntry(data: { customerId: number, amount: number, notes?: string }) {
   const syncId = `khata_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const insertKhata = db.prepare('INSERT INTO customer_khata_entries (customer_id, type, amount, notes, payment_method, sync_id) VALUES (?, ?, ?, ?, ?, ?)');
-  const updateBalance = db.prepare('UPDATE customers SET balance = balance + ? WHERE id = ?');
+  const insertKhata = stmt('INSERT INTO customer_khata_entries (customer_id, type, amount, notes, payment_method, sync_id) VALUES (?, ?, ?, ?, ?, ?)');
+  const updateBalance = stmt('UPDATE customers SET balance = balance + ? WHERE id = ?');
 
   const transaction = db.transaction(() => {
     insertKhata.run(data.customerId, 'LOAN', data.amount, data.notes || 'Manual Credit / Loan Entry', 'Credit / Loan', syncId);
@@ -1242,11 +1252,11 @@ export function deleteCustomerKhataEntry(id: number) {
 
 export function deleteCustomerKhataBySyncId(syncId: string) {
   if (!syncId) return false;
-  const entry = db.prepare('SELECT * FROM customer_khata_entries WHERE sync_id = ? OR id = ?').get(syncId, syncId) as (CustomerKhataEntry & { sync_id?: string }) | undefined;
+  const entry = stmt('SELECT * FROM customer_khata_entries WHERE sync_id = ? OR id = ?').get(syncId, syncId) as (CustomerKhataEntry & { sync_id?: string }) | undefined;
   if (!entry) return false;
 
   const transaction = db.transaction(() => {
-    db.prepare('DELETE FROM customer_khata_entries WHERE id = ?').run(entry.id);
+    stmt('DELETE FROM customer_khata_entries WHERE id = ?').run(entry.id);
     recalculateCustomerBalance(entry.customer_id);
   });
 
@@ -1294,7 +1304,7 @@ export function getActiveShift(userId: number) {
 
 // --- Sync & Cloud Integration ---
 export function getUnsyncedSales() {
-  const sales = db.prepare(`
+  const sales = stmt(`
     SELECT s.*, u.name as user_name 
     FROM sales s
     LEFT JOIN users u ON s.user_id = u.id
@@ -1305,8 +1315,8 @@ export function getUnsyncedSales() {
   // Batch-fetch items and payments for all unsynced sales in 2 queries (no N+1)
   const ids = sales.map(s => s.id);
   const placeholders = ids.map(() => '?').join(',');
-  const allItems = db.prepare(`SELECT * FROM sale_items WHERE sale_id IN (${placeholders})`).all(...ids);
-  const allPayments = db.prepare(`SELECT * FROM payments WHERE sale_id IN (${placeholders})`).all(...ids);
+  const allItems = stmt(`SELECT * FROM sale_items WHERE sale_id IN (${placeholders})`).all(...ids);
+  const allPayments = stmt(`SELECT * FROM payments WHERE sale_id IN (${placeholders})`).all(...ids);
 
   const itemsMap = new Map<number, unknown[]>();
   for (const item of allItems as { sale_id: number }[]) {
@@ -1338,7 +1348,7 @@ export function checkpointDb() {
 }
 
 export function markSaleAsSynced(saleId: number) {
-  return db.prepare('UPDATE sales SET synced = 1 WHERE id = ?').run(saleId).changes > 0;
+  return stmt('UPDATE sales SET synced = 1 WHERE id = ?').run(saleId).changes > 0;
 }
 
 // Ingest / Upsert Sale from Firebase Cloud into SQLite
@@ -1348,7 +1358,7 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
   const numericId = Number(cloudSale.id);
   if (isNaN(numericId) || numericId <= 0) return false;
 
-  const existing = db.prepare('SELECT id, status, refund_amount FROM sales WHERE id = ?').get(numericId) as { id: number; status: string; refund_amount: number } | undefined;
+  const existing = stmt('SELECT id, status, refund_amount FROM sales WHERE id = ?').get(numericId) as { id: number; status: string; refund_amount: number } | undefined;
 
   const subtotal = Number(cloudSale.subtotal) || 0;
   const tax = Number(cloudSale.tax) || 0;
@@ -1362,7 +1372,7 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
   if (cloudSale.user_id) {
     const parsedUid = Number(cloudSale.user_id);
     if (!isNaN(parsedUid) && parsedUid > 0) {
-      const userExists = db.prepare('SELECT id FROM users WHERE id = ?').get(parsedUid);
+      const userExists = stmt('SELECT id FROM users WHERE id = ?').get(parsedUid);
       if (userExists) {
         validUserId = parsedUid;
       }
@@ -1372,7 +1382,7 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
   const refundAmount = Number(cloudSale.refund_amount) || 0;
 
   if (existing) {
-    db.prepare(`
+    stmt(`
       UPDATE sales 
       SET status = ?, refund_amount = ?, synced = 1
       WHERE id = ?
@@ -1382,7 +1392,7 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
 
   // Insert new sale into SQLite
   const transaction = db.transaction(() => {
-    db.prepare(`
+    stmt(`
       INSERT INTO sales (id, subtotal, tax, discount, total, payment_method, amount_tendered, change_given, timestamp, synced, user_id, status, refund_amount)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)
     `).run(numericId, subtotal, tax, discount, total, paymentMethod, amountTendered, changeGiven, timestamp, validUserId, status, refundAmount);
@@ -1395,7 +1405,7 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
       itemsList = Object.values(cloudSale.items as Record<string, unknown>) as Record<string, unknown>[];
     }
 
-    const insertSaleItem = db.prepare('INSERT INTO sale_items (sale_id, product_id, qty, price, product_name) VALUES (?, ?, ?, ?, ?)');
+    const insertSaleItem = stmt('INSERT INTO sale_items (sale_id, product_id, qty, price, product_name) VALUES (?, ?, ?, ?, ?)');
     for (const item of itemsList) {
       if (!item) continue;
       const rawProdId = Number(item.product_id ?? item.productId) || 0;
@@ -1410,7 +1420,7 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
 
       // 1. Try finding by product id
       if (rawProdId > 0) {
-        const prodById = db.prepare('SELECT id, name FROM products WHERE id = ?').get(rawProdId) as { id: number; name: string } | undefined;
+        const prodById = stmt('SELECT id, name FROM products WHERE id = ?').get(rawProdId) as { id: number; name: string } | undefined;
         if (prodById) {
           actualProdId = prodById.id;
           resolvedName = prodById.name;
@@ -1421,7 +1431,7 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
       const rawBarcode = item.product_barcode || item.productBarcode || item.barcode;
       if (!actualProdId && rawBarcode && String(rawBarcode).trim().length > 0) {
         const cleanBarcode = String(rawBarcode).trim();
-        const prodByBc = db.prepare('SELECT id, name FROM products WHERE barcode = ?').get(cleanBarcode) as { id: number; name: string } | undefined;
+        const prodByBc = stmt('SELECT id, name FROM products WHERE barcode = ?').get(cleanBarcode) as { id: number; name: string } | undefined;
         if (prodByBc) {
           actualProdId = prodByBc.id;
           resolvedName = prodByBc.name;
@@ -1439,21 +1449,21 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
           : (rawProdId > 0 ? `AUTO-${rawProdId}` : `GEN-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`);
 
         // Check if barcode already exists under another id
-        const existingWithBc = db.prepare('SELECT id FROM products WHERE barcode = ?').get(barcode) as { id: number } | undefined;
+        const existingWithBc = stmt('SELECT id FROM products WHERE barcode = ?').get(barcode) as { id: number } | undefined;
         if (existingWithBc) {
           actualProdId = existingWithBc.id;
         } else if (rawProdId > 0) {
           try {
-            db.prepare('INSERT INTO products (id, name, barcode, price, stock, category, cost_price) VALUES (?, ?, ?, ?, 0, ?, 0)')
+            stmt('INSERT INTO products (id, name, barcode, price, stock, category, cost_price) VALUES (?, ?, ?, ?, 0, ?, 0)')
               .run(rawProdId, name, barcode, price, category);
             actualProdId = rawProdId;
           } catch {
-            const res = db.prepare('INSERT INTO products (name, barcode, price, stock, category, cost_price) VALUES (?, ?, ?, 0, ?, 0)')
+            const res = stmt('INSERT INTO products (name, barcode, price, stock, category, cost_price) VALUES (?, ?, ?, 0, ?, 0)')
               .run(name, `AUTO-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`, price, category);
             actualProdId = res.lastInsertRowid as number;
           }
         } else {
-          const res = db.prepare('INSERT INTO products (name, barcode, price, stock, category, cost_price) VALUES (?, ?, ?, 0, ?, 0)')
+          const res = stmt('INSERT INTO products (name, barcode, price, stock, category, cost_price) VALUES (?, ?, ?, 0, ?, 0)')
             .run(name, barcode, price, category);
           actualProdId = res.lastInsertRowid as number;
         }
@@ -1474,7 +1484,7 @@ export function upsertCloudSale(cloudSale: Record<string, unknown>) {
       paymentsList = Object.values(cloudSale.payments as Record<string, unknown>) as Record<string, unknown>[];
     }
 
-    const insertPayment = db.prepare('INSERT INTO payments (sale_id, method, amount) VALUES (?, ?, ?)');
+    const insertPayment = stmt('INSERT INTO payments (sale_id, method, amount) VALUES (?, ?, ?)');
     if (paymentsList.length > 0) {
       for (const p of paymentsList) {
         if (!p) continue;
@@ -2148,9 +2158,9 @@ export function addExpense(expense: { id?: number, amount: number, description: 
 
 export function upsertExpense(expense: { id?: number, amount: number, description: string, category: string, loggedBy: string, timestamp?: string }) {
   if (expense.id) {
-    const existing = db.prepare('SELECT id FROM expenses WHERE id = ?').get(expense.id);
+    const existing = stmt('SELECT id FROM expenses WHERE id = ?').get(expense.id);
     if (existing) {
-      const update = db.prepare('UPDATE expenses SET amount = ?, description = ?, category = ?, logged_by = ?, timestamp = COALESCE(?, timestamp) WHERE id = ?');
+      const update = stmt('UPDATE expenses SET amount = ?, description = ?, category = ?, logged_by = ?, timestamp = COALESCE(?, timestamp) WHERE id = ?');
       update.run(expense.amount, expense.description, expense.category, expense.loggedBy, expense.timestamp || null, expense.id);
       return expense.id;
     }
@@ -2334,10 +2344,10 @@ export function upsertCloudPurchaseOrder(cloudPo: Record<string, unknown>) {
   const vendorName = (cloudPo.vendor_name as string) || '';
   if (!vendorName) return false;
 
-  let vendor = db.prepare('SELECT id, name FROM vendors WHERE LOWER(name) = LOWER(?)').get(vendorName) as { id: number; name: string } | undefined;
+  let vendor = stmt('SELECT id, name FROM vendors WHERE LOWER(name) = LOWER(?)').get(vendorName) as { id: number; name: string } | undefined;
   if (!vendor) {
     const contact = (cloudPo.phone as string) || (cloudPo.contact_person as string) || '';
-    const info = db.prepare('INSERT INTO vendors (name, contact, category) VALUES (?, ?, ?)').run(vendorName, contact, 'General');
+    const info = stmt('INSERT INTO vendors (name, contact, category) VALUES (?, ?, ?)').run(vendorName, contact, 'General');
     vendor = { id: info.lastInsertRowid as number, name: vendorName };
   }
 
@@ -2351,19 +2361,19 @@ export function upsertCloudPurchaseOrder(cloudPo: Record<string, unknown>) {
   const timestamp = (cloudPo.timestamp as string) || new Date().toISOString();
 
   // Find existing PO for this vendor
-  const existingPO = db.prepare('SELECT * FROM purchase_orders WHERE vendor_id = ? ORDER BY id DESC LIMIT 1').get(vendorId) as PurchaseOrder | undefined;
+  const existingPO = stmt('SELECT * FROM purchase_orders WHERE vendor_id = ? ORDER BY id DESC LIMIT 1').get(vendorId) as PurchaseOrder | undefined;
 
   let poId = 0;
   db.transaction(() => {
     if (existingPO) {
       poId = existingPO.id;
-      db.prepare(`
+      stmt(`
         UPDATE purchase_orders 
         SET total_cost = ?, paid_amount = ?, payment_status = ?, status = ?, notes = ?, bill_url = COALESCE(?, bill_url), timestamp = ?
         WHERE id = ?
       `).run(totalCost, paidAmount, paymentStatus, status, notes, billUrl, timestamp, poId);
     } else {
-      const info = db.prepare(`
+      const info = stmt(`
         INSERT INTO purchase_orders (vendor_id, total_cost, paid_amount, payment_status, status, notes, bill_url, timestamp)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `).run(vendorId, totalCost, paidAmount, paymentStatus, status, notes, billUrl, timestamp);
@@ -2379,8 +2389,8 @@ export function upsertCloudPurchaseOrder(cloudPo: Record<string, unknown>) {
     }
 
     if (orderEntriesList.length > 0) {
-      const existingEntries = db.prepare('SELECT amount, timestamp, notes FROM vendor_order_entries WHERE po_id = ?').all(poId) as { amount: number; timestamp: string; notes: string }[];
-      const insertEntry = db.prepare('INSERT INTO vendor_order_entries (po_id, vendor_id, amount, notes, bill_url, timestamp) VALUES (?, ?, ?, ?, ?, ?)');
+      const existingEntries = stmt('SELECT amount, timestamp, notes FROM vendor_order_entries WHERE po_id = ?').all(poId) as { amount: number; timestamp: string; notes: string }[];
+      const insertEntry = stmt('INSERT INTO vendor_order_entries (po_id, vendor_id, amount, notes, bill_url, timestamp) VALUES (?, ?, ?, ?, ?, ?)');
       for (const entry of orderEntriesList) {
         if (!entry) continue;
         const amt = Number(entry.amount) || 0;
@@ -2403,8 +2413,8 @@ export function upsertCloudPurchaseOrder(cloudPo: Record<string, unknown>) {
     }
 
     if (paymentsList.length > 0) {
-      const existingPayments = db.prepare('SELECT amount, timestamp, notes FROM vendor_payments WHERE po_id = ?').all(poId) as { amount: number; timestamp: string; notes: string }[];
-      const insertPayment = db.prepare('INSERT INTO vendor_payments (po_id, vendor_id, amount, payment_method, notes, receipt_url, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?)');
+      const existingPayments = stmt('SELECT amount, timestamp, notes FROM vendor_payments WHERE po_id = ?').all(poId) as { amount: number; timestamp: string; notes: string }[];
+      const insertPayment = stmt('INSERT INTO vendor_payments (po_id, vendor_id, amount, payment_method, notes, receipt_url, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?)');
       for (const pay of paymentsList) {
         if (!pay) continue;
         const amt = Number(pay.amount) || 0;
@@ -2424,18 +2434,18 @@ export function upsertCloudPurchaseOrder(cloudPo: Record<string, unknown>) {
     // via atomic SQL, so a total lower than the entries' sum can only mean the
     // cloud node was clobbered by a stale write (e.g. a mobile read-modify-write
     // that computed totals from zero). Never let the total regress below it.
-    const entriesSumRow = db.prepare(
+    const entriesSumRow = stmt(
       'SELECT COALESCE(SUM(amount), 0) AS s FROM vendor_order_entries WHERE po_id = ?'
     ).get(poId) as { s: number };
     const entriesSum = Number(entriesSumRow?.s) || 0;
     const healedTotal = Math.max(totalCost, entriesSum);
 
     // Always recalculate true total paid amount from all payments
-    const sumResult = db.prepare('SELECT SUM(amount) as total FROM vendor_payments WHERE po_id = ?').get(poId) as { total: number | null };
+    const sumResult = stmt('SELECT SUM(amount) as total FROM vendor_payments WHERE po_id = ?').get(poId) as { total: number | null };
     const actualPaid = sumResult && sumResult.total !== null ? sumResult.total : paidAmount;
     const finalPaid = Math.max(actualPaid, paidAmount);
     const finalStatus = finalPaid >= healedTotal && healedTotal > 0 ? 'Paid' : (finalPaid > 0 ? 'Partially Paid' : 'Unpaid');
-    db.prepare('UPDATE purchase_orders SET total_cost = ?, paid_amount = ?, payment_status = ? WHERE id = ?').run(healedTotal, finalPaid, finalStatus, poId);
+    stmt('UPDATE purchase_orders SET total_cost = ?, paid_amount = ?, payment_status = ? WHERE id = ?').run(healedTotal, finalPaid, finalStatus, poId);
   }).immediate();
 
   return true;
@@ -2457,7 +2467,7 @@ function toEpochMs(value: unknown): number | null {
 /** Ingest / Upsert a Daily Closing record from Firebase Cloud into SQLite. */
 export function upsertCloudDailyClosing(cloudId: string, rec: Record<string, unknown>): boolean {
   if (!cloudId || !rec || typeof rec !== 'object') return false;
-  db.prepare(`
+  stmt(`
     INSERT INTO daily_closings (id, date, total, cash_amount, online_amount, notes, logged_by, timestamp)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
@@ -2491,7 +2501,7 @@ export function deleteCloudDailyClosing(cloudId: string): boolean {
  * Corrections are entered on the phone only; this is a read mirror. */
 export function upsertCloudDailyCashAdjustment(cloudId: string, rec: Record<string, unknown>): boolean {
   if (!cloudId || !rec || typeof rec !== 'object') return false;
-  db.prepare(`
+  stmt(`
     INSERT INTO daily_cash_adjustments (id, amount, reason, timestamp)
     VALUES (?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
@@ -2524,7 +2534,7 @@ export function upsertCloudCashMovement(cloudId: string, rec: Record<string, unk
   const amount = Number(rec.amount) || 0;
   if (amount <= 0) return false;
   const pool = typeof rec.source_pool === 'string' ? rec.source_pool : 'cash';
-  db.prepare(`
+  stmt(`
     INSERT INTO cash_movements (id, kind, source_pool, amount, note, timestamp)
     VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
@@ -2672,7 +2682,7 @@ export function upsertCloudItemToBring(cloudId: string, rec: Record<string, unkn
   if (!cloudId || !rec || typeof rec !== 'object') return false;
   const name = typeof rec.name === 'string' ? rec.name.trim() : '';
   if (!name) return false;
-  db.prepare(`
+  stmt(`
     INSERT INTO items_to_bring (id, name, quantity, note, is_brought, created_at, brought_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET

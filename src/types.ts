@@ -453,6 +453,10 @@ declare global {
       onPrintQueueChanged: (
         callback: (status: { queued: number; failed: number; sending: number }) => void,
       ) => () => void;
+      // Background legacy receipt print failure (v2.7.93): checkout
+      // returns before the OS-driver print finishes, so a failed print
+      // arrives as this event after the sale is saved.
+      onPrintFailed: (callback: (info: { saleId: number }) => void) => () => void;
     };
   }
 }

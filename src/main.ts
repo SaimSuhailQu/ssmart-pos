@@ -281,6 +281,18 @@ ipcMain.handle('get-next-sale-id', () => {
   return getNextSaleId();
 });
 
+/**
+ * Tell the renderer a background legacy receipt print failed, so the
+ * cashier still learns the sale is saved but the bill did not print
+ * (v2.7.5) — without the checkout ever waiting on the print (v2.7.93).
+ * The renderer toasts the same wording the old synchronous flag did.
+ */
+function reportPrintFailed(saleId: number): void {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('print-failed', { saleId });
+  }
+}
+
 ipcMain.handle('checkout', async (_event, data: unknown) => {
   try {
     const d = vObj<{ items: unknown; paymentData: unknown; userId: unknown; cashierName: unknown }>(data, 'checkout');
@@ -304,19 +316,31 @@ ipcMain.handle('checkout', async (_event, data: unknown) => {
     // otherwise the legacy OS-driver HTML path (unchanged behavior).
     // A failed print must never fail the sale — but the cashier must
     // be told, or the customer leaves without a bill (v2.7.5).
-    let printFailed = false;
+    //
+    // v2.7.93: the legacy print NEVER blocks the sale response. The
+    // old code awaited printReceipt() here, and printViaWindowsDriver
+    // spawns a hidden BrowserWindow plus the Chromium print pipeline
+    // with a 10-second safety timeout — on a laptop with no printer
+    // transport configured (this shop's USB printer has none), every
+    // checkout waited on the print attempt, up to 10s, AFTER the sale
+    // was already saved. That was the "tap something and is very
+    // slow" checkout hang. The print now runs in the background; a
+    // failure is reported to the renderer as a 'print-failed' event,
+    // which toasts the same message the synchronous flag used to.
+    const printFailed = false;
     if (!paymentData.skipReceipt) {
       const jobId = enqueueReceiptJob(items, paymentData, saleId, cashierName);
       if (jobId === null) {
-        try {
-          // printReceipt resolves false (not a throw) when the driver
-          // dispatch fails — the boolean is the failure signal.
-          const printed = await printReceipt(items, paymentData, saleId, cashierName);
-          if (!printed) printFailed = true;
-        } catch (printErr) {
-          printFailed = true;
-          console.warn('Background receipt print warning:', printErr);
-        }
+        void printReceipt(items, paymentData, saleId, cashierName)
+          .then((printed) => {
+            // printReceipt resolves false (not a throw) when the driver
+            // dispatch fails — the boolean is the failure signal.
+            if (!printed) reportPrintFailed(saleId);
+          })
+          .catch((printErr) => {
+            console.warn('Background receipt print warning:', printErr);
+            reportPrintFailed(saleId);
+          });
       }
     }
 

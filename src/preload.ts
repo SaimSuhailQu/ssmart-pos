@@ -163,5 +163,16 @@ contextBridge.exposeInMainWorld('api', {
     return () => {
       ipcRenderer.removeListener('print-queue-changed', handler);
     };
+  },
+
+  // Background legacy receipt print (v2.7.93): checkout no longer waits
+  // for the OS-driver print, so a failed print arrives as this event
+  // after the sale has already returned.
+  onPrintFailed: (callback: (info: { saleId: number }) => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, info: { saleId: number }) => callback(info);
+    ipcRenderer.on('print-failed', handler);
+    return () => {
+      ipcRenderer.removeListener('print-failed', handler);
+    };
   }
 });

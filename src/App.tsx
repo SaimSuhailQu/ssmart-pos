@@ -227,6 +227,17 @@ const AppContent: React.FC = () => {
       });
     }
 
+    // Background legacy receipt print (v2.7.93): checkout returns
+    // before the OS-driver print finishes, so a failed print arrives
+    // here, after the sale is saved — same wording as the old
+    // synchronous printFailed branch in handleCheckoutConfirm.
+    let unsubPrintFailed: (() => void) | undefined;
+    if (window.api.onPrintFailed) {
+      unsubPrintFailed = window.api.onPrintFailed(({ saleId }) => {
+        toast.error(`Sale #${saleId} is saved, but the receipt did not print. Reprint it from Sales Records.`);
+      });
+    }
+
     return () => {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
@@ -234,6 +245,7 @@ const AppContent: React.FC = () => {
       if (unsubIngest) unsubIngest();
       if (unsubHealth) unsubHealth();
       if (unsubUpdater) unsubUpdater();
+      if (unsubPrintFailed) unsubPrintFailed();
     };
   }, []);
 
