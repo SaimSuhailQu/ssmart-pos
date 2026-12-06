@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.85] - 2026-12-06
+
+### Fixed
+
+- **Same 1pt-above-home pill fix, test pin corrected (supersedes v2.7.84 before install).** v2.7.84's app code was right, but its Android runs failed on one stale test pin: `dashboard_dock_test.dart` still expected the old 8pt bottom padding. The pin now expects the 14pt padding. The pill fix itself is unchanged from v2.7.84: bottom edge 14pt above the screen bottom, 1pt of daylight above the home indicator, clearance 86pt, pill itself untouched.
+
 ## [2.7.84] - 2026-12-06
 
 ### Fixed

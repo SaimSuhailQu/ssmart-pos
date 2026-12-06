@@ -44,8 +44,10 @@ void main() {
       reason: 'no shadow may paint black around the pill',
     );
 
-    // Floating gaps: 16px of screen background on each side. (A second
-    // zero-padding ancestor comes from the scaffold chrome.)
+    // Floating gaps: 16px of screen background on each side, 10px
+    // above and 14px below (v2.7.84: the bottom padding keeps the
+    // pill 1pt above the home indicator). (A second zero-padding
+    // ancestor comes from the scaffold chrome.)
     final paddings = tester.widgetList<Padding>(
       find.ancestor(
         of: find.byKey(const ValueKey('dockPill')),
@@ -54,7 +56,7 @@ void main() {
     );
     expect(
       paddings.map((p) => p.padding.resolve(TextDirection.ltr)),
-      contains(const EdgeInsets.fromLTRB(16, 10, 16, 8)),
+      contains(const EdgeInsets.fromLTRB(16, 10, 16, 14)),
     );
 
     // No live blur anywhere in the dock.
