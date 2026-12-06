@@ -204,9 +204,9 @@ class IncrementalCollection<T> {
   final StreamController<List<T>> _updates =
       StreamController<List<T>>.broadcast();
 
-  StreamSubscription<DatabaseEvent>? _subAdded;
-  StreamSubscription<DatabaseEvent>? _subChanged;
-  StreamSubscription<DatabaseEvent>? _subRemoved;
+  StreamSubscription<ChildCollectionEvent>? _subAdded;
+  StreamSubscription<ChildCollectionEvent>? _subChanged;
+  StreamSubscription<ChildCollectionEvent>? _subRemoved;
   Timer? _quietTimer;
   Timer? _emitTimer;
   Timer? _detachTimer;

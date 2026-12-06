@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.87] - 2026-12-06
+
+### Fixed
+
+- **Same billing flash + refresh hang fixes, compile error corrected (supersedes v2.7.86 before install).** v2.7.86's app code was right, but its CI runs failed to compile: the three child-event subscription fields in `incremental_collection.dart` were still typed `StreamSubscription<DatabaseEvent>` after the event-source refactor, so the new `ChildCollectionEvent` subscriptions could not be assigned. The field types now match. The v2.7.86 fixes themselves are unchanged: no false "No products in catalog." flash, instant billing reopen, and swipe-down refresh no longer rebuilds the whole dashboard.
+
 ## [2.7.86] - 2026-12-06
 
 ### Fixed
