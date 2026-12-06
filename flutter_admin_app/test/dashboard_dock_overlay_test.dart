@@ -3,21 +3,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/dashboard_dock.dart';
 
 /// The dashboard dock overlay contract (v2.7.61, raised v2.7.66,
-/// lowered to 6pt v2.7.76, flush at the bottom edge v2.7.79 —
-/// resting just above the home indicator like YouTube's bar, per
-/// the user's direct instruction):
+/// lowered to 6pt v2.7.76, flush at the bottom edge v2.7.79,
+/// bottom inset dropped v2.7.82 — resting just above the home
+/// indicator like YouTube's bar, per the user's direct instruction
+/// and picked design B):
 /// the pill floats OVER the scrollable body in a Stack — never in a
 /// reserved bottomNavigationBar strip, where only the black page
 /// background could show around it — and the scroll content ends
-/// with clearance for the pill's full height plus the device bottom
-/// inset. The dock sits flush at the screen bottom, and the
-/// clearance carries no offset. The dashboard screen itself
-/// needs live Firebase streams, so this test pins the exact
-/// composition the screen uses (Stack + Positioned.fill content +
-/// bottom Positioned dock) and the clearance constant, against the
-/// real dock widget. Whether the pill sits over live content is a
-/// device check (scroll to the bottom: content visible around the
-/// pill, no black band).
+/// with clearance for the pill's full height. The dock sits flush
+/// at the screen bottom and reserves NO device bottom inset under
+/// the pill: its bottom edge is the 8pt outer padding above the
+/// screen bottom, whatever the device inset is. The dashboard
+/// screen itself needs live Firebase streams, so this test pins
+/// the exact composition the screen uses (Stack + Positioned.fill
+/// content + bottom Positioned dock) and the clearance constant,
+/// against the real dock widget. Whether the pill sits over live
+/// content is a device check (scroll to the bottom: content
+/// visible around the pill, no black band).
 void main() {
   testWidgets('dock overlays the scroll content in a Stack',
       (tester) async {
@@ -31,9 +33,10 @@ void main() {
                   child: Column(
                     children: [
                       const SizedBox(height: 400, child: Text('content')),
-                      // The screen adds the device bottom inset
-                      // beside this constant; the harness pins the
-                      // constant itself.
+                      // The screen uses kDashboardDockClearance
+                      // alone as its bottom clearance (v2.7.82:
+                      // the dock reserves no bottom inset); the
+                      // harness pins the constant itself.
                       const SizedBox(height: kDashboardDockClearance),
                     ],
                   ),
@@ -86,7 +89,53 @@ void main() {
 
   test('dock clearance matches the dock geometry', () {
     // 48px segments + 12px pill padding + 18px outer padding,
-    // no offset — the dock sits flush at the bottom (v2.7.79).
+    // no offset, no bottom inset — the dock sits flush at the
+    // bottom (v2.7.82) and the clearance is its full height.
     expect(kDashboardDockClearance, 78.0);
+  });
+
+  testWidgets('pill bottom offset ignores the device bottom inset',
+      (tester) async {
+    // v2.7.82 regression: with SafeArea bottom: true the pill sat
+    // ~42pt above the screen bottom on a 34pt-inset phone even
+    // with Positioned(bottom: 0). The pill's bottom edge must sit
+    // on the 8pt outer padding above the screen bottom edge, and
+    // the dock must measure its full 78pt height, whatever the
+    // device bottom inset is.
+    for (final inset in <double>[0.0, 34.0]) {
+      await tester.pumpWidget(
+        MediaQuery(
+          // Only the bottom padding varies; the render surface
+          // stays the harness view, whose height the offset math
+          // below reads from tester.view.
+          data: MediaQueryData(
+            padding: EdgeInsets.only(bottom: inset),
+          ),
+          child: MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  const Positioned.fill(child: Text('content')),
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    bottom: 0,
+                    child: DashboardDock(onAction: (_) {}),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final screenHeight =
+          tester.view.physicalSize.height / tester.view.devicePixelRatio;
+      final pillRect = tester.getRect(find.byKey(const ValueKey('dockPill')));
+      expect(screenHeight - pillRect.bottom, 8.0);
+      final dockRect = tester.getRect(find.byType(DashboardDock));
+      expect(dockRect.height, kDashboardDockClearance);
+    }
   });
 }

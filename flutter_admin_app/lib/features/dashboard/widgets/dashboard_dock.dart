@@ -7,14 +7,19 @@ import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 
 /// Vertical clearance scrollable content under the dock needs so
 /// its last row is never hidden behind the pill: the 48px segments
-/// + 12px pill padding + 18px outer padding, with the dock flush
-/// at the screen bottom (v2.7.79 — flush, resting just above the
-/// home indicator like YouTube's bar, per the user's direct
-/// instruction; the 6pt offset of v2.7.76 did not rest like it).
-/// The dock's own SafeArea adds the device bottom inset on top of
-/// this; callers add `MediaQuery.paddingOf(context).bottom` beside
-/// it. Keep in step with the paddings in [_DashboardDockState] and
-/// the dock's `Positioned(bottom:)` in the dashboard screen.
+/// + 12px pill padding + 18px outer padding = the dock's full
+/// height. Since v2.7.82 the dock reserves NO device bottom inset
+/// under the pill (SafeArea bottom: false), so the pill's bottom
+/// edge rests 8pt above the screen bottom — just above the home
+/// indicator like YouTube's bar, per the user's direct instruction
+/// and picked design B. The earlier flush (v2.7.79, bottom: 0)
+/// only removed the 6pt offset; the ~34pt inset the SafeArea added
+/// underneath kept the pill high, which is what the user reported
+/// as still unfixed. Callers use this constant alone — do NOT add
+/// `MediaQuery.paddingOf(context).bottom` beside it; the dock no
+/// longer reserves the inset. Keep in step with the paddings in
+/// [_DashboardDockState] and the dock's `Positioned(bottom:)` in
+/// the dashboard screen.
 const double kDashboardDockClearance = 78.0;
 
 /// The five dashboard dock destinations, in dock order.
@@ -101,6 +106,16 @@ class _DashboardDockState extends State<DashboardDock> {
       color: Colors.transparent,
       child: SafeArea(
         top: false,
+        // v2.7.82: no bottom inset under the pill. The SafeArea
+        // used to add the device bottom inset (~34pt on an
+        // iPhone 15 Pro) beneath the pill, so even with
+        // Positioned(bottom: 0) the pill sat ~42pt above the
+        // screen bottom and the flush fix did not rest like
+        // YouTube's bar. With bottom: false the pill's bottom
+        // edge rests on its 8pt outer padding, just above the
+        // home indicator; the indicator may overlay the pill's
+        // bottom-centre background (icons sit higher, unaffected).
+        bottom: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
           child: Container(

@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.82] - 2026-12-06
+
+### Fixed
+
+- **The floating pill still sat a lot above the bottom (your message: "that pill is still alot above (no fixed)", picked design B): the bottom safety gap underneath the pill is gone, so it now rests just above the home bar like YouTube's.** The v2.7.79 flush (bottom 6→0) only moved the pill 6pt — the dock's SafeArea kept adding the phone's ~34pt bottom inset underneath it, so it still sat ~42pt above the screen bottom. The dock no longer reserves that inset (SafeArea bottom: false); the pill's bottom edge rests on its 8pt outer padding. The scroll clearance shrank in step (78pt dock height alone, no inset added), so content still clears the pill exactly at max scroll. Pill itself — fill, border, icons, no shadow, always visible — is exactly untouched. Note: the home indicator line may sit over the pill's bottom-centre background; the icons sit higher and are unaffected.
+
 ## [2.7.81] - 2026-12-05
 
 ### Fixed

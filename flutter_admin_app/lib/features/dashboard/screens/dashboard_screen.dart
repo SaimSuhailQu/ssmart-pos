@@ -746,12 +746,15 @@ class _DashboardScreenState extends State<DashboardScreen>
           Positioned(
             left: 0,
             right: 0,
-            // Sits flush at the screen bottom (v2.7.79: resting just
-            // above the home indicator like YouTube's bar, per the
-            // user's direct instruction — the 6pt offset of v2.7.76
-            // did not rest like it). Keep in step with
-            // kDashboardDockClearance, which carries no offset now
-            // so content still clears the pill at max scroll.
+            // Sits flush at the screen bottom (v2.7.82: the dock
+            // reserves no bottom inset under the pill, so it rests
+            // just above the home indicator like YouTube's bar, per
+            // the user's direct instruction and picked design B —
+            // the v2.7.79 flush alone did not rest like it because
+            // the dock's SafeArea kept the ~34pt inset underneath).
+            // Keep in step with kDashboardDockClearance, which is
+            // the dock's full height now, so content still clears
+            // the pill at max scroll.
             bottom: 0,
             child: _buildBottomActionBar(),
           ),
@@ -1367,11 +1370,11 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
           const SizedBox(height: AppTheme.spacingL),
           // Bottom clearance for the overlaid dock: the last content
-          // must scroll fully clear of the pill (dock height plus
-          // the device bottom inset the dock's SafeArea reserves).
+          // must scroll fully clear of the pill. kDashboardDockClearance
+          // is the dock's full height since v2.7.82 (it reserves no
+          // bottom inset); do not add the device bottom inset here.
           SizedBox(
-            height: kDashboardDockClearance +
-                MediaQuery.paddingOf(context).bottom,
+            height: kDashboardDockClearance,
           ),
         ],
       ),
