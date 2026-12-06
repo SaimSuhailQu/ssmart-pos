@@ -747,11 +747,12 @@ class _DashboardScreenState extends State<DashboardScreen>
             left: 0,
             right: 0,
             // Sits flush at the screen bottom (v2.7.82: the dock
-            // reserves no bottom inset under the pill, so it rests
-            // just above the home indicator like YouTube's bar, per
-            // the user's direct instruction and picked design B —
-            // the v2.7.79 flush alone did not rest like it because
-            // the dock's SafeArea kept the ~34pt inset underneath).
+            // reserves no bottom inset under the pill; v2.7.84:
+            // the pill's bottom edge rests 14pt above the screen
+            // bottom, 1pt above the home indicator's assumed 13pt
+            // top edge, with daylight between them and no overlap
+            // — the v2.7.83 8pt padding let the indicator overlap
+            // the pill's bottom-centre background).
             // Keep in step with kDashboardDockClearance, which is
             // the dock's full height now, so content still clears
             // the pill at max scroll.

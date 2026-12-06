@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.84] - 2026-12-06
+
+### Fixed
+
+- **The floating pill now sits at least 1pt above the home bar, with daylight between them (your message: "The floting pill should at least be 1pt above the home").** v2.7.83's 8pt bottom padding let the home indicator overlap the pill's bottom-centre background (the indicator's top edge sits ~13pt above the screen bottom: 8pt margin + 5pt height, standard iPhone geometry). The dock's bottom outer padding is now 14pt, so the pill's bottom edge clears the indicator by 1pt, and the scroll clearance grew in step to the dock's true 86pt height (62pt pill + 24pt outer padding). Pill itself — fill, border, icons, no shadow, always visible — is exactly untouched.
+
 ## [2.7.83] - 2026-12-06
 
 ### Fixed

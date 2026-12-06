@@ -6,13 +6,15 @@ import 'package:ssmart_pos_admin/features/dashboard/widgets/dashboard_dock.dart'
 /// lowered to 6pt v2.7.76, flush at the bottom edge v2.7.79,
 /// bottom inset dropped v2.7.82 — resting just above the home
 /// indicator like YouTube's bar, per the user's direct instruction
-/// and picked design B):
+/// and picked design B; bottom padding raised 8pt → 14pt v2.7.84
+/// so the pill clears the home indicator by at least 1pt with
+/// visible daylight, no overlap):
 /// the pill floats OVER the scrollable body in a Stack — never in a
 /// reserved bottomNavigationBar strip, where only the black page
 /// background could show around it — and the scroll content ends
 /// with clearance for the pill's full height. The dock sits flush
 /// at the screen bottom and reserves NO device bottom inset under
-/// the pill: its bottom edge is the 8pt outer padding above the
+/// the pill: its bottom edge is the 14pt outer padding above the
 /// screen bottom, whatever the device inset is. The dashboard
 /// screen itself needs live Firebase streams, so this test pins
 /// the exact composition the screen uses (Stack + Positioned.fill
@@ -88,11 +90,12 @@ void main() {
   });
 
   test('dock clearance matches the dock geometry', () {
-    // 48px segments + 12px pill padding + 18px outer padding +
-    // 2px pill border (the BoxDecoration border counts in
-    // Container's effective padding) — the dock sits flush at
-    // the bottom (v2.7.82) and the clearance is its full height.
-    expect(kDashboardDockClearance, 80.0);
+    // 48px segments + 12px pill padding + 24px outer padding
+    // (10 top + 14 bottom, v2.7.84) + 2px pill border (the
+    // BoxDecoration border counts in Container's effective
+    // padding) — the dock sits flush at the bottom (v2.7.82)
+    // and the clearance is its full height.
+    expect(kDashboardDockClearance, 86.0);
   });
 
   testWidgets('pill bottom offset ignores the device bottom inset',
@@ -100,9 +103,13 @@ void main() {
     // v2.7.82 regression: with SafeArea bottom: true the pill sat
     // ~42pt above the screen bottom on a 34pt-inset phone even
     // with Positioned(bottom: 0). The pill's bottom edge must sit
-    // on the 8pt outer padding above the screen bottom edge, and
-    // the dock must measure its full height (80pt incl. the 2px
-    // pill border), whatever the device bottom inset is.
+    // on the 14pt outer padding (v2.7.84) above the screen bottom
+    // edge — 1pt above the home indicator's assumed 13pt top edge
+    // (8pt bottom margin + 5pt height, standard iPhone geometry;
+    // the assumption is stated, the device check is the proof) —
+    // and the dock must measure its full height (86pt incl. the
+    // 2px pill border), whatever the device bottom inset is.
+    const assumedHomeIndicatorTop = 13.0;
     for (final inset in <double>[0.0, 34.0]) {
       await tester.pumpWidget(
         MediaQuery(
@@ -134,7 +141,11 @@ void main() {
       final screenHeight =
           tester.view.physicalSize.height / tester.view.devicePixelRatio;
       final pillRect = tester.getRect(find.byKey(const ValueKey('dockPill')));
-      expect(screenHeight - pillRect.bottom, 8.0);
+      final pillBottomOffset = screenHeight - pillRect.bottom;
+      expect(pillBottomOffset, 14.0);
+      // At least 1pt of daylight above the home indicator's
+      // assumed top edge: the user's v2.7.84 requirement.
+      expect(pillBottomOffset, greaterThanOrEqualTo(assumedHomeIndicatorTop + 1.0));
       final dockRect = tester.getRect(find.byType(DashboardDock));
       expect(dockRect.height, kDashboardDockClearance);
     }
