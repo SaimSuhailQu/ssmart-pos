@@ -31,6 +31,11 @@ import {
   writeSecureCache,
 } from './secureCache';
 import { err, ok, Result } from '../../core/result';
+import {
+  effectiveGoogleEmail,
+  persistInteractiveSession,
+  StoredSession,
+} from '../../core/googleSessionStore';
 
 const log = createLogger('licensing:google-auth');
 
@@ -61,11 +66,6 @@ export interface GoogleSession {
  * silent refresh cannot expand scopes. */
 export const GOOGLE_DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.appdata';
 const GOOGLE_SIGNIN_SCOPES = `openid email profile ${GOOGLE_DRIVE_SCOPE}`;
-
-interface StoredSession {
-  email: string;
-  refreshToken: string;
-}
 
 /** Resolve the OAuth client ID from build-time or runtime config. */
 export function resolveGoogleClientId(): string | null {
@@ -194,7 +194,10 @@ async function refreshIdToken(
 /**
  * Interactive Google sign-in. Opens the consent page; resolves with the
  * session (email + tokens). The refresh token is persisted encrypted so
- * future launches can re-auth silently.
+ * future launches can re-auth silently. v2.7.90: when the session
+ * cannot be persisted and verified (no refresh token, failed write,
+ * read-back mismatch), this FAILS instead of reporting success for a
+ * sign-in that sticks to nothing.
  */
 export async function googleSignIn(): Promise<Result<GoogleSession>> {
   const clientId = resolveGoogleClientId();
@@ -268,12 +271,14 @@ export async function googleSignIn(): Promise<Result<GoogleSession>> {
     if (!email) throw new Error('Google did not return an email address.');
 
     const fingerprint = computeFingerprint();
-    if (refreshToken) {
-      writeSecureCache(SESSION_CACHE, fingerprint, {
-        email,
-        refreshToken,
-      } satisfies StoredSession);
-    }
+    // v2.7.90: never report success when the session did not stick.
+    // A failed or unverified save used to be swallowed here, so the
+    // browser flow "completed" while nothing survived a restart.
+    const persisted = persistInteractiveSession(email, refreshToken, {
+      write: (payload) => writeSecureCache(SESSION_CACHE, fingerprint, payload),
+      read: () => okOrNull(readSecureCache<StoredSession>(SESSION_CACHE, fingerprint)),
+    });
+    if (!persisted.ok) throw persisted.error;
     log.info('google sign-in complete', { email });
     return ok({
       email,
@@ -336,10 +341,15 @@ export function googleSignOut(): void {
   lastGrantedScope = null;
 }
 
-/** The cached Google email, if this device ever signed in. */
+/** The signed-in Google email: a just-completed sign-in wins over the
+ * disk cache, so the app shows signed in immediately, before any
+ * restart. Falls back to the persisted cache (the pre-v2.7.90 read). */
 export function cachedGoogleEmail(): string | null {
   const fingerprint = computeFingerprint();
-  return okOrNull(readSecureCache<StoredSession>(SESSION_CACHE, fingerprint))?.email ?? null;
+  return effectiveGoogleEmail(
+    activeSession?.email ?? null,
+    okOrNull(readSecureCache<StoredSession>(SESSION_CACHE, fingerprint))?.email ?? null,
+  );
 }
 
 export function isGoogleSessionFresh(session: GoogleSession): boolean {

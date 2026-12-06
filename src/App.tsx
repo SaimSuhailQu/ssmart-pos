@@ -135,11 +135,16 @@ const AppContent: React.FC = () => {
       }
       if (!cloudBackup.signedIn || cloudBackup.driveScope === false) {
         // One fresh consent grants the Drive scope old sessions lack.
+        // v2.7.90: a failed sign-in must say so in its own words and
+        // stop here — swallowing it used to run the upload below,
+        // which reported the misleading "Sign in with Google first"
+        // after a sign-in that had visibly completed.
         if (window.api.googleSignIn) {
           try {
             await window.api.googleSignIn();
-          } catch {
-            /* cancelled — the upload below reports the real state */
+          } catch (e) {
+            toast.error(e instanceof Error ? e.message : 'Google sign-in failed.');
+            return;
           }
         }
       }

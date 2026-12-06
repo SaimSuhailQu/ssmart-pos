@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.90] - 2026-12-06
+
+### Fixed
+
+- **Laptop Google sign-in "completes but the app doesn't stay signed in".** The browser flow finished, but the app never saved the session: the save ran only when Google returned a refresh token, its result was ignored, and the signed-in status read only the disk cache. Now the sign-in fails loudly instead of reporting success when the session did not stick (no refresh token, failed save, or read-back mismatch each get their own plain message), a just-completed sign-in shows as signed in immediately without a restart, and a failed sign-in in the Drive backup button shows its real error instead of the misleading "Sign in with Google first". No totals, rows, or order changed.
+
 ## [2.7.89] - 2026-12-06
 
 ### Fixed
