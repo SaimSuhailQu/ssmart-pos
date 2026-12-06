@@ -1,5 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { Product } from '../types';
+import { deriveCategories, filterProductsByCategory, pageProducts } from '../core/catalog';
 import { Layers, Coffee, Cookie, Apple, Sparkles, Package, HeartPulse } from 'lucide-react';
 
 interface ProductGridProps {
@@ -51,23 +52,21 @@ const ProductCard = React.memo<{
   );
 });
 
-export const ProductGrid: React.FC<ProductGridProps> = ({ products, onAddToCart }) => {
+const ProductGridInner: React.FC<ProductGridProps> = ({ products, onAddToCart }) => {
   const [activeCategory, setActiveCategory] = useState<string>('All');
   const [displayLimit, setDisplayLimit] = useState<number>(48);
 
-  const categories = useMemo(() => {
-    const cats = Array.from(new Set(products.map(p => p.category)));
-    return ['All', ...cats.sort()];
-  }, [products]);
+  const categories = useMemo(() => deriveCategories(products), [products]);
 
-  const filteredProducts = useMemo(() => {
-    if (activeCategory === 'All') return products;
-    return products.filter(p => p.category === activeCategory);
-  }, [products, activeCategory]);
+  const filteredProducts = useMemo(
+    () => filterProductsByCategory(products, activeCategory),
+    [products, activeCategory],
+  );
 
-  const visibleProducts = useMemo(() => {
-    return filteredProducts.slice(0, displayLimit);
-  }, [filteredProducts, displayLimit]);
+  const visibleProducts = useMemo(
+    () => pageProducts(filteredProducts, displayLimit),
+    [filteredProducts, displayLimit],
+  );
 
   const handleCategoryChange = (cat: string) => {
     setActiveCategory(cat);
@@ -118,3 +117,9 @@ export const ProductGrid: React.FC<ProductGridProps> = ({ products, onAddToCart 
     </div>
   );
 };
+
+// Memoized (v2.7.89): a cart tap must not redraw every card. The grid
+// re-renders only when the products array identity or the add-to-cart
+// callback changes — both are kept stable by App (identity-preserving
+// reload + stable callback), so taps re-render the cart alone.
+export const ProductGrid = React.memo(ProductGridInner);

@@ -5,6 +5,7 @@ import { Product, PaymentData } from './types';
 import { usePos, posActions, posStore } from './state/posStore';
 import { toast } from './state/toast';
 import { fromMinor } from './core/money';
+import { sameProductList } from './core/catalog';
 import { ShoppingCart, PackageSearch, Printer, LayoutGrid, PackageOpen, Users, Shield, BarChart3, History, DollarSign, Truck, RefreshCw, Sparkles, PlusCircle, Wallet, ClipboardList, Cloud } from 'lucide-react';
 import { ProductGrid } from './components/ProductGrid';
 import { Cart } from './components/Cart';
@@ -267,11 +268,13 @@ const AppContent: React.FC = () => {
     }
   }, [isSyncingNow]);
 
-  // Initial load
+  // Initial load — identity-preserving (v2.7.89): a reload whose rows
+  // render identically keeps the previous array, so the catalog memos
+  // hold and no card re-renders on a no-op sync ingest.
   const loadProducts = async () => {
     try {
       const data = await window.api.getAllProducts();
-      setProducts(data);
+      setProducts((prev) => (sameProductList(prev, data) ? prev : data));
     } catch (err) {
       console.error(err);
     }
@@ -356,10 +359,13 @@ const AppContent: React.FC = () => {
 
   useScanner(handleScan, validBarcodes, viewMode);
 
-  const addToCart = (product: Product, qtyToAdd = 1): boolean => {
+  // Stable callback (v2.7.89): posActions is a module-level singleton,
+  // so this identity never changes — the memoized product grid and its
+  // memoized cards skip re-rendering on cart taps.
+  const addToCart = useCallback((product: Product, qtyToAdd = 1): boolean => {
     // Domain rules (stock caps) + error toasts live in posActions.
     return posActions.addToCart(product, qtyToAdd);
-  };
+  }, []);
 
   const updateQty = (id: number, delta: number) => {
     const line = cart.find((l) => l.productId === id);

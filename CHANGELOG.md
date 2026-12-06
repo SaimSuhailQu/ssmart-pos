@@ -4,6 +4,14 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.89] - 2026-12-06
+
+### Fixed
+
+- **Laptop "hangs a lot / tap something and is very slow".** Two causes, both whole-list work per event. (1) Every reconnect re-downloaded all thirteen collections in full (a full get plus a hash over each whole node, including every sale) even though the live listeners already resume with just the changes; reconnects now issue no full download at all, and the full pass runs only on the first connect after launch. (2) The product catalog redrew every card on each tap and each sync reload: the grid is now memoized, the add-to-cart callback is stable, and an unchanged reload keeps the previous list so the category and filter work is not redone. No totals, rows, or order changed.
+- **Download-bandwidth overage.** The same reconnect re-download is a real contributor: every launch and every reconnect downloaded the whole database again. That stops with the fix above; the first-launch full download stays as the safety net.
+- **No Google sign-in option on the laptop.** No new sign-in UI was needed: the sign-in arrives with the already-landed build change (VITE_GOOGLE_OAUTH_CLIENT_ID passed into desktop builds) that ships in this same build, so the Drive backup button now offers Google sign-in instead of "setup needed".
+
 ## [2.7.88] - 2026-12-06
 
 ### Fixed

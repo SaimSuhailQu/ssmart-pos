@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.88",
+      "version": "2.7.89",
       "versionDate": "2026-12-06",
-      "versionDescription": "SSmart POS v2.7.88 — Billing no longer flashes \"No products in catalog\" while the catalog loads, and reopening billing is instant once loaded; swipe-down refresh no longer re-downloads and rebuilds the whole dashboard. Supersedes 2.7.87 before install.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.88/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.89 — Laptop taps answer at once: reconnects no longer re-download the whole database, and the catalog no longer redraws every card per tap; the Drive backup button now offers Google sign-in.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.89/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.89 Released!",
+      "identifier": "release-v2.7.89",
+      "caption": "SSmart POS v2.7.89 Update — Laptop hang fix: reconnects stop re-downloading all thirteen collections, catalog taps stop redrawing every card, and Google sign-in arrives on the laptop via the build secret.",
+      "date": "2026-12-06",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.88 Released!",
       "identifier": "release-v2.7.88",

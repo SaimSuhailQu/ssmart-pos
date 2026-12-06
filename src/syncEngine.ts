@@ -38,6 +38,7 @@ import {
 } from './db';
 import { Product, Expense, Customer, Vendor, PurchaseOrder, CustomerKhataEntry } from './types';
 import { createBatchQueue } from './core/batchQueue';
+import { createReconnectFullPassGate } from './core/reconnectSync';
 import { createSyncHealth, SyncHealthSnapshot } from './core/syncHealth';
 import {
   decideIngestStock,
@@ -1498,6 +1499,13 @@ export function startSyncWorker(
     // reads (onValue listeners re-emit on their own once auth completes).
     void authReady();
     const connectedRef = ref(dbInstance, ".info/connected");
+    // First connect after worker start runs the full pass (safety net
+    // after offline periods). Later reconnects MUST NOT: the realtime
+    // child listeners resume with deltas on their own, and a full get()
+    // + hash of all thirteen collections on every reconnect is the
+    // download/hash storm behind the laptop tap lag and the past
+    // download-bandwidth overage (v2.7.89). See src/core/reconnectSync.ts.
+    const reconnectGate = createReconnectFullPassGate();
     onValue(connectedRef, async (snap) => {
       if (snap.val() === true) {
         // Never report ONLINE while auth is terminally blocked: the socket
@@ -1505,7 +1513,9 @@ export function startSyncWorker(
         const status = authBlocked ? "AUTH_BLOCKED" : "ONLINE";
         console.log(`Firebase status: Connected (${status})`);
         onStatusChange(status);
-        if (!authBlocked) await runFullSyncPass();
+        if (reconnectGate.shouldRunFullPass({ connected: true, authBlocked })) {
+          await runFullSyncPass();
+        }
       } else {
         console.log("Firebase status: Disconnected (Offline)");
         onStatusChange("OFFLINE");
