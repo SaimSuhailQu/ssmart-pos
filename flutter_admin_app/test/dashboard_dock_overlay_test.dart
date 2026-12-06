@@ -88,10 +88,11 @@ void main() {
   });
 
   test('dock clearance matches the dock geometry', () {
-    // 48px segments + 12px pill padding + 18px outer padding,
-    // no offset, no bottom inset — the dock sits flush at the
-    // bottom (v2.7.82) and the clearance is its full height.
-    expect(kDashboardDockClearance, 78.0);
+    // 48px segments + 12px pill padding + 18px outer padding +
+    // 2px pill border (the BoxDecoration border counts in
+    // Container's effective padding) — the dock sits flush at
+    // the bottom (v2.7.82) and the clearance is its full height.
+    expect(kDashboardDockClearance, 80.0);
   });
 
   testWidgets('pill bottom offset ignores the device bottom inset',
@@ -100,8 +101,8 @@ void main() {
     // ~42pt above the screen bottom on a 34pt-inset phone even
     // with Positioned(bottom: 0). The pill's bottom edge must sit
     // on the 8pt outer padding above the screen bottom edge, and
-    // the dock must measure its full 78pt height, whatever the
-    // device bottom inset is.
+    // the dock must measure its full height (80pt incl. the 2px
+    // pill border), whatever the device bottom inset is.
     for (final inset in <double>[0.0, 34.0]) {
       await tester.pumpWidget(
         MediaQuery(

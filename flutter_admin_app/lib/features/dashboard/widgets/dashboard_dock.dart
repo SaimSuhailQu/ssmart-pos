@@ -7,8 +7,11 @@ import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 
 /// Vertical clearance scrollable content under the dock needs so
 /// its last row is never hidden behind the pill: the 48px segments
-/// + 12px pill padding + 18px outer padding = the dock's full
-/// height. Since v2.7.82 the dock reserves NO device bottom inset
+/// + 12px pill padding + 18px outer padding + 2px pill border =
+/// the dock's full height. (The border counts: Container folds a
+/// BoxDecoration border into its effective padding, so the pill
+/// measures 62px tall, not 60 — the old 78.0 value was 2px short
+/// of the real dock height.) Since v2.7.82 the dock reserves NO device bottom inset
 /// under the pill (SafeArea bottom: false), so the pill's bottom
 /// edge rests 8pt above the screen bottom — just above the home
 /// indicator like YouTube's bar, per the user's direct instruction
@@ -20,7 +23,7 @@ import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 /// longer reserves the inset. Keep in step with the paddings in
 /// [_DashboardDockState] and the dock's `Positioned(bottom:)` in
 /// the dashboard screen.
-const double kDashboardDockClearance = 78.0;
+const double kDashboardDockClearance = 80.0;
 
 /// The five dashboard dock destinations, in dock order.
 ///

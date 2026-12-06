@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.83] - 2026-12-06
+
+### Fixed
+
+- **Same pill fix, corrected clearance (supersedes v2.7.82 before install): the scroll clearance is now the dock's true 80pt height.** v2.7.82's dock geometry was right, but its clearance constant (78pt) was 2pt short of the real dock height — the pill's 1px border counts in its padding, so the pill measures 62pt, not 60. Content could sit 2px under the pill at max scroll. The constant is now 80pt and the overlay test pins the measured height. v2.7.82 was never installed: its Android runs failed on that same overlay test, and the pill-position fix itself is unchanged from v2.7.82.
+
 ## [2.7.82] - 2026-12-06
 
 ### Fixed
