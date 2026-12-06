@@ -20,7 +20,10 @@ import 'package:firebase_database/firebase_database.dart';
 /// - After a change, only the changed child crosses the wire; the emitted
 ///   list is rebuilt from local state.
 /// - New listeners replay the current list immediately instead of
-///   re-downloading it.
+///   re-downloading it — but only once the first sync landed. Before
+///   that, a listener waits for the first real emission: the pre-sync
+///   state is empty, and replaying it would present "no data" as a
+///   fact (v2.7.86 billing flash).
 /// - When the last listener leaves, the subscription detaches after a
 ///   short grace period (so flipping between two screens that share a
 ///   collection does not thrash attach/detach and re-download).
@@ -35,6 +38,53 @@ import 'package:firebase_database/firebase_database.dart';
 typedef CollectionParser<T> = T Function(
     String key, Map<dynamic, dynamic> value);
 typedef CollectionDecorator<T> = T Function(String key, T item);
+
+/// One child event on a collection node: the child's key and decoded
+/// value. The production adapter maps a Firebase `DatabaseEvent` to
+/// this at the subscription boundary; tests construct it directly, so
+/// the collection state machine is unit-testable without Firebase.
+class ChildCollectionEvent {
+  const ChildCollectionEvent(this.key, this.value);
+
+  /// Null keys are ignored by the collection (same as before: a
+  /// keyless event carries no addressable child).
+  final String? key;
+  final dynamic value;
+}
+
+/// Source of the three child-event streams for one collection node.
+/// Production: [_DatabaseReferenceSource] wrapping a
+/// `DatabaseReference`. Tests: a fake with controllable controllers.
+abstract class ChildEventSource {
+  Stream<ChildCollectionEvent> get onChildAdded;
+  Stream<ChildCollectionEvent> get onChildChanged;
+  Stream<ChildCollectionEvent> get onChildRemoved;
+
+  /// Node path, for error logging only.
+  String get path;
+}
+
+class _DatabaseReferenceSource implements ChildEventSource {
+  _DatabaseReferenceSource(this._ref);
+
+  final DatabaseReference _ref;
+
+  @override
+  Stream<ChildCollectionEvent> get onChildAdded => _ref.onChildAdded
+      .map((e) => ChildCollectionEvent(e.snapshot.key, e.snapshot.value));
+
+  @override
+  Stream<ChildCollectionEvent> get onChildChanged =>
+      _ref.onChildChanged.map(
+          (e) => ChildCollectionEvent(e.snapshot.key, e.snapshot.value));
+
+  @override
+  Stream<ChildCollectionEvent> get onChildRemoved => _ref.onChildRemoved
+      .map((e) => ChildCollectionEvent(e.snapshot.key, e.snapshot.value));
+
+  @override
+  String get path => _ref.path;
+}
 
 /// Pure per-collection state: keyed items, upsert/remove, sorted snapshot.
 /// No Firebase types here, so tests drive it directly.
@@ -110,23 +160,30 @@ class IncrementalState<T> {
 ///
 /// One instance per collection, owned by FirebaseService. Callers use
 /// [stream]; every caller shares the same underlying subscription.
+///
+/// [source] is a test seam: production callers pass [ref] and the
+/// collection wraps it in a [_DatabaseReferenceSource]; tests pass a
+/// fake [ChildEventSource] instead. Exactly one of the two is required.
 class IncrementalCollection<T> {
   IncrementalCollection({
-    required DatabaseReference ref,
+    DatabaseReference? ref,
+    ChildEventSource? source,
     required CollectionParser<T> parse,
     required int Function(T a, T b) compare,
     CollectionDecorator<T>? decorate,
     this.quietTimeout = const Duration(milliseconds: 1500),
     this.emitDebounce = const Duration(milliseconds: 100),
     this.detachGrace = const Duration(seconds: 5),
-  })  : _ref = ref,
+  })  : assert(ref != null || source != null,
+            'IncrementalCollection needs a DatabaseReference or a ChildEventSource'),
+        _source = source ?? _DatabaseReferenceSource(ref!),
         _state = IncrementalState<T>(
           parse: parse,
           compare: compare,
           decorate: decorate,
         );
 
-  final DatabaseReference _ref;
+  final ChildEventSource _source;
   final IncrementalState<T> _state;
 
   /// How long to wait for a first child event before treating the node as
@@ -170,9 +227,11 @@ class IncrementalCollection<T> {
     }
     _attached = true;
     _ready = false;
-    _subAdded = _ref.onChildAdded.listen(_onAdded, onError: _onError);
-    _subChanged = _ref.onChildChanged.listen(_onChanged, onError: _onError);
-    _subRemoved = _ref.onChildRemoved.listen(_onRemoved, onError: _onError);
+    _subAdded = _source.onChildAdded.listen(_onAdded, onError: _onError);
+    _subChanged =
+        _source.onChildChanged.listen(_onChanged, onError: _onError);
+    _subRemoved =
+        _source.onChildRemoved.listen(_onRemoved, onError: _onError);
     _quietTimer = Timer(quietTimeout, () {
       if (!_ready) {
         _ready = true;
@@ -181,26 +240,29 @@ class IncrementalCollection<T> {
     });
   }
 
-  void _onAdded(DatabaseEvent event) => _applyEvent(event);
-  void _onChanged(DatabaseEvent event) => _applyEvent(event);
+  void _onAdded(ChildCollectionEvent event) => _applyEvent(event);
+  void _onChanged(ChildCollectionEvent event) => _applyEvent(event);
 
-  void _onRemoved(DatabaseEvent event) {
-    final key = event.snapshot.key;
+  void _onRemoved(ChildCollectionEvent event) {
+    final key = event.key;
     if (key == null) return;
     if (_state.applyRemoved(key)) _markChanged();
   }
 
-  void _applyEvent(DatabaseEvent event) {
-    final key = event.snapshot.key;
+  void _applyEvent(ChildCollectionEvent event) {
+    final key = event.key;
     if (key == null) return;
-    if (_state.applyAddedOrChanged(key, event.snapshot.value)) {
+    if (_state.applyAddedOrChanged(key, event.value)) {
       _markChanged();
     }
   }
 
   void _onError(Object error) {
-    print('IncrementalCollection error on ${_ref.path}: $error');
+    print('IncrementalCollection error on ${_source.path}: $error');
     // Keep serving the last-known state; do not close the stream.
+    // Before ready, nothing is emitted for the error itself: the
+    // quiet timer still fires and emits the (possibly empty) state,
+    // so a listener is never left hanging on a dead node.
     if (_ready) _scheduleEmit();
   }
 
@@ -256,24 +318,40 @@ class IncrementalCollection<T> {
   }
 
   /// Shared stream for this collection. Every caller gets the same
-  /// underlying Firebase subscription; new callers replay the current
-  /// list immediately, then follow live updates.
+  /// underlying Firebase subscription. Once the first sync landed
+  /// ([_ready]), new callers replay the current list immediately, then
+  /// follow live updates. Before the first sync, a new caller gets
+  /// NOTHING until the first real emission: replaying the pre-sync
+  /// empty snapshot would present "no data" as a fact (v2.7.86: the
+  /// billing screen flashed "No products in catalog." on every open
+  /// while the catalog was still downloading). The quiet timeout
+  /// bounds the wait for genuinely empty nodes.
   Stream<List<T>> get stream {
     _ensureAttached();
     final controller = StreamController<List<T>>();
     late StreamSubscription<List<T>> sub;
     controller.onListen = () {
       _listeners++;
-      final itemsBefore = _state.copyItems();
-      controller.add(_state.snapshot());
-      sub = _updates.stream.listen(
-        controller.add,
-        onError: controller.addError,
-      );
-      // Close the race: a change landing between the replay and the live
-      // subscription is re-emitted from current state.
-      if (!_state.sameStateAs(itemsBefore)) {
+      if (_ready) {
+        final itemsBefore = _state.copyItems();
         controller.add(_state.snapshot());
+        sub = _updates.stream.listen(
+          controller.add,
+          onError: controller.addError,
+        );
+        // Close the race: a change landing between the replay and the
+        // live subscription is re-emitted from current state.
+        if (!_state.sameStateAs(itemsBefore)) {
+          controller.add(_state.snapshot());
+        }
+      } else {
+        // No replay: the live subscription is attached synchronously
+        // here, and every state change after it emits through the
+        // debounced [_updates], so there is no window to close.
+        sub = _updates.stream.listen(
+          controller.add,
+          onError: controller.addError,
+        );
       }
     };
     controller.onCancel = () async {

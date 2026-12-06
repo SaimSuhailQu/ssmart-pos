@@ -1122,7 +1122,14 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
         initialData: firebaseService.cachedProducts,
         stream: _productsStream,
         builder: (context, snapshot) {
-          if (snapshot.connectionState == ConnectionState.waiting && (!snapshot.hasData || snapshot.data == null)) {
+          // Loading while the first sync is still landing: waiting with
+          // no data OR with an empty list (a stale empty cache from a
+          // previous sync is not proof the catalog is empty). The
+          // empty state below renders only once the stream is active
+          // with a genuinely empty list — never on the pre-sync replay
+          // (v2.7.86: the false "No products in catalog." flash).
+          if (snapshot.connectionState == ConnectionState.waiting &&
+              (snapshot.data == null || snapshot.data!.isEmpty)) {
             return const AppLoadingIndicator(message: 'Loading product catalog...');
           }
 

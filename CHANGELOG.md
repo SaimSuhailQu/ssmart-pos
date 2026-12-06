@@ -4,6 +4,13 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.86] - 2026-12-06
+
+### Fixed
+
+- **Billing no longer flashes "No products in catalog" while the catalog loads, and reopening billing is instant once loaded.** The shared collection stream used to replay its pre-sync empty state to every new listener, so the false empty message showed for ~0.5s on every open; listeners now wait for the first real sync instead, the billing screen shows the loading indicator until the catalog is loaded, and one session-level subscription keeps the products collection warm so reopening billing no longer re-syncs the whole catalog. The empty message now only shows when the catalog is truly empty.
+- **Swipe-down refresh no longer re-downloads and rebuilds the whole dashboard; it just shows what's already live.** Pull-to-refresh used to await a throwaway stream probe (up to 4s) and then recreate the sales stream, flashing the screen blank and recomputing the whole day engine. The stream is now recreated only when the PKT business day rolls over past midnight; ordinary refreshes complete promptly with the live data.
+
 ## [2.7.85] - 2026-12-06
 
 ### Fixed

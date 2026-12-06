@@ -59,6 +59,29 @@ import 'package:ssmart_pos_admin/widgets/manual_closing_dialog.dart';
 /// knock, the chart scrubs, a long-press on the hero opens the Total
 /// Sale history, and taps on the Online/Offline cards open that side's
 /// cash detail.
+///
+/// Pull-to-refresh / day-rollover policy (v2.7.86): returns a fresh
+/// sales stream ONLY when the PKT business day rolled over since
+/// [shownDay]; otherwise null, and the caller keeps the live stream.
+/// The streams are live — the data is already fresh — so an ordinary
+/// refresh must not probe or recreate: recreating makes the
+/// StreamBuilder resubscribe (blank flash) and hands the v2.7.81 memo
+/// new list instances, so the unified day engine recomputes ~50x over
+/// full history on the UI thread (the pull-to-refresh hang). The
+/// recreate exists for one legitimate reason only: rolling the window
+/// past midnight for a session left open overnight. This function
+/// never listens to the stream it returns — no `.first` probe, no
+/// network wait: a stalled probe hung the refresh up to 4s.
+@visibleForTesting
+Stream<List<Sale>>? dashboardSalesStreamForRefresh({
+  required FirebaseService service,
+  required DateTime shownDay,
+  required DateTime nowUtc,
+}) {
+  if (pktBusinessDay(nowUtc) == shownDay) return null;
+  return service.getDashboardSalesStream();
+}
+
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
 
@@ -94,8 +117,9 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// One stable stream instance. getDashboardSalesStream() builds a new
   /// query stream per call, and StreamBuilder resubscribes (re-download)
   /// whenever its stream instance changes — so the stream must NOT be
-  /// created in build(). Pull-to-refresh recreates it (see _handleRefresh)
-  /// so the window rolls past midnight for a session left open overnight.
+  /// created in build(). It is recreated only when the PKT business day
+  /// rolls over (see [dashboardSalesStreamForRefresh]): pull-to-refresh
+  /// and resume reuse the live stream.
   Stream<List<Sale>>? _salesStream;
 
   /// Items-to-bring streams created once in initState, one instance
@@ -235,31 +259,40 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// (a resume after suspension needs a live timer again).
   void _refreshBusinessDayIfChanged() {
     _scheduleMidnightTimer();
-    final nowPktDay = pktBusinessDay(DateTime.now().toUtc());
-    if (nowPktDay == _pktBusinessDay) return;
-    _pktBusinessDay = nowPktDay;
-    _salesStream = context.read<FirebaseService>().getDashboardSalesStream();
+    final fresh = dashboardSalesStreamForRefresh(
+      service: context.read<FirebaseService>(),
+      shownDay: _pktBusinessDay,
+      nowUtc: DateTime.now().toUtc(),
+    );
+    if (fresh == null) return;
+    _pktBusinessDay = pktBusinessDay(DateTime.now().toUtc());
+    _salesStream = fresh;
     if (mounted) setState(() => _refreshCycle++);
   }
 
+  /// Pull-to-refresh: the live streams are already fresh, so an
+  /// ordinary refresh completes promptly without touching them. Only
+  /// a PKT-midnight rollover recreates the sales stream (via
+  /// [dashboardSalesStreamForRefresh], the same policy as
+  /// [_refreshBusinessDayIfChanged]). No throwaway `.first` probe:
+  /// the probe stalled the refresh on the network up to 4s, and the
+  /// recreate it fed flashed the screen blank and rebuilt the whole
+  /// dashboard (v2.7.86).
   Future<void> _handleRefresh() async {
     try {
-      final firebaseService = context.read<FirebaseService>();
-      // Probe a THROWAWAY instance: .first listens to the stream, and a
-      // single-subscription stream throws "Bad state: Stream has already
-      // been listened to" if the StreamBuilder then listens to the SAME
-      // instance (v2.6.4 regression: refresh showed that error over the
-      // empty state). So the StreamBuilder gets its own fresh instance.
-      await firebaseService
-          .getDashboardSalesStream()
-          .first
-          .timeout(const Duration(seconds: 4));
-      _salesStream = firebaseService.getDashboardSalesStream();
-      _pktBusinessDay = pktBusinessDay(DateTime.now().toUtc());
+      final fresh = dashboardSalesStreamForRefresh(
+        service: context.read<FirebaseService>(),
+        shownDay: _pktBusinessDay,
+        nowUtc: DateTime.now().toUtc(),
+      );
+      if (fresh != null) {
+        _pktBusinessDay = pktBusinessDay(DateTime.now().toUtc());
+        _salesStream = fresh;
+      }
       Haptics.fire(Haptics.success());
       if (mounted) setState(() => _refreshCycle++);
     } catch (_) {
-      // Stream timeout or network fallback, state remains stable
+      // State remains stable.
     }
   }
 

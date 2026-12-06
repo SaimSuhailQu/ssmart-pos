@@ -260,6 +260,11 @@ class FirebaseService {
   }
 
   void _disposeCollections() {
+    // Cancel the products warm-up first: it holds a listener on the
+    // old instance's stream, and must not keep the discarded instance
+    // (or its namespace) alive. It restarts lazily on the next
+    // getProductsStream() call, against the rebound instance.
+    _cancelProductsWarmup();
     _salesCollectionInstance?.dispose();
     _salesCollectionInstance = null;
     _productsCollectionInstance?.dispose();
@@ -723,13 +728,45 @@ class FirebaseService {
 
   /// Get real-time stream of all products (items catalog)
   Stream<List<Product>> getProductsStream() {
-    return _productsCollection.stream.map((products) {
+    final stream = _productsCollection.stream.map((products) {
       _cachedProducts = products;
       return products;
     }).handleError((error) {
       print('Error in products stream: $error');
       return _cachedProducts ?? <Product>[];
     });
+    // Keep the collection attached for the session (see
+    // [_ensureProductsWarmup]): reopening billing must not re-sync.
+    _ensureProductsWarmup();
+    return stream;
+  }
+
+  /// Session-level products warm-up (v2.7.86): one held subscription
+  /// to the products collection so reopening billing is instant after
+  /// the first sync. The collection detaches after its grace period
+  /// once its last listener leaves and drops state; without this,
+  /// every billing open re-synced the whole catalog (~0.5s of
+  /// false-empty + hang in the 2026-12-06 video). Started lazily on
+  /// the first [getProductsStream] call — the first sync is
+  /// unavoidable, the data has to arrive once — and cancelled whenever
+  /// the collections are disposed (namespace rebind or service
+  /// dispose), so it can never serve stale-namespace data. Products
+  /// only: the screen the user opens dozens of times a day.
+  StreamSubscription<List<Product>>? _productsWarmupSub;
+
+  void _ensureProductsWarmup() {
+    if (_productsWarmupSub != null) return;
+    _productsWarmupSub = _productsCollection.stream.listen(
+      (products) {
+        _cachedProducts = products;
+      },
+      onError: (_) {},
+    );
+  }
+
+  void _cancelProductsWarmup() {
+    _productsWarmupSub?.cancel();
+    _productsWarmupSub = null;
   }
 
   /// Get real-time stream of all expenses
