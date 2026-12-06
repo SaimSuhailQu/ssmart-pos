@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.94] - 2026-12-07
+
+### Fixed
+
+- **Supersedes v2.7.93 — do not install that version.** v2.7.93's app fixes are unchanged and included here in full (checkout returns at once instead of waiting on the receipt print; database reuses prepared statements so sync ingests and checkout run several times faster). Its CI test job failed on one test only: the new statement-cache test tried to open better-sqlite3 even where CI installs without the native binding. The test now skips that part cleanly when the binding is absent, proven both ways locally (binding present: full check runs; binding hidden: clean skip). No app code changed from v2.7.93; no totals, rows, or order changed.
+
 ## [2.7.93] - 2026-12-07
 
 ### Fixed

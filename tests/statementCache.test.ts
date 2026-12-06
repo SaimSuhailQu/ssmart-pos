@@ -52,14 +52,20 @@ test('cached statements stay usable across interleaved calls', () => {
 // --ignore-scripts, so the native binding is unavailable there and this
 // part is skipped (the pure tests above carry the guarantee in CI).
 test('real better-sqlite3: cached statements return correct results across reuse', async () => {
+  // Guarded: CI installs with --ignore-scripts, so the native binding
+  // is unavailable there — BOTH the import and the construction must
+  // be inside the try (v2.7.93 put only the import inside, so the
+  // missing binding threw at `new Database` and failed CI). The pure
+  // tests above carry the guarantee in CI.
   let Database: any;
+  let db: any;
   try {
     ({ default: Database } = await import('better-sqlite3'));
+    db = new Database(':memory:');
   } catch {
     console.log('better-sqlite3 binding unavailable in this environment — skipping real-DB check');
     return;
   }
-  const db = new Database(':memory:');
   try {
     db.exec('CREATE TABLE products (id INTEGER PRIMARY KEY, name TEXT, stock INTEGER)');
     const cache = createStatementCache((sql: string) => db.prepare(sql));

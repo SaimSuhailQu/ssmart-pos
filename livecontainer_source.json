@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.93",
+      "version": "2.7.94",
       "versionDate": "2026-12-07",
-      "versionDescription": "SSmart POS v2.7.93 — Checkout no longer waits for the receipt print (the sale returns at once; a failed print is reported after), and the database reuses prepared statements so sync ingests and checkout run several times faster. No totals, rows, or order changed.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.93/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.94 — Same checkout and sync speed fixes as v2.7.93 (superseded before install: its CI test job failed on a test-only guard, no app change). Checkout returns at once instead of waiting on the receipt print; sync ingests and checkout SQL run several times faster.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.94/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.94 Released!",
+      "identifier": "release-v2.7.94",
+      "caption": "SSmart POS v2.7.94 Update — Same checkout and sync speed fixes as v2.7.93, with the CI test guard fixed. Supersedes v2.7.93 — do not install that version.",
+      "date": "2026-12-07",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.93 Released!",
       "identifier": "release-v2.7.93",
