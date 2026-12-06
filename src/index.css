@@ -1,3 +1,15 @@
+/* Inter (variable, weight axis 100–900) — self-hosted, same font as the
+   phone app (GoogleFonts.inter). Bundled under src/assets/fonts/inter/;
+   no webfont request is needed at runtime, so the desktop renders Inter
+   offline exactly like the phone. OFL-licensed. */
+@font-face {
+  font-family: 'Inter';
+  src: url('./assets/fonts/inter/inter-variable.woff2') format('woff2');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -26,7 +38,8 @@
     min-height: 100vh;
   }
 
-  /* Bold is the brand — display serif numerals/headings render extrabold. */
+  /* Bold is the brand — display numerals/headings render Inter extrabold,
+     same as the phone (no serif stack). */
   .font-display {
     font-weight: 800;
     letter-spacing: -0.01em;
@@ -77,8 +90,10 @@
 }
 
 @layer utilities {
+  /* Kept name for its ~10 call sites; now Inter-first to match the phone.
+     Outfit is no longer loaded. */
   .font-outfit {
-    font-family: 'Outfit', 'Inter', sans-serif;
+    font-family: 'Inter', -apple-system, 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', sans-serif;
   }
 
   /* quickLiquid Apple Liquid Glass Design System */
@@ -285,6 +300,31 @@
     background: rgba(237, 237, 234, 0.08);
     box-shadow: inset 0 0 0 1px rgba(237, 237, 234, 0.13), 0 1px 4px rgba(0, 0, 0, 0.25);
     color: #F5F5F4;
+  }
+
+  /* Merged POS Terminal / Sales Records pill — one pill-shaped segmented
+     container holding both items (same surface as the status pill:
+     #151517 + white-14% border). Both items stay separately tappable
+     with their own active states; only the container is shared. */
+  .nav-pill-group {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    border-radius: 9999px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(21, 21, 23, 0.95);
+    padding: 4px;
+  }
+
+  /* Reserved band below the bottom nav for the fixed status pill
+     (LicenseGate: fixed bottom-3, ~28px tall + 12px offset ≈ 40px from
+     the viewport bottom). The spacer lives in flow after </nav>, so the
+     nav's bottom edge sits 48px + the flex gap above the pill's top —
+     the pill can never cover a nav label. Same clearance covers the
+     trial banner, which shares the fixed bottom-3 position. */
+  .pill-clearance {
+    height: 3rem;
+    flex-shrink: 0;
   }
 
   /* Custom Webkit Scrollbar */

@@ -1,7 +1,7 @@
 {
   "name": "offline-mart-pos",
   "productName": "offline-mart-pos",
-  "version": "2.7.91",
+  "version": "2.7.92",
   "description": "My Electron application description",
   "main": ".vite/build/main.js",
   "private": true,

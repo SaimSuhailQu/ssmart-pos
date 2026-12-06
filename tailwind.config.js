@@ -112,10 +112,13 @@ module.exports = {
         }
       },
       fontFamily: {
-        sans: ['Outfit', 'Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+        // Inter primary — same font as the phone app (GoogleFonts.inter),
+        // self-hosted via @font-face in src/index.css. Outfit is gone.
+        sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
         mono: ['JetBrains Mono', 'Fira Code', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
-        // Graphite display serif — bold hero numerals / till totals (Playfair Display).
-        display: ['"Playfair Display"', 'Georgia', 'serif'],
+        // Graphite display — bold hero numerals / till totals in Inter
+        // extrabold, same as the phone (no serif stack).
+        display: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
         // Bold is the brand — display numerals/headings are extrabold.
       },
     },

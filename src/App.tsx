@@ -6,7 +6,7 @@ import { usePos, posActions, posStore } from './state/posStore';
 import { toast } from './state/toast';
 import { fromMinor } from './core/money';
 import { sameProductList } from './core/catalog';
-import { ShoppingCart, PackageSearch, Printer, LayoutGrid, PackageOpen, Users, Shield, BarChart3, History, DollarSign, Truck, RefreshCw, Sparkles, PlusCircle, Wallet, ClipboardList, Cloud } from 'lucide-react';
+import { ShoppingCart, PackageSearch, Printer, LayoutGrid, Grid2x2, Book, Box, Lock, BarChart3, History, ReceiptText, CircleDollarSign, RefreshCw, Sparkles, PlusCircle, Calendar, SquareMenu, Cloud } from 'lucide-react';
 import { ProductGrid } from './components/ProductGrid';
 import { Cart } from './components/Cart';
 import { OrderControls } from './components/OrderControls';
@@ -656,27 +656,33 @@ const AppContent: React.FC = () => {
     <nav className="enterprise-card py-2 px-4 rounded-xl flex flex-wrap items-center justify-between gap-3 relative z-30 text-content-primary shadow-lg flex-shrink-0 border-canvas-card">
       {/* Left: Operational Modes */}
       <div className="flex items-center gap-1.5">
-        <button 
-          onClick={() => posActions.setView('POS')} 
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
-            viewMode === 'POS' 
-              ? 'nav-item-active' 
-              : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
-          }`}
-        >
-          <LayoutGrid size={15} /> POS Terminal
-        </button>
+        {/* POS Terminal + Sales Records share ONE pill container (v2.7.92):
+            a single pill-shaped segmented control; both items stay
+            separately tappable with their own active states. Icons mirror
+            the phone dock/metric cards (cart_fill / doc_text_fill). */}
+        <div className="nav-pill-group">
+          <button
+            onClick={() => posActions.setView('POS')}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
+              viewMode === 'POS'
+                ? 'nav-item-active'
+                : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
+            }`}
+          >
+            <ShoppingCart size={15} /> POS Terminal
+          </button>
 
-        <button 
-          onClick={() => posActions.setView('SALES_RECORD')} 
-          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
-            viewMode === 'SALES_RECORD' 
-              ? 'nav-item-active' 
-              : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
-          }`}
-        >
-          <History size={15} /> Sales Records
-        </button>
+          <button
+            onClick={() => posActions.setView('SALES_RECORD')}
+            className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-all flex items-center gap-2 cursor-pointer ${
+              viewMode === 'SALES_RECORD'
+                ? 'nav-item-active'
+                : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
+            }`}
+          >
+            <ReceiptText size={15} /> Sales Records
+          </button>
+        </div>
 
         <div className="h-4 w-[1px] bg-[rgba(255,255,255,0.11)] mx-1.5" />
 
@@ -694,7 +700,7 @@ const AppContent: React.FC = () => {
                   : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
               }`}
             >
-              <PackageOpen size={15} /> Inventory
+              <Grid2x2 size={15} /> Inventory
               {lowStockCount > 0 && (
                 <span 
                   onClick={(e) => {
@@ -717,7 +723,7 @@ const AppContent: React.FC = () => {
                   : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
               }`}
             >
-              <Users size={15} /> Customers & Khata
+              <Book size={15} /> Customers & Khata
             </button>
             <button 
               onClick={() => posActions.setView('VENDORS')} 
@@ -727,7 +733,7 @@ const AppContent: React.FC = () => {
                   : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
               }`}
             >
-              <Truck size={15} /> Vendors & POs
+              <Box size={15} /> Vendors & POs
             </button>
             <button 
               onClick={() => posActions.setView('BARCODE_PRINT')} 
@@ -764,7 +770,7 @@ const AppContent: React.FC = () => {
               : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
           }`}
         >
-          <DollarSign size={15} /> Expenses
+          <CircleDollarSign size={15} /> Expenses
         </button>
 
         <button 
@@ -775,7 +781,7 @@ const AppContent: React.FC = () => {
               : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
           }`}
         >
-          <Wallet size={15} /> Daily Cash
+          <Calendar size={15} /> Daily Cash
         </button>
 
         <button 
@@ -786,7 +792,7 @@ const AppContent: React.FC = () => {
               : 'text-content-muted hover:text-white hover:bg-canvas-card/60'
           }`}
         >
-          <ClipboardList size={15} /> Daily Records
+          <SquareMenu size={15} /> Daily Records
         </button>
       </div>
 
@@ -896,11 +902,16 @@ const AppContent: React.FC = () => {
             className="px-2.5 py-1.5 rounded-lg text-xs font-medium text-status-coral hover:text-status-coral hover:bg-status-coral/10 border border-status-coral/20 transition flex items-center gap-1.5 cursor-pointer"
             title="Lock POS / Logout Current User"
           >
-            <Shield size={14} /> Lock
+            <Lock size={14} /> Lock
           </button>
         </div>
       </div>
     </nav>
+      {/* Reserved band for the fixed status pill (LicenseGate, bottom-3):
+          without this the pill floats on top of the nav row and covers nav
+          labels. In flow here, it pushes the nav up into its own fully
+          visible band; the pill sits in this empty band below it. */}
+      <div className="pill-clearance" aria-hidden="true" />
       {/* Backups dialog + restore confirmation (mounted with the navbar,
           so they are available on every view). */}
       <Modal

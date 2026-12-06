@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.92] - 2026-12-07
+
+### Fixed
+
+- **"Make the bottom one pill and also this master access drive backup is hiding whats behind it also font same as mobile icons" + "Make the pos terminal sales one pill as well".** (1) The Master Access / Drive backup status pill floated on top of the bottom nav and covered nav labels — it now sits in its own reserved band below the nav, so every nav label is visible at all times and nothing ever sits behind the pill. (2) The desktop font is now Inter, the same font as the phone, self-hosted in the app so it renders offline; Outfit and Playfair are gone. (3) The nav and pill icons now mirror the phone's icons (cart, document, grid, book, cube, dollar-circle, calendar, list, padlock); Barcode Printer and the Drive-backup cloud have no phone equivalent, so their glyphs are unchanged. (4) POS Terminal and Sales Records now share one pill-shaped container, each still separately tappable with its own active state. Supersedes v2.7.91 — do not install that version. No totals, rows, or order changed.
+
 ## [2.7.91] - 2026-12-07
 
 ### Fixed
