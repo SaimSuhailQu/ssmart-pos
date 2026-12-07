@@ -167,7 +167,12 @@ void main() {
       expect(moved.extraOnlineSales, base.extraOnlineSales);
       expect(moved.effectiveCashSales, base.effectiveCashSales);
       expect(moved.effectiveOnlineSales, base.effectiveOnlineSales);
-      expect(moved.totalSale, base.totalSale);
+      // The summarize path carries no udhaar term, so the sale is
+      // the effective cash + effective online sales.
+      expect(
+        moved.effectiveCashSales + moved.effectiveOnlineSales,
+        base.effectiveCashSales + base.effectiveOnlineSales,
+      );
       expect(moved.cashSales, base.cashSales);
       // The same deposit from saved cash enters neither the till
       // check nor today's out — only the pool balances move.

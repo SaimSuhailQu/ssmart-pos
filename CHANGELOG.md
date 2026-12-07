@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.99] - 2026-12-08
+
+### Fixed
+
+- **Supersedes v2.7.98 — do not install that version.** v2.7.98's Flutter tests still failed on four counts: a rewritten deposit test used a `totalSale` getter the Daily Cash summary does not have, and three reconciliation-line tests still expected the old "wasool" leg label instead of the v2.7.97 "wasool older" label (figures identical, only the label changed). All four are fixed here; v2.7.98's changes are included in full. No figures move from v2.7.97's (Dec 7 stays 28,330, closing 16,810).
+
 ## [2.7.98] - 2026-12-08
 
 ### Fixed

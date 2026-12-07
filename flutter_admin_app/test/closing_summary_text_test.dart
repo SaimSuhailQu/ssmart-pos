@@ -187,7 +187,7 @@ void main() {
       expect(totals.totalSale, 20350);
       expect(
         line(totals),
-        'Cash in 18000 (unbilled 5100 + wasool 12900) • '
+        'Cash in 18000 (unbilled 5100 + wasool older 12900) • '
         'Online in 500 (unbilled 500)',
       );
     });
@@ -212,7 +212,7 @@ void main() {
       );
       expect(
         line(totals),
-        'Cash in 3700 (bills 3000 + wasool 700) • Online in 0',
+        'Cash in 3700 (bills 3000 + wasool older 700) • Online in 0',
       );
     });
 

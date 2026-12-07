@@ -228,7 +228,7 @@ void main() {
       // Wasool reconciliation: the drawer total at a glance.
       expect(
         find.text(
-          'Cash in 18,000 (unbilled 5,100 + wasool 12,900) • '
+          'Cash in 18,000 (unbilled 5,100 + wasool older 12,900) • '
           'Online in 500 (unbilled 500)',
         ),
         findsOneWidget,
