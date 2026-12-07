@@ -1120,12 +1120,28 @@ export function dayAccountingFromParts(parts: {
     parts.closingCashTake !== null || parts.closingOnlineTake !== null;
   const closingCashTake = parts.closingCashTake ?? 0;
   const closingOnlineTake = parts.closingOnlineTake ?? 0;
+  // A caller that passes a Wasool total without the split (the
+  // pre-v2.7.97 call shape) means "no period recorded": the legacy
+  // default is OLDER, so any of the total the split does not account
+  // for is older credit. Mirrors DayAccounting.fromParts.
   const wasoolSameDayCash = parts.khataWasoolSameDayCash ?? 0;
   const wasoolOlderCash =
-    parts.khataWasoolOlderCash ?? parts.khataWasoolCash;
+    (parts.khataWasoolOlderCash ?? 0) +
+    Math.max(
+      0,
+      parts.khataWasoolCash -
+        wasoolSameDayCash -
+        (parts.khataWasoolOlderCash ?? 0),
+    );
   const wasoolSameDayOnline = parts.khataWasoolSameDayOnline ?? 0;
   const wasoolOlderOnline =
-    parts.khataWasoolOlderOnline ?? parts.khataWasoolOnline;
+    (parts.khataWasoolOlderOnline ?? 0) +
+    Math.max(
+      0,
+      parts.khataWasoolOnline -
+        wasoolSameDayOnline -
+        (parts.khataWasoolOlderOnline ?? 0),
+    );
   // Same-day Wasool stays inside the unbilled inference; only the
   // older Wasool is subtracted — that is the whole rule.
   const extraCashSales =

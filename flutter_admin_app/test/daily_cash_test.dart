@@ -1579,8 +1579,10 @@ void main() {
         movements: movements(),
         refunds: refunds(),
       );
-      // Dec 4: opening 10,000 + effective in 18,000 − saved 5,000
-      // + correction 300 − deposit 1,000 − refund 400 = 21,900.
+      // Dec 4: opening 10,000 + effective in 18,700 − saved 5,000
+      // − today's out 700 (the 1,000 deposit, 300 of it
+      // correction-paired, is operating out) + correction 300 −
+      // deposit 1,000 − refund 400 = 21,900.
       expect(s4.closingCashBalance, 21900);
       expect(s4.tomorrowOpeningCash, 21900);
       // The chain must agree exactly: no 300 vanishes overnight.
@@ -1625,14 +1627,18 @@ void main() {
       );
       // It deducts from the pool on its entry date: the next
       // opening drops by exactly 5,000 — and the sale never moves
-      // (the summarize path carries no udhaar term, so the sale is
-      // effective cash in + effective online in).
+      // for the SAVED payout itself (the summarize path carries no
+      // udhaar term, so the sale is effective cash in + effective
+      // online in). The 1,000 deposit DOES move the sale by 700
+      // (300 of it is correction-paired): effective in is 18,700
+      // cash + 500 online = 19,200, the same with and without the
+      // saved payout.
       expect(s5.openingCash, s5b.openingCash - 5000);
       expect(
         s4.effectiveCashIn + s4.effectiveOnlineIn,
         s4b.effectiveCashIn + s4b.effectiveOnlineIn,
       );
-      expect(s4.effectiveCashIn + s4.effectiveOnlineIn, 18500);
+      expect(s4.effectiveCashIn + s4.effectiveOnlineIn, 19200);
     });
 
     test('a payout stored under the display label still buckets saved',

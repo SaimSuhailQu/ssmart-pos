@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.98] - 2026-12-08
+
+### Fixed
+
+- **Supersedes v2.7.97 — do not install that version.** v2.7.97's Flutter build failed in CI: the Daily Closings screen was missing the import for the day-model helpers (the app did not compile), and several older tests still pinned the pre-v2.7.97 rule that a deposit never touches the sale. This release fixes the missing import, updates those tests to the new rule (a today's-cash deposit raises the sale on a closed day; the Dec 4 fixture's 1,000 deposit counts 700 after the 300 correction pairing), and makes the day model treat a wasool total passed without its split as older credit — the legacy default — so no caller can silently lose the wasool from the sale. v2.7.97's changes are all included here in full; no figures move from v2.7.97's (Dec 7 stays 28,330, closing 16,810).
+
 ## [2.7.97] - 2026-12-08
 
 ### Fixed

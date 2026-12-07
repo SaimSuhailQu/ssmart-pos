@@ -30,6 +30,7 @@ CashMovement _movement(
   DateTime day,
   double amount, {
   String sourcePool = 'cash',
+  String? cashSource,
 }) {
   return CashMovement(
     id: 'm-${kind.name}-${day.day}',
@@ -38,6 +39,7 @@ CashMovement _movement(
     amount: amount,
     note: 'test',
     timestamp: DateTime(day.year, day.month, day.day, 12).toIso8601String(),
+    cashSource: cashSource,
   );
 }
 
@@ -134,7 +136,7 @@ void main() {
   });
 
   group('summarizeDailyCash with movements', () {
-    test('deposit moves cash to online and changes no sale figure', () {
+    test('a today\'s-cash deposit is operating out: it enters the till check, not the balance twice', () {
       final base = summarizeDailyCash(
         _day2,
         _day1Events(),
@@ -149,15 +151,44 @@ void main() {
       expect(base.openingCash, 3200);
       expect(moved.movementCashNet, -1000);
       expect(moved.movementOnlineNet, 1000);
+      // The deposit left the drawer today, so it is today's cash
+      // out and the till check expects 1,000 less — but with no
+      // closing there is no inference, so the sale figures do not
+      // move, and the balance drops by exactly the deposit (never
+      // twice: the unclosed-day add-back in fromParts cancels the
+      // operating-out leg, the movement delta carries the real
+      // −1,000).
+      expect(moved.todayDepositOut, 1000);
+      expect(moved.todayCashOut, 1000);
+      expect(moved.expectedTillCash, base.expectedTillCash - 1000);
       expect(moved.closingCashBalance, 2200);
       expect(moved.closingOnlineBalance, 1000);
-      // INVARIANT: the day model is identical with and without it.
       expect(moved.extraCashSales, base.extraCashSales);
       expect(moved.extraOnlineSales, base.extraOnlineSales);
       expect(moved.effectiveCashSales, base.effectiveCashSales);
       expect(moved.effectiveOnlineSales, base.effectiveOnlineSales);
-      expect(moved.expectedTillCash, base.expectedTillCash);
+      expect(moved.totalSale, base.totalSale);
       expect(moved.cashSales, base.cashSales);
+      // The same deposit from saved cash enters neither the till
+      // check nor today's out — only the pool balances move.
+      final saved = summarizeDailyCash(
+        _day2,
+        _day1Events(),
+        onlineEvents: const [],
+        movements: [
+          _movement(
+            CashMovementKind.deposit,
+            _day2,
+            1000,
+            cashSource: 'saved',
+          ),
+        ],
+      );
+      expect(saved.todayDepositOut, 0);
+      expect(saved.todayCashOut, 0);
+      expect(saved.expectedTillCash, base.expectedTillCash);
+      expect(saved.closingCashBalance, 2200);
+      expect(saved.closingOnlineBalance, 1000);
     });
 
     test('withdrawal and owner draws move only their pools', () {
@@ -189,7 +220,7 @@ void main() {
       expect(drawn.movementCount, 2);
     });
 
-    test('a transfer plus a closing leaves totalSale unchanged', () {
+    test('a today\'s-cash deposit plus a closing raises the sale by the deposit', () {
       final records = {_day2: _closing(_day2, 4000, 0)};
       final events = [
         ..._day1Events(),
@@ -203,6 +234,11 @@ void main() {
         closingRecordsByDay: records,
       );
       expect(base.extraCashSales, 2000);
+      // The deposit left the drawer today: the till check recovers
+      // it as unbilled sales, so the sale rises by exactly the
+      // deposit — while the closing balance still drops by exactly
+      // the deposit (the inferred sale and the operating-out leg
+      // cancel there).
       final moved = summarizeDailyCash(
         _day2,
         events,
@@ -210,17 +246,40 @@ void main() {
         closingRecordsByDay: records,
         movements: [_movement(CashMovementKind.deposit, _day2, 1000)],
       );
-      expect(moved.extraCashSales, 2000);
-      expect(moved.effectiveCashSales, 4000);
+      expect(moved.todayDepositOut, 1000);
+      expect(moved.extraCashSales, 3000);
+      expect(moved.effectiveCashSales, 5000);
       expect(moved.effectiveOnlineSales, 0);
-      // Balances move; the sale total (effective cash + effective
-      // online + udhaar 0 here) does not.
       expect(
         moved.effectiveCashSales + moved.effectiveOnlineSales,
-        base.effectiveCashSales + base.effectiveOnlineSales,
+        base.effectiveCashSales + base.effectiveOnlineSales + 1000,
       );
       expect(moved.closingCashBalance, base.closingCashBalance - 1000);
       expect(moved.closingOnlineBalance, 1000);
+      // The same deposit from saved cash never touches the sale: the
+      // till check and the sale stand, only the pools move.
+      final saved = summarizeDailyCash(
+        _day2,
+        events,
+        onlineEvents: const [],
+        closingRecordsByDay: records,
+        movements: [
+          _movement(
+            CashMovementKind.deposit,
+            _day2,
+            1000,
+            cashSource: 'saved',
+          ),
+        ],
+      );
+      expect(saved.extraCashSales, 2000);
+      expect(saved.effectiveCashSales, 4000);
+      expect(
+        saved.effectiveCashSales + saved.effectiveOnlineSales,
+        base.effectiveCashSales + base.effectiveOnlineSales,
+      );
+      expect(saved.closingCashBalance, base.closingCashBalance - 1000);
+      expect(saved.closingOnlineBalance, 1000);
     });
 
     test('an earlier-day movement rolls into the next opening', () {

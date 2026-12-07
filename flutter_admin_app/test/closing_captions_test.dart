@@ -11,6 +11,11 @@ DailyCashSummary _summary({
   double openingOnline = 0,
   double cashSales = 0,
   double khataReceived = 0,
+  // The Wasool split (v2.7.97): when the caller passes a total
+  // without the split, the whole total is OLDER credit — the legacy
+  // default, same as DayAccounting.fromParts.
+  double? khataReceivedSameDay,
+  double? khataReceivedOlder,
   double khataLoans = 0,
   double vendorPayments = 0,
   double expenses = 0,
@@ -41,6 +46,9 @@ DailyCashSummary _summary({
     cashSaleCount: 1,
     khataReceived: khataReceived,
     khataReceivedCount: 1,
+    khataReceivedSameDay: khataReceivedSameDay ?? 0,
+    khataReceivedOlder:
+        khataReceivedOlder ?? khataReceived - (khataReceivedSameDay ?? 0),
     khataLoans: khataLoans,
     khataLoanCount: 1,
     vendorPayments: vendorPayments,
@@ -108,12 +116,12 @@ void main() {
         todayCashOut: 7210,
         countedClosing: 15640,
       );
-      // 15,640 - 3,000 - 5,842 + 7,210 = 14,008.
+      // 15,640 - 3,000 - 5,842 (older wasool) + 7,210 = 14,008.
       expect(drawerCashUnrecorded(s), 14008);
       expect(drawerCashExtra(s), 14008);
       expect(
         drawerExtraCaption(s),
-        'Counted Rs. 15,640 - cash bills Rs. 3,000 - wasool '
+        'Counted Rs. 15,640 - cash bills Rs. 3,000 - older wasool '
         'Rs. 5,842 + today\'s cash out Rs. 7,210 = '
         'Rs. 14,008 unbilled cash sale.',
       );

@@ -2868,12 +2868,32 @@ class DayAccounting {
     final hasClosing = closingCash != null || closingOnline != null;
     final takeCash = closingCash ?? 0.0;
     final takeOnline = closingOnline ?? 0.0;
+    // A caller that passes a Wasool total without the split (the
+    // pre-v2.7.97 call shape) means "no period recorded": the legacy
+    // default is OLDER, so any of the total the split does not
+    // account for is older credit. The desktop mirror
+    // (dayAccountingFromParts) defaults the same way; the two must
+    // never disagree on an unsplit total.
+    final khataWasoolSameDayCashEff = khataWasoolSameDayCash;
+    final khataWasoolOlderCashEff = khataWasoolOlderCash +
+        math.max(
+          0.0,
+          khataWasoolCash - khataWasoolSameDayCash - khataWasoolOlderCash,
+        );
+    final khataWasoolSameDayOnlineEff = khataWasoolSameDayOnline;
+    final khataWasoolOlderOnlineEff = khataWasoolOlderOnline +
+        math.max(
+          0.0,
+          khataWasoolOnline -
+              khataWasoolSameDayOnline -
+              khataWasoolOlderOnline,
+        );
     // Same-day Wasool stays inside the unbilled inference; only the
     // older Wasool is subtracted — that is the whole rule.
     final extraCashSales = hasClosing
         ? math.max(
             0.0,
-            (takeCash + todayCashOut) - (cashBills + khataWasoolOlderCash),
+            (takeCash + todayCashOut) - (cashBills + khataWasoolOlderCashEff),
           )
         : 0.0;
     final effectiveCashSales = cashBills + extraCashSales;
@@ -2883,20 +2903,20 @@ class DayAccounting {
     // inside, via the take). With no closing there is no inference,
     // so the full recorded inflow stands: bills + all Wasool.
     final effectiveCashIn = hasClosing
-        ? effectiveCashSales + khataWasoolOlderCash
+        ? effectiveCashSales + khataWasoolOlderCashEff
         : cashBills + khataWasoolCash;
     final extraOnlineSales = hasClosing
         ? math.max(
             0.0,
-            takeOnline - (onlineBills + khataWasoolOlderOnline),
+            takeOnline - (onlineBills + khataWasoolOlderOnlineEff),
           )
         : 0.0;
     final effectiveOnlineSales = onlineBills + extraOnlineSales;
     final effectiveOnlineIn = hasClosing
-        ? effectiveOnlineSales + khataWasoolOlderOnline
+        ? effectiveOnlineSales + khataWasoolOlderOnlineEff
         : onlineBills + khataWasoolOnline;
     final expectedTillCash =
-        cashBills + khataWasoolOlderCash - todayCashOut;
+        cashBills + khataWasoolOlderCashEff - todayCashOut;
     // The online till check compares the typed take against the
     // GROSS recorded inflow (bills + older Wasool) with NO outflow
     // subtraction: the take is gross money received, before online
@@ -2907,12 +2927,12 @@ class DayAccounting {
     // src/utils/dailyCash.ts) uses the identical formula; no total
     // moves — [expectedTillOnline] feeds display only (the till
     // check), never totalSale, the balances, or the shortages.
-    final expectedTillOnline = onlineBills + khataWasoolOlderOnline;
+    final expectedTillOnline = onlineBills + khataWasoolOlderOnlineEff;
     final cashShortage = hasClosing
         ? math.max(0.0, expectedTillCash - takeCash)
         : 0.0;
     final onlineShortage = hasClosing
-        ? math.max(0.0, (onlineBills + khataWasoolOlderOnline) - takeOnline)
+        ? math.max(0.0, (onlineBills + khataWasoolOlderOnlineEff) - takeOnline)
         : 0.0;
     return DayAccounting._(
       day: DateTime(day.year, day.month, day.day),
@@ -2921,10 +2941,10 @@ class DayAccounting {
       udhaarBills: udhaarBills,
       khataWasoolCash: khataWasoolCash,
       khataWasoolOnline: khataWasoolOnline,
-      khataWasoolSameDayCash: khataWasoolSameDayCash,
-      khataWasoolOlderCash: khataWasoolOlderCash,
-      khataWasoolSameDayOnline: khataWasoolSameDayOnline,
-      khataWasoolOlderOnline: khataWasoolOlderOnline,
+      khataWasoolSameDayCash: khataWasoolSameDayCashEff,
+      khataWasoolOlderCash: khataWasoolOlderCashEff,
+      khataWasoolSameDayOnline: khataWasoolSameDayOnlineEff,
+      khataWasoolOlderOnline: khataWasoolOlderOnlineEff,
       todayCashOut: todayCashOut,
       savedCashOut: savedCashOut,
       onlineOut: onlineOut,
