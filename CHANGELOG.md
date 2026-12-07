@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.95] - 2026-12-07
+
+### Fixed
+
+- **"sign-in failed with 'client_secret is missing'".** The laptop Google sign-in never got past the token exchange: the app sent only the client ID, and this Google client requires a client secret at the token endpoint. The browser page saying "Signed in" only meant Google had issued a code. The app now sends the client secret — baked into the build the same way as the client ID — in both the sign-in exchange and the silent refresh, so a stored session can re-auth too. A build without the secret says so plainly instead of sending a request that cannot work. Plainly: v2.7.90's persistence fix was real, but it was not the blocker — the exchange was failing first. No totals, rows, or order changed.
+
 ## [2.7.94] - 2026-12-07
 
 ### Fixed

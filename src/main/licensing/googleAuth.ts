@@ -17,6 +17,11 @@
  *    "OAuth client ID" → Application type "Desktop app".
  *  - Bake the client ID into the build as VITE_GOOGLE_OAUTH_CLIENT_ID
  *    (or SSPOS_GOOGLE_OAUTH_CLIENT_ID env at runtime).
+ *  - Bake the client SECRET into the build as
+ *    VITE_GOOGLE_OAUTH_CLIENT_SECRET (or
+ *    SSPOS_GOOGLE_OAUTH_CLIENT_SECRET env at runtime). This Console
+ *    client requires client_secret at the token endpoint: without it
+ *    the exchange fails 400 "client_secret is missing" (v2.7.95).
  */
 
 import { BrowserWindow } from 'electron';
@@ -36,6 +41,11 @@ import {
   persistInteractiveSession,
   StoredSession,
 } from '../../core/googleSessionStore';
+import {
+  buildTokenExchangeBody,
+  buildTokenRefreshBody,
+  resolveGoogleClientSecret,
+} from '../../core/googleTokenRequest';
 
 const log = createLogger('licensing:google-auth');
 
@@ -108,15 +118,11 @@ function idTokenExpiry(idToken: string): number {
 
 async function exchangeCode(
   clientId: string,
+  clientSecret: string,
   code: string,
   redirectUri: string,
 ): Promise<{ idToken: string; refreshToken: string; accessToken?: string; accessTokenExpiresAt?: number; scope?: string }> {
-  const body = new URLSearchParams({
-    code,
-    client_id: clientId,
-    redirect_uri: redirectUri,
-    grant_type: 'authorization_code',
-  });
+  const body = buildTokenExchangeBody({ clientId, clientSecret, code, redirectUri });
   const res = await fetch(GOOGLE_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -159,13 +165,10 @@ export function driveScopeGranted(): boolean | null {
 
 async function refreshIdToken(
   clientId: string,
+  clientSecret: string,
   refreshToken: string,
 ): Promise<{ idToken: string; refreshToken: string; accessToken?: string; accessTokenExpiresAt?: number; scope?: string }> {
-  const body = new URLSearchParams({
-    client_id: clientId,
-    grant_type: 'refresh_token',
-    refresh_token: refreshToken,
-  });
+  const body = buildTokenRefreshBody({ clientId, clientSecret, refreshToken });
   const res = await fetch(GOOGLE_TOKEN_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -197,7 +200,10 @@ async function refreshIdToken(
  * future launches can re-auth silently. v2.7.90: when the session
  * cannot be persisted and verified (no refresh token, failed write,
  * read-back mismatch), this FAILS instead of reporting success for a
- * sign-in that sticks to nothing.
+ * sign-in that sticks to nothing. v2.7.95: the token exchange sends
+ * the OAuth client secret — without it Google answers 400
+ * "client_secret is missing" and the sign-in never gets past the
+ * exchange, however far the browser flow went.
  */
 export async function googleSignIn(): Promise<Result<GoogleSession>> {
   const clientId = resolveGoogleClientId();
@@ -205,6 +211,14 @@ export async function googleSignIn(): Promise<Result<GoogleSession>> {
     return err(
       new Error(
         'Google sign-in is not configured in this build (missing OAuth client ID). Contact support.',
+      ),
+    );
+  }
+  const clientSecret = resolveGoogleClientSecret();
+  if (!clientSecret) {
+    return err(
+      new Error(
+        'Google sign-in is not configured in this build (missing OAuth client secret). Contact support.',
       ),
     );
   }
@@ -266,7 +280,7 @@ export async function googleSignIn(): Promise<Result<GoogleSession>> {
 
     const redirectUri =
       (refs.server as unknown as { __redirectUri?: string } | null)?.__redirectUri ?? '';
-    const { idToken, refreshToken, accessToken, accessTokenExpiresAt } = await exchangeCode(clientId, code, redirectUri);
+    const { idToken, refreshToken, accessToken, accessTokenExpiresAt } = await exchangeCode(clientId, clientSecret, code, redirectUri);
     const email = decodeIdTokenEmail(idToken);
     if (!email) throw new Error('Google did not return an email address.');
 
@@ -313,11 +327,20 @@ export async function googleSignIn(): Promise<Result<GoogleSession>> {
 export async function googleSilentAuth(): Promise<GoogleSession | null> {
   const clientId = resolveGoogleClientId();
   if (!clientId) return null;
+  // v2.7.95: the refresh grant needs the client secret too — without
+  // it Google answers the same 400, so a stored session could never
+  // re-auth silently. A build without the secret stays signed out
+  // instead of sending a doomed request.
+  const clientSecret = resolveGoogleClientSecret();
+  if (!clientSecret) {
+    log.warn('google silent auth skipped (missing OAuth client secret)');
+    return null;
+  }
   const fingerprint = computeFingerprint();
   const stored = okOrNull(readSecureCache<StoredSession>(SESSION_CACHE, fingerprint));
   if (!stored?.refreshToken) return null;
   try {
-    const { idToken, refreshToken, accessToken, accessTokenExpiresAt } = await refreshIdToken(clientId, stored.refreshToken);
+    const { idToken, refreshToken, accessToken, accessTokenExpiresAt } = await refreshIdToken(clientId, clientSecret, stored.refreshToken);
     const email = decodeIdTokenEmail(idToken) ?? stored.email;
     writeSecureCache(SESSION_CACHE, fingerprint, {
       email,

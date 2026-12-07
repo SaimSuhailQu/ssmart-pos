@@ -80,6 +80,7 @@ jobs:
           VITE_FIREBASE_MEASUREMENT_ID=${{ secrets['VITE_FIREBASE_MEASUREMENT_ID'] }}
           VITE_WHATSAPP_PHONE_NUMBER_ID=${{ secrets['VITE_WHATSAPP_PHONE_NUMBER_ID'] }}
           VITE_GOOGLE_OAUTH_CLIENT_ID=${{ secrets['VITE_GOOGLE_OAUTH_CLIENT_ID'] }}
+          VITE_GOOGLE_OAUTH_CLIENT_SECRET=${{ secrets['VITE_GOOGLE_OAUTH_CLIENT_SECRET'] }}
           VITE_WHATSAPP_ACCESS_TOKEN=${{ secrets['VITE_WHATSAPP_ACCESS_TOKEN'] }}
           EOF
           echo "Environment configuration generated."
