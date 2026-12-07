@@ -180,7 +180,12 @@ export function initDb() {
       category TEXT NOT NULL,
       logged_by TEXT NOT NULL,
       timestamp DATETIME DEFAULT CURRENT_TIMESTAMP,
-      synced BOOLEAN DEFAULT 0
+      synced BOOLEAN DEFAULT 0,
+      -- v2.7.96: how the expense was paid ('Cash', 'Cash (Previous
+      -- Day)', 'Bank Transfer', ...). The desktop never stored a
+      -- method before — legacy rows read as 'Cash', exactly as the
+      -- phone's legacy rows do.
+      payment_method TEXT
     );
 
     CREATE TABLE IF NOT EXISTS purchase_orders (
@@ -277,7 +282,11 @@ export function initDb() {
       source_pool TEXT NOT NULL DEFAULT 'cash',
       amount REAL NOT NULL DEFAULT 0,
       note TEXT NOT NULL DEFAULT '',
-      timestamp TEXT NOT NULL DEFAULT ''
+      timestamp TEXT NOT NULL DEFAULT '',
+      -- v2.7.96: which cash the movement came out of ('today' /
+      -- 'saved'), recorded at entry time on the phone. NULL for
+      -- legacy movements — display only, never re-buckets.
+      cash_source TEXT
     );
 
     -- Closed-day refund outflows (Phase 2): when a bill sold on an
@@ -429,6 +438,28 @@ export function initDb() {
       db.exec("ALTER TABLE sales ADD COLUMN user_id INTEGER;");
     } catch (err) {
       console.error("Migration error adding user_id:", err);
+    }
+  }
+
+  // v2.7.96 migrations: the cash source on pool transfers (display
+  // only) and the payment method on expenses (the desktop never
+  // stored one — legacy rows read as 'Cash').
+  try {
+    db.prepare("SELECT cash_source FROM cash_movements LIMIT 1").get();
+  } catch (e) {
+    try {
+      db.exec("ALTER TABLE cash_movements ADD COLUMN cash_source TEXT;");
+    } catch (err) {
+      console.error("Migration error adding cash_source:", err);
+    }
+  }
+  try {
+    db.prepare("SELECT payment_method FROM expenses LIMIT 1").get();
+  } catch (e) {
+    try {
+      db.exec("ALTER TABLE expenses ADD COLUMN payment_method TEXT;");
+    } catch (err) {
+      console.error("Migration error adding payment_method to expenses:", err);
     }
   }
 
@@ -1181,13 +1212,16 @@ export function addCustomerLoanPayment(data: { customerId: number, amount: numbe
   return true;
 }
 
-export function addCustomerLoanEntry(data: { customerId: number, amount: number, notes?: string }) {
+export function addCustomerLoanEntry(data: { customerId: number, amount: number, notes?: string, paymentMethod?: string }) {
   const syncId = `khata_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
   const insertKhata = stmt('INSERT INTO customer_khata_entries (customer_id, type, amount, notes, payment_method, sync_id) VALUES (?, ?, ?, ?, ?, ?)');
   const updateBalance = stmt('UPDATE customers SET balance = balance + ? WHERE id = ?');
 
   const transaction = db.transaction(() => {
-    insertKhata.run(data.customerId, 'LOAN', data.amount, data.notes || 'Manual Credit / Loan Entry', 'Credit / Loan', syncId);
+    // v2.7.96: the Add Loan dialog passes the picked method ('Cash'
+    // or 'Cash (Previous Day)'); when nothing is passed the old
+    // 'Credit / Loan' default stands, exactly as before.
+    insertKhata.run(data.customerId, 'LOAN', data.amount, data.notes || 'Manual Credit / Loan Entry', data.paymentMethod || 'Credit / Loan', syncId);
     updateBalance.run(data.amount, data.customerId);
   });
 
@@ -2141,36 +2175,37 @@ export function getAllExpenses() {
   return db.prepare('SELECT * FROM expenses ORDER BY timestamp DESC').all();
 }
 
-export function addExpense(expense: { id?: number, amount: number, description: string, category: string, loggedBy: string, timestamp?: string }) {
+export function addExpense(expense: { id?: number, amount: number, description: string, category: string, loggedBy: string, timestamp?: string, paymentMethod?: string }) {
+  const method = expense.paymentMethod ?? 'Cash';
   if (expense.id && expense.timestamp) {
-    const insert = db.prepare('INSERT OR REPLACE INTO expenses (id, amount, description, category, logged_by, timestamp) VALUES (?, ?, ?, ?, ?, ?)');
-    const info = insert.run(expense.id, expense.amount, expense.description, expense.category, expense.loggedBy, expense.timestamp);
+    const insert = db.prepare('INSERT OR REPLACE INTO expenses (id, amount, description, category, logged_by, timestamp, payment_method) VALUES (?, ?, ?, ?, ?, ?, ?)');
+    const info = insert.run(expense.id, expense.amount, expense.description, expense.category, expense.loggedBy, expense.timestamp, method);
     return info.lastInsertRowid;
   } else if (expense.timestamp) {
-    const insert = db.prepare('INSERT INTO expenses (amount, description, category, logged_by, timestamp) VALUES (?, ?, ?, ?, ?)');
-    const info = insert.run(expense.amount, expense.description, expense.category, expense.loggedBy, expense.timestamp);
+    const insert = db.prepare('INSERT INTO expenses (amount, description, category, logged_by, timestamp, payment_method) VALUES (?, ?, ?, ?, ?, ?)');
+    const info = insert.run(expense.amount, expense.description, expense.category, expense.loggedBy, expense.timestamp, method);
     return info.lastInsertRowid;
   }
-  const insert = db.prepare('INSERT INTO expenses (amount, description, category, logged_by) VALUES (?, ?, ?, ?)');
-  const info = insert.run(expense.amount, expense.description, expense.category, expense.loggedBy);
+  const insert = db.prepare('INSERT INTO expenses (amount, description, category, logged_by, payment_method) VALUES (?, ?, ?, ?, ?)');
+  const info = insert.run(expense.amount, expense.description, expense.category, expense.loggedBy, method);
   return info.lastInsertRowid;
 }
 
-export function upsertExpense(expense: { id?: number, amount: number, description: string, category: string, loggedBy: string, timestamp?: string }) {
+export function upsertExpense(expense: { id?: number, amount: number, description: string, category: string, loggedBy: string, timestamp?: string, paymentMethod?: string }) {
   if (expense.id) {
     const existing = stmt('SELECT id FROM expenses WHERE id = ?').get(expense.id);
     if (existing) {
-      const update = stmt('UPDATE expenses SET amount = ?, description = ?, category = ?, logged_by = ?, timestamp = COALESCE(?, timestamp) WHERE id = ?');
-      update.run(expense.amount, expense.description, expense.category, expense.loggedBy, expense.timestamp || null, expense.id);
+      const update = stmt('UPDATE expenses SET amount = ?, description = ?, category = ?, logged_by = ?, timestamp = COALESCE(?, timestamp), payment_method = COALESCE(?, payment_method) WHERE id = ?');
+      update.run(expense.amount, expense.description, expense.category, expense.loggedBy, expense.timestamp || null, expense.paymentMethod ?? null, expense.id);
       return expense.id;
     }
   }
   return addExpense(expense);
 }
 
-export function updateExpense(id: number, expense: { amount: number, description: string, category: string, loggedBy: string }) {
-  const update = db.prepare('UPDATE expenses SET amount = ?, description = ?, category = ?, logged_by = ? WHERE id = ?');
-  const info = update.run(expense.amount, expense.description, expense.category, expense.loggedBy, id);
+export function updateExpense(id: number, expense: { amount: number, description: string, category: string, loggedBy: string, paymentMethod?: string }) {
+  const update = db.prepare('UPDATE expenses SET amount = ?, description = ?, category = ?, logged_by = ?, payment_method = COALESCE(?, payment_method) WHERE id = ?');
+  const info = update.run(expense.amount, expense.description, expense.category, expense.loggedBy, expense.paymentMethod ?? null, id);
   return info.changes > 0;
 }
 
@@ -2534,15 +2569,18 @@ export function upsertCloudCashMovement(cloudId: string, rec: Record<string, unk
   const amount = Number(rec.amount) || 0;
   if (amount <= 0) return false;
   const pool = typeof rec.source_pool === 'string' ? rec.source_pool : 'cash';
+  const rawSource = typeof rec.cash_source === 'string' ? rec.cash_source.trim().toLowerCase() : '';
+  const cashSource = rawSource === 'today' || rawSource === 'saved' ? rawSource : null;
   stmt(`
-    INSERT INTO cash_movements (id, kind, source_pool, amount, note, timestamp)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO cash_movements (id, kind, source_pool, amount, note, timestamp, cash_source)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(id) DO UPDATE SET
       kind = excluded.kind,
       source_pool = excluded.source_pool,
       amount = excluded.amount,
       note = excluded.note,
-      timestamp = excluded.timestamp
+      timestamp = excluded.timestamp,
+      cash_source = excluded.cash_source
   `).run(
     cloudId,
     kind,
@@ -2550,6 +2588,7 @@ export function upsertCloudCashMovement(cloudId: string, rec: Record<string, unk
     amount,
     typeof rec.note === 'string' ? rec.note : typeof rec.reason === 'string' ? rec.reason : '',
     typeof rec.timestamp === 'string' ? rec.timestamp : '',
+    cashSource,
   );
   return true;
 }
@@ -2615,10 +2654,11 @@ export function getDailyCashRows(fromDayKey?: string, toDayKey?: string) {
     db.prepare('SELECT amount, reason, timestamp FROM daily_cash_adjustments').all() as { amount: number; reason: string; timestamp: string }[]
   ).filter((a) => inRange(fromDayKey ?? '', a.timestamp));
   const movements = (
-    db.prepare('SELECT id, kind, source_pool, amount, note, timestamp FROM cash_movements').all() as { id: string; kind: string; source_pool: string; amount: number; note: string; timestamp: string }[]
+    db.prepare('SELECT id, kind, source_pool, amount, note, timestamp, cash_source FROM cash_movements').all() as { id: string; kind: string; source_pool: string; amount: number; note: string; timestamp: string; cash_source: string | null }[]
   ).filter((m) => inRange(fromDayKey ?? '', m.timestamp)).map((m): CashMovement | null => {
     const kind = tryParseCashMovementKind(m.kind);
     if (kind === null || m.amount <= 0) return null;
+    const rawSource = (m.cash_source ?? '').trim().toLowerCase();
     return {
       id: m.id,
       kind,
@@ -2626,6 +2666,7 @@ export function getDailyCashRows(fromDayKey?: string, toDayKey?: string) {
       amount: m.amount,
       note: m.note,
       timestamp: m.timestamp,
+      cashSource: rawSource === 'today' || rawSource === 'saved' ? rawSource : null,
     };
   }).filter((m): m is CashMovement => m !== null);
   const refunds = (

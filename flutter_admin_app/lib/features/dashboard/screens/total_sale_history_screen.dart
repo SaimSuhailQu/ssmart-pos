@@ -212,6 +212,25 @@ class TotalSaleHistoryScreen extends StatelessWidget {
                               color: GraphiteTheme.slate,
                             ),
                           ),
+                          // v2.7.96: the day's pool transfers — deposits,
+                          // withdrawals, owner draws — so no money
+                          // movement is missing from the card. Display
+                          // only; it never changes the figures above.
+                          if (row.totals
+                              .transfersLine(AppDateUtils.formatAmount)
+                              .isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              row.totals.transfersLine(
+                                AppDateUtils.formatAmount,
+                              ),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: GraphiteTheme.slate,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),

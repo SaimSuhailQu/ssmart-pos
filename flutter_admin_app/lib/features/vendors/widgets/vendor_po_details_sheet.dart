@@ -18,6 +18,7 @@ import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
+import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
 
 /// Full Vendor Purchase Order & Bill Details Sheet
 class VendorPODetailsSheet extends StatelessWidget {
@@ -236,11 +237,17 @@ class VendorPODetailsSheet extends StatelessWidget {
                         style: TextStyle(color: AppTheme.warningOrange, fontSize: 12, fontWeight: FontWeight.w600),
                       ),
                     ),
+                  // v2.7.96: the cash source is asked by the selector
+                  // below (Today's / Yesterday's cash) whenever the
+                  // method is cash — 'Cash (Previous Day)' is no longer
+                  // a chip of its own. Non-cash methods hide it.
                   Wrap(
                     spacing: 8,
                     runSpacing: 8,
-                    children: ['Cash', 'Cash (Previous Day)', 'Bank Transfer', 'JazzCash', 'EasyPaisa', 'Cheque'].map((method) {
-                      final isSelected = selectedMethod == method;
+                    children: ['Cash', 'Bank Transfer', 'JazzCash', 'EasyPaisa', 'Cheque'].map((method) {
+                      final isSelected = selectedMethod == method ||
+                          (method == 'Cash' &&
+                              isPreviousDayCashMethod(selectedMethod));
                       return ChoiceChip(
                         label: Text(displayPaymentMethod(method)),
                         selected: isSelected,
@@ -256,11 +263,18 @@ class VendorPODetailsSheet extends StatelessWidget {
                       );
                     }).toList(),
                   ),
+                  if (cashSourceForMethod(selectedMethod) != null)
+                    CashSourceSelector(
+                      value: cashSourceForMethod(selectedMethod)!,
+                      onChanged: (source) => setSheetState(
+                        () => selectedMethod = cashMethodForSource(source),
+                      ),
+                    ),
                   if (selectedMethod == 'Cash (Previous Day)')
                     const Padding(
                       padding: EdgeInsets.only(top: 8),
                       child: Text(
-                        "Paid from previous days' cash or after today's closing — deducts from Cash Pool, does not affect sales.",
+                        "Paid from previous days' cash or after today's closing — deducts from Cash Pool, not from today's drawer.",
                         style: TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                       ),
                     ),
@@ -479,6 +493,24 @@ class VendorPODetailsSheet extends StatelessWidget {
                                 ? null
                                 : selectedDate;
 
+                        // v2.7.96 pile guard: a yesterday's-cash payment
+                        // larger than the saved-cash pile warns instead
+                        // of silently driving the pile negative.
+                        if (isPreviousDayCashMethod(selectedMethod)) {
+                          final pile = await loadAvailableSavedCashPile(
+                            context.read<FirebaseService>(),
+                            selectedDate,
+                          );
+                          if (pile != null &&
+                              !await confirmSavedCashPile(
+                                context,
+                                amount: amount,
+                                pile: pile,
+                              )) {
+                            return;
+                          }
+                        }
+
                         Navigator.pop(ctx);
                         Navigator.pop(context); // Close details sheet
 
@@ -535,14 +567,17 @@ class VendorPODetailsSheet extends StatelessWidget {
     required String currentNotes,
     required int remainingMins,
     bool passwordGated = false,
+    DateTime? paymentDate,
   }) {
     final amountCtrl = TextEditingController(
       text: currentAmount > 0 ? currentAmount.toStringAsFixed(0) : '',
     );
     final noteCtrl = TextEditingController(text: currentNotes);
+    // v2.7.96: 'Cash (Previous Day)' is no longer a chip of its own —
+    // the selector below asks Today's / Yesterday's cash whenever the
+    // method is cash.
     const methods = [
       'Cash',
-      'Cash (Previous Day)',
       'Bank Transfer',
       'JazzCash',
       'EasyPaisa',
@@ -555,8 +590,11 @@ class VendorPODetailsSheet extends StatelessWidget {
         currentMethod.trim().toLowerCase() == 'cash (tomorrow)'
             ? 'Cash (Previous Day)'
             : currentMethod;
-    String selectedMethod =
-        methods.contains(normalizedMethod) ? normalizedMethod : methods.first;
+    String selectedMethod = methods.contains(normalizedMethod)
+        ? normalizedMethod
+        : isPreviousDayCashMethod(normalizedMethod)
+            ? 'Cash (Previous Day)'
+            : methods.first;
 
     showModalBottomSheet(
       context: context,
@@ -613,7 +651,9 @@ class VendorPODetailsSheet extends StatelessWidget {
                     spacing: 8,
                     runSpacing: 8,
                     children: methods.map((method) {
-                      final isSelected = selectedMethod == method;
+                      final isSelected = selectedMethod == method ||
+                          (method == 'Cash' &&
+                              isPreviousDayCashMethod(selectedMethod));
                       return ChoiceChip(
                         label: Text(displayPaymentMethod(method)),
                         selected: isSelected,
@@ -629,6 +669,13 @@ class VendorPODetailsSheet extends StatelessWidget {
                       );
                     }).toList(),
                   ),
+                  if (cashSourceForMethod(selectedMethod) != null)
+                    CashSourceSelector(
+                      value: cashSourceForMethod(selectedMethod)!,
+                      onChanged: (source) => setSheetState(
+                        () => selectedMethod = cashMethodForSource(source),
+                      ),
+                    ),
                   const SizedBox(height: 16),
                   TextField(
                     controller: noteCtrl,
@@ -657,6 +704,29 @@ class VendorPODetailsSheet extends StatelessWidget {
                             const SnackBar(content: Text('Please enter a valid payment amount')),
                           );
                           return;
+                        }
+                        // v2.7.96 pile guard: the loaded pile already
+                        // counts the old payment when it was saved cash,
+                        // so add it back before comparing with the new
+                        // amount.
+                        if (isPreviousDayCashMethod(selectedMethod)) {
+                          final pile = await loadAvailableSavedCashPile(
+                            context.read<FirebaseService>(),
+                            paymentDate ?? DateTime.now(),
+                          );
+                          if (pile != null) {
+                            final effectivePile = pile +
+                                (isPreviousDayCashMethod(currentMethod)
+                                    ? currentAmount
+                                    : 0);
+                            if (!await confirmSavedCashPile(
+                              context,
+                              amount: amount,
+                              pile: effectivePile,
+                            )) {
+                              return;
+                            }
+                          }
                         }
                         final confirm = await showDialog<bool>(
                           context: context,
@@ -2517,6 +2587,9 @@ class VendorPODetailsSheet extends StatelessWidget {
                                     currentNotes: notes,
                                     remainingMins: remainingMins,
                                     passwordGated: isOld,
+                                    paymentDate: DateTime.tryParse(
+                                      time.replaceAll(' ', 'T'),
+                                    ),
                                   );
                                 },
                                 child: Container(

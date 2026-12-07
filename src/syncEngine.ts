@@ -667,7 +667,10 @@ export async function syncExpensesToCloud(silent = false) {
         description: e.description,
         category: e.category,
         logged_by: e.logged_by,
-        timestamp: e.timestamp
+        timestamp: e.timestamp,
+        // v2.7.96: the payment method travels to the cloud so the
+        // phone's day model buckets the expense to the same source.
+        payment_method: e.payment_method ?? 'Cash',
       }),
       { deleteMissing: true }
     );
@@ -1253,6 +1256,9 @@ function ingestExpenses(raw: unknown) {
       category: typeof rec.category === 'string' ? rec.category : 'General',
       loggedBy: typeof rec.logged_by === 'string' ? rec.logged_by : 'Mobile Admin',
       timestamp: timestamp || undefined,
+      // v2.7.96: the phone's payment method, so the desktop day model
+      // buckets the expense to the same source. Absent = 'Cash'.
+      paymentMethod: typeof rec.payment_method === 'string' ? rec.payment_method : undefined,
     });
 
     if (hasValidId) localIdSet.add(expId);

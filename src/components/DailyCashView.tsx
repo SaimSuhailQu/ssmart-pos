@@ -9,6 +9,7 @@ import {
   monthLastDayKey,
   localDayKey,
   cashMovementDescription,
+  cashMovementSourceSuffix,
   movementCashDelta,
   movementOnlineDelta,
   displayPaymentMethod,
@@ -381,7 +382,9 @@ export const DailyCashView: React.FC = () => {
                       return (
                         <div key={m.id} className="flex items-center gap-3 py-2">
                           <div className="flex-1 min-w-0">
-                            <p className="text-sm font-semibold text-content-primary truncate">{cashMovementDescription(m)}</p>
+                            {/* v2.7.96: the recorded cash source, when the
+                                movement has one. */}
+                            <p className="text-sm font-semibold text-content-primary truncate">{cashMovementDescription(m)}{cashMovementSourceSuffix(m)}</p>
                             <p className="text-xs text-content-tertiary">{timeLabel(m.timestamp)}{m.note ? ` · ${m.note}` : ''}</p>
                           </div>
                           <div className="text-right shrink-0">

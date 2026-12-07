@@ -310,7 +310,7 @@ class CashDetailView extends StatelessWidget {
             rows: [
               for (final m in _isOnline ? _onlineMovements : _cashMovements)
                 (
-                  '${cashMovementDescription(m)}${m.note.isNotEmpty ? ' — ${m.note}' : ''} · ${cashFlowTimeLabel(m.timestamp)}',
+                  '${cashMovementDescription(m)}${m.cashSourceSuffix}${m.note.isNotEmpty ? ' — ${m.note}' : ''} · ${cashFlowTimeLabel(m.timestamp)}',
                   _isOnline
                       ? movementOnlineDelta(m)
                       : movementCashDelta(m),

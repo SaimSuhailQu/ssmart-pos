@@ -11,6 +11,7 @@ import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
+import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
 
 /// Full Customer Khata Statement & Details Modal Sheet.
 /// For a name-only quick ledger, [customer] is the synthetic row built
@@ -684,6 +685,22 @@ class _CustomerKhataDetailsSheetState
     final amountCtrl = TextEditingController(text: currentAmt > 0 ? currentAmt.toStringAsFixed(0) : '');
     final notesCtrl = TextEditingController(text: entry['notes']?.toString() ?? '');
     String paymentMethod = entry['payment_method']?.toString() ?? 'Cash';
+    // v2.7.96: a cash loan can change its source here too. A non-cash
+    // loan ('Credit / Loan' from the desktop, 'Khata (Udhaar)' goods)
+    // keeps no method UI and no method write — today's behaviour.
+    const loanMethods = [
+      'Cash',
+      'Bank Transfer',
+      'JazzCash / EasyPaisa',
+      'Card',
+    ];
+    final loanCashSource = cashSourceForMethod(paymentMethod);
+    final bool loanMethodEditable = !isPayment &&
+        (loanCashSource != null || loanMethods.contains(paymentMethod));
+    String loanMethod = loanCashSource != null
+        ? 'Cash'
+        : (loanMethods.contains(paymentMethod) ? paymentMethod : 'Cash');
+    CashSource cashSource = loanCashSource ?? CashSource.today;
 
     showModalBottomSheet(
       context: context,
@@ -750,11 +767,13 @@ class _CustomerKhataDetailsSheetState
                 ),
                 const SizedBox(height: AppTheme.spacingM),
 
-                if (isPayment) ...[
+                if (isPayment || loanMethodEditable) ...[
                   DropdownButtonFormField<String>(
-                    initialValue: ['Cash', 'Bank Transfer', 'JazzCash / EasyPaisa', 'Card'].contains(paymentMethod)
-                        ? paymentMethod
-                        : 'Cash',
+                    initialValue: isPayment
+                        ? (loanMethods.contains(paymentMethod)
+                            ? paymentMethod
+                            : 'Cash')
+                        : loanMethod,
                     dropdownColor: AppTheme.surfaceDark,
                     style: const TextStyle(color: GraphiteTheme.ink),
                     decoration: InputDecoration(
@@ -774,9 +793,25 @@ class _CustomerKhataDetailsSheetState
                       DropdownMenuItem(value: 'Card', child: Text('Card')),
                     ],
                     onChanged: (val) {
-                      if (val != null) setModalState(() => paymentMethod = val);
+                      if (val != null) {
+                        setModalState(() {
+                          if (isPayment) {
+                            paymentMethod = val;
+                          } else {
+                            loanMethod = val;
+                          }
+                        });
+                      }
                     },
                   ),
+                  // v2.7.96: a cash loan asks its source — today's cash
+                  // or yesterday's (saved) cash. Wasool never asks.
+                  if (!isPayment && loanMethod == 'Cash')
+                    CashSourceSelector(
+                      value: cashSource,
+                      onChanged: (source) =>
+                          setModalState(() => cashSource = source),
+                    ),
                   const SizedBox(height: AppTheme.spacingM),
                 ],
 
@@ -815,12 +850,46 @@ class _CustomerKhataDetailsSheetState
                     }
 
                     try {
+                      // v2.7.96: a loan edit can change its cash source;
+                      // the pile guard applies to the new saved amount
+                      // (the old amount is added back — it is already
+                      // counted in the loaded pile when it was saved).
+                      String? effectiveLoanMethod;
+                      if (loanMethodEditable) {
+                        effectiveLoanMethod = loanMethod == 'Cash'
+                            ? cashMethodForSource(cashSource)
+                            : loanMethod;
+                        if (isPreviousDayCashMethod(effectiveLoanMethod)) {
+                          final entryDay = DateTime.tryParse(
+                                (entry['timestamp']?.toString() ?? '')
+                                    .replaceAll(' ', 'T'),
+                              ) ??
+                              DateTime.now();
+                          final pile = await loadAvailableSavedCashPile(
+                            firebaseService,
+                            entryDay,
+                          );
+                          if (pile != null) {
+                            final effectivePile = pile +
+                                (isPreviousDayCashMethod(paymentMethod)
+                                    ? currentAmt
+                                    : 0);
+                            if (!await confirmSavedCashPile(
+                              context,
+                              amount: newAmt,
+                              pile: effectivePile,
+                            )) {
+                              return;
+                            }
+                          }
+                        }
+                      }
                       await firebaseService.updateKhataTransaction(
                         customerId: customerId,
                         entryKey: entryKey,
                         newAmount: newAmt,
                         notes: notesCtrl.text.trim().isNotEmpty ? notesCtrl.text.trim() : null,
-                        paymentMethod: isPayment ? paymentMethod : null,
+                        paymentMethod: isPayment ? paymentMethod : effectiveLoanMethod,
                       );
 
                       if (!ctx.mounted) return;

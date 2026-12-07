@@ -23,6 +23,7 @@ import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
+import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
 
 /// One picked line in the Khata Entry dialog's Items mode: either a
 /// catalog snapshot at add time (catalog price + stock cap) or a
@@ -1227,6 +1228,10 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
     // by bank/wallet adds no drawer cash, and a non-cash Udhaar is not
     // a cash loan out of the drawer.
     String paymentMethod = 'Cash';
+    // v2.7.96: the cash source for a MONEY loan — today's cash or
+    // yesterday's (saved) cash. Wasool never asks (it stays in today's
+    // cash-in); Items mode never asks (goods on credit, no cash moves).
+    CashSource cashSource = CashSource.today;
 
     // Items mode: goods given on credit without going through Make
     // Bill. The catalog stream is created here (not in build) so the
@@ -1448,6 +1453,15 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                     if (val != null) setModalState(() => paymentMethod = val);
                   },
                 ),
+                // v2.7.96: a cash loan asks its source — today's cash or
+                // yesterday's (saved) cash — before saving. Wasool
+                // never asks; non-cash methods hide the selector.
+                if (type == 'LOAN' && paymentMethod == 'Cash')
+                  CashSourceSelector(
+                    value: cashSource,
+                    onChanged: (source) =>
+                        setModalState(() => cashSource = source),
+                  ),
                 ],
                 if (entryMode == 'ITEMS') ...[
                   TextField(
@@ -1778,6 +1792,32 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                         return;
                       }
 
+                      // v2.7.96: a cash loan stores its source — today's
+                      // cash, or 'Cash (Previous Day)' for yesterday's.
+                      // Wasool keeps its picked method untouched.
+                      final effectiveMethod =
+                          type == 'LOAN' && paymentMethod == 'Cash'
+                              ? cashMethodForSource(cashSource)
+                              : paymentMethod;
+                      // v2.7.96 pile guard: a yesterday's-cash loan
+                      // larger than the saved-cash pile warns instead
+                      // of silently driving the pile negative.
+                      if (type == 'LOAN' &&
+                          isPreviousDayCashMethod(effectiveMethod)) {
+                        final pile = await loadAvailableSavedCashPile(
+                          context.read<FirebaseService>(),
+                          entryDate,
+                        );
+                        if (pile != null &&
+                            !await confirmSavedCashPile(
+                              context,
+                              amount: amount,
+                              pile: pile,
+                            )) {
+                          return;
+                        }
+                      }
+
                       Navigator.pop(ctx);
                       try {
                         await context.read<FirebaseService>().recordKhataTransaction(
@@ -1786,7 +1826,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           currentBalance: customer.balance,
                           amount: amount,
                           type: type,
-                          paymentMethod: paymentMethod,
+                          paymentMethod: effectiveMethod,
                           notes: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
                           entryDate: bookDate(),
                         );

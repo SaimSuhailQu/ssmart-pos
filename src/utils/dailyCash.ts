@@ -76,6 +76,12 @@ export interface CashMovement {
   amount: number;
   note: string;
   timestamp: string;
+  /** Which cash the movement came out of (v2.7.96): 'today' or
+   * 'saved', recorded at entry time on the phone. Null for movements
+   * recorded before v2.7.96 — legacy movements keep their pool
+   * booking and show no source label. Display only: the source never
+   * re-buckets a movement, so Dec 7 figures are unchanged either way. */
+  cashSource?: 'today' | 'saved' | null;
 }
 
 /** Parses a stored movement kind; null when unrecognised — the
@@ -110,6 +116,61 @@ export function cashMovementDescription(m: CashMovement): string {
   if (m.kind === 'deposit') return 'Cash → Online deposit';
   if (m.kind === 'withdrawal') return 'Online → Cash withdrawal';
   return m.sourcePool === 'online' ? 'Owner draw (online)' : 'Owner draw (cash)';
+}
+
+/** The pool-transfer list suffix (v2.7.96): " · Today's cash" /
+ * " · Yesterday's cash", empty for legacy movements with no source. */
+export function cashMovementSourceSuffix(m: CashMovement): string {
+  if (m.cashSource === 'today') return " · Today's cash";
+  if (m.cashSource === 'saved') return " · Yesterday's cash";
+  return '';
+}
+
+/** The stored payment method for a cash source (v2.7.96): today's
+ * cash is plain 'Cash'; yesterday's (saved) cash is the long-standing
+ * 'Cash (Previous Day)' method the day model already routes to
+ * savedCashOut. The stored method is the single source of truth — no
+ * new stored field for vendor payments, expenses or khata loans. */
+export function cashMethodForSource(source: 'today' | 'saved'): string {
+  return source === 'saved' ? 'Cash (Previous Day)' : 'Cash';
+}
+
+/** The cash source a stored method means: the saved method, or plain
+ * cash. Non-cash methods have no source (null). */
+export function cashSourceForMethod(
+  method: string,
+): 'today' | 'saved' | null {
+  if (isPreviousDayCashMethod(method)) return 'saved';
+  if (method.trim().toLowerCase() === 'cash') return 'today';
+  return null;
+}
+
+/** The saved-cash pile available to fund a yesterday's-cash payment
+ * on this day: the cash carried into the day, plus drawer corrections,
+ * plus the day's pool transfers (deposits and owner draws already
+ * taken out), minus the saved-cash outflows already recorded. A
+ * payment larger than this drives the pile negative — the entry
+ * dialogs warn instead of saving silently (v2.7.96 guard).
+ *
+ * Dec 7 proof: opening 9,694 + net corrections 6,386 + pool
+ * transfers −9,590 − saved out 2,000 = 4,490 available; the 6,000
+ * loan exceeds it by 1,510, so the pile would go to −1,510. */
+export function availableSavedCashPile(
+  summary: Pick<
+    DailyCashSummary,
+    | 'openingCash'
+    | 'adjustmentsIn'
+    | 'adjustmentsOut'
+    | 'movementCashNet'
+    | 'savedCashOut'
+  >,
+): number {
+  return (
+    summary.openingCash +
+    (summary.adjustmentsIn - summary.adjustmentsOut) +
+    summary.movementCashNet -
+    summary.savedCashOut
+  );
 }
 
 /** A refund outflow posted onto TODAY's ledger for a bill sold on an

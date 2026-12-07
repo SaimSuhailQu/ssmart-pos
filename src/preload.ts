@@ -57,7 +57,7 @@ contextBridge.exposeInMainWorld('api', {
   deleteCustomer: (id: number) => ipcRenderer.invoke('delete-customer', id),
   getCustomerKhata: (customerId: number) => ipcRenderer.invoke('get-customer-khata', customerId),
   addCustomerLoanPayment: (data: { customerId: number; amount: number; paymentMethod?: string; notes?: string }) => ipcRenderer.invoke('add-customer-loan-payment', data),
-  addCustomerLoanEntry: (data: { customerId: number; amount: number; notes?: string }) => ipcRenderer.invoke('add-customer-loan-entry', data),
+  addCustomerLoanEntry: (data: { customerId: number; amount: number; notes?: string; paymentMethod?: string }) => ipcRenderer.invoke('add-customer-loan-entry', data),
   updateCustomerKhataEntry: (data: { id: number; amount: number; notes?: string; paymentMethod?: string }) => ipcRenderer.invoke('update-customer-khata-entry', data),
   deleteCustomerKhataEntry: (id: number) => ipcRenderer.invoke('delete-customer-khata-entry', id),
   clearAllKhata: () => ipcRenderer.invoke('clear-all-khata'),
@@ -102,8 +102,8 @@ contextBridge.exposeInMainWorld('api', {
   getDailyCashData: (range?: { from: string; to: string }) => ipcRenderer.invoke('get-daily-cash-data', range),
   getDailyClosings: () => ipcRenderer.invoke('get-daily-closings'),
   getItemsToBring: () => ipcRenderer.invoke('get-items-to-bring'),
-  addExpense: (expense: { amount: number; description: string; category: string; loggedBy: string }) => ipcRenderer.invoke('add-expense', expense),
-  updateExpense: (id: number, expense: { amount: number; description: string; category: string; loggedBy: string }) => ipcRenderer.invoke('update-expense', id, expense),
+  addExpense: (expense: { amount: number; description: string; category: string; loggedBy: string; paymentMethod?: string }) => ipcRenderer.invoke('add-expense', expense),
+  updateExpense: (id: number, expense: { amount: number; description: string; category: string; loggedBy: string; paymentMethod?: string }) => ipcRenderer.invoke('update-expense', id, expense),
   deleteExpense: (id: number) => ipcRenderer.invoke('delete-expense', id),
 
   // User Management

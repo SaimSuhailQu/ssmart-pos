@@ -25,6 +25,10 @@ export interface Expense {
   logged_by: string;
   timestamp: string;
   synced: number;
+  /** v2.7.96: how the expense was paid ('Cash', 'Cash (Previous
+   * Day)', 'Bank Transfer', ...). Absent on legacy rows — reads as
+   * 'Cash', exactly like the phone's legacy rows. */
+  payment_method?: string | null;
 }
 
 export interface Product {
@@ -342,7 +346,7 @@ declare global {
       deleteCustomer: (id: number) => Promise<boolean>;
       getCustomerKhata: (customerId: number) => Promise<CustomerKhataEntry[]>;
       addCustomerLoanPayment: (data: { customerId: number; amount: number; paymentMethod?: string; notes?: string }) => Promise<boolean>;
-      addCustomerLoanEntry: (data: { customerId: number; amount: number; notes?: string }) => Promise<boolean>;
+      addCustomerLoanEntry: (data: { customerId: number; amount: number; notes?: string; paymentMethod?: string }) => Promise<boolean>;
       updateCustomerKhataEntry: (data: { id: number; amount: number; notes?: string; paymentMethod?: string }) => Promise<{ success: boolean; customerId: number }>;
       deleteCustomerKhataEntry: (id: number) => Promise<{ success: boolean; customerId: number; syncId?: string }>;
       clearAllKhata: () => Promise<{ success: boolean; message?: string; error?: string }>;
@@ -369,8 +373,8 @@ declare global {
       // Daily Records (view-only): phone-mirrored closings + items to bring.
       getDailyClosings: () => Promise<import('./db').DailyClosingRow[]>;
       getItemsToBring: () => Promise<import('./db').ItemToBringRow[]>;
-      addExpense: (expense: { amount: number; description: string; category: string; loggedBy: string }) => Promise<number>;
-      updateExpense: (id: number, expense: { amount: number; description: string; category: string; loggedBy: string }) => Promise<boolean>;
+      addExpense: (expense: { amount: number; description: string; category: string; loggedBy: string; paymentMethod?: string }) => Promise<number>;
+      updateExpense: (id: number, expense: { amount: number; description: string; category: string; loggedBy: string; paymentMethod?: string }) => Promise<boolean>;
       deleteExpense: (id: number) => Promise<boolean>;
       
       // User Management — getAllUsers never returns PIN material

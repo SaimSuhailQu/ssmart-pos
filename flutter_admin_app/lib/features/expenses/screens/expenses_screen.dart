@@ -17,6 +17,7 @@ import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/expense.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
+import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
 
 class ExpensesScreen extends StatefulWidget {
   const ExpensesScreen({super.key});
@@ -416,9 +417,11 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
     // saved / previous-day cash: it deducts from the Cash Pool and
     // never affects today's sale. Legacy rows carry no method and
     // read as Cash.
+    // v2.7.96: 'Cash (Previous Day)' is no longer an item of its own
+    // — the selector below asks Today's / Yesterday's cash whenever
+    // the method is cash.
     const methods = [
       'Cash',
-      'Cash (Previous Day)',
       'Bank Transfer',
       'JazzCash',
       'EasyPaisa',
@@ -433,9 +436,16 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
             ? 'Cash (Previous Day)'
             : expense.paymentMethod)
         : 'Cash';
-    var method = isEdit && methods.contains(storedMethod)
-        ? storedMethod
+    var method = isEdit
+        ? (isPreviousDayCashMethod(storedMethod)
+            ? 'Cash'
+            : (methods.contains(storedMethod) ? storedMethod : 'Cash'))
         : 'Cash';
+    // v2.7.96: the cash source, kept apart from the dropdown value so
+    // a saved-cash expense still opens on its saved source.
+    var cashSource = isEdit && isPreviousDayCashMethod(storedMethod)
+        ? CashSource.saved
+        : CashSource.today;
     // Today already has a saved Daily Closing: a new payout
     // defaults to the saved-cash source — never edit the closing.
     // Fail-open: a slow or failed load leaves the dialog as it was.
@@ -466,7 +476,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
               closed.contains(DateTime(now.year, now.month, now.day));
           if (snap.hasData && !defaultApplied) {
             defaultApplied = true;
-            if (!isEdit && todayClosed) method = 'Cash (Previous Day)';
+            if (!isEdit && todayClosed) cashSource = CashSource.saved;
           }
           return Shakable(
             controller: shakeCtrl,
@@ -536,6 +546,14 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                   if (value != null) setState(() => method = value);
                 },
               ),
+              // v2.7.96: a cash expense asks its source — today's cash
+              // or yesterday's (saved) cash — before saving. Non-cash
+              // methods hide the selector.
+              if (method == 'Cash')
+                CashSourceSelector(
+                  value: cashSource,
+                  onChanged: (source) => setState(() => cashSource = source),
+                ),
               if (todayClosed && !isEdit) ...[
                 const SizedBox(height: 8),
                 const Text(
@@ -547,18 +565,21 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                   ),
                 ),
               ],
-              if (method == 'Cash (Previous Day)')
+              if (method == 'Cash' && cashSource == CashSource.saved)
                 const Padding(
                   padding: EdgeInsets.only(top: 8),
                   child: Text(
-                    "Paid from previous days' cash or after today's closing — deducts from Cash Pool, does not affect sales.",
+                    "Paid from previous days' cash or after today's closing — deducts from Cash Pool, not from today's drawer.",
                     style: TextStyle(
                       color: AppTheme.textSecondary,
                       fontSize: 12,
                     ),
                   ),
                 ),
-              if (method == 'Cash' && todayClosed && !isEdit)
+              if (method == 'Cash' &&
+                  cashSource == CashSource.today &&
+                  todayClosed &&
+                  !isEdit)
                 const Padding(
                   padding: EdgeInsets.only(top: 8),
                   child: Text(
@@ -592,6 +613,44 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                         return;
                       }
 
+                      // v2.7.96: a cash expense stores its source.
+                      final effectiveMethod = method == 'Cash'
+                          ? cashMethodForSource(cashSource)
+                          : method;
+                      // v2.7.96 pile guard: a yesterday's-cash expense
+                      // larger than the saved-cash pile warns instead
+                      // of silently driving the pile negative. An edit
+                      // adds the old amount back — it is already
+                      // counted in the loaded pile when it was saved.
+                      if (isPreviousDayCashMethod(effectiveMethod)) {
+                        final expenseDay = isEdit
+                            ? DateTime.tryParse(
+                                  expense.timestamp.replaceAll(' ', 'T'),
+                                ) ??
+                                DateTime.now()
+                            : DateTime.now();
+                        final pile = await loadAvailableSavedCashPile(
+                          context.read<FirebaseService>(),
+                          expenseDay,
+                        );
+                        if (pile != null) {
+                          final effectivePile = pile +
+                              (isEdit &&
+                                      isPreviousDayCashMethod(
+                                        expense.paymentMethod,
+                                      )
+                                  ? expense.amount
+                                  : 0);
+                          if (!await confirmSavedCashPile(
+                            context,
+                            amount: amount,
+                            pile: effectivePile,
+                          )) {
+                            return;
+                          }
+                        }
+                      }
+
                       Navigator.pop(ctx);
                       final fb = context.read<FirebaseService>();
                       try {
@@ -604,7 +663,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                             amount: amount,
                             description: desc,
                             category: cat,
-                            paymentMethod: method,
+                            paymentMethod: effectiveMethod,
                           );
                         } else {
                           await fb.addExpense(
@@ -612,7 +671,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                             description: desc,
                             category: cat,
                             loggedBy: 'Mobile Admin',
-                            paymentMethod: method,
+                            paymentMethod: effectiveMethod,
                           );
                         }
                       } catch (e) {

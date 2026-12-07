@@ -2,8 +2,14 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Customer, CustomerKhataEntry } from '../types';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { toast } from '../state/toast';
-import { displayPaymentMethod } from '../utils/dailyCash';
+import { displayPaymentMethod, isPreviousDayCashMethod, localDayKey } from '../utils/dailyCash';
+import { CashSource, CashSourceSelector, cashMethodForSource, usePileGuard } from './CashSourceSelector';
 import { Search, Edit2, Trash2, Award, UserPlus, Phone, Mail, BookOpen, Send, History, ArrowUpRight, ArrowDownLeft, UserCheck, Clock } from 'lucide-react';
+
+/** The cash methods a loan entry can carry (v2.7.96): a loan stored
+ * under any other method ('Credit / Loan', 'Khata (Udhaar)') has no
+ * cash source to ask about and keeps no method UI on edit. */
+const LOAN_METHODS = ['Cash', 'Bank Transfer', 'JazzCash / EasyPaisa', 'Card'];
 
 export const CustomerManager: React.FC = () => {
   const [customers, setCustomers] = useState<Customer[]>([]);
@@ -19,13 +25,26 @@ export const CustomerManager: React.FC = () => {
   const [loanAmount, setLoanAmount] = useState('');
   const [loanNotes, setLoanNotes] = useState('');
   const [loanPayMethod, setLoanPayMethod] = useState('Cash');
+  // v2.7.96: the Add Loan modal asks the method + cash source — a
+  // cash loan comes out of today's cash or yesterday's (saved) cash.
+  // Wasool (the Pay modal above) never asks: it stays in today's
+  // cash-in. The default stays 'Credit / Loan' (goods on credit, no
+  // cash moves) — the modal's own placeholder is a goods loan; Cash
+  // is the explicit choice when money leaves the drawer.
+  const [loanMethod, setLoanMethod] = useState<string>('Credit / Loan');
+  const [loanCashSource, setLoanCashSource] = useState<CashSource>('today');
 
   // Khata Entry Edit (30-Minute Window)
   const [editingKhataEntry, setEditingKhataEntry] = useState<CustomerKhataEntry | null>(null);
   const [editKhataAmount, setEditKhataAmount] = useState('');
   const [editKhataNotes, setEditKhataNotes] = useState('');
   const [editKhataPaymentMethod, setEditKhataPaymentMethod] = useState('Cash');
+  // v2.7.96: the cash source for a LOAN edit (PAYMENT edits never ask).
+  const [editKhataCashSource, setEditKhataCashSource] = useState<CashSource>('today');
   const [editKhataError, setEditKhataError] = useState('');
+  // v2.7.96 pile guard (see usePileGuard): warns when a
+  // yesterday's-cash loan exceeds the saved-cash pile.
+  const { guard: guardPile, warningDialog: pileWarningDialog } = usePileGuard();
   const [pendingDeleteCustomerId, setPendingDeleteCustomerId] = useState<number | null>(null);
   const [clearAllKhataConfirmOpen, setClearAllKhataConfirmOpen] = useState(false);
   const [pendingDeleteKhataEntry, setPendingDeleteKhataEntry] = useState<CustomerKhataEntry | null>(null);
@@ -174,20 +193,37 @@ export const CustomerManager: React.FC = () => {
     if (!selectedCustomerForKhata) return;
     const amt = parseFloat(loanAmount);
     if (isNaN(amt) || amt <= 0) return;
+    // v2.7.96: a cash loan stores its source — today's cash, or
+    // 'Cash (Previous Day)' for yesterday's.
+    const effectiveMethod =
+      loanMethod === 'Cash' ? cashMethodForSource(loanCashSource) : loanMethod;
 
-    try {
-      await window.api.addCustomerLoanEntry({
-        customerId: selectedCustomerForKhata.id,
-        amount: amt,
-        notes: loanNotes.trim() || 'Manual Credit / Loan Taken'
-      });
-      setIsAddLoanModalOpen(false);
-      setLoanAmount('');
-      setLoanNotes('');
-      await loadCustomers();
-    } catch (err) {
-      console.error('Failed to add loan entry:', err);
+    const doSave = async () => {
+      try {
+        await window.api.addCustomerLoanEntry({
+          customerId: selectedCustomerForKhata.id,
+          amount: amt,
+          notes: loanNotes.trim() || 'Manual Credit / Loan Taken',
+          paymentMethod: effectiveMethod,
+        });
+        setIsAddLoanModalOpen(false);
+        setLoanAmount('');
+        setLoanNotes('');
+        setLoanMethod('Credit / Loan');
+        setLoanCashSource('today');
+        await loadCustomers();
+      } catch (err) {
+        console.error('Failed to add loan entry:', err);
+      }
+    };
+
+    // v2.7.96 pile guard: a yesterday's-cash loan larger than the
+    // saved-cash pile warns instead of silently driving the pile
+    // negative. Loans are stamped today.
+    if (isPreviousDayCashMethod(effectiveMethod)) {
+      if (!(await guardPile(amt, localDayKey(new Date()), () => { void doSave(); }))) return;
     }
+    await doSave();
   };
 
   const handleOpenEditKhata = (entry: CustomerKhataEntry) => {
@@ -200,7 +236,17 @@ export const CustomerManager: React.FC = () => {
     setEditingKhataEntry(entry);
     setEditKhataAmount(entry.amount.toString());
     setEditKhataNotes(entry.notes || '');
-    setEditKhataPaymentMethod(entry.payment_method || 'Cash');
+    // v2.7.96: a saved-cash loan opens on the Cash method + the
+    // Yesterday's source; a non-cash loan ('Credit / Loan') keeps its
+    // stored method with no method UI and no method write.
+    const stored = entry.payment_method || 'Cash';
+    if (entry.type === 'LOAN' && isPreviousDayCashMethod(stored)) {
+      setEditKhataPaymentMethod('Cash');
+      setEditKhataCashSource('saved');
+    } else {
+      setEditKhataPaymentMethod(stored);
+      setEditKhataCashSource('today');
+    }
     setEditKhataError('');
   };
 
@@ -214,20 +260,54 @@ export const CustomerManager: React.FC = () => {
       return;
     }
 
-    try {
-      await window.api.updateCustomerKhataEntry({
-        id: editingKhataEntry.id,
-        amount: amt,
-        notes: editKhataNotes.trim(),
-        paymentMethod: editingKhataEntry.type === 'PAYMENT' ? editKhataPaymentMethod : undefined
-      });
-      setEditingKhataEntry(null);
-      await loadCustomers();
-    } catch (err: unknown) {
-      console.error('Failed to update khata entry:', err);
-      const msg = err instanceof Error ? err.message : 'Failed to update entry';
-      setEditKhataError(msg);
+    // v2.7.96: a LOAN edit can change its cash source; a non-cash
+    // loan keeps no method write (today's behaviour). PAYMENT edits
+    // keep their picked method, unchanged.
+    const loanEditable =
+      editingKhataEntry.type === 'LOAN' &&
+      (isPreviousDayCashMethod(editingKhataEntry.payment_method) ||
+        LOAN_METHODS.includes(editingKhataEntry.payment_method || ''));
+    const effectiveMethod =
+      editingKhataEntry.type === 'PAYMENT'
+        ? editKhataPaymentMethod
+        : loanEditable
+          ? (editKhataPaymentMethod === 'Cash'
+            ? cashMethodForSource(editKhataCashSource)
+            : editKhataPaymentMethod)
+          : undefined;
+
+    const doSave = async () => {
+      try {
+        await window.api.updateCustomerKhataEntry({
+          id: editingKhataEntry.id,
+          amount: amt,
+          notes: editKhataNotes.trim(),
+          paymentMethod: effectiveMethod,
+        });
+        setEditingKhataEntry(null);
+        await loadCustomers();
+      } catch (err: unknown) {
+        console.error('Failed to update khata entry:', err);
+        const msg = err instanceof Error ? err.message : 'Failed to update entry';
+        setEditKhataError(msg);
+      }
+    };
+
+    // v2.7.96 pile guard: a yesterday's-cash loan larger than the
+    // saved-cash pile warns instead of silently driving the pile
+    // negative. An edit adds the old amount back — it is already
+    // counted in the loaded pile when it was saved.
+    if (effectiveMethod !== undefined && isPreviousDayCashMethod(effectiveMethod)) {
+      const parsedDay = new Date(editingKhataEntry.timestamp.replace(' ', 'T'));
+      const dayKey = Number.isNaN(parsedDay.getTime())
+        ? localDayKey(new Date())
+        : localDayKey(parsedDay);
+      const alreadyCounted = isPreviousDayCashMethod(editingKhataEntry.payment_method)
+        ? editingKhataEntry.amount
+        : 0;
+      if (!(await guardPile(amt, dayKey, () => { void doSave(); }, alreadyCounted))) return;
     }
+    await doSave();
   };
 
   const handleDeleteKhataEntry = async () => {
@@ -538,7 +618,7 @@ export const CustomerManager: React.FC = () => {
                   <ArrowDownLeft size={14} /> Pay / Wasool
                 </button>
                 <button
-                  onClick={() => { setLoanAmount(''); setLoanNotes(''); setIsAddLoanModalOpen(true); }}
+                  onClick={() => { setLoanAmount(''); setLoanNotes(''); setLoanMethod('Credit / Loan'); setLoanCashSource('today'); setIsAddLoanModalOpen(true); }}
                   className="px-3 py-2 bg-status-amber/20 hover:bg-status-amber/35 border border-status-amber/40 text-status-amber font-bold text-xs rounded-xl flex items-center gap-1 transition cursor-pointer active:scale-95"
                 >
                   <ArrowUpRight size={14} /> Add Loan
@@ -759,6 +839,29 @@ export const CustomerManager: React.FC = () => {
                 />
               </div>
 
+              {/* v2.7.96: a loan asks how it was given — cash (today's
+                  or yesterday's) or a non-cash method. The source
+                  decides whether the loan leaves today's drawer or
+                  the saved-cash pile. */}
+              <div>
+                <label className="text-xs font-bold text-gray-300 block mb-1">Given via</label>
+                <select
+                  value={loanMethod}
+                  onChange={e => setLoanMethod(e.target.value)}
+                  className="w-full px-4 py-2.5 glass-input rounded-xl text-xs font-bold"
+                >
+                  <option value="Cash" className="bg-canvas-subtle text-white">Cash</option>
+                  <option value="Bank Transfer" className="bg-canvas-subtle text-white">Bank Transfer / Online</option>
+                  <option value="JazzCash / EasyPaisa" className="bg-canvas-subtle text-white">JazzCash / EasyPaisa</option>
+                  <option value="Card" className="bg-canvas-subtle text-white">Card</option>
+                  <option value="Credit / Loan" className="bg-canvas-subtle text-white">Credit / Loan (no cash moves)</option>
+                </select>
+              </div>
+
+              {loanMethod === 'Cash' && (
+                <CashSourceSelector value={loanCashSource} onChange={setLoanCashSource} />
+              )}
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -831,6 +934,32 @@ export const CustomerManager: React.FC = () => {
                     <option value="Card" className="bg-canvas-subtle text-white">Card</option>
                   </select>
                 </div>
+              )}
+
+              {/* v2.7.96: a cash loan edit asks its source — today's
+                  cash or yesterday's (saved) cash. A non-cash loan
+                  ('Credit / Loan', 'Khata (Udhaar)') has no method UI
+                  and no method write, exactly as before. */}
+              {editingKhataEntry.type === 'LOAN' &&
+                (isPreviousDayCashMethod(editingKhataEntry.payment_method) ||
+                  LOAN_METHODS.includes(editingKhataEntry.payment_method || '')) && (
+                <div>
+                  <label className="text-xs font-bold text-gray-300 block mb-1">Payment Method</label>
+                  <select
+                    value={editKhataPaymentMethod}
+                    onChange={e => setEditKhataPaymentMethod(e.target.value)}
+                    className="w-full px-4 py-2.5 glass-input rounded-xl text-xs font-bold"
+                  >
+                    <option value="Cash" className="bg-canvas-subtle text-white">Cash</option>
+                    <option value="Bank Transfer" className="bg-canvas-subtle text-white">Bank Transfer / Online</option>
+                    <option value="JazzCash / EasyPaisa" className="bg-canvas-subtle text-white">JazzCash / EasyPaisa</option>
+                    <option value="Card" className="bg-canvas-subtle text-white">Card</option>
+                  </select>
+                </div>
+              )}
+
+              {editingKhataEntry.type === 'LOAN' && editKhataPaymentMethod === 'Cash' && (
+                <CashSourceSelector value={editKhataCashSource} onChange={setEditKhataCashSource} />
               )}
 
               <div>
@@ -967,6 +1096,8 @@ export const CustomerManager: React.FC = () => {
         }
         confirmLabel="Delete"
       />
+      {/* v2.7.96 pile guard for yesterday's-cash loans. */}
+      {pileWarningDialog}
     </div>
   );
 };

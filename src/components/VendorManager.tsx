@@ -2,7 +2,8 @@ import React, { useState, useEffect, useMemo } from 'react';
 import { Vendor, PurchaseOrder, Product, VendorPayment, VendorOrderEntry } from '../types';
 import { ConfirmDialog } from './ui/ConfirmDialog';
 import { toast } from '../state/toast';
-import { displayPaymentMethod } from '../utils/dailyCash';
+import { displayPaymentMethod, isPreviousDayCashMethod, localDayKey } from '../utils/dailyCash';
+import { CashSource, CashSourceSelector, cashMethodForSource, usePileGuard } from './CashSourceSelector';
 import { buildCostGuardOffer, isMarginEroded } from '../utils/costGuard';
 import { Search, Plus, Edit2, Trash2, Truck, FileText, CheckCircle, Calendar, Package, ArrowLeft, PlusCircle, CreditCard, History, Clock, FileSpreadsheet, Eye, Send, Upload, Image as ImageIcon, Printer, ZoomIn, ZoomOut, RotateCw, Download, X, Paperclip } from 'lucide-react';
 
@@ -57,6 +58,13 @@ export const VendorManager: React.FC = () => {
   const [payAmount, setPayAmount] = useState<string>('');
   const [payMethod, setPayMethod] = useState<string>('Cash');
   const [payNotes, setPayNotes] = useState<string>('');
+  // v2.7.96: the cash source for a cash vendor payment — today's cash
+  // or yesterday's (saved) cash. The stored method carries it
+  // ('Cash' vs 'Cash (Previous Day)').
+  const [payCashSource, setPayCashSource] = useState<CashSource>('today');
+  // v2.7.96 pile guard (see usePileGuard): warns when a
+  // yesterday's-cash payment exceeds the saved-cash pile.
+  const { guard: guardPile, warningDialog: pileWarningDialog } = usePileGuard();
 
   // Status/Error notifications
   const [error, setError] = useState<string | null>(null);
@@ -179,6 +187,7 @@ export const VendorManager: React.FC = () => {
     const remaining = Math.max(0, po.total_cost - (po.paid_amount || 0));
     setPayAmount(remaining > 0 ? remaining.toString() : '');
     setPayMethod('Cash');
+    setPayCashSource('today');
     setPayNotes('');
     setPayReceiptImage('');
     setEditingPayment(null);
@@ -203,14 +212,14 @@ export const VendorManager: React.FC = () => {
     const po = purchaseOrders.find(p => p.id === pay.po_id) || null;
     setSelectedPOForPayment(po);
     setPayAmount(pay.amount.toString());
-    setPayMethod(
-      // Old stored value 'Cash (Tomorrow)' opens as the renamed method, so
-      // editing an old record upgrades its stored label on save — no
-      // migration, and the method is never silently reset to Cash.
-      (pay.payment_method || 'Cash').trim().toLowerCase() === 'cash (tomorrow)'
-        ? 'Cash (Previous Day)'
-        : pay.payment_method || 'Cash',
-    );
+    // v2.7.96: a saved-cash payment opens on the Cash method + the
+    // Yesterday's source on the selector; the stored method is
+    // rebuilt from both at save time.
+    const storedMethod = (pay.payment_method || 'Cash').trim().toLowerCase() === 'cash (tomorrow)'
+      ? 'Cash (Previous Day)'
+      : pay.payment_method || 'Cash';
+    setPayMethod(isPreviousDayCashMethod(storedMethod) ? 'Cash' : storedMethod);
+    setPayCashSource(isPreviousDayCashMethod(storedMethod) ? 'saved' : 'today');
     setPayNotes(pay.notes || '');
     setPayReceiptImage(pay.receipt_url || '');
     setIsPaymentModalOpen(true);
@@ -243,43 +252,68 @@ export const VendorManager: React.FC = () => {
       setError('Please enter a valid payment amount.');
       return;
     }
+    // v2.7.96: a cash payment stores its source — today's cash, or
+    // 'Cash (Previous Day)' for yesterday's.
+    const effectiveMethod =
+      payMethod === 'Cash' ? cashMethodForSource(payCashSource) : payMethod;
 
-    try {
-      if (editingPayment) {
-        await window.api.updateVendorPayment(editingPayment.id, {
-          amount,
-          paymentMethod: payMethod,
-          notes: payNotes.trim(),
-          receiptUrl: payReceiptImage || undefined
-        });
-        setSuccess(`Updated payment #${editingPayment.id} to Rs. ${amount.toLocaleString()}`);
-      } else {
-        if (!selectedPOForPayment) return;
-        await window.api.addVendorPayment({
-          poId: selectedPOForPayment.id,
-          vendorId: selectedPOForPayment.vendor_id,
-          amount,
-          paymentMethod: payMethod,
-          notes: payNotes.trim(),
-          receiptUrl: payReceiptImage || undefined
-        });
-        setSuccess(`Recorded payment of Rs. ${amount.toLocaleString()} for PO #${selectedPOForPayment.id}`);
-      }
+    const doSave = async () => {
+      try {
+        if (editingPayment) {
+          await window.api.updateVendorPayment(editingPayment.id, {
+            amount,
+            paymentMethod: effectiveMethod,
+            notes: payNotes.trim(),
+            receiptUrl: payReceiptImage || undefined
+          });
+          setSuccess(`Updated payment #${editingPayment.id} to Rs. ${amount.toLocaleString()}`);
+        } else {
+          if (!selectedPOForPayment) return;
+          await window.api.addVendorPayment({
+            poId: selectedPOForPayment.id,
+            vendorId: selectedPOForPayment.vendor_id,
+            amount,
+            paymentMethod: effectiveMethod,
+            notes: payNotes.trim(),
+            receiptUrl: payReceiptImage || undefined
+          });
+          setSuccess(`Recorded payment of Rs. ${amount.toLocaleString()} for PO #${selectedPOForPayment.id}`);
+        }
 
-      setIsPaymentModalOpen(false);
-      setEditingPayment(null);
-      setPayReceiptImage('');
-      await loadPurchaseOrders();
-      await loadPayments();
-      if (selectedPOForDetails) {
-        const refreshed = await window.api.getAllPurchaseOrders();
-        const updatedPO = refreshed.find(p => p.id === selectedPOForDetails.id);
-        if (updatedPO) setSelectedPOForDetails(updatedPO);
+        setIsPaymentModalOpen(false);
+        setEditingPayment(null);
+        setPayReceiptImage('');
+        await loadPurchaseOrders();
+        await loadPayments();
+        if (selectedPOForDetails) {
+          const refreshed = await window.api.getAllPurchaseOrders();
+          const updatedPO = refreshed.find(p => p.id === selectedPOForDetails.id);
+          if (updatedPO) setSelectedPOForDetails(updatedPO);
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Failed to record vendor payment.';
+        setError(msg);
       }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to record vendor payment.';
-      setError(msg);
+    };
+
+    // v2.7.96 pile guard: a yesterday's-cash payment larger than the
+    // saved-cash pile warns instead of silently driving the pile
+    // negative. An edit adds the old amount back — it is already
+    // counted in the loaded pile when it was saved.
+    if (isPreviousDayCashMethod(effectiveMethod)) {
+      const parsedDay = editingPayment
+        ? new Date(editingPayment.timestamp.replace(' ', 'T'))
+        : new Date();
+      const dayKey = Number.isNaN(parsedDay.getTime())
+        ? localDayKey(new Date())
+        : localDayKey(parsedDay);
+      const alreadyCounted =
+        editingPayment && isPreviousDayCashMethod(editingPayment.payment_method)
+          ? editingPayment.amount
+          : 0;
+      if (!(await guardPile(amount, dayKey, () => { void doSave(); }, alreadyCounted))) return;
     }
+    await doSave();
   };
 
   const handleOpenEditOrderEntryModal = (entry: VendorOrderEntry) => {
@@ -1576,19 +1610,27 @@ export const VendorManager: React.FC = () => {
                   className="w-full px-4 py-3 glass-input rounded-xl text-white font-bold text-sm bg-canvas-card"
                 >
                   <option value="Cash" className="bg-canvas-card text-white">Cash — today's sale cash</option>
-                  <option value="Cash (Previous Day)" className="bg-canvas-card text-white">Cash (Previous Day) — counts on the previous day</option>
                   <option value="Bank Transfer" className="bg-canvas-card text-white">Bank Transfer / Online</option>
                   <option value="Cheque" className="bg-canvas-card text-white">Cheque</option>
                   <option value="JazzCash / EasyPaisa" className="bg-canvas-card text-white">JazzCash / EasyPaisa</option>
                 </select>
                 <p className="text-[11px] text-gray-400 mt-1.5">
-                  {payMethod === 'Cash (Previous Day)'
-                    ? "Cash from the previous day: entered today, it counts on yesterday's Daily Cash."
-                    : payMethod === 'Cash'
-                      ? "Paid from today's sale cash: today's Daily Cash is reduced at once."
-                      : 'Online / bank / wallet payments never touch the drawer.'}
+                  {payMethod === 'Cash'
+                    ? (payCashSource === 'saved'
+                      ? "Cash from previous days: deducts from the Cash Pool on the entry date — it never shifts into day−1."
+                      : "Paid from today's sale cash: today's Daily Cash is reduced at once.")
+                    : 'Online / bank / wallet payments never touch the drawer.'}
                 </p>
               </div>
+
+              {/* v2.7.96: a cash vendor payment asks its source —
+                  today's cash or yesterday's (saved) cash — before
+                  saving. Non-cash methods hide the selector. */}
+              {payMethod === 'Cash' && (
+                <div>
+                  <CashSourceSelector value={payCashSource} onChange={setPayCashSource} />
+                </div>
+              )}
 
               <div>
                 <label className="text-xs font-bold text-gray-300 uppercase tracking-wider block mb-1.5">
@@ -2419,6 +2461,8 @@ export const VendorManager: React.FC = () => {
         message="Are you sure you want to delete this purchase order record? All associated payment ledgers and order entries will also be removed."
         confirmLabel="Delete"
       />
+      {/* v2.7.96 pile guard for yesterday's-cash payments. */}
+      {pileWarningDialog}
     </div>
   );
 };

@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Expense } from '../types';
 import { ConfirmDialog } from './ui/ConfirmDialog';
+import { isPreviousDayCashMethod, localDayKey } from '../utils/dailyCash';
+import { CashSource, CashSourceSelector, cashMethodForSource, usePileGuard } from './CashSourceSelector';
 import { DollarSign, Receipt, Calendar, User, PlusCircle, Trash2, Edit2, Search, Filter, Sparkles, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 interface ExpenseManagerProps {
@@ -16,11 +18,29 @@ const CATEGORIES = [
   'Others'
 ];
 
+// v2.7.96: the paid-via methods, mirroring the phone expenses dialog.
+const EXPENSE_METHODS = [
+  'Cash',
+  'Bank Transfer',
+  'JazzCash',
+  'EasyPaisa',
+  'Card',
+  'Cheque',
+];
+
 export const ExpenseManager: React.FC<ExpenseManagerProps> = ({ currentUser }) => {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [amount, setAmount] = useState('');
   const [description, setDescription] = useState('');
   const [category, setCategory] = useState(CATEGORIES[0]);
+  // v2.7.96: the desktop never stored a payment method for expenses
+  // — every expense read as Cash. The form now asks Paid via + the
+  // cash source (today's / yesterday's cash), like the phone dialog.
+  const [method, setMethod] = useState<string>('Cash');
+  const [cashSource, setCashSource] = useState<CashSource>('today');
+  // v2.7.96 pile guard (see usePileGuard): warns when a
+  // yesterday's-cash expense exceeds the saved-cash pile.
+  const { guard: guardPile, warningDialog: pileWarningDialog } = usePileGuard();
   
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null);
   
@@ -49,6 +69,18 @@ export const ExpenseManager: React.FC<ExpenseManagerProps> = ({ currentUser }) =
     setAmount(exp.amount.toString());
     setDescription(exp.description);
     setCategory(exp.category);
+    // v2.7.96: a saved-cash expense opens on the Cash method + the
+    // Yesterday's source; legacy rows (no method) open on Cash. An
+    // unknown stored method is kept verbatim (the select gains an
+    // extra option for it) so editing never silently reclassifies it.
+    const stored = (exp.payment_method || 'Cash').trim();
+    if (isPreviousDayCashMethod(stored)) {
+      setMethod('Cash');
+      setCashSource('saved');
+    } else {
+      setMethod(stored);
+      setCashSource('today');
+    }
     setError(null);
     setSuccess(null);
   };
@@ -58,6 +90,8 @@ export const ExpenseManager: React.FC<ExpenseManagerProps> = ({ currentUser }) =
     setAmount('');
     setDescription('');
     setCategory(CATEGORIES[0]);
+    setMethod('Cash');
+    setCashSource('today');
     setError(null);
   };
 
@@ -78,41 +112,70 @@ export const ExpenseManager: React.FC<ExpenseManagerProps> = ({ currentUser }) =
     }
 
     const loggedBy = editingExpense ? editingExpense.logged_by : (currentUser?.name || 'System Cashier');
+    // v2.7.96: a cash expense stores its source — today's cash, or
+    // 'Cash (Previous Day)' for yesterday's.
+    const effectiveMethod =
+      method === 'Cash' ? cashMethodForSource(cashSource) : method;
 
-    try {
-      if (editingExpense) {
-        const successVal = await window.api.updateExpense(editingExpense.id, {
-          amount: expenseAmount,
-          description: description.trim(),
-          category,
-          loggedBy
-        });
+    const doSave = async () => {
+      try {
+        if (editingExpense) {
+          const successVal = await window.api.updateExpense(editingExpense.id, {
+            amount: expenseAmount,
+            description: description.trim(),
+            category,
+            loggedBy,
+            paymentMethod: effectiveMethod,
+          });
 
-        if (successVal) {
-          setSuccess(`Expense #${editingExpense.id} updated successfully!`);
-          handleCancelEdit();
-          await loadExpenses();
+          if (successVal) {
+            setSuccess(`Expense #${editingExpense.id} updated successfully!`);
+            handleCancelEdit();
+            await loadExpenses();
+          }
+        } else {
+          const res = await window.api.addExpense({
+            amount: expenseAmount,
+            description: description.trim(),
+            category,
+            loggedBy,
+            paymentMethod: effectiveMethod,
+          });
+
+          if (res) {
+            setSuccess(`Rs. ${expenseAmount.toFixed(2)} logged successfully under "${category}"`);
+            setAmount('');
+            setDescription('');
+            setCategory(CATEGORIES[0]);
+            setMethod('Cash');
+            setCashSource('today');
+            await loadExpenses();
+          }
         }
-      } else {
-        const res = await window.api.addExpense({
-          amount: expenseAmount,
-          description: description.trim(),
-          category,
-          loggedBy
-        });
-
-        if (res) {
-          setSuccess(`Rs. ${expenseAmount.toFixed(2)} logged successfully under "${category}"`);
-          setAmount('');
-          setDescription('');
-          setCategory(CATEGORIES[0]);
-          await loadExpenses();
-        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Failed to record expense.';
+        setError(msg);
       }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to record expense.';
-      setError(msg);
+    };
+
+    // v2.7.96 pile guard: a yesterday's-cash expense larger than the
+    // saved-cash pile warns instead of silently driving the pile
+    // negative. An edit adds the old amount back — it is already
+    // counted in the loaded pile when it was saved.
+    if (isPreviousDayCashMethod(effectiveMethod)) {
+      const parsedDay = editingExpense
+        ? new Date(editingExpense.timestamp.replace(' ', 'T'))
+        : new Date();
+      const dayKey = Number.isNaN(parsedDay.getTime())
+        ? localDayKey(new Date())
+        : localDayKey(parsedDay);
+      const alreadyCounted =
+        editingExpense && isPreviousDayCashMethod(editingExpense.payment_method)
+          ? editingExpense.amount
+          : 0;
+      if (!(await guardPile(expenseAmount, dayKey, () => { void doSave(); }, alreadyCounted))) return;
     }
+    await doSave();
   };
 
   const handleDelete = async () => {
@@ -320,6 +383,40 @@ export const ExpenseManager: React.FC<ExpenseManagerProps> = ({ currentUser }) =
                 />
               </div>
 
+              {/* v2.7.96: Paid via + cash source — a cash expense asks
+                  whether it came out of today's cash or yesterday's
+                  (saved) cash. Non-cash methods hide the selector. */}
+              <div>
+                <label className="text-[10px] font-bold text-gray-400 uppercase tracking-widest block mb-1.5">Paid via</label>
+                <select
+                  value={method}
+                  onChange={e => setMethod(e.target.value)}
+                  className="w-full glass-input block p-2.5 text-xs font-semibold"
+                >
+                  {EXPENSE_METHODS.map(m => (
+                    <option key={m} value={m} className="bg-canvas-subtle text-white font-semibold">
+                      {m}
+                    </option>
+                  ))}
+                  {!EXPENSE_METHODS.includes(method) && (
+                    <option value={method} className="bg-canvas-subtle text-white font-semibold">
+                      {method}
+                    </option>
+                  )}
+                </select>
+                <p className="text-[11px] text-gray-400 mt-1.5">
+                  {method === 'Cash'
+                    ? (cashSource === 'saved'
+                      ? "Paid from previous days' cash — deducts from the Cash Pool, not from today's drawer."
+                      : "Paid from today's sale cash: today's Daily Cash is reduced at once.")
+                    : 'Online / bank / wallet payments never touch the drawer.'}
+                </p>
+              </div>
+
+              {method === 'Cash' && (
+                <CashSourceSelector value={cashSource} onChange={setCashSource} />
+              )}
+
               <div className="pt-1 flex gap-2">
                 {editingExpense && (
                   <button
@@ -502,6 +599,8 @@ export const ExpenseManager: React.FC<ExpenseManagerProps> = ({ currentUser }) =
         }
         confirmLabel="Delete"
       />
+      {/* v2.7.96 pile guard for yesterday's-cash expenses. */}
+      {pileWarningDialog}
     </div>
   );
 };

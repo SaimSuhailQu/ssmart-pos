@@ -10,6 +10,7 @@ import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/widgets/loading_indicator.dart';
+import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
 
 /// Daily Cash (drawer) page.
 ///
@@ -680,7 +681,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            cashMovementDescription(m),
+                            '${cashMovementDescription(m)}${m.cashSourceSuffix}',
                             style: const TextStyle(
                               color: GraphiteTheme.platinumLight,
                               fontSize: 13,
@@ -1187,6 +1188,13 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
     final noteCtrl = TextEditingController();
     var kind = CashMovementKind.deposit;
     var sourcePool = 'cash';
+    // v2.7.96: the cash source for movements that take cash out of
+    // the drawer — deposits and cash owner draws. A withdrawal brings
+    // cash IN and an online draw touches no cash, so neither asks.
+    var cashSource = CashSource.today;
+    bool asksCashSource() =>
+        kind == CashMovementKind.deposit ||
+        (kind == CashMovementKind.ownerDraw && sourcePool == 'cash');
 
     String effectText(double amount) {
       final money = _money(amount);
@@ -1307,6 +1315,16 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                     prefixIcon: Icon(CupertinoIcons.money_dollar),
                   ),
                 ),
+                // v2.7.96: deposits and cash owner draws ask which cash
+                // they came out of — today's cash or yesterday's (saved)
+                // cash. Recorded with the movement; the pool booking is
+                // unchanged either way.
+                if (asksCashSource())
+                  CashSourceSelector(
+                    value: cashSource,
+                    onChanged: (source) =>
+                        setSheetState(() => cashSource = source),
+                  ),
                 const SizedBox(height: 12),
                 TextField(
                   controller: noteCtrl,
@@ -1349,6 +1367,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                           title: const Text('Save this movement?'),
                           content: Text(
                             '${effectText(amount)}\n\n'
+                            '${asksCashSource() ? 'Cash source: ${cashSource == CashSource.saved ? "Yesterday\'s (saved) cash" : "Today\'s cash"}\n\n' : ''}'
                             'Date: ${_dateLabel(_selectedDate)}'
                             '${note.isNotEmpty ? '\nNote: $note' : ''}\n\n'
                             'Total Sale is not changed by a transfer or an owner draw.',
@@ -1381,6 +1400,11 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                               sourcePool: sourcePool,
                               amount: amount,
                               note: note,
+                              // v2.7.96: recorded, display only — the
+                              // pool booking is unchanged either way.
+                              cashSource: asksCashSource()
+                                  ? cashSource.name
+                                  : null,
                             );
                         if (ctx.mounted) Navigator.pop(ctx, true);
                       } catch (e) {

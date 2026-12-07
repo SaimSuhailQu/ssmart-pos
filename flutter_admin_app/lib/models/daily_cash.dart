@@ -278,6 +278,14 @@ class CashMovement {
   final String note;
   final String timestamp;
 
+  /// Which cash the movement came out of (v2.7.96): 'today' or
+  /// 'saved', recorded at entry time by the pool-transfer sheet.
+  /// Null for movements recorded before v2.7.96 — legacy movements
+  /// keep their pool booking and show no source label. The source is
+  /// display only: it never re-buckets a movement (pool booking
+  /// preserved), so Dec 7 figures are unchanged either way.
+  final String? cashSource;
+
   const CashMovement({
     required this.id,
     required this.kind,
@@ -285,6 +293,7 @@ class CashMovement {
     required this.amount,
     required this.note,
     required this.timestamp,
+    this.cashSource,
   });
 
   /// Null when the stored kind is unrecognised, the amount is not
@@ -309,6 +318,9 @@ class CashMovement {
             'cash')
         .trim()
         .toLowerCase();
+    final rawSource = json['cash_source']?.toString().trim().toLowerCase();
+    final cashSource =
+        rawSource == 'today' || rawSource == 'saved' ? rawSource : null;
     return CashMovement(
       id: id,
       kind: kind,
@@ -316,10 +328,19 @@ class CashMovement {
       amount: amount,
       note: json['note']?.toString() ?? json['reason']?.toString() ?? '',
       timestamp: timestamp,
+      cashSource: cashSource,
     );
   }
 
   DateTime? get day => cashFlowDay(timestamp);
+
+  /// The pool-transfer list suffix: "· Today's cash" /
+  /// "· Yesterday's cash", empty for legacy movements with no source.
+  String get cashSourceSuffix => switch (cashSource) {
+        'today' => " · Today's cash",
+        'saved' => " · Yesterday's cash",
+        _ => '',
+      };
 }
 
 /// Signed Cash Pool delta of a movement: negative when cash leaves
@@ -2358,7 +2379,10 @@ double saleLinkedUdhaarForDay({
 ///   paid from TODAY's cash drawer. Only Today's-Cash expenses
 ///   count here.
 /// - [savedCashOut]: paid from previous-day/saved cash. Deducts
-///   from the Cash Pool on its entry date; never affects totalSale.
+///   from the Cash Pool on its entry date; never shifts into day−1.
+///   It stays out of the till check, so the day's inferred unbilled
+///   sales are lower than if the same outflow were today's cash —
+///   the source choice DOES move totalSale (v2.7.96 correction).
 /// - [onlineOut]: online vendor payments + online expenses +
 ///   online udhaar out.
 /// - [closingCash]: TODAY's cash take left in the drawer at

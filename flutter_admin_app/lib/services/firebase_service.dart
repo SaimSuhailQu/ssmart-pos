@@ -1689,6 +1689,10 @@ class FirebaseService {
     required String sourcePool,
     required double amount,
     required String note,
+    // v2.7.96: which cash the movement came out of ('today' or
+    // 'saved'), recorded at entry time. Display only — the pool
+    // booking is unchanged — so null for legacy callers.
+    String? cashSource,
   }) async {
     final at = DateTime(day.year, day.month, day.day, 12);
     await _database.ref(FirebasePaths.cashMovements).push().set({
@@ -1698,6 +1702,7 @@ class FirebaseService {
       'note': note,
       'timestamp': at.toIso8601String(),
       'logged_by': 'Mobile Admin',
+      if (cashSource != null) 'cash_source': cashSource,
     });
   }
 
@@ -2240,6 +2245,7 @@ class FirebaseService {
     List<PurchaseOrderModel>? orders;
     List<KhataCashEntry>? khata;
     List<DailyClosingModel>? closings;
+    List<CashMovement>? movements;
     var started = false;
     final subscriptions = <StreamSubscription>[];
 
@@ -2248,6 +2254,7 @@ class FirebaseService {
           orders == null ||
           khata == null ||
           closings == null ||
+          movements == null ||
           controller.isClosed) {
         return;
       }
@@ -2257,6 +2264,7 @@ class FirebaseService {
           orders: orders!,
           khata: khata!,
           closings: closings!,
+          movements: movements!,
         ),
       );
     }
@@ -2309,6 +2317,20 @@ class FirebaseService {
             emitIfReady();
           },
         ),
+        // v2.7.96: pool transfers for the Total Sale History card's
+        // transfers line. A refused read (rules) degrades to no
+        // movements, exactly like the other inputs.
+        getCashMovementsStream().listen(
+          (v) {
+            movements = v;
+            emitIfReady();
+          },
+          onError: (e) {
+            print('Dashboard inputs movements stream error: $e');
+            movements = <CashMovement>[];
+            emitIfReady();
+          },
+        ),
       ]);
     };
     controller.onCancel = () async {
@@ -2317,6 +2339,7 @@ class FirebaseService {
       orders = null;
       khata = null;
       closings = null;
+      movements = null;
       final toCancel = subscriptions.toList();
       subscriptions.clear();
       for (final s in toCancel) {

@@ -553,6 +553,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           orders: inputs.orders,
           khata: inputs.khata,
           closings: inputs.closings,
+          movements: inputs.movements,
         );
         // The hero's "of which Udhaar" verification list: the same
         // computation as the hero figure, built once here so the tap

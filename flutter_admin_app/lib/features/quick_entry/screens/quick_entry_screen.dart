@@ -13,6 +13,7 @@ import '../../../core/widgets/success_overlay.dart';
 import '../../../core/widgets/haptics.dart';
 import '../../../models/vendor.dart';
 import '../../../services/firebase_service.dart';
+import '../../../widgets/cash_source_selector.dart';
 import 'quick_entry_settings_screen.dart';
 
 /// Quick Entry — type a shop-floor command, see the live interpretation,
@@ -71,6 +72,16 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
   /// parsed command and stay editable on the confirm screen.
   String _vendorMethod = 'Cash';
   DateTime _entryDate = _today();
+
+  /// v2.7.96: the cash source shared by the preview's money-out
+  /// actions (khata loan, vendor payment, expense) — today's cash or
+  /// yesterday's (saved) cash. Wasool never asks. Reset after save.
+  CashSource _cashSource = CashSource.today;
+
+  /// Expense payment method for quick-entry expenses (default Cash, as
+  /// the expenses dialog). The preview used to save expenses with no
+  /// method at all.
+  String _expenseMethod = 'Cash';
 
   /// Duplicate warning for the current parse, if the typed entry looks
   /// like one already recorded. Null = no warning (or check pending /
@@ -191,7 +202,16 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         // a new command resets the duplicate warning + acknowledgement
         _duplicateWarning = null;
         _duplicateAck = false;
-        if (parsed.method != null) _vendorMethod = parsed.method!;
+        // v2.7.96: the parser's saved-cash method becomes the Cash
+        // method + the Yesterday's source on the selector.
+        if (parsed.method != null) {
+          if (isPreviousDayCashMethod(parsed.method)) {
+            _vendorMethod = 'Cash';
+            _cashSource = CashSource.saved;
+          } else {
+            _vendorMethod = parsed.method!;
+          }
+        }
         _entryDate = parsed.entryDate ?? _today();
       });
       if (parsed.confident) _scheduleDuplicateCheck();
@@ -422,7 +442,16 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         // re-check duplicates for the new parse.
         _duplicateWarning = null;
         _duplicateAck = false;
-        if (parsed.method != null) _vendorMethod = parsed.method!;
+        // v2.7.96: the parser's saved-cash method becomes the Cash
+        // method + the Yesterday's source on the selector.
+        if (parsed.method != null) {
+          if (isPreviousDayCashMethod(parsed.method)) {
+            _vendorMethod = 'Cash';
+            _cashSource = CashSource.saved;
+          } else {
+            _vendorMethod = parsed.method!;
+          }
+        }
         _entryDate = parsed.entryDate ?? _today();
       });
       if (parsed.confident) _scheduleDuplicateCheck();
@@ -530,6 +559,35 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         }
       }
 
+      // v2.7.96: the effective method for a cash money-out entry
+      // carries the source the preview asked (today's cash, or
+      // 'Cash (Previous Day)' for yesterday's). Wasool never asks.
+      String effectiveMethod(String method) =>
+          method == 'Cash' ? cashMethodForSource(_cashSource) : method;
+      // v2.7.96 pile guard: a yesterday's-cash payment larger than
+      // the saved-cash pile warns instead of silently driving the
+      // pile negative.
+      final guardMethod = switch (p.action) {
+        CommandAction.khataLoan => effectiveMethod(_paymentMethod),
+        CommandAction.vendorPayment => effectiveMethod(_vendorMethod),
+        CommandAction.expense => effectiveMethod(_expenseMethod),
+        _ => null,
+      };
+      if (guardMethod != null && isPreviousDayCashMethod(guardMethod)) {
+        final pileDay = p.action == CommandAction.vendorPayment
+            ? _entryDate
+            : DateTime.now();
+        final pile = await loadAvailableSavedCashPile(svc, pileDay);
+        if (pile != null &&
+            !await confirmSavedCashPile(
+              context,
+              amount: p.amount!,
+              pile: pile,
+            )) {
+          return;
+        }
+      }
+
       switch (p.action) {
         case CommandAction.khataLoan:
         case CommandAction.khataWasool:
@@ -545,7 +603,9 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
             currentBalance: cust.balance,
             amount: p.amount!,
             type: p.action == CommandAction.khataLoan ? 'LOAN' : 'PAYMENT',
-            paymentMethod: _paymentMethod,
+            paymentMethod: p.action == CommandAction.khataLoan
+                ? effectiveMethod(_paymentMethod)
+                : _paymentMethod,
             notes: 'Quick entry: ${_ctrl.text.trim()}',
           );
           break;
@@ -578,7 +638,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
               poId: poId,
               vendorId: po.vendorId,
               amount: p.amount!,
-              paymentMethod: _vendorMethod,
+              paymentMethod: effectiveMethod(_vendorMethod),
               notes: 'Quick entry: ${_ctrl.text.trim()}',
               entryDate: _bookDate,
             );
@@ -596,6 +656,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
             amount: p.amount!,
             description: p.entityName ?? _ctrl.text.trim(),
             category: 'Quick entry',
+            paymentMethod: effectiveMethod(_expenseMethod),
           );
           break;
         case CommandAction.unknown:
@@ -614,6 +675,8 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         _chosenCandidate = null;
         _paymentMethod = 'Cash';
         _vendorMethod = 'Cash';
+        _cashSource = CashSource.today;
+        _expenseMethod = 'Cash';
         _entryDate = _today();
         _duplicateWarning = null;
         _duplicateAck = false;
@@ -801,6 +864,14 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                 ),
               ],
             ),
+            // v2.7.96: a cash loan asks its source — today's cash or
+            // yesterday's (saved) cash. Wasool never asks.
+            if (p.action == CommandAction.khataLoan &&
+                _paymentMethod == 'Cash')
+              CashSourceSelector(
+                value: _cashSource,
+                onChanged: (source) => setState(() => _cashSource = source),
+              ),
           ],
           if (p.action == CommandAction.vendorPayment) ...[
             const SizedBox(height: 10),
@@ -814,7 +885,10 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                   dropdownColor: GraphiteTheme.graphiteCard,
                   style: const TextStyle(color: Colors.white, fontSize: 13),
                   underline: const SizedBox.shrink(),
+                  // v2.7.96: the saved-cash method is no longer an item
+                  // of its own — the selector below asks the source.
                   items: vendorPaymentMethods
+                      .where((m) => !isPreviousDayCashMethod(m))
                       .map((m) => DropdownMenuItem(
                           value: m,
                           child: Text(displayPaymentMethod(m))))
@@ -831,6 +905,47 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                 ),
               ],
             ),
+            // v2.7.96: a cash vendor payment asks its source.
+            if (_vendorMethod == 'Cash')
+              CashSourceSelector(
+                value: _cashSource,
+                onChanged: (source) => setState(() => _cashSource = source),
+              ),
+          ],
+          if (p.action == CommandAction.expense) ...[
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                const Text('Paid via: ',
+                    style: TextStyle(color: Colors.white54, fontSize: 13)),
+                const SizedBox(width: 6),
+                DropdownButton<String>(
+                  value: _expenseMethod,
+                  dropdownColor: GraphiteTheme.graphiteCard,
+                  style: const TextStyle(color: Colors.white, fontSize: 13),
+                  underline: const SizedBox.shrink(),
+                  items: const [
+                    DropdownMenuItem(value: 'Cash', child: Text('Cash')),
+                    DropdownMenuItem(
+                        value: 'Bank Transfer',
+                        child: Text('Bank Transfer')),
+                    DropdownMenuItem(value: 'JazzCash', child: Text('JazzCash')),
+                    DropdownMenuItem(value: 'EasyPaisa', child: Text('EasyPaisa')),
+                    DropdownMenuItem(value: 'Card', child: Text('Card')),
+                    DropdownMenuItem(value: 'Cheque', child: Text('Cheque')),
+                  ],
+                  onChanged: (val) {
+                    if (val != null) setState(() => _expenseMethod = val);
+                  },
+                ),
+              ],
+            ),
+            // v2.7.96: a cash expense asks its source.
+            if (_expenseMethod == 'Cash')
+              CashSourceSelector(
+                value: _cashSource,
+                onChanged: (source) => setState(() => _cashSource = source),
+              ),
           ],
           if (p.action == CommandAction.vendorPayment ||
               p.action == CommandAction.vendorBill) ...[

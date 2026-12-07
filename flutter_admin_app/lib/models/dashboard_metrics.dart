@@ -51,11 +51,17 @@ class DashboardInputs {
   final List<KhataCashEntry> khata;
   final List<DailyClosingModel> closings;
 
+  /// The day's pool transfers / owner draws (v2.7.96): only the Total
+  /// Sale History card reads them, so no money movement is missing
+  /// from view. Display only — movements never enter the day model.
+  final List<CashMovement> movements;
+
   const DashboardInputs({
     this.expenses = const [],
     this.orders = const [],
     this.khata = const [],
     this.closings = const [],
+    this.movements = const [],
   });
 }
 
@@ -89,11 +95,17 @@ class DashboardDayTotals {
   /// True when the day has a usable Daily Closing record.
   final bool usedClosingRecord;
 
+  /// The day's pool transfers / owner draws (v2.7.96): the movements
+  /// behind [transfersLine]. Display only — they never enter the day
+  /// model, so totalSale is untouched by them.
+  final List<CashMovement> transfersToday;
+
   const DashboardDayTotals({
     required this.accounting,
     required this.expensesTotal,
     required this.vendorPaymentsTotal,
     required this.usedClosingRecord,
+    this.transfersToday = const [],
   });
 
   /// The day's closing record split (cash + online take) when one
@@ -177,6 +189,39 @@ class DashboardDayTotals {
           MapEntry('expenses', accounting.onlineExpenses),
           MapEntry('udhaar out', accounting.onlineKhataLoans),
         ], formatAmount)}';
+  }
+
+  /// The pool-transfers line (v2.7.96): the day's Cash → Online
+  /// deposits, Online → Cash withdrawals and owner draws, in the same
+  /// plain style as the in/out lines. Empty when the day has no
+  /// movements, so days without transfers read exactly as before.
+  /// Display only: transfers move money between the pools and never
+  /// change totalSale, cash in/out, net or closing.
+  String transfersLine(String Function(double) formatAmount) {
+    if (transfersToday.isEmpty) return '';
+    var deposits = 0.0;
+    var withdrawals = 0.0;
+    var draws = 0.0;
+    for (final m in transfersToday) {
+      switch (m.kind) {
+        case CashMovementKind.deposit:
+          deposits += m.amount;
+        case CashMovementKind.withdrawal:
+          withdrawals += m.amount;
+        case CashMovementKind.ownerDraw:
+          draws += m.amount;
+      }
+    }
+    return _reconciliationSide(
+      'Transfers',
+      deposits + withdrawals + draws,
+      [
+        MapEntry('deposit', deposits),
+        MapEntry('withdrawal', withdrawals),
+        MapEntry('owner draw', draws),
+      ],
+      formatAmount,
+    );
   }
 
   String _reconciliationSide(
@@ -263,6 +308,9 @@ DashboardDayTotals dashboardDayTotals({
   required List<PurchaseOrderModel> orders,
   required List<KhataCashEntry> khata,
   required List<DailyClosingModel> closings,
+  // v2.7.96: the day's pool transfers, for the Total Sale History
+  // card's transfers line. Display only — never enters the day model.
+  List<CashMovement> movements = const [],
 }) {
   final dayKey = DateTime(day.year, day.month, day.day);
   final accounting = computeDayAccounting(
@@ -294,6 +342,8 @@ DashboardDayTotals dashboardDayTotals({
     expensesTotal: expensesTotal,
     vendorPaymentsTotal: vendorPaymentsTotal,
     usedClosingRecord: accounting.hasClosing,
+    transfersToday:
+        movements.where((m) => m.day == dayKey).toList(growable: false),
   );
 }
 
@@ -340,6 +390,8 @@ List<TotalSaleHistoryRow> totalSaleHistory({
   required List<PurchaseOrderModel> orders,
   required List<KhataCashEntry> khata,
   required List<DailyClosingModel> closings,
+  // v2.7.96: the pool transfers behind each row's transfers line.
+  List<CashMovement> movements = const [],
   int daysBack = 30,
 }) {
   final today = DateTime(now.year, now.month, now.day);
@@ -353,6 +405,7 @@ List<TotalSaleHistoryRow> totalSaleHistory({
       orders: orders,
       khata: khata,
       closings: closings,
+      movements: movements,
     );
     if (totals.totalSale != 0 || totals.usedClosingRecord) {
       rows.add(

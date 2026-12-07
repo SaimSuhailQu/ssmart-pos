@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.96] - 2026-12-08
+
+### Fixed
+
+- **"Total Sale make the option every where that asks whether it was todays cash or yesterdays cash".** Every payment now asks: today's cash or yesterday's cash — vendor payments, expenses, khata loans (including the Rs. 6,000 loan case), Quick Entry, and pool transfers (Cash → Online deposits and owner draws ask too; withdrawals bring cash in, so they don't). Today's cash is the default, one tap switches. The choice is saved on the entry and shown on the detail sheets, so a payment marked yesterday's cash deducts from the saved-cash pile on the day it was paid and never shifts into the previous day. Plainly: the choice DOES move the day's figures — a yesterday's-cash payment stays out of the till check, so the counted cash finds less unbilled sale (on Dec 7, marking the 6,000 loan yesterday's would take Total Sale from 19,330 to 13,330 and closing cash from 16,810 to 10,810); marking it today's cash leaves the live figures unchanged. If a yesterday's-cash payment is bigger than the saved pile, the app now warns instead of silently driving the pile negative. The Total Sale History card now also lists the day's pool transfers (deposits, withdrawals, owner draws), so no money movement is missing from view — display only, no figure changes. Wasool is untouched, as decided. No history reclassified; Dec 4 (20,350 / 34,460) and Dec 5 (17,870 / 19,950) figures unchanged.
+
 ## [2.7.95] - 2026-12-07
 
 ### Fixed

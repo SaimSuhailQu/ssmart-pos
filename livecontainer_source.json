@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.95",
-      "versionDate": "2026-12-07",
-      "versionDescription": "SSmart POS v2.7.95 — Laptop Google sign-in fix: the app now sends the OAuth client secret in the token exchange and the silent refresh, so sign-in completes and stays signed in.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.95/ssmartpos.ipa",
+      "version": "2.7.96",
+      "versionDate": "2026-12-08",
+      "versionDescription": "SSmart POS v2.7.96 — Every payment now asks: today's cash or yesterday's cash. Vendor payments, expenses, khata loans, Quick Entry and pool transfers all record the source; yesterday's cash deducts from the saved pile and warns when the pile is short. Total Sale History now lists the day's pool transfers too.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.96/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.96 Released!",
+      "identifier": "release-v2.7.96",
+      "caption": "SSmart POS v2.7.96 Update — Every payment now asks: today's cash or yesterday's cash. Vendor payments, expenses, khata loans, Quick Entry and pool transfers all record the source; yesterday's cash deducts from the saved pile and warns when the pile is short. Total Sale History now lists the day's pool transfers too.",
+      "date": "2026-12-08",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.95 Released!",
       "identifier": "release-v2.7.95",
