@@ -2246,6 +2246,7 @@ class FirebaseService {
     List<KhataCashEntry>? khata;
     List<DailyClosingModel>? closings;
     List<CashMovement>? movements;
+    List<DailyCashAdjustment>? adjustments;
     var started = false;
     final subscriptions = <StreamSubscription>[];
 
@@ -2255,6 +2256,7 @@ class FirebaseService {
           khata == null ||
           closings == null ||
           movements == null ||
+          adjustments == null ||
           controller.isClosed) {
         return;
       }
@@ -2265,6 +2267,7 @@ class FirebaseService {
           khata: khata!,
           closings: closings!,
           movements: movements!,
+          adjustments: adjustments!,
         ),
       );
     }
@@ -2331,6 +2334,19 @@ class FirebaseService {
             emitIfReady();
           },
         ),
+        // v2.7.97: drawer corrections for the correction-paired
+        // deposit cap. Same degrade-to-empty contract as movements.
+        getDailyCashAdjustmentsStream().listen(
+          (v) {
+            adjustments = v;
+            emitIfReady();
+          },
+          onError: (e) {
+            print('Dashboard inputs adjustments stream error: $e');
+            adjustments = <DailyCashAdjustment>[];
+            emitIfReady();
+          },
+        ),
       ]);
     };
     controller.onCancel = () async {
@@ -2340,6 +2356,7 @@ class FirebaseService {
       khata = null;
       closings = null;
       movements = null;
+      adjustments = null;
       final toCancel = subscriptions.toList();
       subscriptions.clear();
       for (final s in toCancel) {
@@ -2467,6 +2484,8 @@ class FirebaseService {
             orders: orders!,
             khata: khata!,
             closings: closings!,
+            movements: movements!,
+            adjustments: adjustments!,
           ),
         ),
       );
@@ -3040,6 +3059,12 @@ class FirebaseService {
     // the picked date. Row keys stay now-based so backdated rows can
     // never collide.
     DateTime? entryDate,
+    // Which credit this Wasool repays (v2.7.97): 'today' for credit
+    // given today, 'older' for previous days' credit. Required by
+    // the entry sheet for PAYMENT entries (it defaults 'older');
+    // null on LOAN entries and on legacy callers, which the
+    // read-time matcher treats as older unless proven same-day.
+    String? wasoolFor,
   }) async {
     // 1. Save khata entry audit record with unique key
     final String entryKey = 'khata_${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(9999)}';
@@ -3058,6 +3083,10 @@ class FirebaseService {
       'payment_method': paymentMethod,
       'notes': notes ?? (type == 'LOAN' ? 'Mobile App Udhaar Entry' : 'Mobile App Loan Repayment'),
       'timestamp': entryStampIso,
+      // Which credit this Wasool repays (v2.7.97): 'today' counts
+      // in today's sale, 'older' is old-debt recovery. Written on
+      // PAYMENT entries only; LOAN entries carry none.
+      if (type == 'PAYMENT' && wasoolFor != null) 'wasool_for': wasoolFor,
       // Recording moment for the 30-minute edit lock: see
       // khataEntryRecordedAt. Always written, backdated or not.
       'created_at': DateTime.now().toIso8601String(),

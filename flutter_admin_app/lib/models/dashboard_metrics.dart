@@ -56,12 +56,17 @@ class DashboardInputs {
   /// from view. Display only — movements never enter the day model.
   final List<CashMovement> movements;
 
+  /// The day's drawer corrections (v2.7.97): the cap behind the
+  /// correction-paired deposit exclusion — see [operatingDepositOut].
+  final List<DailyCashAdjustment> adjustments;
+
   const DashboardInputs({
     this.expenses = const [],
     this.orders = const [],
     this.khata = const [],
     this.closings = const [],
     this.movements = const [],
+    this.adjustments = const [],
   });
 }
 
@@ -76,8 +81,10 @@ class DashboardInputs {
 /// the v2.7.35 closing + expenses + vendor formula, which he called
 /// fake vendor inflation). Effective sales are the recorded bills
 /// plus the unbilled sales recovered from the closing count; khata
-/// Wasool feeds inflow, never totalSale; udhaar is the credit part
-/// of the recorded bills, shown as "of which", never added twice.
+/// Wasool for TODAY's credit counts in the sale (it is inside the
+/// unbilled inference), Wasool for OLDER credit feeds inflow only
+/// (v2.7.97); udhaar is the credit part of the recorded bills,
+/// shown as "of which", never added twice.
 /// When the day has no closing record, the extras are zero and the
 /// total is the recorded bills only — expenses and vendor payments
 /// are never added on top of bills.
@@ -147,24 +154,60 @@ class DashboardDayTotals {
     return 'of which Udhaar ${formatAmount(saleLinkedUdhaar)} on credit';
   }
 
-  /// The wasool reconciliation line (v2.7.54): the drawer/online
-  /// totals at a glance — each channel's effective in split into the
-  /// legs that make it up, from this SAME day model, display only,
-  /// never a second computation. Only nonzero legs are listed, so a
-  /// day with no wasool reads cleanly ("Cash in 5,100 (unbilled
-  /// 5,100)"); a day with no closing record reconciles from the
-  /// recorded figures (bills + wasool); a zero channel shows its
-  /// bare total with no parenthetical.
+  /// The wasool reconciliation line (v2.7.54, split v2.7.97): the
+  /// drawer/online totals at a glance — each channel's effective in
+  /// split into the legs that make it up, from this SAME day model,
+  /// display only, never a second computation. Only nonzero legs are
+  /// listed, so a day with no wasool reads cleanly ("Cash in 5,100
+  /// (unbilled 5,100)"); a day with no closing record reconciles
+  /// from the recorded figures (bills + wasool); a zero channel
+  /// shows its bare total with no parenthetical. The Wasool leg is
+  /// split by period: on a closed day only the OLDER Wasool is a
+  /// leg — the same-day Wasool is inside the unbilled figure, so
+  /// listing it too would double-count the parenthetical. With no
+  /// closing there is no inference, so both legs show.
   String inflowReconciliationLine(String Function(double) formatAmount) {
+    final hasClosing = accounting.hasClosing;
     return '${_reconciliationSide('Cash in', accounting.effectiveCashIn, [
           MapEntry('bills', accounting.cashBills),
           MapEntry('unbilled', accounting.extraCashSales),
-          MapEntry('wasool', accounting.khataWasoolCash),
+          MapEntry('wasool older', accounting.khataWasoolOlderCash),
+          if (!hasClosing)
+            MapEntry('wasool today', accounting.khataWasoolSameDayCash),
         ], formatAmount)} • ${_reconciliationSide('Online in', accounting.effectiveOnlineIn, [
           MapEntry('bills', accounting.onlineBills),
           MapEntry('unbilled', accounting.extraOnlineSales),
-          MapEntry('wasool', accounting.khataWasoolOnline),
+          MapEntry('wasool older', accounting.khataWasoolOlderOnline),
+          if (!hasClosing)
+            MapEntry('wasool today', accounting.khataWasoolSameDayOnline),
         ], formatAmount)}';
+  }
+
+  /// The drawer/pile split of the closing cash balance (v2.7.97,
+  /// scope addition): the drawer (today's cash) and the pile
+  /// (saved/previous cash) are ALWAYS two separate numbers, never
+  /// merged into one unexplained total. Drawer = the counted take
+  /// on a closed day, else the expected take (effective in −
+  /// today's out). Pile = the ACTUAL balance minus the drawer.
+  /// [closingCashBalance] is REQUIRED and must be the true
+  /// carried-forward balance — the Daily Cash summary's balance,
+  /// corrections and movements folded in — NOT the model balance
+  /// ([accounting.closingCashBalance]), which carries opening 0
+  /// here and omits corrections/movements: passing it would show a
+  /// wrong (even negative) pile. Empty when the balance is zero
+  /// and nothing was counted — nothing to split.
+  String balancesLine(
+    String Function(double) formatAmount,
+    double closingCashBalance,
+  ) {
+    final a = accounting;
+    final drawer = usedClosingRecord
+        ? (a.closingCash ?? 0.0)
+        : a.effectiveCashIn - a.todayCashOut;
+    final pile = closingCashBalance - drawer;
+    if (closingCashBalance == 0 && drawer == 0 && pile == 0) return '';
+    return 'Drawer ${formatAmount(drawer)} + Pile ${formatAmount(pile)}'
+        ' = ${formatAmount(closingCashBalance)}';
   }
 
   /// The outflow reconciliation line (v2.7.59): the payouts that
@@ -172,8 +215,10 @@ class DashboardDayTotals {
   /// shown (a 0 reads as 0, proving nothing was counted), with the
   /// nonzero components behind it, from this SAME day model,
   /// display only, never a second computation. Cash shows the
-  /// today's-drawer legs (vendors / expenses / udhaar out) plus the
-  /// saved-cash leg where nonzero; online shows its three legs.
+  /// today's-drawer legs (vendors / expenses / udhaar out /
+  /// deposits — today's-cash deposits leave the drawer like a
+  /// vendor payment, v2.7.97) plus the saved-cash leg where
+  /// nonzero; online shows its three legs.
   /// Zero legs are omitted, matching the inflow line's convention.
   /// Saved-cash outflows never enter the unbilled figures, so a
   /// saved-cash payout leaves the sale total unchanged — the line
@@ -183,6 +228,7 @@ class DashboardDayTotals {
           MapEntry('vendors', accounting.todayVendorPayments),
           MapEntry('expenses', accounting.todayExpenses),
           MapEntry('udhaar out', accounting.todayKhataLoans),
+          MapEntry('deposits', accounting.todayDepositOut),
           MapEntry('saved-cash', accounting.savedCashOut),
         ], formatAmount)} • ${_reconciliationSide('Online out', accounting.onlineOut, [
           MapEntry('vendors', accounting.onlineVendorPayments),
@@ -311,6 +357,10 @@ DashboardDayTotals dashboardDayTotals({
   // v2.7.96: the day's pool transfers, for the Total Sale History
   // card's transfers line. Display only — never enters the day model.
   List<CashMovement> movements = const [],
+  // v2.7.97: the day's drawer corrections, for the correction-paired
+  // deposit cap (see [operatingDepositOut]): a correction and its
+  // paired deposit net to zero in the sale. Display only otherwise.
+  List<DailyCashAdjustment> adjustments = const [],
 }) {
   final dayKey = DateTime(day.year, day.month, day.day);
   final accounting = computeDayAccounting(
@@ -320,6 +370,8 @@ DashboardDayTotals dashboardDayTotals({
     orders: orders,
     khata: khata,
     closing: latestClosingForDay(closings, dayKey),
+    movements: movements,
+    adjustments: adjustments,
   );
   var expensesTotal = 0.0;
   for (final e in expenses) {
@@ -337,13 +389,14 @@ DashboardDayTotals dashboardDayTotals({
       vendorPaymentsTotal += amount;
     }
   }
+  final todaysMovements =
+      movements.where((m) => m.day == dayKey).toList(growable: false);
   return DashboardDayTotals(
     accounting: accounting,
     expensesTotal: expensesTotal,
     vendorPaymentsTotal: vendorPaymentsTotal,
     usedClosingRecord: accounting.hasClosing,
-    transfersToday:
-        movements.where((m) => m.day == dayKey).toList(growable: false),
+    transfersToday: todaysMovements,
   );
 }
 
@@ -371,10 +424,20 @@ class TotalSaleHistoryRow {
   final DashboardDayTotals totals;
   final DayUdhaarBreakdown udhaarBreakdown;
 
+  /// The TRUE carried-forward cash balance for the day (v2.7.97):
+  /// the Daily Cash summary's balance — opening chain, drawer
+  /// corrections and pool movements folded in — so the row's
+  /// drawer/pile split agrees with the Daily Cash screen exactly.
+  /// (Closed-day refunds are not in the dashboard inputs, so they
+  /// are the one known gap; the Daily Cash screen is authoritative
+  /// for the balance when a refund posted onto the day.)
+  final double closingCashBalance;
+
   const TotalSaleHistoryRow({
     required this.day,
     required this.totals,
     required this.udhaarBreakdown,
+    required this.closingCashBalance,
   });
 }
 
@@ -392,9 +455,39 @@ List<TotalSaleHistoryRow> totalSaleHistory({
   required List<DailyClosingModel> closings,
   // v2.7.96: the pool transfers behind each row's transfers line.
   List<CashMovement> movements = const [],
+  // v2.7.97: the drawer corrections behind the deposit cap — see
+  // [dashboardDayTotals]. The hero and the history read the same
+  // inputs, so the two can never disagree.
+  List<DailyCashAdjustment> adjustments = const [],
   int daysBack = 30,
 }) {
   final today = DateTime(now.year, now.month, now.day);
+  // The true closing balance per day (v2.7.97): the events are
+  // built once and each day's Daily Cash summary is read for its
+  // carried-forward balance — the opening chain, corrections and
+  // movements folded in — so the row's drawer/pile split agrees
+  // with the Daily Cash screen. Event labels fall back to
+  // 'Customer <id>' (no customer list here); the figures never
+  // depend on names. Refunds are not in the dashboard inputs (see
+  // [TotalSaleHistoryRow.closingCashBalance]).
+  final cashEvents = buildCashFlowEvents(
+    sales: sales,
+    expenses: expenses,
+    orders: orders,
+    khata: khata,
+    customerNames: const {},
+    adjustments: adjustments,
+  );
+  final onlineEvents = buildOnlineFlowEvents(
+    sales: sales,
+    expenses: expenses,
+    orders: orders,
+    khata: khata,
+    customerNames: const {},
+  );
+  final countedByDay = countedClosingsByDay(closings);
+  final onlineAmountsByDay = onlineClosingAmountsByDay(closings);
+  final recordsByDay = latestClosingsByDay(closings);
   final rows = <TotalSaleHistoryRow>[];
   for (var i = 0; i < daysBack; i++) {
     final day = today.subtract(Duration(days: i));
@@ -406,6 +499,7 @@ List<TotalSaleHistoryRow> totalSaleHistory({
       khata: khata,
       closings: closings,
       movements: movements,
+      adjustments: adjustments,
     );
     if (totals.totalSale != 0 || totals.usedClosingRecord) {
       rows.add(
@@ -417,6 +511,15 @@ List<TotalSaleHistoryRow> totalSaleHistory({
             sales: sales,
             khata: khata,
           ),
+          closingCashBalance: summarizeDailyCash(
+            day,
+            cashEvents,
+            countedClosingsByDay: countedByDay,
+            onlineEvents: onlineEvents,
+            onlineClosingAmountsByDay: onlineAmountsByDay,
+            closingRecordsByDay: recordsByDay,
+            movements: movements,
+          ).closingCashBalance,
         ),
       );
     }
@@ -443,6 +546,11 @@ List<DailyRevenue> weeklyChartRevenue({
   required List<PurchaseOrderModel> orders,
   required List<KhataCashEntry> khata,
   required List<DailyClosingModel> closings,
+  // v2.7.97: the pool transfers and drawer corrections behind the
+  // deposit cap — see [dashboardDayTotals]. The chart, the hero and
+  // the history read the same inputs, so they can never disagree.
+  List<CashMovement> movements = const [],
+  List<DailyCashAdjustment> adjustments = const [],
   int days = 7,
 }) {
   final today = DateTime(now.year, now.month, now.day);
@@ -456,6 +564,8 @@ List<DailyRevenue> weeklyChartRevenue({
       orders: orders,
       khata: khata,
       closings: closings,
+      movements: movements,
+      adjustments: adjustments,
     );
     rows.add(DailyRevenue(date: day, revenue: totals.totalSale));
   }
@@ -479,6 +589,10 @@ String weekSummaryLine(
   List<PurchaseOrderModel> orders = const [],
   List<KhataCashEntry> khata = const [],
   List<DailyClosingModel> closings = const [],
+  // v2.7.97: the pool transfers and drawer corrections behind the
+  // deposit cap — see [dashboardDayTotals].
+  List<CashMovement> movements = const [],
+  List<DailyCashAdjustment> adjustments = const [],
 }) {
   final today = DateTime(now.year, now.month, now.day);
   double windowTotal(int startAgo, int endAgoExclusive) {
@@ -492,6 +606,8 @@ String weekSummaryLine(
         orders: orders,
         khata: khata,
         closings: closings,
+        movements: movements,
+        adjustments: adjustments,
       ).totalSale;
     }
     return sum;

@@ -854,6 +854,10 @@ export async function syncCustomerKhataToCloud(silent = false) {
         amount: e.amount,
         notes: e.notes || '',
         payment_method: e.payment_method || (e.type === 'LOAN' ? 'Credit / Loan' : 'Cash'),
+        // v2.7.97: which credit this Wasool repays ('today' /
+        // 'older'). Null on legacy rows; the phone reads null as
+        // older unless its read-time match proves same-day.
+        wasool_for: (e as { wasool_for?: string | null }).wasool_for ?? null,
         timestamp: e.timestamp
       });
       localHashes.set(cloudKey, hashValue(payloads.get(cloudKey)));

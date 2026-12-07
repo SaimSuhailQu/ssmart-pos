@@ -264,6 +264,18 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                     fontSize: 13,
                   ),
                 ),
+                // v2.7.97: the drawer/pile split — the drawer (today's
+                // cash, the counted take) and the pile (saved/previous
+                // cash) are always two separate numbers, never merged
+                // into one unexplained total. Pile = balance − drawer.
+                Text(
+                  'Drawer ${_money(s.closingCashTake)}  ·  Pile '
+                  '${_money(s.closingCash - s.closingCashTake)}',
+                  style: const TextStyle(
+                    color: GraphiteTheme.slate,
+                    fontSize: 13,
+                  ),
+                ),
               ],
             ),
           ),

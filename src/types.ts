@@ -104,6 +104,9 @@ export interface CustomerKhataEntry {
   payment_method?: string;
   timestamp: string;
   sale_total?: number;
+  /** Which credit this Wasool repays (v2.7.97): 'today' / 'older' /
+   * null (legacy). */
+  wasool_for?: string | null;
 }
 
 export interface Customer {
@@ -345,7 +348,7 @@ declare global {
       updateCustomer: (id: number, customer: Omit<Customer, 'id'>) => Promise<boolean>;
       deleteCustomer: (id: number) => Promise<boolean>;
       getCustomerKhata: (customerId: number) => Promise<CustomerKhataEntry[]>;
-      addCustomerLoanPayment: (data: { customerId: number; amount: number; paymentMethod?: string; notes?: string }) => Promise<boolean>;
+      addCustomerLoanPayment: (data: { customerId: number; amount: number; paymentMethod?: string; notes?: string; wasoolFor?: string }) => Promise<boolean>;
       addCustomerLoanEntry: (data: { customerId: number; amount: number; notes?: string; paymentMethod?: string }) => Promise<boolean>;
       updateCustomerKhataEntry: (data: { id: number; amount: number; notes?: string; paymentMethod?: string }) => Promise<{ success: boolean; customerId: number }>;
       deleteCustomerKhataEntry: (id: number) => Promise<{ success: boolean; customerId: number; syncId?: string }>;

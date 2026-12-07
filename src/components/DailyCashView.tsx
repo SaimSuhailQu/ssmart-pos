@@ -255,7 +255,11 @@ export const DailyCashView: React.FC = () => {
             <div className="enterprise-card p-4">
               <p className="text-xs font-semibold tracking-wide text-content-tertiary">CLOSING CASH</p>
               <p className="mt-1 text-xl font-black text-status-emerald">{money(summary.closingCash)}</p>
-              <p className="text-xs text-content-tertiary">Carried-forward balance · carries into tomorrow's opening</p>
+              {/* v2.7.97: the drawer/pile split — the drawer (today's
+                  cash, the counted take) and the pile (saved/previous
+                  cash) are always two separate numbers, never merged
+                  into one unexplained total. */}
+              <p className="text-xs text-content-tertiary">Drawer {money(summary.closingCashTake)} · Pile {money(summary.closingCash - summary.closingCashTake)} · carries into tomorrow's opening</p>
             </div>
             <div className="enterprise-card p-4">
               <p className="text-xs font-semibold tracking-wide text-content-tertiary">ONLINE BALANCE</p>
@@ -339,7 +343,7 @@ export const DailyCashView: React.FC = () => {
               <p className="text-xs font-semibold tracking-wide text-content-tertiary">TODAY'S TILL CHECK</p>
               <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                 <span className="text-sm text-content-secondary">
-                  Expected in till today (bills + Wasool − today's payouts): <b className="text-content-primary">{money(summary.expectedTillCash)}</b>
+                  Expected in till today (bills + older Wasool − today's payouts): <b className="text-content-primary">{money(summary.expectedTillCash)}</b>
                   {' · '}Counted closing: <b className="text-content-primary">{money(summary.countedClosing)}</b>
                 </span>
                 <span className={`text-sm font-bold ${Math.abs(summary.countedDifference ?? 0) < 0.5 ? 'text-status-emerald' : 'text-status-coral'}`}>

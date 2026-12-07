@@ -231,6 +231,32 @@ class TotalSaleHistoryScreen extends StatelessWidget {
                               ),
                             ),
                           ],
+                          // v2.7.97: the drawer/pile split of the closing
+                          // cash balance — the drawer (today's cash) and
+                          // the pile (saved/previous cash) are always two
+                          // separate numbers, never one merged total.
+                          // The balance comes from the row's true
+                          // carried-forward figure (see
+                          // TotalSaleHistoryRow.closingCashBalance).
+                          if (row.totals
+                              .balancesLine(
+                                AppDateUtils.formatAmount,
+                                row.closingCashBalance,
+                              )
+                              .isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              row.totals.balancesLine(
+                                AppDateUtils.formatAmount,
+                                row.closingCashBalance,
+                              ),
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: GraphiteTheme.slate,
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),

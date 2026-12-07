@@ -90,6 +90,10 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
   List<ExpenseModel>? _previewExpenses;
   List<PurchaseOrderModel>? _previewOrders;
   List<KhataCashEntry>? _previewKhata;
+  // v2.7.97: the pool transfers and drawer corrections behind the
+  // deposit cap, so the preview's Total Sale matches the dashboard's.
+  List<CashMovement>? _previewMovements;
+  List<DailyCashAdjustment>? _previewAdjustments;
 
   /// Phase 2 late-closing prompt: yesterday (PKT) when the dialog was
   /// opened between 00:00 and 03:00 PKT and yesterday has no usable
@@ -171,6 +175,8 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
         service.getCustomersStream().first,
         service.getExpensesStream().first,
         service.getPurchaseOrdersStream().first,
+        service.getCashMovementsStream().first,
+        service.getDailyCashAdjustmentsStream().first,
       ]).timeout(const Duration(seconds: 5));
       if (!mounted || _selectedDate != forDate) return;
       final sales = results[0] as List<Sale>;
@@ -179,6 +185,8 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
       final customers = results[3] as List<CustomerModel>;
       final expenses = results[4] as List<ExpenseModel>;
       final orders = results[5] as List<PurchaseOrderModel>;
+      final movements = results[6] as List<CashMovement>;
+      final adjustments = results[7] as List<DailyCashAdjustment>;
       final knownIds = <String>{};
       for (final c in customers) {
         knownIds.add(c.id.toString());
@@ -196,6 +204,8 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
         _previewExpenses = expenses;
         _previewOrders = orders;
         _previewKhata = khata;
+        _previewMovements = movements;
+        _previewAdjustments = adjustments;
       });
     } catch (_) {
       if (!mounted) return;
@@ -370,6 +380,8 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
       orders: orders,
       khata: khata,
       closing: closing,
+      movements: _previewMovements ?? const [],
+      adjustments: _previewAdjustments ?? const [],
     );
   }
 

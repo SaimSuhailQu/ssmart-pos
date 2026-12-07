@@ -1232,6 +1232,12 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
     // yesterday's (saved) cash. Wasool never asks (it stays in today's
     // cash-in); Items mode never asks (goods on credit, no cash moves).
     CashSource cashSource = CashSource.today;
+    // v2.7.97: which credit this Wasool repays — 'older' (previous
+    // days' credit, the usual case) or 'today' (credit given today).
+    // Asked on every Wasool entry, cash AND online; the same-day
+    // Wasool counts in today's sale, the older one never does.
+    // Defaults 'older': most Wasool is old credit.
+    String wasoolFor = 'older';
 
     // Items mode: goods given on credit without going through Make
     // Bill. The catalog stream is created here (not in build) so the
@@ -1392,7 +1398,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                   children: [
                     Expanded(
                       child: _khataTypeToggle(
-                        label: 'Give Loan (Udhaar)',
+                        label: 'Cash Given (Udhaar Out)',
                         selected: type == 'LOAN',
                         selectedColor: GraphiteTheme.redAccent,
                         onTap: () {
@@ -1462,6 +1468,50 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                     onChanged: (source) =>
                         setModalState(() => cashSource = source),
                   ),
+                // v2.7.97: every Wasool asks which credit it repays —
+                // today's or older — cash AND online. Same-day Wasool
+                // counts in today's sale; older Wasool is old-debt
+                // recovery and never counts. Default older: most
+                // Wasool is old credit. One tap to change.
+                if (type == 'PAYMENT') ...[
+                  const SizedBox(height: AppTheme.spacingS),
+                  const Text(
+                    'This wasool is for',
+                    style: TextStyle(
+                      color: GraphiteTheme.slate,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: AppTheme.spacingS),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _khataTypeToggle(
+                          label: 'Today’s credit',
+                          selected: wasoolFor == 'today',
+                          selectedColor: AppTheme.successGreen,
+                          onTap: () {
+                            Haptics.select();
+                            setModalState(() => wasoolFor = 'today');
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: AppTheme.spacingS),
+                      Expanded(
+                        child: _khataTypeToggle(
+                          label: 'Older credit',
+                          selected: wasoolFor == 'older',
+                          selectedColor: GraphiteTheme.slate,
+                          onTap: () {
+                            Haptics.select();
+                            setModalState(() => wasoolFor = 'older');
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 ],
                 if (entryMode == 'ITEMS') ...[
                   TextField(
@@ -1829,6 +1879,8 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           paymentMethod: effectiveMethod,
                           notes: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
                           entryDate: bookDate(),
+                          // v2.7.97: which credit this Wasool repays.
+                          wasoolFor: type == 'PAYMENT' ? wasoolFor : null,
                         );
                       } catch (e) {
                         if (!context.mounted) return;

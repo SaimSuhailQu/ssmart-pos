@@ -516,13 +516,47 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                           orders: inputs.orders,
                           khata: inputs.khata,
                           closings: allClosings,
+                          movements: inputs.movements,
+                          adjustments: inputs.adjustments,
                         );
+                        // The true closing balance for the drawer/pile
+                        // split (v2.7.97): the Daily Cash summary's
+                        // balance — opening chain, corrections and
+                        // movements folded in. Event labels fall back
+                        // to 'Customer <id>' (no customer list here);
+                        // the figures never depend on names.
+                        final closingCashBalance = summarizeDailyCash(
+                          _selectedDate,
+                          buildCashFlowEvents(
+                            sales: salesSnapshot.data!,
+                            expenses: inputs.expenses,
+                            orders: inputs.orders,
+                            khata: inputs.khata,
+                            customerNames: const {},
+                            adjustments: inputs.adjustments,
+                          ),
+                          countedClosingsByDay:
+                              countedClosingsByDay(allClosings),
+                          onlineEvents: buildOnlineFlowEvents(
+                            sales: salesSnapshot.data!,
+                            expenses: inputs.expenses,
+                            orders: inputs.orders,
+                            khata: inputs.khata,
+                            customerNames: const {},
+                          ),
+                          onlineClosingAmountsByDay:
+                              onlineClosingAmountsByDay(allClosings),
+                          closingRecordsByDay:
+                              latestClosingsByDay(allClosings),
+                          movements: inputs.movements,
+                        ).closingCashBalance;
                         return _buildSelectedDateSummaryCard(
                           context,
                           firebaseService,
                           selectedDayClosings,
                           totals,
                           false,
+                          closingCashBalance: closingCashBalance,
                         );
                       },
                     );
@@ -661,8 +695,13 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
     FirebaseService firebaseService,
     List<DailyClosingModel> closings,
     DashboardDayTotals? totals,
-    bool totalsUnavailable,
-  ) {
+    bool totalsUnavailable, {
+    // The TRUE carried-forward cash balance for the day (v2.7.97):
+    // the Daily Cash summary's balance, corrections and movements
+    // folded in — the balances line needs it, never the model
+    // balance (opening 0 here). Null while the totals load.
+    double? closingCashBalance,
+  }) {
     double totalRevenue = 0.0;
     double cashAmount = 0.0;
     double onlineAmount = 0.0;
@@ -873,6 +912,31 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
               // opening pile.
               if (totals != null && primaryClosing != null) ...[
                 const SizedBox(height: 12),
+                // v2.7.97: the drawer/pile split of the closing cash
+                // balance — the drawer (today's cash) and the pile
+                // (saved/previous cash) are always two separate
+                // numbers, never merged into one unexplained total.
+                // Shown only when the true balance is known; the
+                // model balance (opening 0) would show a wrong pile.
+                if (closingCashBalance != null &&
+                    totals
+                        .balancesLine(
+                          AppDateUtils.formatCurrency,
+                          closingCashBalance,
+                        )
+                        .isNotEmpty)
+                  Text(
+                    totals.balancesLine(
+                      AppDateUtils.formatCurrency,
+                      closingCashBalance,
+                    ),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: GraphiteTheme.slate,
+                    ),
+                  ),
+                const SizedBox(height: 2),
                 Text(
                   tillCheckLine(
                     channel: 'cash',
@@ -891,8 +955,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                   tillCheckLine(
                     channel: 'online',
                     counted: totals.accounting.closingOnline,
-                    expected: totals.accounting.onlineBills +
-                        totals.accounting.khataWasoolOnline,
+                    expected: totals.accounting.expectedTillOnline,
                     shortage: totals.accounting.onlineShortage,
                   ),
                   style: const TextStyle(

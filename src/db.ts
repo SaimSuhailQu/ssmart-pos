@@ -592,6 +592,15 @@ export function initDb() {
     } catch {
       // Column already exists
     }
+    // v2.7.97: which credit a Wasool repays — 'today' (credit given
+    // today, counts in the sale) or 'older' (previous days' credit,
+    // old-debt recovery). NULL on legacy rows: older by default, the
+    // read-time same-day-loan match can still prove one same-day.
+    try {
+      db.exec("ALTER TABLE customer_khata_entries ADD COLUMN wasool_for TEXT;");
+    } catch {
+      // Column already exists
+    }
     db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_cke_sync_id ON customer_khata_entries(sync_id);");
   } catch (err) {
     console.error("Customer khata table creation error:", err);
@@ -1184,27 +1193,34 @@ export function upsertCloudKhataEntry(entry: Record<string, unknown>) {
   }
 
   stmt(`
-    INSERT INTO customer_khata_entries (customer_id, sale_id, type, amount, notes, payment_method, timestamp, sync_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO customer_khata_entries (customer_id, sale_id, type, amount, notes, payment_method, timestamp, sync_id, wasool_for)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(sync_id) DO UPDATE SET
       customer_id = excluded.customer_id,
       amount = excluded.amount,
       type = excluded.type,
       notes = excluded.notes,
-      payment_method = excluded.payment_method
-  `).run(custId, saleId, type, amount, notes, paymentMethod, timestamp, syncId);
+      payment_method = excluded.payment_method,
+      -- A null cloud value never wipes a locally recorded period:
+      -- the desktop's own Wasool entry may be newer than the cloud
+      -- copy being re-ingested.
+      wasool_for = COALESCE(excluded.wasool_for, customer_khata_entries.wasool_for)
+  `).run(custId, saleId, type, amount, notes, paymentMethod, timestamp, syncId, (entry as { wasool_for?: string | null }).wasool_for ?? null);
 
   recalculateCustomerBalance(custId);
   return true;
 }
 
-export function addCustomerLoanPayment(data: { customerId: number, amount: number, paymentMethod?: string, notes?: string }) {
+export function addCustomerLoanPayment(data: { customerId: number, amount: number, paymentMethod?: string, notes?: string, wasoolFor?: string }) {
   const syncId = `khata_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
-  const insertKhata = stmt('INSERT INTO customer_khata_entries (customer_id, type, amount, notes, payment_method, sync_id) VALUES (?, ?, ?, ?, ?, ?)');
+  // v2.7.97: which credit this Wasool repays — 'today' (counts in
+  // the sale) or 'older' (old-debt recovery). NULL when the caller
+  // passes none (legacy callers): older by default.
+  const insertKhata = stmt('INSERT INTO customer_khata_entries (customer_id, type, amount, notes, payment_method, sync_id, wasool_for) VALUES (?, ?, ?, ?, ?, ?, ?)');
   const updateBalance = stmt('UPDATE customers SET balance = balance - ? WHERE id = ?');
 
   const transaction = db.transaction(() => {
-    insertKhata.run(data.customerId, 'PAYMENT', data.amount, data.notes || 'Loan Repayment (Udhaar Wasool)', data.paymentMethod || 'Cash', syncId);
+    insertKhata.run(data.customerId, 'PAYMENT', data.amount, data.notes || 'Loan Repayment (Udhaar Wasool)', data.paymentMethod || 'Cash', syncId, data.wasoolFor ?? null);
     updateBalance.run(data.amount, data.customerId);
   });
 
@@ -2633,13 +2649,13 @@ export function getDailyCashRows(fromDayKey?: string, toDayKey?: string) {
   }));
   const khata = (
     db.prepare(`
-    SELECT k.type, k.amount, k.payment_method, k.timestamp, k.sale_id,
-           k.notes,
+    SELECT k.customer_id, k.type, k.amount, k.payment_method, k.timestamp, k.sale_id,
+           k.notes, k.wasool_for,
            COALESCE(c.name, 'Customer #' || k.customer_id) as customer_name
     FROM customer_khata_entries k
     LEFT JOIN customers c ON k.customer_id = c.id
     ORDER BY k.timestamp ASC
-  `).all() as { type: 'LOAN' | 'PAYMENT'; amount: number; payment_method?: string; timestamp: string; sale_id?: number | string | null; notes?: string | null; customer_name: string }[]
+  `).all() as { customer_id?: number | string | null; type: 'LOAN' | 'PAYMENT'; amount: number; payment_method?: string; timestamp: string; sale_id?: number | string | null; notes?: string | null; wasool_for?: string | null; customer_name: string }[]
   ).filter((k) => inRange(fromDayKey ?? '', k.timestamp));
   const vendorPayments = (
     getVendorPayments() as { vendor_name?: string; po_id: number | null; amount: number; payment_method: string; timestamp: string }[]

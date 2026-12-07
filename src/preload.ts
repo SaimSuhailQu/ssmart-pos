@@ -56,7 +56,7 @@ contextBridge.exposeInMainWorld('api', {
   updateCustomer: (id: number, customer: Omit<Customer, 'id'>) => ipcRenderer.invoke('update-customer', id, customer),
   deleteCustomer: (id: number) => ipcRenderer.invoke('delete-customer', id),
   getCustomerKhata: (customerId: number) => ipcRenderer.invoke('get-customer-khata', customerId),
-  addCustomerLoanPayment: (data: { customerId: number; amount: number; paymentMethod?: string; notes?: string }) => ipcRenderer.invoke('add-customer-loan-payment', data),
+  addCustomerLoanPayment: (data: { customerId: number; amount: number; paymentMethod?: string; notes?: string; wasoolFor?: string }) => ipcRenderer.invoke('add-customer-loan-payment', data),
   addCustomerLoanEntry: (data: { customerId: number; amount: number; notes?: string; paymentMethod?: string }) => ipcRenderer.invoke('add-customer-loan-entry', data),
   updateCustomerKhataEntry: (data: { id: number; amount: number; notes?: string; paymentMethod?: string }) => ipcRenderer.invoke('update-customer-khata-entry', data),
   deleteCustomerKhataEntry: (id: number) => ipcRenderer.invoke('delete-customer-khata-entry', id),

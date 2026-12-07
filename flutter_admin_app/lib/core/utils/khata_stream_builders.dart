@@ -132,6 +132,11 @@ List<KhataCashEntry> allKhataEntriesFromData(
         timestamp: entry['timestamp']?.toString() ?? '',
         saleId: entry['sale_id'],
         quickName: entry['quick_name']?.toString() ?? '',
+        // The Wasool period (v2.7.97): 'today' when the Wasool is
+        // for credit given today, 'older' for previous days' credit,
+        // null on legacy entries (older by default, the read-time
+        // same-day-loan match can still prove one same-day).
+        wasoolFor: tryParseWasoolFor(entry['wasool_for']),
       ));
     }
 

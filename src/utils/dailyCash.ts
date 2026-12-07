@@ -126,6 +126,148 @@ export function cashMovementSourceSuffix(m: CashMovement): string {
   return '';
 }
 
+/** Whether a stored `wasool_for` value means the Wasool is for
+ * credit given TODAY ('today' / 'for_today') — the only Wasool that
+ * counts in today's sale (v2.7.97). Any other value, including a
+ * missing field, means the Wasool is for OLDER credit: it is
+ * excluded from the sale and only feeds the cash inflow. Legacy
+ * entries (recorded before v2.7.97, no field) are older by default;
+ * the read-time matcher ([sameDayWasoolByKey]) can still prove one
+ * same-day when it repays a same-day loan of the same customer and
+ * amount. Mirrors the phone's `tryParseWasoolFor`. */
+export function tryParseWasoolFor(raw: unknown): 'today' | 'older' | null {
+  const v = String(raw ?? '').trim().toLowerCase();
+  if (v === 'today' || v === 'for_today' || v === 'for-today' || v === 'for today') return 'today';
+  if (v === 'older' || v === 'for_older' || v === 'for-older' || v === 'for older' || v === 'old' || v === 'previous') return 'older';
+  return null;
+}
+
+/** Today's-cash deposits that count as OPERATING out (v2.7.97): a
+ * Cash → Online deposit made from today's drawer cash is money that
+ * left the drawer, so it enters the till check and the sale exactly
+ * like a vendor payment. Deposits from saved cash, owner draws and
+ * withdrawals never count. Legacy movements (recorded before
+ * v2.7.96, no `cash_source`) count as today's cash: the deposit left
+ * the drawer and the shop had no source recording then. The
+ * correction-paired portion never counts: a deposit that moves
+ * drawer-correction money (a re-baseline, not sales) is capped by
+ * the day's positive corrections, so a correction and its paired
+ * deposit net to zero in the sale — Dec 7: deposits 9,390 −
+ * positive corrections 6,390 = 3,000; Dec 5: 4,150 − 4,150 = 0.
+ * Mirrors the phone's `operatingDepositOut`. */
+export function operatingDepositOut(
+  movements: CashMovement[],
+  positiveCorrections: number,
+): number {
+  let deposits = 0;
+  for (const m of movements) {
+    if (m.kind !== 'deposit') continue;
+    if (m.cashSource === 'saved') continue;
+    deposits += m.amount;
+  }
+  const paired = Math.min(deposits, positiveCorrections);
+  return deposits - paired;
+}
+
+/** Positive drawer corrections for one day, from the adjustments
+ * list: the cap behind [operatingDepositOut]. Only positive amounts
+ * pair with a deposit (a re-baseline INTO the drawer); negative
+ * corrections are cash removals and never pair. Mirrors the phone's
+ * `positiveCorrectionsOnDay`. */
+export function positiveCorrectionsOnDay(
+  adjustments: { amount: number; timestamp: string }[],
+  day: string,
+): number {
+  let total = 0;
+  for (const a of adjustments) {
+    if (dayKey(a.timestamp) !== day) continue;
+    if (a.amount > 0) total += a.amount;
+  }
+  return total;
+}
+
+type WasoolMatchEntry = {
+  type: string;
+  amount: number;
+  payment_method?: string | null;
+  timestamp: string;
+  sale_id?: number | string | null;
+  notes?: string | null;
+  customer_id?: number | string | null;
+  customer_name?: string | null;
+  wasool_for?: string | null;
+  key: string;
+};
+
+/** Read-time Wasool classification for one day (v2.7.97): for every
+ * PAYMENT (Wasool) entry on [day], whether it is for credit given
+ * TODAY. An explicit `wasool_for` field wins. A legacy entry (no
+ * field) counts as same-day ONLY when it repays a same-day MANUAL
+ * cash loan — same customer, same day, same amount — each loan
+ * consumed once, so one loan can never prove two repayments.
+ * Everything unmatched is OLDER: it feeds the cash inflow but never
+ * the sale. Sale-linked credit loans move no cash and never match
+ * (they are goods, not money given). Returns entry key → is-today,
+ * for the day's PAYMENT entries only. Mirrors the phone's
+ * `sameDayWasoolByKey`. */
+export function sameDayWasoolByKey(
+  entries: WasoolMatchEntry[],
+  day: string,
+): Map<string, boolean> {
+  const out = new Map<string, boolean>();
+  const matchKey = (e: WasoolMatchEntry) =>
+    `${e.customer_id ?? e.customer_name ?? ''}::${(e.customer_name ?? '').trim().toLowerCase()}::${e.amount.toFixed(2)}`;
+  const loans = new Map<string, number>();
+  for (const e of entries) {
+    if (e.type.toUpperCase() === 'PAYMENT') continue;
+    if (dayKey(e.timestamp) !== day) continue;
+    if (!khataEntryMovesCash(e) && !khataEntryMovesSavedCash(e)) continue;
+    const key = matchKey(e);
+    loans.set(key, (loans.get(key) ?? 0) + 1);
+  }
+  for (const e of entries) {
+    if (e.type.toUpperCase() !== 'PAYMENT') continue;
+    if (dayKey(e.timestamp) !== day) continue;
+    const parsed = tryParseWasoolFor(e.wasool_for);
+    if (parsed === 'today') {
+      out.set(e.key, true);
+      continue;
+    }
+    if (parsed === 'older') {
+      out.set(e.key, false);
+      continue;
+    }
+    const key = matchKey(e);
+    const remaining = loans.get(key) ?? 0;
+    if (remaining > 0) {
+      loans.set(key, remaining - 1);
+      out.set(e.key, true);
+    } else {
+      out.set(e.key, false);
+    }
+  }
+  return out;
+}
+
+/** [sameDayWasoolByKey] across every day present in [entries]:
+ * entry key → is-today. The event builders call this once and look
+ * each Wasool entry up, instead of re-matching per entry. Mirrors
+ * the phone's `wasoolTodayByKeyAllDays`. */
+export function wasoolTodayByKeyAllDays(
+  entries: WasoolMatchEntry[],
+): Map<string, boolean> {
+  const out = new Map<string, boolean>();
+  const days = new Set<string>();
+  for (const e of entries) {
+    const d = dayKey(e.timestamp);
+    if (d !== null) days.add(d);
+  }
+  for (const d of days) {
+    for (const [k, v] of sameDayWasoolByKey(entries, d)) out.set(k, v);
+  }
+  return out;
+}
+
 /** The stored payment method for a cash source (v2.7.96): today's
  * cash is plain 'Cash'; yesterday's (saved) cash is the long-standing
  * 'Cash (Previous Day)' method the day model already routes to
@@ -226,6 +368,13 @@ export interface CashFlowEvent {
    * entry day's drawer or its totalSale. Only vendor payments,
    * expenses and manual khata loans carry it. */
   isSavedCash?: boolean;
+  /** True when a Wasool (khataReceived / onlineKhataReceived) event
+   * is for credit given TODAY (v2.7.97): it counts in the sale.
+   * False means the Wasool is for OLDER credit: it feeds the cash
+   * inflow but is subtracted when the unbilled sale is inferred.
+   * Set by the event builders from the entry's `wasool_for` field
+   * or the read-time loan match; false for every other kind. */
+  isSameDayWasool?: boolean;
 }
 
 export interface DailyCashSummary {
@@ -237,6 +386,16 @@ export interface DailyCashSummary {
   cashSaleCount: number;
   khataReceived: number;
   khataReceivedCount: number;
+  /** The Wasool split for the day (v2.7.97): same-day Wasool is
+   * inside the unbilled sale; older Wasool is subtracted from it.
+   * The two legs always sum to `khataReceived` /
+   * `onlineKhataReceived`. From the event flag set by the builders
+   * from the entry's `wasool_for` field or the read-time
+   * same-day-loan match; unproven Wasool is older. */
+  khataReceivedSameDay: number;
+  khataReceivedOlder: number;
+  onlineKhataReceivedSameDay: number;
+  onlineKhataReceivedOlder: number;
   khataLoans: number;
   khataLoanCount: number;
   vendorPayments: number;
@@ -280,6 +439,11 @@ export interface DailyCashSummary {
   todayVendorPayments: number;
   todayExpenses: number;
   todayKhataLoans: number;
+  /** The today's-cash deposits leg of `todayCashOut` (v2.7.97):
+   * Cash → Online deposits from today's drawer cash, net of the
+   * correction-paired portion. Display only — `todayCashOut`
+   * already includes it. */
+  todayDepositOut: number;
   savedVendorPayments: number;
   savedExpenses: number;
   savedKhataLoans: number;
@@ -583,6 +747,7 @@ export interface DailyCashRows {
     payments: { method: string; amount: number }[];
   }[];
   khata: {
+    customer_id?: number | string | null;
     customer_name: string;
     type: 'LOAN' | 'PAYMENT';
     amount: number;
@@ -590,6 +755,11 @@ export interface DailyCashRows {
     timestamp: string;
     sale_id?: number | string | null;
     notes?: string | null;
+    /** Which credit this Wasool repays (v2.7.97): 'today' for credit
+     * given today, 'older' for previous days' credit, null on legacy
+     * entries (older by default; the read-time match can still prove
+     * one same-day). */
+    wasool_for?: string | null;
   }[];
   vendorPayments: {
     vendor_name: string;
@@ -624,6 +794,13 @@ export interface DailyCashRows {
  * zero/negative, signed amounts for corrections. */
 export function buildCashFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
   const events: CashFlowEvent[] = [];
+  // The Wasool period per entry (v2.7.97): same-day Wasool is
+  // inside the sale, older Wasool is old-debt recovery. The row
+  // index is the match key — stable within this build, and the
+  // online builder uses the same rows in the same order.
+  const wasoolTodayByKey = wasoolTodayByKeyAllDays(
+    rows.khata.map((k, i) => ({ ...k, key: `khata_${i}` })),
+  );
 
   for (const s of rows.sales) {
     const day = dayKey(s.timestamp);
@@ -682,7 +859,7 @@ export function buildCashFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
     });
   }
 
-  for (const k of rows.khata) {
+  rows.khata.forEach((k, i) => {
     // Manual cash loans deduct from today's drawer the moment they are
     // added; sale-linked credit loans move no cash — see
     // khataEntryMovesCash. A manual loan paid from saved cash deducts
@@ -691,19 +868,26 @@ export function buildCashFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
     // entry (stored with the 'Credit / Loan' marker, no linked sale)
     // count, where the old cash-only check silently dropped it.
     const movesSaved = khataEntryMovesSavedCash(k);
-    if (!movesSaved && !khataEntryMovesCash(k)) continue;
+    if (!movesSaved && !khataEntryMovesCash(k)) return;
     const day = dayKey(k.timestamp);
-    if (day === null) continue;
+    if (day === null) return;
+    const isPayment = k.type === 'PAYMENT';
+    const isTodayWasool = isPayment && (wasoolTodayByKey.get(`khata_${i}`) ?? false);
     events.push({
-      kind: k.type === 'PAYMENT' ? 'khataReceived' : 'khataLoan',
+      kind: isPayment ? 'khataReceived' : 'khataLoan',
       day,
       amount: k.amount,
       label: k.customer_name,
-      detail: `${timeLabel(k.timestamp)}${movesSaved ? ' · Saved cash' : ''}`,
+      detail: `${timeLabel(k.timestamp)}${movesSaved ? ' · Saved cash' : ''}`
+        // The Wasool period (v2.7.97): same-day Wasool is inside
+        // the sale, older Wasool is old-debt recovery. Shown on
+        // the line so the shopkeeper can see which it is.
+        + (isPayment ? (isTodayWasool ? ' · Today’s credit' : ' · Older credit') : ''),
       timestamp: k.timestamp,
       isSavedCash: movesSaved,
+      isSameDayWasool: isTodayWasool,
     });
-  }
+  });
 
   for (const a of rows.adjustments) {
     const day = dayKey(a.timestamp);
@@ -735,6 +919,13 @@ export function buildCashFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
  * desktop expense ever appears here (see the gap note at the top). */
 export function buildOnlineFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
   const events: CashFlowEvent[] = [];
+  // The Wasool period per entry (v2.7.97): same-day Wasool is
+  // inside the sale, older Wasool is old-debt recovery. The row
+  // index is the match key — the cash builder uses the same rows in
+  // the same order, so the keys agree.
+  const wasoolTodayByKey = wasoolTodayByKeyAllDays(
+    rows.khata.map((k, i) => ({ ...k, key: `khata_${i}` })),
+  );
 
   for (const s of rows.sales) {
     const day = dayKey(s.timestamp);
@@ -766,23 +957,29 @@ export function buildOnlineFlowEvents(rows: DailyCashRows): CashFlowEvent[] {
     });
   }
 
-  for (const k of rows.khata) {
+  rows.khata.forEach((k, i) => {
     // Mirror of the cash loop: online Wasool adds to the online
     // balance the moment it is recorded; a manual loan handed over
     // online deducts from it. Sale-linked credit loans move no money
     // in either bucket — see khataEntryMovesOnline.
-    if (!khataEntryMovesOnline(k)) continue;
+    if (!khataEntryMovesOnline(k)) return;
     const day = dayKey(k.timestamp);
-    if (day === null) continue;
+    if (day === null) return;
+    const isPayment = k.type === 'PAYMENT';
+    const isTodayWasool = isPayment && (wasoolTodayByKey.get(`khata_${i}`) ?? false);
     events.push({
-      kind: k.type === 'PAYMENT' ? 'onlineKhataReceived' : 'onlineKhataLoan',
+      kind: isPayment ? 'onlineKhataReceived' : 'onlineKhataLoan',
       day,
       amount: k.amount,
       label: k.customer_name,
-      detail: timeLabel(k.timestamp),
+      detail: `${timeLabel(k.timestamp)}`
+        // The Wasool period (v2.7.97): same-day Wasool is inside
+        // the sale, older Wasool is old-debt recovery.
+        + (isPayment ? (isTodayWasool ? ' · Today’s credit' : ' · Older credit') : ''),
       timestamp: k.timestamp,
+      isSameDayWasool: isTodayWasool,
     });
-  }
+  });
 
   return events;
 }
@@ -838,8 +1035,9 @@ export function closingTakesByDay(
  * `closingOnlineTake` is the GROSS online money received today,
  * BEFORE any online vendor payments/expenses. `udhaarBills` is goods
  * sold on credit only — never cash/online udhaarOut loans.
- * Recoveries (`khataWasool*`) feed the inflow and the extra-sales
- * subtraction; they are never new sales.
+ * Wasool for TODAY's credit counts in the sale (it is inside the
+ * unbilled inference); Wasool for OLDER credit feeds the inflow
+ * only and is subtracted from the inference (v2.7.97).
  */
 export interface DayAccounting {
   day: string;
@@ -850,9 +1048,18 @@ export interface DayAccounting {
   udhaarBills: number;
   khataWasoolCash: number;
   khataWasoolOnline: number;
+  /** The Wasool split (v2.7.97): same-day Wasool is inside the
+   * unbilled sale; older Wasool is subtracted from it. The two legs
+   * always sum to `khataWasoolCash` / `khataWasoolOnline`. */
+  khataWasoolSameDayCash: number;
+  khataWasoolOlderCash: number;
+  khataWasoolSameDayOnline: number;
+  khataWasoolOlderOnline: number;
   todayCashOut: number;
   savedCashOut: number;
   onlineOut: number;
+  /** The today's-cash deposits leg of `todayCashOut` (v2.7.97). */
+  todayDepositOut: number;
   hasClosingRecord: boolean;
   closingCashTake: number;
   closingOnlineTake: number;
@@ -871,12 +1078,24 @@ export interface DayAccounting {
   closingOnlineBalance: number;
 }
 
-/** Pure formula core (v2.7.44): derives every computed field from the
- * raw day inputs. No closing record → extras are zero and totalSale
- * is the recorded bills only; vendor payments and expenses are never
- * added on top of bills when there is no closing. Pool identity:
+/** Pure formula core (v2.7.44, Wasool rule v2.7.97): derives every
+ * computed field from the raw day inputs. No closing record →
+ * extras are zero and totalSale is the recorded bills only; vendor
+ * payments and expenses are never added on top of bills when there
+ * is no closing. Wasool for credit given TODAY counts in the sale
+ * (it is inside the unbilled inference); Wasool for OLDER credit is
+ * subtracted from the inference and never counts as today's sale.
+ * The cash that came in is the same either way — only the split
+ * between "sale" and "old recovery" moves — so on a closed day the
+ * effective in is the sales figure plus the older Wasool (it is NOT
+ * inside the sales figure — the inference subtracted it — while the
+ * same-day Wasool IS inside, via the take); with no closing the
+ * full recorded inflow (bills + all Wasool) stands. Pool identity:
  * opening + effectiveIn − out − shortage == opening + take, on
- * shortage and non-shortage days alike. */
+ * shortage and non-shortage days alike. Per-channel closing
+ * presence (a cash take without an online take, or vice versa) is
+ * honoured per channel; in practice a closing record always carries
+ * both, so this matches the phone's single-flag core exactly. */
 export function dayAccountingFromParts(parts: {
   day: string;
   openingCash: number;
@@ -886,9 +1105,14 @@ export function dayAccountingFromParts(parts: {
   udhaarBills: number;
   khataWasoolCash: number;
   khataWasoolOnline: number;
+  khataWasoolSameDayCash?: number;
+  khataWasoolOlderCash?: number;
+  khataWasoolSameDayOnline?: number;
+  khataWasoolOlderOnline?: number;
   todayCashOut: number;
   savedCashOut: number;
   onlineOut: number;
+  todayDepositOut?: number;
   closingCashTake: number | null;
   closingOnlineTake: number | null;
 }): DayAccounting {
@@ -896,41 +1120,56 @@ export function dayAccountingFromParts(parts: {
     parts.closingCashTake !== null || parts.closingOnlineTake !== null;
   const closingCashTake = parts.closingCashTake ?? 0;
   const closingOnlineTake = parts.closingOnlineTake ?? 0;
+  const wasoolSameDayCash = parts.khataWasoolSameDayCash ?? 0;
+  const wasoolOlderCash =
+    parts.khataWasoolOlderCash ?? parts.khataWasoolCash;
+  const wasoolSameDayOnline = parts.khataWasoolSameDayOnline ?? 0;
+  const wasoolOlderOnline =
+    parts.khataWasoolOlderOnline ?? parts.khataWasoolOnline;
+  // Same-day Wasool stays inside the unbilled inference; only the
+  // older Wasool is subtracted — that is the whole rule.
   const extraCashSales =
     parts.closingCashTake === null
       ? 0
       : Math.max(
           0,
-          closingCashTake + parts.todayCashOut - (parts.cashBills + parts.khataWasoolCash),
+          closingCashTake + parts.todayCashOut - (parts.cashBills + wasoolOlderCash),
         );
   const extraOnlineSales =
     parts.closingOnlineTake === null
       ? 0
-      : Math.max(0, closingOnlineTake - (parts.onlineBills + parts.khataWasoolOnline));
+      : Math.max(0, closingOnlineTake - (parts.onlineBills + wasoolOlderOnline));
   const effectiveCashSales = parts.cashBills + extraCashSales;
   const effectiveOnlineSales = parts.onlineBills + extraOnlineSales;
-  const effectiveCashIn = effectiveCashSales + parts.khataWasoolCash;
-  const effectiveOnlineIn = effectiveOnlineSales + parts.khataWasoolOnline;
+  const effectiveCashIn =
+    parts.closingCashTake === null
+      ? parts.cashBills + parts.khataWasoolCash
+      : effectiveCashSales + wasoolOlderCash;
+  const effectiveOnlineIn =
+    parts.closingOnlineTake === null
+      ? parts.onlineBills + parts.khataWasoolOnline
+      : effectiveOnlineSales + wasoolOlderOnline;
   const totalSale = effectiveCashSales + effectiveOnlineSales + parts.udhaarBills;
   const cashShortage =
     parts.closingCashTake === null
       ? 0
       : Math.max(
           0,
-          parts.cashBills + parts.khataWasoolCash - (closingCashTake + parts.todayCashOut),
+          parts.cashBills + wasoolOlderCash - (closingCashTake + parts.todayCashOut),
         );
   const onlineShortage =
     parts.closingOnlineTake === null
       ? 0
-      : Math.max(0, parts.onlineBills + parts.khataWasoolOnline - closingOnlineTake);
-  const expectedTillCash = parts.cashBills + parts.khataWasoolCash - parts.todayCashOut;
+      : Math.max(0, parts.onlineBills + wasoolOlderOnline - closingOnlineTake);
+  const expectedTillCash = parts.cashBills + wasoolOlderCash - parts.todayCashOut;
   // The online till check compares the typed take against the GROSS
-  // recorded inflow (bills + Wasool) with NO outflow subtraction:
-  // the take is gross money received, before online payouts.
-  // Subtracting onlineOut invented a meaningless gap (Dec 4: typed
-  // 500 against −2,000). Mirrors the phone's DayAccounting.fromParts;
-  // display-only — no total, balance, or shortage reads this field.
-  const expectedTillOnline = parts.onlineBills + parts.khataWasoolOnline;
+  // recorded inflow (bills + older Wasool) with NO outflow
+  // subtraction: the take is gross money received, before online
+  // payouts. Subtracting onlineOut invented a meaningless gap (Dec
+  // 4: typed 500 against −2,000). Mirrors the phone's
+  // DayAccounting.fromParts; display-only — no total, balance, or
+  // shortage reads this field.
+  const expectedTillOnline = parts.onlineBills + wasoolOlderOnline;
   return {
     day: parts.day,
     openingCash: parts.openingCash,
@@ -940,9 +1179,14 @@ export function dayAccountingFromParts(parts: {
     udhaarBills: parts.udhaarBills,
     khataWasoolCash: parts.khataWasoolCash,
     khataWasoolOnline: parts.khataWasoolOnline,
+    khataWasoolSameDayCash: wasoolSameDayCash,
+    khataWasoolOlderCash: wasoolOlderCash,
+    khataWasoolSameDayOnline: wasoolSameDayOnline,
+    khataWasoolOlderOnline: wasoolOlderOnline,
     todayCashOut: parts.todayCashOut,
     savedCashOut: parts.savedCashOut,
     onlineOut: parts.onlineOut,
+    todayDepositOut: parts.todayDepositOut ?? 0,
     hasClosingRecord,
     closingCashTake,
     closingOnlineTake,
@@ -957,8 +1201,18 @@ export function dayAccountingFromParts(parts: {
     onlineShortage,
     expectedTillCash,
     expectedTillOnline,
+    // A today's-cash deposit is operating out (it left the drawer,
+    // so the till check treats it as sales) AND a pool movement
+    // (the summary's movementCashNet already subtracts it from the
+    // balance). On a closed day the inferred sale offsets the out,
+    // so the balance is right. With no counted cash take there is
+    // no inference — the deposit would be subtracted twice — so add
+    // it back here; the movement delta still carries the real −D.
+    // (A saved-cash deposit never enters todayCashOut, so it needs
+    // no add-back.)
     closingCashBalance:
-      parts.openingCash + effectiveCashIn - parts.todayCashOut - parts.savedCashOut,
+      parts.openingCash + effectiveCashIn - parts.todayCashOut - parts.savedCashOut +
+      (parts.closingCashTake === null ? (parts.todayDepositOut ?? 0) : 0),
     closingOnlineBalance: parts.openingOnline + effectiveOnlineIn - parts.onlineOut,
   };
 }
@@ -1177,6 +1431,12 @@ export function summarizeDailyCash(
   let cashSaleCount = 0;
   let khataReceived = 0;
   let khataReceivedCount = 0;
+  // The Wasool split (v2.7.97): same-day Wasool is inside the
+  // unbilled sale; older Wasool is subtracted from it. From the
+  // event flag the builders set from `wasool_for` or the
+  // read-time same-day-loan match.
+  let khataReceivedSameDay = 0;
+  let khataReceivedOlder = 0;
   let khataLoans = 0;
   let khataLoanCount = 0;
   let vendorPayments = 0;
@@ -1231,6 +1491,11 @@ export function summarizeDailyCash(
         case 'khataReceived':
           khataReceived += e.amount;
           khataReceivedCount++;
+          if (e.isSameDayWasool) {
+            khataReceivedSameDay += e.amount;
+          } else {
+            khataReceivedOlder += e.amount;
+          }
           break;
         case 'khataLoan':
           khataLoans += e.amount;
@@ -1292,6 +1557,8 @@ export function summarizeDailyCash(
   let onlineSaleCount = 0;
   let onlineKhataReceived = 0;
   let onlineKhataReceivedCount = 0;
+  let onlineKhataReceivedSameDay = 0;
+  let onlineKhataReceivedOlder = 0;
   let onlineKhataLoans = 0;
   let onlineKhataLoanCount = 0;
   let onlineVendorPayments = 0;
@@ -1317,6 +1584,11 @@ export function summarizeDailyCash(
       } else if (e.kind === 'onlineKhataReceived') {
         onlineKhataReceived += e.amount;
         onlineKhataReceivedCount++;
+        if (e.isSameDayWasool) {
+          onlineKhataReceivedSameDay += e.amount;
+        } else {
+          onlineKhataReceivedOlder += e.amount;
+        }
       } else if (e.kind === 'onlineKhataLoan') {
         onlineKhataLoans += e.amount;
         onlineKhataLoanCount++;
@@ -1421,7 +1693,13 @@ export function summarizeDailyCash(
     }
   }
 
-  const todayCashOut = todayVendorPayments + todayExpenses + todayKhataLoans;
+  // Today's-cash deposits are operating out (v2.7.97): they leave
+  // the drawer like a vendor payment. `adjustmentsIn` is the day's
+  // positive drawer corrections — the cap that keeps a
+  // correction-paired deposit out of the sale.
+  const todayDepositOut = operatingDepositOut(movementsToday, adjustmentsIn);
+  const todayCashOut =
+    todayVendorPayments + todayExpenses + todayKhataLoans + todayDepositOut;
   const todaySavedCashOut = savedVendorPayments + savedExpenses + savedKhataLoans;
   const accounting = dayAccountingFromParts({
     day,
@@ -1435,9 +1713,14 @@ export function summarizeDailyCash(
     udhaarBills: rows === undefined ? 0 : saleLinkedUdhaarForDay(day, rows),
     khataWasoolCash: khataReceived,
     khataWasoolOnline: onlineKhataReceived,
+    khataWasoolSameDayCash: khataReceivedSameDay,
+    khataWasoolOlderCash: khataReceivedOlder,
+    khataWasoolSameDayOnline: onlineKhataReceivedSameDay,
+    khataWasoolOlderOnline: onlineKhataReceivedOlder,
     todayCashOut,
     savedCashOut: todaySavedCashOut,
     onlineOut: onlineKhataLoans + onlineVendorPayments + onlineExpenses,
+    todayDepositOut,
     closingCashTake: takeToday?.cashTake ?? null,
     closingOnlineTake: takeToday?.onlineTake ?? null,
   });
@@ -1472,6 +1755,10 @@ export function summarizeDailyCash(
     cashSaleCount,
     khataReceived,
     khataReceivedCount,
+    khataReceivedSameDay,
+    khataReceivedOlder,
+    onlineKhataReceivedSameDay,
+    onlineKhataReceivedOlder,
     khataLoans,
     khataLoanCount,
     vendorPayments,
@@ -1534,6 +1821,7 @@ export function summarizeDailyCash(
     todayVendorPayments,
     todayExpenses,
     todayKhataLoans,
+    todayDepositOut,
     savedVendorPayments,
     savedExpenses,
     savedKhataLoans,

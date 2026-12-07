@@ -532,6 +532,36 @@ class _CustomerKhataDetailsSheetState
                                                           ),
                                                         ),
                                                       ),
+                                                    // v2.7.97: the Wasool period —
+                                                    // which credit this Wasool
+                                                    // repays — as a chip next to
+                                                    // the method. Only when the
+                                                    // entry recorded it; legacy
+                                                    // entries carry no field and
+                                                    // show no chip (their period
+                                                    // is the read-time match in
+                                                    // Daily Cash, not a record).
+                                                    if (isPayment &&
+                                                        (e['wasool_for']?.toString() == 'today' ||
+                                                            e['wasool_for']?.toString() == 'older'))
+                                                      Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                                        decoration: BoxDecoration(
+                                                          color: AppTheme.primaryBlue.withValues(alpha: 0.12),
+                                                          borderRadius: BorderRadius.circular(4),
+                                                          border: Border.all(color: AppTheme.primaryBlue.withValues(alpha: 0.3), width: 0.5),
+                                                        ),
+                                                        child: Text(
+                                                          e['wasool_for']?.toString() == 'today'
+                                                              ? 'Today’s credit'
+                                                              : 'Older credit',
+                                                          style: const TextStyle(
+                                                            color: AppTheme.textSecondary,
+                                                            fontSize: 9,
+                                                            fontWeight: FontWeight.bold,
+                                                          ),
+                                                        ),
+                                                      ),
                                                     if (isEditable)
                                                       Container(
                                                         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),

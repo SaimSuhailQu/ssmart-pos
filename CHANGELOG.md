@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.97] - 2026-12-08
+
+### Fixed
+
+- **"Total Sale include wasool, restate previous days; today's-cash payments always count" + "show today's vs yesterday's split everywhere".** Wasool now counts in Total Sale — but ONLY when it is for credit given TODAY (same-day). Wasool for previous days' credit never counts in today's sale. Every wasool entry (cash AND online) now asks "Today's credit / Older credit" — older is the default, one tap changes it — and the choice is saved on the entry and shown on the detail sheets. Previous days are restated by matching wasool entries to same-day udhaar (same customer, same day, same amount); only proven matches count as same-day, everything else is older: Dec 7 goes 19,330 → **28,330** (wasool 9,820 splits same-day 6,000 / older 3,820; the 6,000 is the loan repayment), Dec 4 stays 20,350, Dec 5 stays 17,870, Dec 6 stays 16,990. Marking the Dec 7 loan yesterday's cash now gives 22,330 (closing 10,810) instead of 28,330 (closing 16,810). Today's-cash deposits now count as operating out — money that left the drawer today counts in the sale like a vendor payment — while saved-cash deposits and owner draws never do, and correction-paired deposits never inflate the sale (the Dec 7 +6,390 correction and its paired deposit net to zero). The drawer (today's cash) and the pile (saved/previous cash) are now always shown as two separate numbers — never one merged total — on the dashboard, Daily Cash, Daily Closing and Total Sale History, and every detail line shows its source. Fixed along the way: on a day with no closing counted yet, a today's-cash deposit used to be subtracted twice from the balance (once as operating out, once as a pool movement); it now counts once. Closing cash 16,810 and pile 4,490 do not move.
+
 ## [2.7.96] - 2026-12-08
 
 ### Fixed

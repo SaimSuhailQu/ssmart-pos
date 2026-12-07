@@ -518,6 +518,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         inputs.orders,
         inputs.khata,
         inputs.closings,
+        inputs.movements,
+        inputs.adjustments,
         today,
         now.hour,
       ],
@@ -534,6 +536,8 @@ class _DashboardScreenState extends State<DashboardScreen>
           orders: inputs.orders,
           khata: inputs.khata,
           closings: inputs.closings,
+          movements: inputs.movements,
+          adjustments: inputs.adjustments,
           days: AppConstants.chartDaysHistory,
         );
         final weekSummary = weekSummaryLine(
@@ -543,6 +547,8 @@ class _DashboardScreenState extends State<DashboardScreen>
           orders: inputs.orders,
           khata: inputs.khata,
           closings: inputs.closings,
+          movements: inputs.movements,
+          adjustments: inputs.adjustments,
         );
         // Computed here, where the inputs live, alongside the day
         // totals — the history itself only opens on a hero long-press.
@@ -554,6 +560,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           khata: inputs.khata,
           closings: inputs.closings,
           movements: inputs.movements,
+          adjustments: inputs.adjustments,
         );
         // The hero's "of which Udhaar" verification list: the same
         // computation as the hero figure, built once here so the tap
@@ -570,6 +577,8 @@ class _DashboardScreenState extends State<DashboardScreen>
             orders: inputs.orders,
             khata: inputs.khata,
             closings: inputs.closings,
+            movements: inputs.movements,
+            adjustments: inputs.adjustments,
           ),
           yesterdayTotals: dashboardDayTotals(
             day: yesterday,
@@ -578,6 +587,8 @@ class _DashboardScreenState extends State<DashboardScreen>
             orders: inputs.orders,
             khata: inputs.khata,
             closings: inputs.closings,
+            movements: inputs.movements,
+            adjustments: inputs.adjustments,
           ),
           historyRows: historyRows,
           todayUdhaarBreakdown: dayUdhaarBreakdown(

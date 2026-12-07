@@ -228,10 +228,11 @@ const String breakdownSubsetCaption =
     'they are not added again.';
 
 /// The drawer row's arithmetic, visible: counted minus recorded cash
-/// bills and wasool, plus TODAY's cash paid out (saved-cash payouts
-/// come from the pool, not today's drawer, so they never enter it).
-/// When the counted pile falls below the recorded cash, the line
-/// says so and nothing is added.
+/// bills and OLDER wasool, plus TODAY's cash paid out (saved-cash
+/// payouts come from the pool, not today's drawer, so they never
+/// enter it). Same-day Wasool is NOT subtracted: it is inside the
+/// unbilled sale (v2.7.97). When the counted pile falls below the
+/// recorded cash, the line says so and nothing is added.
 String drawerExtraCaption(DailyCashSummary s) {
   final counted = s.countedClosing ?? 0;
   final paidOut = s.todayCashOut;
@@ -240,7 +241,7 @@ String drawerExtraCaption(DailyCashSummary s) {
       ? 'Rs. ${_captionRs(-raw)} short, so Rs. 0 added.'
       : 'Rs. ${_captionRs(drawerCashExtra(s) ?? 0)} unbilled cash sale.';
   return 'Counted Rs. ${_captionRs(counted)} - cash bills '
-      'Rs. ${_captionRs(s.cashSales)} - wasool '
-      'Rs. ${_captionRs(s.khataReceived)} + today\'s cash out '
+      'Rs. ${_captionRs(s.cashSales)} - older wasool '
+      'Rs. ${_captionRs(s.khataReceivedOlder)} + today\'s cash out '
       'Rs. ${_captionRs(paidOut)} = $result';
 }

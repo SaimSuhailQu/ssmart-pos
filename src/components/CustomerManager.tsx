@@ -25,6 +25,11 @@ export const CustomerManager: React.FC = () => {
   const [loanAmount, setLoanAmount] = useState('');
   const [loanNotes, setLoanNotes] = useState('');
   const [loanPayMethod, setLoanPayMethod] = useState('Cash');
+  // v2.7.97: which credit this Wasool repays — 'older' (previous
+  // days' credit, the usual case) or 'today' (credit given today).
+  // Asked on every Wasool entry, cash AND online; the same-day
+  // Wasool counts in today's sale, the older one never does.
+  const [loanWasoolFor, setLoanWasoolFor] = useState<'today' | 'older'>('older');
   // v2.7.96: the Add Loan modal asks the method + cash source — a
   // cash loan comes out of today's cash or yesterday's (saved) cash.
   // Wasool (the Pay modal above) never asks: it stays in today's
@@ -177,11 +182,14 @@ export const CustomerManager: React.FC = () => {
         customerId: selectedCustomerForKhata.id,
         amount: amt,
         paymentMethod: loanPayMethod,
-        notes: loanNotes.trim() || 'Udhaar Repayment'
+        notes: loanNotes.trim() || 'Udhaar Repayment',
+        // v2.7.97: which credit this Wasool repays.
+        wasoolFor: loanWasoolFor,
       });
       setIsPayLoanModalOpen(false);
       setLoanAmount('');
       setLoanNotes('');
+      setLoanWasoolFor('older');
       await loadCustomers();
     } catch (err) {
       console.error('Failed to record loan payment:', err);
@@ -674,6 +682,12 @@ export const CustomerManager: React.FC = () => {
                         <div className="text-gray-300 mt-1 font-medium">
                           {entry.notes || (entry.type === 'LOAN' ? 'Goods taken on credit' : 'Loan repayment')}
                           {entry.payment_method && <span className="text-gray-500 text-[11px]"> • Via {displayPaymentMethod(entry.payment_method)}</span>}
+                          {/* v2.7.97: the Wasool period — which credit
+                              this Wasool repays. Only when recorded;
+                              legacy entries carry no field. */}
+                          {entry.type === 'PAYMENT' && (entry.wasool_for === 'today' || entry.wasool_for === 'older') && (
+                            <span className="text-gray-500 text-[11px]"> • {entry.wasool_for === 'today' ? 'Today’s credit' : 'Older credit'}</span>
+                          )}
                         </div>
                       </div>
                       <div className="flex items-center gap-3">
@@ -771,6 +785,31 @@ export const CustomerManager: React.FC = () => {
                 </select>
               </div>
 
+              {/* v2.7.97: every Wasool asks which credit it repays —
+                  today's or older — cash AND online. Same-day Wasool
+                  counts in today's sale; older Wasool is old-debt
+                  recovery and never counts. Default older: most
+                  Wasool is old credit. One tap to change. */}
+              <div>
+                <label className="text-xs font-bold text-gray-300 block mb-1">This wasool is for</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setLoanWasoolFor('today')}
+                    className={`px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer ${loanWasoolFor === 'today' ? 'bg-status-emerald text-white' : 'glass-button text-gray-300'}`}
+                  >
+                    Today’s credit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setLoanWasoolFor('older')}
+                    className={`px-4 py-2.5 rounded-xl text-xs font-bold cursor-pointer ${loanWasoolFor === 'older' ? 'bg-status-emerald text-white' : 'glass-button text-gray-300'}`}
+                  >
+                    Older credit
+                  </button>
+                </div>
+              </div>
+
               <div>
                 <label className="text-xs font-bold text-gray-300 block mb-1">Notes / Remarks</label>
                 <input 
@@ -808,7 +847,7 @@ export const CustomerManager: React.FC = () => {
           <div className="glass-panel w-full max-w-md p-6 rounded-3xl border border-status-amber/30 shadow-2xl relative">
             <h3 className="text-xl font-black text-status-amber mb-1 flex items-center gap-2">
               <ArrowUpRight size={20} />
-              Add Loan (Udhaar)
+              Cash Given (Udhaar Out)
             </h3>
             <p className="text-xs text-gray-400 mb-4">
               Customer: <strong className="text-white">{selectedCustomerForKhata.name}</strong> • Current Due: <strong className="text-status-amber font-mono">Rs. {(selectedCustomerForKhata.balance || 0).toLocaleString()}</strong>

@@ -831,7 +831,7 @@ function movementRows(movements: CashMovement[], refunds: SaleRefundRow[] = []):
   };
 }
 
-test('deposit moves cash to online and changes no sale figure', () => {
+test('a today\'s-cash deposit is operating out: it enters the till check, not the balance twice', () => {
   const base = summarizeDailyCash(day2, buildCashFlowEvents(movementRows([])), [], buildOnlineFlowEvents(movementRows([])), movementRows([]));
   const moved = summarizeDailyCash(
     day2,
@@ -843,14 +843,30 @@ test('deposit moves cash to online and changes no sale figure', () => {
   assert.equal(base.openingCash, 5000);
   assert.equal(moved.movementCashNet, -1000);
   assert.equal(moved.movementOnlineNet, 1000);
+  // The deposit left the drawer today, so it is today's cash out
+  // and the till check expects 1,000 less — but with no closing
+  // there is no inference, so the sale figures do not move, and
+  // the balance drops by exactly the deposit (never twice: the
+  // unclosed-day add-back in fromParts cancels the operating-out
+  // leg, the movement delta carries the real −1,000).
+  assert.equal(moved.todayDepositOut, 1000);
+  assert.equal(moved.todayCashOut, 1000);
+  assert.equal(moved.expectedTillCash, base.expectedTillCash - 1000);
   assert.equal(moved.closingCashBalance, 4000);
   assert.equal(moved.closingOnlineBalance, 1000);
-  // INVARIANT: the day model is identical with and without it.
   assert.equal(moved.extraCashSales, base.extraCashSales);
   assert.equal(moved.extraOnlineSales, base.extraOnlineSales);
   assert.equal(moved.effectiveCashSales, base.effectiveCashSales);
   assert.equal(moved.totalSale, base.totalSale);
-  assert.equal(moved.expectedTillCash, base.expectedTillCash);
+  // The same deposit from saved cash enters neither the till check
+  // nor today's out — only the pool balances move.
+  const savedRows = movementRows([{ id: 'm1', kind: 'deposit', sourcePool: 'cash', amount: 1000, note: 'bank', timestamp: '2026-11-29T12:00:00', cashSource: 'saved' }]);
+  const saved = summarizeDailyCash(day2, buildCashFlowEvents(savedRows), [], buildOnlineFlowEvents(savedRows), savedRows);
+  assert.equal(saved.todayDepositOut, 0);
+  assert.equal(saved.todayCashOut, 0);
+  assert.equal(saved.expectedTillCash, base.expectedTillCash);
+  assert.equal(saved.closingCashBalance, 4000);
+  assert.equal(saved.closingOnlineBalance, 1000);
 });
 
 test('withdrawal and owner draws move only their pools', () => {
@@ -869,20 +885,34 @@ test('withdrawal and owner draws move only their pools', () => {
   assert.equal(s2.movementCount, 2);
 });
 
-test('a transfer plus a closing leaves totalSale unchanged', () => {
+test('a today\'s-cash deposit plus a closing raises the sale by the deposit', () => {
   const closings = [{ date: day2, total: 4000, cash_amount: 4000, online_amount: 0, timestamp: '2026-11-29T23:00:00' }];
   const r = movementRows([], []);
   r.sales.push({ id: 2, total: 2000, payment_method: 'Cash', timestamp: '2026-11-29T10:00:00', payments: [{ method: 'Cash', amount: 2000 }] });
   const base = summarizeDailyCash(day2, buildCashFlowEvents(r), closings, buildOnlineFlowEvents(r), r);
   assert.equal(base.extraCashSales, 2000);
   assert.equal(base.totalSale, 4000);
+  // The deposit left the drawer today: the till check recovers it
+  // as unbilled sales, so the sale rises by exactly the deposit —
+  // while the closing balance still drops by exactly the deposit
+  // (the inferred sale and the operating-out leg cancel there).
   const movedRows = movementRows([{ id: 'm1', kind: 'deposit', sourcePool: 'cash', amount: 1000, note: '', timestamp: '2026-11-29T12:00:00' }]);
   movedRows.sales = r.sales;
   const moved = summarizeDailyCash(day2, buildCashFlowEvents(movedRows), closings, buildOnlineFlowEvents(movedRows), movedRows);
-  assert.equal(moved.extraCashSales, 2000);
-  assert.equal(moved.totalSale, 4000);
+  assert.equal(moved.todayDepositOut, 1000);
+  assert.equal(moved.extraCashSales, 3000);
+  assert.equal(moved.totalSale, 5000);
   assert.equal(moved.closingCashBalance, base.closingCashBalance - 1000);
   assert.equal(moved.closingOnlineBalance, 1000);
+  // The same deposit from saved cash never touches the sale: the
+  // till check and the sale stand, only the pools move.
+  const savedRows = movementRows([{ id: 'm1', kind: 'deposit', sourcePool: 'cash', amount: 1000, note: '', timestamp: '2026-11-29T12:00:00', cashSource: 'saved' }]);
+  savedRows.sales = r.sales;
+  const saved = summarizeDailyCash(day2, buildCashFlowEvents(savedRows), closings, buildOnlineFlowEvents(savedRows), savedRows);
+  assert.equal(saved.extraCashSales, 2000);
+  assert.equal(saved.totalSale, 4000);
+  assert.equal(saved.closingCashBalance, base.closingCashBalance - 1000);
+  assert.equal(saved.closingOnlineBalance, 1000);
 });
 
 test('an earlier-day movement rolls into the next opening, a prior-month one does not', () => {
