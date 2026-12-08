@@ -93,6 +93,13 @@ Future<void> _pump(WidgetTester tester, Widget child) async {
   await tester.pump();
 }
 
+/// Finds a caption's RichText by its plain text. `find.textContaining`
+/// does not match the multi-span caption RichTexts, so the caption
+/// asserts go through the widget itself.
+Finder _captionContaining(String substring) => find.byWidgetPredicate(
+      (w) => w is RichText && w.text.toPlainText().contains(substring),
+    );
+
 void main() {
   group('BrainStatementSummaryCard — S1 compact summary', () {
     testWidgets('shows four lines and the long-press hint, no "?"',
@@ -201,7 +208,7 @@ void main() {
       // The total's workings are a caption under the total,
       // always visible.
       expect(
-        find.textContaining(
+        _captionContaining(
           'Bills 4,550 (cash 300 + online 0 + udhaar 4,250)',
         ),
         findsOneWidget,
@@ -228,19 +235,19 @@ void main() {
       );
 
       expect(
-        find.textContaining('Cash 300 + online 0 + udhaar 4,250 = 4,550.'),
+        _captionContaining('Cash 300 + online 0 + udhaar 4,250 = 4,550.'),
         findsNothing,
       );
       await tester.tap(find.text('Billed sales'));
       await tester.pump();
       expect(
-        find.textContaining('Cash 300 + online 0 + udhaar 4,250 = 4,550.'),
+        _captionContaining('Cash 300 + online 0 + udhaar 4,250 = 4,550.'),
         findsOneWidget,
       );
       await tester.tap(find.text('Billed sales'));
       await tester.pump();
       expect(
-        find.textContaining('Cash 300 + online 0 + udhaar 4,250 = 4,550.'),
+        _captionContaining('Cash 300 + online 0 + udhaar 4,250 = 4,550.'),
         findsNothing,
       );
     });

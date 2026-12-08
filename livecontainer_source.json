@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.105",
+      "version": "2.7.106",
       "versionDate": "2026-12-08",
-      "versionDescription": "SSmart POS v2.7.105 — Fixes v2.7.104 (do not install): its Flutter builds failed on a const error in the new summary card header. Includes the full Variant S1 restyle — compact 4-line Daily Statement summary, long-press a line for its full detail. Dec 7 stays 28,330, closing 16,810, pile 4,490.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.105/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.106 — Fixes v2.7.105 (do not install): its Flutter unit tests failed on 3 new-statement test failures. Includes the full Variant S1 restyle — compact 4-line Daily Statement summary, long-press a line for its full detail. Dec 7 stays 28,330, closing 16,810, pile 4,490.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.106/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.106 Released!",
+      "identifier": "release-v2.7.106",
+      "caption": "SSmart POS v2.7.106 Update — Fixes v2.7.105 (do not install it): the Variant S1 restyled Daily Statement, with the summary highlight and test fixes. Install this version instead. Dec 7 stays 28,330.",
+      "date": "2026-12-08",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.105 Released!",
       "identifier": "release-v2.7.105",

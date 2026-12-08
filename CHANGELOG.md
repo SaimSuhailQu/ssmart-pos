@@ -4,11 +4,18 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.106] - 2026-12-08
+
+### Fixed
+
+- **Supersedes v2.7.105 — do not install that version; install this one instead.** v2.7.105's Flutter unit tests failed in CI (3 failures): the summary's Cash in / Cash out lines inherited the section totals' highlight and would have rendered green and large like Total sale and Closing cash — only the sale and the closing are highlighted now, as mocked — and two new detail-card tests used `find.textContaining`, which does not match the multi-span caption RichTexts; they now assert on the RichText plain text. v2.7.105's changes are included in full, the tag was not moved. No figures move (Dec 7 stays 28,330, closing 16,810, pile 4,490).
+
 ## [2.7.105] - 2026-12-08
 
 ### Fixed
 
 - **Supersedes v2.7.104 — do not install that version; install this one instead.** v2.7.104's Flutter builds failed in CI: the new summary card header used `const Expanded` around a `Text` styled with the non-const `GraphiteTheme.sectionLabel` (GoogleFonts), a constant-evaluation error, so neither the iOS IPA nor the Android APK built and the Flutter unit tests could not compile. The desktop Electron build and its unit tests were green. Fixed here by dropping the `const`; v2.7.104's changes are included in full, the tag was not moved. No figures move (Dec 7 stays 28,330, closing 16,810, pile 4,490).
+- **Do not install v2.7.105 — superseded by v2.7.106 (see above): its Flutter unit tests failed in CI on 3 new-statement test failures.**
 
 ## [2.7.104] - 2026-12-08
 

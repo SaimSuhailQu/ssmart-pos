@@ -729,20 +729,25 @@ List<BrainFigure> brainStatementClosingFigures(BrainDayData d) {
 /// below the summary render the same lists, so the summary can
 /// never disagree with the detail it opens.
 List<BrainFigure> brainStatementSummaryFigures(BrainDayData d) {
-  BrainFigure asSummary(BrainFigure total, String label) => BrainFigure(
+  // Highlight follows the mockup: only the sale and the closing
+  // render green and large. The cash in/out section totals carry
+  // highlight: true in their own cards, so it is set here
+  // explicitly instead of copied.
+  BrainFigure asSummary(BrainFigure total, String label, bool highlight) =>
+      BrainFigure(
         id: total.id,
         label: label,
         value: total.value,
-        highlight: total.highlight,
+        highlight: highlight,
         bad: total.bad,
         whyTitle: total.whyTitle,
         whyBody: total.whyBody,
       );
   return [
-    asSummary(brainStatementSaleFigures(d).last, 'Total sale'),
-    asSummary(brainStatementCashInFigures(d).last, 'Cash in'),
-    asSummary(brainStatementCashOutFigures(d).last, 'Cash out'),
-    asSummary(brainStatementClosingFigures(d).last, 'Closing cash'),
+    asSummary(brainStatementSaleFigures(d).last, 'Total sale', true),
+    asSummary(brainStatementCashInFigures(d).last, 'Cash in', false),
+    asSummary(brainStatementCashOutFigures(d).last, 'Cash out', false),
+    asSummary(brainStatementClosingFigures(d).last, 'Closing cash', true),
   ];
 }
 
