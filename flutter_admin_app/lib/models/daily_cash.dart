@@ -950,7 +950,7 @@ class DailyCashSummary {
 /// locked (sale 28,330, unbilled 21,650, closing 16,810) — so the
 /// old math is kept for earlier days. The pile leg is never gated:
 /// the money sits in previous cash either way.
-const DateTime _olderWasoolLeavesDrawerOn = DateTime(2026, 12, 8);
+final DateTime _olderWasoolLeavesDrawerOn = DateTime(2026, 12, 8);
 
 /// Whether the counted drawer of [day] holds older Wasool cash.
 /// True before 2026-12-08, false from that day on.

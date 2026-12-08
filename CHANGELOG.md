@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.116] - 2026-12-09
+
+### Fixed
+
+- **Supersedes v2.7.115 — do not install that version; install this one instead.** v2.7.115's tag Android build failed on 1 Dart compile error: the new date gate in `daily_cash.dart` was declared `const DateTime _olderWasoolLeavesDrawerOn = DateTime(2026, 12, 8)`, but Dart's local `DateTime` constructor is not const (only `DateTime.utc` is) — 403 tests passed, 39 failed to load. The gate is now a `final`. The v2.7.115 tag was not moved. The app code is unchanged from v2.7.115: counted drawer pure today's cash (Dec 8 sale 27,770, unbilled 19,980, pile 2,340, closing 22,320), wasool asks Cash or Online explicitly, Dec 7 locked (sale 28,330, closing 16,810, online 11,880).**
+
 ## [2.7.115] - 2026-12-09
 
 ### Fixed
