@@ -1038,6 +1038,16 @@ void main() {
         );
       } catch (e) {
         thrown = e;
+        // TEMP DEBUG (v2.7.108 diagnostic): print the thrown failure so the
+        // CI log shows why the reason is not 'empty'. Remove after root cause.
+        if (e is GeminiFailure) {
+          print(
+            'DEBUG thrown reason=${e.reason} provider=${e.provider} '
+            'status=${e.statusCode} detail=${e.detail}',
+          );
+        } else {
+          print('DEBUG thrown ${e.runtimeType}: $e');
+        }
       }
       expect(thrown, isA<GeminiFailure>());
       expect((thrown as GeminiFailure).reason, 'empty');

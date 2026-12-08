@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.106",
+      "version": "2.7.108",
       "versionDate": "2026-12-08",
-      "versionDescription": "SSmart POS v2.7.106 — Fixes v2.7.105 (do not install): its Flutter unit tests failed on 3 new-statement test failures. Includes the full Variant S1 restyle — compact 4-line Daily Statement summary, long-press a line for its full detail. Dec 7 stays 28,330, closing 16,810, pile 4,490.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.106/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.108 — Supersedes v2.7.107 (do not install): the tag iOS run failed its version guard because the feed still said 2.7.106, and one Flutter unit test failed on the NVIDIA empty-content case. Includes the full AI fix — Gemini now calls gemini-3.6-flash, the brain shows the real failure instead of the generic line, NVIDIA NIM is the fallback behind Gemini, and the Daily Statement has its label. Dec 7 stays 28,330, closing 16,810, pile 4,490.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.108/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.108 Released!",
+      "identifier": "release-v2.7.108",
+      "caption": "SSmart POS v2.7.108 Update — Supersedes v2.7.107 (do not install it): the tag iOS run failed its version guard and one Flutter unit test failed on the NVIDIA empty-content case. The AI fix is in — Gemini now calls gemini-3.6-flash, the brain shows the real failure, NVIDIA NIM is the fallback behind Gemini, and the Daily Statement has its label. Install this version instead. Dec 7 stays 28,330.",
+      "date": "2026-12-08",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.106 Released!",
       "identifier": "release-v2.7.106",

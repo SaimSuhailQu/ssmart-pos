@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.108] - 2026-12-08
+
+### Fixed
+
+- **Supersedes v2.7.107 — do not install that version; install this one instead.** v2.7.107 failed in CI on two independent counts: the tag iOS run failed its version guard in 15s because `livecontainer_source.json` still said 2.7.106 in the tag commit (the feature commit updated pubspec/package.json but not the feed), and the main Android APK run failed on 1 Flutter unit test — "Gemini fallback NVIDIA empty content counts as a failed call" threw `GeminiFailure` reason `'unknown'` instead of `'empty'`. This release carries a temporary diagnostic print in that test so the CI log shows the thrown failure's reason/provider/status/detail, to pin the root cause. v2.7.107's changes (Gemini model `gemini-3.6-flash`, real-error surfacing, NVIDIA NIM fallback, DAILY STATEMENT label) are included in full, the tag was not moved. No figures move (Dec 7 stays 28,330, closing 16,810, pile 4,490).
+
 ## [2.7.107] - 2026-12-08
 
 ### Fixed
