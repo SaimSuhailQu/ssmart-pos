@@ -7,9 +7,11 @@ import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_online_secti
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 
 /// The Dec 4 day, as recorded: opening cash 21,460 / online −2,650;
-/// no cash bills, 12,900 cash wasool, counted 18,000 (5,100 unbilled);
-/// online take 500 (500 unbilled), 2,000 online vendor payment,
-/// 5,000 saved-cash payout. Closing cash 34,460, online −4,150.
+/// no cash bills, 12,900 cash wasool (all older credit, so previous
+/// cash under v2.7.113 — today's cash in is the 5,100 unbilled
+/// only), counted 18,000 (5,100 unbilled); online take 500 (500
+/// unbilled), 2,000 online vendor payment, 5,000 saved-cash payout.
+/// Closing cash 34,460, online −4,150.
 DailyCashSummary _dec4Summary() {
   return DailyCashSummary(
     day: DateTime(2026, 12, 4),
@@ -17,8 +19,10 @@ DailyCashSummary _dec4Summary() {
     openingOnline: -2650,
     cashSales: 0,
     cashSaleCount: 0,
-    khataReceived: 12900,
-    khataReceivedCount: 1,
+    khataReceived: 0,
+    khataReceivedCount: 0,
+    khataReceivedSameDay: 0,
+    khataReceivedOlder: 12900,
     khataLoans: 0,
     khataLoanCount: 0,
     vendorPayments: 5000,
@@ -42,7 +46,7 @@ DailyCashSummary _dec4Summary() {
     closingOnlineTake: 500,
     extraCashSales: 5100,
     extraOnlineSales: 500,
-    effectiveCashIn: 18000,
+    effectiveCashIn: 5100,
     effectiveOnlineIn: 500,
     todayCashOut: 0,
     savedCashOut: 5000,
@@ -102,14 +106,21 @@ void main() {
       expect(find.text('Vendors'), findsOneWidget);
       expect(find.text('Expenses'), findsOneWidget);
       expect(find.text('Udhaar out'), findsOneWidget);
-      // Flow totals: Total in 18,000, Total out 0 (today's drawer
-      // only — the 5,000 saved payout lives in the roll-forward).
+      // Flow totals: Total in 5,100 (today's cash in only — the
+      // 12,900 older Wasool is previous cash), Total out 0 (today's
+      // drawer only — the 5,000 saved payout lives in the
+      // roll-forward).
       expect(find.text('Total in'), findsOneWidget);
       expect(find.text('Total out'), findsOneWidget);
       expect(find.textContaining('Drawer Count'), findsOneWidget);
       expect(find.text('+Rs. 5,100 unbilled'), findsOneWidget);
       expect(find.text('Opening cash'), findsOneWidget);
       expect(find.text("Today's drawer cash"), findsOneWidget);
+      // The older Wasool rides the roll-forward as its own line so
+      // the roll-forward still reconciles: 21,460 + 5,100 + 12,900
+      // − 5,000 = 34,460.
+      expect(find.text('Wasool to previous cash'), findsOneWidget);
+      expect(find.text('Rs. 12,900'), findsOneWidget);
       expect(find.text('Saved-cash payouts'), findsOneWidget);
       expect(find.text('-Rs. 5,000'), findsOneWidget);
       expect(find.text('Closing cash balance'), findsOneWidget);

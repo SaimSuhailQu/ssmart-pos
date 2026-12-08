@@ -173,7 +173,7 @@ BrainDayData _dec7Brain({
   final totals = _dec7Totals();
   // The brain does not move the model: pin the figures it reads.
   expect(totals.totalSale, 28330);
-  expect(totals.accounting.effectiveCashIn, 25770);
+  expect(totals.accounting.effectiveCashIn, 21950);
   expect(totals.accounting.cashOut, 15450);
   return BrainDayData(
     day: _dec7,
@@ -271,13 +271,15 @@ void main() {
         'cash 21,650 + unbilled online 2,130 = 28,330.',
       );
       // The mockup's 22,770 was the pre-v2.7.97 basis; the live
-      // model reads 25,770 (the 3,000 deposit counts in the sale).
-      expect(byId('cashIn').value, 25770);
+      // model reads 21,950 (the 3,820 older wasool is previous
+      // cash, not today's cash in).
+      expect(byId('cashIn').value, 21950);
       expect(
         byId('cashIn').whyBody,
-        'Bills 300 + unbilled 21,650 + wasool older 3,820 = 25,770. '
+        'Bills 300 + unbilled 21,650 = 21,950. '
         'The same-day wasool 6,000 is already inside the unbilled '
-        'figure, so it is not listed again.',
+        'figure, so it is not listed again. The older wasool 3,820 '
+        'went to previous cash (the pile), not today\'s cash in.',
       );
       expect(byId('onlineIn').value, 2130);
       expect(byId('cashOut').value, 15450);
@@ -371,7 +373,7 @@ void main() {
       );
     });
 
-    test('cash in: billed + unbilled + older wasool = 25,770', () {
+    test('cash in: billed + unbilled = 21,950 (older wasool is previous cash)', () {
       final figures = brainStatementCashInFigures(_dec7Brain());
       BrainFigure byId(String id) =>
           figures.firstWhere((f) => f.id == id);
@@ -383,7 +385,7 @@ void main() {
         byId('wasoolOlder').sublabel,
         'Same-day wasool 6,000 is inside the unbilled figure',
       );
-      expect(byId('totalCashIn').value, 25770);
+      expect(byId('totalCashIn').value, 21950);
       expect(byId('totalCashIn').highlight, isTrue);
     });
 
@@ -471,7 +473,7 @@ void main() {
         ['Total sale', 'Cash in', 'Cash out', 'Closing cash'],
       );
       expect(summary[0].value, 28330);
-      expect(summary[1].value, 25770);
+      expect(summary[1].value, 21950);
       expect(summary[2].value, 15450);
       expect(summary[3].value, 16810);
       expect(summary[0].highlight, isTrue);
@@ -511,8 +513,10 @@ void main() {
         openingOnline: 360,
         cashSales: 300,
         cashSaleCount: 1,
-        khataReceived: 9820,
-        khataReceivedCount: 2,
+        khataReceived: 6000,
+        khataReceivedCount: 1,
+        khataReceivedSameDay: 6000,
+        khataReceivedOlder: 3820,
         khataLoans: 6000,
         khataLoanCount: 1,
         vendorPayments: 4450,
@@ -530,7 +534,7 @@ void main() {
         closingOnlineTake: 2130,
         extraCashSales: 21650,
         extraOnlineSales: 2130,
-        effectiveCashIn: 25770,
+        effectiveCashIn: 21950,
         effectiveOnlineIn: 2130,
         todayCashOut: 13450,
         savedCashOut: 2000,
@@ -572,7 +576,7 @@ void main() {
         ],
       );
       expect(summary[0].value, 28330);
-      expect(summary[1].value, 25770);
+      expect(summary[1].value, 21950);
       expect(summary[2].value, 15450);
       expect(summary[3].value, 16810);
       expect(summary[4].value, 11880);
@@ -872,7 +876,7 @@ void main() {
     test('carries the day figures, nothing else', () {
       final snap = brainDaySnapshot(_dec7Brain());
       expect(snap, contains('Total sale 28,330'));
-      expect(snap, contains('Cash in 25,770'));
+      expect(snap, contains('Cash in 21,950'));
       expect(snap, contains('Wasool cash 9,820 (today 6,000, older 3,820)'));
       expect(snap, contains('Drawer counted 12,320'));
       expect(snap, contains('pile 4,490'));

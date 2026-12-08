@@ -6,7 +6,7 @@ import 'package:ssmart_pos_admin/features/dashboard/widgets/ai_brain_cards.dart'
 
 /// The restyled Daily Closing (v2.7.109), pumped in isolation: the
 /// dashboard screen itself needs live Firebase streams. The figures
-/// below mirror Dec 7's live model — sale 28,330, cash in 25,770,
+/// below mirror Dec 7's live model — sale 28,330, cash in 21,950,
 /// cash out 15,450, closing cash 16,810, closing online 11,880 — so
 /// a layout or wording failure here is the failure the user would
 /// see. The summary card is the same widget as the statement's, so
@@ -26,10 +26,12 @@ List<BrainFigure> _dec7ClosingSummary() => const [
       BrainFigure(
         id: 'totalCashIn',
         label: 'Cash in',
-        value: 25770,
-        whyTitle: 'Why did 25,770 come in?',
-        whyBody: 'Bills 300 + unbilled 21,650 + wasool older 3,820 = '
-            '25,770.',
+        value: 21950,
+        whyTitle: 'Why did 21,950 come in?',
+        whyBody: 'Bills 300 + unbilled 21,650 = 21,950. The same-day '
+            'wasool 6,000 is already inside the unbilled figure, so '
+            'it is not listed again. The older wasool 3,820 went to '
+            'previous cash (the pile), not today\'s cash in.',
       ),
       BrainFigure(
         id: 'totalCashOut',
@@ -88,7 +90,7 @@ void main() {
       expect(find.text('Total sale'), findsOneWidget);
       expect(find.text('28,330'), findsOneWidget);
       expect(find.text('Cash in'), findsOneWidget);
-      expect(find.text('25,770'), findsOneWidget);
+      expect(find.text('21,950'), findsOneWidget);
       expect(find.text('Cash out'), findsOneWidget);
       expect(find.text('15,450'), findsOneWidget);
       expect(find.text('Closing cash'), findsOneWidget);

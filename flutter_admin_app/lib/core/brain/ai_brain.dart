@@ -480,15 +480,19 @@ List<BrainFigure> brainGlanceFigures(BrainDayData d) {
       whyTitle: 'Why did ${_n(a.effectiveCashIn)} come in?',
       whyBody: a.hasClosing
           ? 'Bills ${_n(a.cashBills)} + unbilled '
-              '${_n(a.extraCashSales)} + wasool older '
-              '${_n(a.khataWasoolOlderCash)} = '
-              '${_n(a.effectiveCashIn)}.'
+              '${_n(a.extraCashSales)} = ${_n(a.effectiveCashIn)}.'
               '${a.khataWasoolSameDayCash > 0 ? ' The same-day wasool '
                   '${_n(a.khataWasoolSameDayCash)} is already inside '
                   'the unbilled figure, so it is not listed again.' : ''}'
-          : 'Bills ${_n(a.cashBills)} + wasool '
-              '${_n(a.khataWasoolCash)} = ${_n(a.effectiveCashIn)}. '
-              'No closing yet, so there is no unbilled figure.',
+              '${a.khataWasoolOlderCash > 0 ? ' The older wasool '
+                  '${_n(a.khataWasoolOlderCash)} went to previous cash '
+                  '(the pile), not today\'s cash in.' : ''}'
+          : 'Bills ${_n(a.cashBills)} + wasool today '
+              '${_n(a.khataWasoolSameDayCash)} = ${_n(a.effectiveCashIn)}. '
+              'No closing yet, so there is no unbilled figure.'
+              '${a.khataWasoolOlderCash > 0 ? ' The older wasool '
+                  '${_n(a.khataWasoolOlderCash)} went to previous cash '
+                  '(the pile), not today\'s cash in.' : ''}',
     ),
     BrainFigure(
       id: 'onlineIn',
@@ -497,17 +501,21 @@ List<BrainFigure> brainGlanceFigures(BrainDayData d) {
       whyTitle: 'Why did ${_n(a.effectiveOnlineIn)} come in online?',
       whyBody: a.hasClosing
           ? 'Bills ${_n(a.onlineBills)} + unbilled '
-              '${_n(a.extraOnlineSales)} + wasool older '
-              '${_n(a.khataWasoolOlderOnline)} = '
-              '${_n(a.effectiveOnlineIn)}.'
+              '${_n(a.extraOnlineSales)} = ${_n(a.effectiveOnlineIn)}.'
               '${a.khataWasoolSameDayOnline > 0 ? ' The same-day '
                   'wasool ${_n(a.khataWasoolSameDayOnline)} is already '
                   'inside the unbilled figure, so it is not listed '
                   'again.' : ''}'
-          : 'Bills ${_n(a.onlineBills)} + wasool '
-              '${_n(a.khataWasoolOnline)} = '
+              '${a.khataWasoolOlderOnline > 0 ? ' The older wasool '
+                  '${_n(a.khataWasoolOlderOnline)} went to previous '
+                  'cash (the online pool), not today\'s online in.' : ''}'
+          : 'Bills ${_n(a.onlineBills)} + wasool today '
+              '${_n(a.khataWasoolSameDayOnline)} = '
               '${_n(a.effectiveOnlineIn)}. No closing yet, so there '
-              'is no unbilled figure.',
+              'is no unbilled figure.'
+              '${a.khataWasoolOlderOnline > 0 ? ' The older wasool '
+                  '${_n(a.khataWasoolOlderOnline)} went to previous '
+                  'cash (the online pool), not today\'s online in.' : ''}',
     ),
     BrainFigure(
       id: 'cashOut',
@@ -684,9 +692,11 @@ List<BrainFigure> brainStatementSaleFigures(BrainDayData d) {
 }
 
 /// Statement section 2: money into the drawer. The total is the
-/// effective cash in — billed cash + unbilled cash + older wasool.
-/// Same-day wasool is already inside the unbilled figure, so it is
-/// named in the sublabel, never added again.
+/// effective cash in — billed cash + unbilled cash. Same-day wasool
+/// is already inside the unbilled figure, so it is named in the
+/// sublabel, never added again. Older wasool is previous cash (the
+/// pile), not today's cash in, so it is named in the total's
+/// workings, never added again.
 List<BrainFigure> brainStatementCashInFigures(BrainDayData d) {
   final a = d.totals.accounting;
   return [
@@ -730,15 +740,19 @@ List<BrainFigure> brainStatementCashInFigures(BrainDayData d) {
       whyTitle: 'Why did ${_n(a.effectiveCashIn)} come in?',
       whyBody: a.hasClosing
           ? 'Bills ${_n(a.cashBills)} + unbilled '
-              '${_n(a.extraCashSales)} + wasool older '
-              '${_n(a.khataWasoolOlderCash)} = '
-              '${_n(a.effectiveCashIn)}.'
+              '${_n(a.extraCashSales)} = ${_n(a.effectiveCashIn)}.'
               '${a.khataWasoolSameDayCash > 0 ? ' The same-day wasool '
                   '${_n(a.khataWasoolSameDayCash)} is already inside '
                   'the unbilled figure, so it is not listed again.' : ''}'
-          : 'Bills ${_n(a.cashBills)} + wasool '
-              '${_n(a.khataWasoolCash)} = ${_n(a.effectiveCashIn)}. '
-              'No closing yet, so there is no unbilled figure.',
+              '${a.khataWasoolOlderCash > 0 ? ' The older wasool '
+                  '${_n(a.khataWasoolOlderCash)} went to previous cash '
+                  '(the pile), not today\'s cash in.' : ''}'
+          : 'Bills ${_n(a.cashBills)} + wasool today '
+              '${_n(a.khataWasoolSameDayCash)} = ${_n(a.effectiveCashIn)}. '
+              'No closing yet, so there is no unbilled figure.'
+              '${a.khataWasoolOlderCash > 0 ? ' The older wasool '
+                  '${_n(a.khataWasoolOlderCash)} went to previous cash '
+                  '(the pile), not today\'s cash in.' : ''}',
     ),
   ];
 }

@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.113] - 2026-12-08
+
+### Fixed
+
+- **"the wasool i told you should get counted in the previous cash if previous is selected todays only if todays selected" (2026-12-08 15:22 PKT) — wasool now follows the selection for cash in, not just for the sale. The bug: `khataReceived` summed ALL wasool, so the today/previous selection only drove the sale rule (v2.7.99) and never the cash bucketing — Dec 8 wasool 6,060 entered as previous still showed in today's CASH IN (Wasool 6,060, Total in 6,060) and in "Today's drawer cash". The rule now: wasool marked today counts in today's cash in as before; wasool marked previous/older counts in previous cash (the Cash Pool / pile) — never in today's cash in, drawer cash or cash total. Same for online wasool. The sale rule is unchanged (v2.7.99): same-day wasool counts in today's sale, older wasool is subtracted from the unbilled inference — and the carried-forward balances keep the older wasool whole, so no money is lost by the re-bucketing. Dec 8 restated (all 6,060 wasool was previous): today's cash in 0, today's drawer cash 0, pile +6,060 (pile 10,470); closing cash balance unchanged at 10,470; total sale stays 0. The older wasool now rides the closing roll-forward as its own line ("Wasool to previous cash") so the roll-forward still reconciles exactly, and the brain's why-text and the inflow line say the same in plain words. Regression tests: previous wasool excluded from cash in and drawer cash; same-day wasool included; online same; sale figures unchanged for both legs; pile gains the previous wasool. No Dec 7 figures move (sale 28,330, closing cash 16,810, closing online 11,880). Known: the closing count check still expects older wasool in the drawer at count time, so closing Dec 8 may flag a 6,060 gap — the money is in the pile, not missing; that check is the next step, not this release. Separate open item, not changed by this release: Dec 8's opening cash shows 22,810 while Dec 7 closed at 16,810 — the counted-pile double-count from v2.7.112, now sitting in live data. Desktop parity is a follow-up (the desktop mirror still counts all wasool in today's cash in; the shared parity fixture carries desktop overrides until then). The vendor payment edit/delete paths are untouched — that chapter is closed.**
+
 ## [2.7.112] - 2026-12-08
 
 ### Fixed

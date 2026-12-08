@@ -776,8 +776,8 @@ class _DashboardScreenState extends State<DashboardScreen>
         '• Unbilled online sales (from closing): ${fmt(a.extraOnlineSales)}\n'
         '• of which Udhaar (already included in bills above): ${fmt(totals.saleLinkedUdhaar)}\n'
         '──────────────────────\n'
-        '💵 *CASH IN:* ${fmt(totals.totalOffline)} (bills + unbilled + wasool)\n'
-        '💳 *ONLINE IN:* ${fmt(totals.totalOnline)} (bills + unbilled + wasool)\n'
+        '💵 *CASH IN:* ${fmt(totals.totalOffline)} (bills + unbilled)\n'
+        '💳 *ONLINE IN:* ${fmt(totals.totalOnline)} (bills + unbilled)\n'
         '💸 *CASH OUT:* ${fmt(a.cashOut)} (today\'s drawer ${fmt(a.todayCashOut)} + saved cash ${fmt(a.savedCashOut)})\n'
         '🌐 *ONLINE OUT:* ${fmt(a.onlineOut)}\n'
         '• Total Expenses: ${fmt(totals.expensesTotal)}\n'
@@ -2327,7 +2327,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   figures: brainStatementCashInFigures(brain),
                   cardWhyTitle: 'About this section',
                   cardWhyBody:
-                      'Money into the drawer: billed cash, unbilled cash from the closing count, and older wasool that came back. Same-day wasool is already inside the unbilled figure.',
+                      'Money into the drawer: billed cash and unbilled cash from the closing count. Same-day wasool is already inside the unbilled figure. Older wasool goes to previous cash (the pile), not today\'s drawer.',
                 ),
               ),
             ),

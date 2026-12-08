@@ -225,10 +225,11 @@ void main() {
         find.text('of which Udhaar 14,750 on credit'),
         findsOneWidget,
       );
-      // Wasool reconciliation: the drawer total at a glance.
+      // Wasool reconciliation: the 12,900 older Wasool is previous
+      // cash (v2.7.113), so the cash-in line is the unbilled 5,100.
       expect(
         find.text(
-          'Cash in 18,000 (unbilled 5,100 + wasool older 12,900) • '
+          'Cash in 5,100 (unbilled 5,100) • '
           'Online in 500 (unbilled 500)',
         ),
         findsOneWidget,

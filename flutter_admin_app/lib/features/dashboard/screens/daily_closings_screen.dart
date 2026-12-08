@@ -209,8 +209,8 @@ String closingSummaryText({
       '${fmt(totals.saleLinkedUdhaar)}',
     )
     ..writeln('──────────────────────')
-    ..writeln('💵 *CASH IN:* ${fmt(totals.totalOffline)} (bills + unbilled + wasool)')
-    ..writeln('💳 *ONLINE IN:* ${fmt(totals.totalOnline)} (bills + unbilled + wasool)')
+    ..writeln('💵 *CASH IN:* ${fmt(totals.totalOffline)} (bills + unbilled)')
+    ..writeln('💳 *ONLINE IN:* ${fmt(totals.totalOnline)} (bills + unbilled)')
     ..writeln(
       '💸 *CASH OUT:* ${fmt(a.cashOut)} '
       "(today's drawer ${fmt(a.todayCashOut)} + saved cash ${fmt(a.savedCashOut)})",

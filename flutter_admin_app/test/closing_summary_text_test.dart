@@ -157,7 +157,7 @@ void main() {
     String line(DashboardDayTotals t) =>
         t.inflowReconciliationLine((v) => v.toStringAsFixed(0));
 
-    test('Dec 4: wasool reconciles the drawer total at a glance', () {
+    test('Dec 4: older wasool is previous cash, not today\'s cash in', () {
       final totals = dashboardDayTotals(
         day: DateTime(2026, 12, 4),
         sales: [_creditSale(14750, '2026-12-04T12:00:00')],
@@ -173,6 +173,8 @@ void main() {
         ],
         khata: [
           // Recorded khata wasool: the 12,900 the history row hid.
+          // It is older credit, so it counts in previous cash
+          // (v2.7.113) — the cash-in line is the unbilled 5,100 only.
           KhataCashEntry(
             customerId: 'c1',
             key: 'w1',
@@ -187,7 +189,7 @@ void main() {
       expect(totals.totalSale, 20350);
       expect(
         line(totals),
-        'Cash in 18000 (unbilled 5100 + wasool older 12900) • '
+        'Cash in 5100 (unbilled 5100) • '
         'Online in 500 (unbilled 500)',
       );
     });
@@ -210,9 +212,11 @@ void main() {
         ],
         closings: const [],
       );
+      // The 700 Wasool is older credit: previous cash (v2.7.113),
+      // so today's cash in is the 3,000 bills only.
       expect(
         line(totals),
-        'Cash in 3700 (bills 3000 + wasool older 700) • Online in 0',
+        'Cash in 3000 (bills 3000) • Online in 0',
       );
     });
 

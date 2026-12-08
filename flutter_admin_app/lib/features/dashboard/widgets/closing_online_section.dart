@@ -346,6 +346,14 @@ class ClosingCashSection extends StatelessWidget {
         _rollRow('Opening cash', s.openingCash),
         const SizedBox(height: 8),
         _rollRow("Today's drawer cash", drawerCash),
+        // Older Wasool is previous cash (v2.7.113): it came in today
+        // but counts in the pile, not today's drawer — so it rides
+        // the roll-forward as its own line, exactly like a pool
+        // transfer, and the roll-forward still reconciles exactly.
+        if (s.khataReceivedOlder > 0) ...[
+          const SizedBox(height: 8),
+          _rollRow('Wasool to previous cash', s.khataReceivedOlder),
+        ],
         if (s.savedCashOut > 0) ...[
           const SizedBox(height: 8),
           _rollRow('Saved-cash payouts', -s.savedCashOut),
@@ -469,6 +477,13 @@ class ClosingOnlineSection extends StatelessWidget {
         _rollRow('Opening online', s.openingOnline),
         const SizedBox(height: 8),
         _rollRow('Today net', todayNet),
+        // Older online Wasool is previous cash (v2.7.113): the mirror
+        // of the cash line above — it rides the roll-forward as its
+        // own line so the roll-forward still reconciles exactly.
+        if (s.onlineKhataReceivedOlder > 0) ...[
+          const SizedBox(height: 8),
+          _rollRow('Wasool to previous cash', s.onlineKhataReceivedOlder),
+        ],
         if (s.movementOnlineNet != 0) ...[
           const SizedBox(height: 8),
           _rollRow('Pool transfers', s.movementOnlineNet),

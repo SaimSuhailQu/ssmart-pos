@@ -362,7 +362,10 @@ void main() {
       final day = DateTime(2026, 12, 2);
       final cashSummary = summarizeDailyCash(day, cashEvents);
       expect(cashSummary.cashSales, 1400);
-      expect(cashSummary.khataReceived, 100);
+      // The 100 Wasool is older credit: previous cash (v2.7.113),
+      // never today's cash in.
+      expect(cashSummary.khataReceived, 0);
+      expect(cashSummary.khataReceivedOlder, 100);
       expect(cashSummary.khataLoans, 150);
       expect(cashSummary.vendorPayments, 700);
       expect(cashSummary.savedCashOut, 200);
@@ -384,13 +387,16 @@ void main() {
         onlineEvents: onlineEvents,
       );
       expect(onlineSummary.onlineSales, 2600);
-      expect(onlineSummary.onlineKhataReceived, 250);
+      // The 250 online Wasool is older credit: previous cash
+      // (v2.7.113), never today's online in.
+      expect(onlineSummary.onlineKhataReceived, 0);
+      expect(onlineSummary.onlineKhataReceivedOlder, 250);
       expect(onlineSummary.onlineKhataLoans, 350);
       expect(onlineSummary.onlineVendorPayments, 900);
       expect(onlineSummary.onlineExpenses, 700);
-      expect(onlineSummary.onlineTotalIn, 2850);
+      expect(onlineSummary.onlineTotalIn, 2600);
       expect(onlineSummary.onlineTotalOut, 1950);
-      expect(onlineSummary.onlineNet, 900);
+      expect(onlineSummary.onlineNet, 650);
       // Cash side identical with online events attached.
       expect(onlineSummary.cashSales, 1400);
       expect(onlineSummary.expenses, 300);

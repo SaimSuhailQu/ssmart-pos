@@ -160,24 +160,23 @@ class DashboardDayTotals {
   /// display only, never a second computation. Only nonzero legs are
   /// listed, so a day with no wasool reads cleanly ("Cash in 5,100
   /// (unbilled 5,100)"); a day with no closing record reconciles
-  /// from the recorded figures (bills + wasool); a zero channel
-  /// shows its bare total with no parenthetical. The Wasool leg is
-  /// split by period: on a closed day only the OLDER Wasool is a
-  /// leg — the same-day Wasool is inside the unbilled figure, so
-  /// listing it too would double-count the parenthetical. With no
-  /// closing there is no inference, so both legs show.
+  /// from the recorded figures (bills + wasool today); a zero channel
+  /// shows its bare total with no parenthetical. Only TODAY's cash
+  /// in is listed (v2.7.113): on a closed day bills + unbilled —
+  /// the same-day Wasool is inside the unbilled figure, so listing
+  /// it too would double-count the parenthetical, and the older
+  /// Wasool is previous cash (the pile), not today's cash in. With
+  /// no closing the legs are bills + wasool today.
   String inflowReconciliationLine(String Function(double) formatAmount) {
     final hasClosing = accounting.hasClosing;
     return '${_reconciliationSide('Cash in', accounting.effectiveCashIn, [
           MapEntry('bills', accounting.cashBills),
           MapEntry('unbilled', accounting.extraCashSales),
-          MapEntry('wasool older', accounting.khataWasoolOlderCash),
           if (!hasClosing)
             MapEntry('wasool today', accounting.khataWasoolSameDayCash),
         ], formatAmount)} • ${_reconciliationSide('Online in', accounting.effectiveOnlineIn, [
           MapEntry('bills', accounting.onlineBills),
           MapEntry('unbilled', accounting.extraOnlineSales),
-          MapEntry('wasool older', accounting.khataWasoolOlderOnline),
           if (!hasClosing)
             MapEntry('wasool today', accounting.khataWasoolSameDayOnline),
         ], formatAmount)}';

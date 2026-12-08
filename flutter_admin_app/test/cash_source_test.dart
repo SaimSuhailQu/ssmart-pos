@@ -10,12 +10,15 @@ import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
 // (same-day); wasool for older credit never counts. Today's-cash
 // deposits are operating out (they leave the drawer), net of the
 // correction-paired portion; drawer corrections never inflate the
-// sale. The Dec 7 fixture below uses the CURRENT card figures (a
-// 700 wasool landed after the first screenshot): Bills 4,550 = cash
-// 300 + udhaar 4,250; wasool 9,820 = same-day 6,000 (the loan
-// repayment) + older 3,820; deposits 3,000 (today's) + 6,390
-// (correction-paired, excluded); cash in 25,770; cash out 15,450;
-// opening 9,694; closing 16,810; totalSale 28,330.
+// sale. v2.7.113: wasool counts in TODAY's cash in only when it is
+// for credit given today; wasool for older credit is previous cash
+// (the pile), never today's cash in. The Dec 7 fixture below uses
+// the CURRENT card figures (a 700 wasool landed after the first
+// screenshot): Bills 4,550 = cash 300 + udhaar 4,250; wasool 9,820
+// = same-day 6,000 (the loan repayment) + older 3,820; deposits
+// 3,000 (today's) + 6,390 (correction-paired, excluded); cash in
+// 21,950; cash out 15,450; opening 9,694; closing 16,810; totalSale
+// 28,330.
 final _dec7 = DateTime(2026, 12, 7);
 final _dec6 = DateTime(2026, 12, 6);
 
@@ -336,7 +339,9 @@ void main() {
       // (12,320 + 13,450) − (300 + 3,820) = 21,650.
       expect(t.accounting.extraCashSales, 21650);
       expect(t.accounting.extraOnlineSales, 2130);
-      expect(t.accounting.effectiveCashIn, 25770);
+      // Today's cash in is bills + unbilled only (v2.7.113): the
+      // 3,820 older Wasool is previous cash, not today's cash in.
+      expect(t.accounting.effectiveCashIn, 21950);
       expect(t.accounting.cashOut, 15450);
       // 4,550 billed + 21,650 unbilled cash + 2,130 unbilled online.
       expect(t.totalSale, 28330);
@@ -349,7 +354,8 @@ void main() {
       // The till check now expects −3,330, so 15,650 of the counted
       // 12,320 is unbilled cash — 6,000 less than before.
       expect(t.accounting.extraCashSales, 15650);
-      expect(t.accounting.effectiveCashIn, 19770);
+      // Today's cash in is bills + unbilled only (v2.7.113).
+      expect(t.accounting.effectiveCashIn, 15950);
       expect(t.totalSale, 22330);
     });
 
@@ -412,6 +418,10 @@ void main() {
       expect(s.extraCashSales, 21650);
       expect(s.khataReceivedSameDay, 6000);
       expect(s.khataReceivedOlder, 3820);
+      // The summary's Wasool row is today's cash in only (v2.7.113):
+      // the 6,000 same-day leg. The 3,820 older leg rides the
+      // roll-forward as previous cash.
+      expect(s.khataReceived, 6000);
       expect(s.todayDepositOut, 3000);
       expect(s.todayCashOut, 13450);
       expect(s.savedCashOut, 2000);
@@ -610,7 +620,9 @@ void main() {
       expect(t.accounting.khataWasoolSameDayCash, 0);
       expect(t.accounting.khataWasoolOlderCash, 5000);
       expect(t.accounting.extraCashSales, 7020);
-      expect(t.accounting.effectiveCashIn, 12320);
+      // The older Wasool is previous cash (v2.7.113): today's cash
+      // in is bills + unbilled only. The sale never moves.
+      expect(t.accounting.effectiveCashIn, 7320);
       expect(t.totalSale, 9450);
     });
 
@@ -875,11 +887,11 @@ void main() {
       expect(rows.first.totals.totalSale, 28330);
     });
 
-    test('the inflow line splits wasool older from the unbilled figure', () {
+    test('the inflow line lists today\'s cash in only — older wasool is previous cash', () {
       final t = _dec7Totals(loanMethod: 'Cash');
       expect(
         t.inflowReconciliationLine(fmt),
-        'Cash in 25770 (bills 300 + unbilled 21650 + wasool older 3820)'
+        'Cash in 21950 (bills 300 + unbilled 21650)'
         ' • Online in 2130 (unbilled 2130)',
       );
       expect(

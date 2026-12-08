@@ -152,7 +152,10 @@ void main() {
 
       final dec2 = summarizeDailyCash(DateTime(2026, 12, 2), events);
       expect(dec2.cashSales, 500);
-      expect(dec2.khataReceived, 300);
+      // The entry is older Wasool (no same-day flag): it still lands
+      // on its timestamp day — in the previous-cash leg (v2.7.113).
+      expect(dec2.khataReceived, 0);
+      expect(dec2.khataReceivedOlder, 300);
 
       // The same events contribute nothing to Dec 3.
       final dec3 = summarizeDailyCash(DateTime(2026, 12, 3), events);
