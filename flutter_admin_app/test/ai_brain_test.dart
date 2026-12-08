@@ -1216,7 +1216,7 @@ void main() {
         shop: const BrainShopContext(
           yesterdayTotals: null,
           yesterdayClosingCash: 16810,
-          yesterdayClosingOnline: 2130,
+          yesterdayClosingOnline: 11880,
           vendorDues: [
             BrainVendorDue(
                 name: 'Falak Naz', key: 'v1', due: 8800, openOrders: 1),
@@ -1246,11 +1246,13 @@ void main() {
 
     test('yesterday cash? → yesterday closing, never today', () {
       // The fixture's yesterday totals are the Dec 7 numbers.
+      // The closing online is the BALANCE (11,880), never the
+      // day's 2,130 online take (v2.7.112).
       final brain = shopBrain().copyWith(
         shop: BrainShopContext(
           yesterdayTotals: _dec7Totals(),
           yesterdayClosingCash: 16810,
-          yesterdayClosingOnline: 2130,
+          yesterdayClosingOnline: 11880,
         ),
       );
       final a = brainAnswerQuestion('yesterday cash?', brain);
@@ -1258,7 +1260,77 @@ void main() {
       expect(
         a.text,
         'Yesterday\'s sale was Rs. 28,330. The day closed with '
-        'Rs. 16,810 cash and Rs. 2,130 online.',
+        'Rs. 16,810 cash and Rs. 11,880 online. That cash is drawer '
+        'Rs. 12,320 + pile Rs. 4,490.',
+      );
+    });
+
+    test('yesterday cash that i still have? → the carried-over cash', () {
+      // The user's own words (2026-12-08 14:46 PKT): the answer is
+      // the cash carried over — closing 16,810, drawer 12,320 +
+      // pile 4,490 — and online 11,880. Never 22,810, never 2,130.
+      final brain = shopBrain().copyWith(
+        shop: BrainShopContext(
+          yesterdayTotals: _dec7Totals(),
+          yesterdayClosingCash: 16810,
+          yesterdayClosingOnline: 11880,
+        ),
+      );
+      final a = brainAnswerQuestion(
+          'Yesterday\'s cash that i still have?', brain);
+      expect(a.kind, BrainAnswerKind.summary);
+      expect(
+        a.text,
+        'Yesterday\'s sale was Rs. 28,330. The day closed with '
+        'Rs. 16,810 cash and Rs. 11,880 online. That cash is drawer '
+        'Rs. 12,320 + pile Rs. 4,490.',
+      );
+      expect(a.text, isNot(contains('22,810')));
+      expect(a.text, isNot(contains('2,130 online')));
+    });
+
+    test('yesterday cash? with a counted pile states it apart, never added',
+        () {
+      // The live Dec 7 closing carries counted_pile 6,000. It is
+      // stated in words next to the app's 4,490 pile — never added
+      // to the 16,810 closing (16,810 + 6,000 = the wrong 22,810).
+      final brain = shopBrain().copyWith(
+        shop: BrainShopContext(
+          yesterdayTotals: _dec7Totals(),
+          yesterdayClosingCash: 16810,
+          yesterdayClosingOnline: 11880,
+          yesterdayCountedPile: 6000,
+        ),
+      );
+      final a = brainAnswerQuestion('yesterday cash?', brain);
+      expect(a.kind, BrainAnswerKind.summary);
+      expect(
+        a.text,
+        'Yesterday\'s sale was Rs. 28,330. The day closed with '
+        'Rs. 16,810 cash and Rs. 11,880 online. That cash is drawer '
+        'Rs. 12,320 + pile Rs. 4,490. You counted Rs. 6,000 for the '
+        'pile, the app says Rs. 4,490 — Rs. 1,510 more in hand.',
+      );
+      expect(a.text, isNot(contains('22,810')));
+    });
+
+    test('the cloud snapshot quotes yesterday\'s closing balances', () {
+      // The snapshot's Yesterday line reads the same two fields,
+      // so it must carry the balances too (v2.7.112).
+      final brain = shopBrain().copyWith(
+        shop: BrainShopContext(
+          yesterdayTotals: _dec7Totals(),
+          yesterdayClosingCash: 16810,
+          yesterdayClosingOnline: 11880,
+        ),
+      );
+      final snap = brainShopSnapshot(brain);
+      expect(
+        snap,
+        contains(
+          'Yesterday: sale 28,330, closing cash 16,810, closing online '
+          '11,880.',
+        ),
       );
     });
 
@@ -1421,7 +1493,8 @@ void main() {
         shop: BrainShopContext(
           yesterdayTotals: _dec7Totals(),
           yesterdayClosingCash: 16810,
-          yesterdayClosingOnline: 2130,
+          // The closing online BALANCE (v2.7.112), never the 2,130 take.
+          yesterdayClosingOnline: 11880,
           vendorDues: const [
             BrainVendorDue(
                 name: 'Falak Naz', key: 'v1', due: 8800, openOrders: 1),

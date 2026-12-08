@@ -81,6 +81,7 @@ KhataCashEntry _khata({
 DailyClosingModel _closing({
   required double cash,
   required double online,
+  double? countedPile,
 }) {
   return DailyClosingModel(
     id: 'c1',
@@ -89,6 +90,7 @@ DailyClosingModel _closing({
     cashAmount: cash,
     onlineAmount: online,
     timestamp: '2026-12-07T21:00:00',
+    countedPile: countedPile,
   );
 }
 
@@ -790,13 +792,17 @@ void main() {
           _closing(cash: 12320, online: 2130),
           // The Dec 6 counted closing anchors the opening chain,
           // so the row's balance is the true 16,810, not the
-          // opening-0 model figure.
+          // opening-0 model figure. Its online take (360, Dec 6's
+          // opening online) anchors the opening online the same
+          // way, so the row's online balance is the true 11,880
+          // (360 opening + 2,130 in + 9,390 deposits) — not the
+          // 2,130 take.
           DailyClosingModel(
             id: 'c6',
             date: '2026-12-06',
-            total: 9694,
+            total: 10054,
             cashAmount: 9694,
-            onlineAmount: 0,
+            onlineAmount: 360,
             timestamp: '2026-12-06T21:00:00',
           ),
         ],
@@ -807,10 +813,65 @@ void main() {
       expect(rows.length, 1);
       expect(rows.first.day, _dec7);
       expect(rows.first.closingCashBalance, 16810);
+      // The online closing is a BALANCE (v2.7.112): 11,880, never
+      // the day's 2,130 online take.
+      expect(rows.first.closingOnlineBalance, 11880);
       expect(
         rows.first.totals.balancesLine(fmt, rows.first.closingCashBalance),
         'Drawer 12320 + Pile 4490 = 16810',
       );
+      expect(rows.first.totals.totalSale, 28330);
+    });
+
+    test('Dec 7 history row: a counted pile never moves the balances', () {
+      // The live Dec 7 closing carries counted_pile 6,000. It is
+      // a hand count to state in words, never an amount to add:
+      // the closing already includes the pile, so adding it would
+      // double-count (16,810 + 6,000 = the wrong 22,810).
+      final rows = totalSaleHistory(
+        now: _dec7,
+        sales: [
+          _sale(total: 300, paymentMethod: 'Cash'),
+          _sale(total: 4250, paymentMethod: 'Khata (Udhaar)'),
+        ],
+        expenses: const [],
+        orders: [
+          _po(payments: [
+            {
+              'amount': 4450,
+              'payment_method': 'Cash',
+              'timestamp': '2026-12-07T11:00:00',
+            },
+            {
+              'amount': 2000,
+              'payment_method': 'Cash (Previous Day)',
+              'timestamp': '2026-12-07T19:55:00',
+            },
+          ]),
+        ],
+        khata: [
+          _khata(type: 'PAYMENT', paymentMethod: 'Cash', amount: 6000, key: 'w1'),
+          _khata(type: 'PAYMENT', paymentMethod: 'Cash', amount: 3820, key: 'w2'),
+          _khata(type: 'LOAN', paymentMethod: 'Cash', amount: 6000, key: 'l1'),
+        ],
+        closings: [
+          _closing(cash: 12320, online: 2130, countedPile: 6000),
+          DailyClosingModel(
+            id: 'c6',
+            date: '2026-12-06',
+            total: 10054,
+            cashAmount: 9694,
+            onlineAmount: 360,
+            timestamp: '2026-12-06T21:00:00',
+          ),
+        ],
+        movements: _dec7Movements(),
+        adjustments: _dec7Adjustments(),
+        daysBack: 1,
+      );
+      expect(rows.length, 1);
+      expect(rows.first.closingCashBalance, 16810);
+      expect(rows.first.closingOnlineBalance, 11880);
       expect(rows.first.totals.totalSale, 28330);
     });
 

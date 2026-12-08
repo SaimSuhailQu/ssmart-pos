@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.112] - 2026-12-08
+
+### Fixed
+
+- **"Not that good assistant" (2026-12-08 14:46 PKT) — the alive brain's yesterday-cash answer was wrong on both closings: "Yesterday's sale was Rs. 28,330. The day closed with Rs. 22,810 cash and Rs. 2,130 online." The true Dec 7 closing is Rs. 16,810 cash (drawer 12,320 + pile 4,490) and Rs. 11,880 online. Two root causes, both in what the brain was fed, not in the answer text: (1) `yesterdayClosingOnline` read the closing record's `onlineAmount` — the day's online TAKE, a flow (2,130) — instead of the closing online BALANCE (11,880). The Total Sale history row carried no online balance at all, so the brain had nothing true to read. The row now carries `closingOnlineBalance` from the same Daily Cash summary call as `closingCashBalance`, and the brain reads it from the row. (2) The 22,810 was the 16,810 closing with the counted pile (6,000) added on top — the closing already includes the pile. The counted pile is now passed to the brain only for its own sentence ("You counted Rs. 6,000 for the pile, the app says Rs. 4,490 — Rs. 1,510 more in hand") and is never added to any balance; the yesterday answer now also shows the carried-over cash split ("That cash is drawer Rs. 12,320 + pile Rs. 4,490"). The cloud snapshot's Yesterday line reads the same two fields, so it is fixed too. The pile, closing and cash-check intents and the watch-banner flags were audited: they already state a counted pile separately and never add it — no change. The vendor payment edit/delete paths are untouched — that chapter is closed. No figures move (Dec 7 stays 28,330, closing 16,810, pile 4,490). No dashboard changes.**
+
 ## [2.7.111] - 2026-12-08
 
 ### Fixed

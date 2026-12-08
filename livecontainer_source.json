@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.111",
+      "version": "2.7.112",
       "versionDate": "2026-12-08",
-      "versionDescription": "SSmart POS v2.7.111 — Fix-forward from v2.7.110 (do not install that version: its tag iOS and Android builds failed on 3 Dart compile errors). Same alive brain as v2.7.110 — Ask-bar entries from words, whole-shop memory, watch banner, on-device corrections memory, offline-first. Supersedes v2.7.110 (install this version instead). No figures move (Dec 7 stays 28,330, closing 16,810, pile 4,490).",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.111/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.112 — Fixes the alive brain's wrong yesterday-cash answer ('Not that good assistant', 2026-12-08 14:46 PKT): it said yesterday closed with Rs. 22,810 cash and Rs. 2,130 online. Both were wrong — the true Dec 7 closing is Rs. 16,810 cash (drawer 12,320 + pile 4,490) and Rs. 11,880 online. The 2,130 was the day's online take, not the closing balance; the 22,810 double-counted the counted pile (6,000) on top of a closing that already includes it. The brain now reads both closings from the history row's Daily Cash balances and states a counted pile separately in words, never adding it. Supersedes v2.7.111 (install this version instead). No figures move (Dec 7 stays 28,330, closing 16,810, pile 4,490).",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.112/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.112 Released!",
+      "identifier": "release-v2.7.112",
+      "caption": "SSmart POS v2.7.112 Update — Fixes the alive brain's wrong yesterday-cash answer: it said yesterday closed with Rs. 22,810 cash and Rs. 2,130 online. The true Dec 7 closing is Rs. 16,810 cash (drawer 12,320 + pile 4,490) and Rs. 11,880 online. Supersedes v2.7.111 (install this version instead). Dec 7 stays 28,330.",
+      "date": "2026-12-08",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.111 Released!",
       "identifier": "release-v2.7.111",

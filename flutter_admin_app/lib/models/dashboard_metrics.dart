@@ -433,11 +433,24 @@ class TotalSaleHistoryRow {
   /// for the balance when a refund posted onto the day.)
   final double closingCashBalance;
 
+  /// The TRUE carried-forward online balance for the day (v2.7.112):
+  /// the same Daily Cash summary's online balance — opening online,
+  /// online in/out and pool movements folded in — read from the SAME
+  /// summary call as [closingCashBalance], so the two can never
+  /// disagree. This is the figure the brain must quote as
+  /// "yesterday's closing online": the day's online TAKE (the
+  /// closing record's onlineAmount, e.g. Dec 7's 2,130) is a flow,
+  /// never a balance, and feeding it to the brain made the
+  /// yesterday answer quote 2,130 as the closing online balance
+  /// when the true balance was 11,880.
+  final double closingOnlineBalance;
+
   const TotalSaleHistoryRow({
     required this.day,
     required this.totals,
     required this.udhaarBreakdown,
     required this.closingCashBalance,
+    required this.closingOnlineBalance,
   });
 }
 
@@ -502,6 +515,18 @@ List<TotalSaleHistoryRow> totalSaleHistory({
       adjustments: adjustments,
     );
     if (totals.totalSale != 0 || totals.usedClosingRecord) {
+      // One summary call, both carried-forward balances (v2.7.112):
+      // the cash and online closings come from the SAME Daily Cash
+      // summary, so they can never be built from different data.
+      final summary = summarizeDailyCash(
+        day,
+        cashEvents,
+        countedClosingsByDay: countedByDay,
+        onlineEvents: onlineEvents,
+        onlineClosingAmountsByDay: onlineAmountsByDay,
+        closingRecordsByDay: recordsByDay,
+        movements: movements,
+      );
       rows.add(
         TotalSaleHistoryRow(
           day: day,
@@ -511,15 +536,8 @@ List<TotalSaleHistoryRow> totalSaleHistory({
             sales: sales,
             khata: khata,
           ),
-          closingCashBalance: summarizeDailyCash(
-            day,
-            cashEvents,
-            countedClosingsByDay: countedByDay,
-            onlineEvents: onlineEvents,
-            onlineClosingAmountsByDay: onlineAmountsByDay,
-            closingRecordsByDay: recordsByDay,
-            movements: movements,
-          ).closingCashBalance,
+          closingCashBalance: summary.closingCashBalance,
+          closingOnlineBalance: summary.closingOnlineBalance,
         ),
       );
     }

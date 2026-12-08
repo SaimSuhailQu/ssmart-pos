@@ -1231,6 +1231,26 @@ class _DashboardScreenState extends State<DashboardScreen>
     return null;
   }
 
+  /// The history row's carried-forward online balance for [day]
+  /// (v2.7.112): the same Daily Cash summary's online balance the
+  /// cash balance comes from. Null when the day has no history row,
+  /// so the brain says the online closing is not counted instead of
+  /// quoting the day's online take (the closing record's
+  /// onlineAmount) as a balance.
+  double? _historyOnlineBalanceForDay(
+    List<TotalSaleHistoryRow> rows,
+    DateTime day,
+  ) {
+    for (final row in rows) {
+      if (row.day.year == day.year &&
+          row.day.month == day.month &&
+          row.day.day == day.day) {
+        return row.closingOnlineBalance;
+      }
+    }
+    return null;
+  }
+
   /// Answer one Ask-bar question (v2.7.110, the alive brain). The
   /// order matters:
   /// 1. Entry attempt — the Ask bar understands instructions, not
@@ -1730,6 +1750,12 @@ class _DashboardScreenState extends State<DashboardScreen>
     // brain only turns these into words. No section is invented:
     // an unloaded stock list stays unloaded, not empty.
     final yesterdayDay = today.subtract(const Duration(days: 1));
+    // Yesterday's closing record, read ONLY for its counted pile
+    // (v2.7.112): the closing balances come from the history row
+    // below, never from this record's takes — its onlineAmount is
+    // the day's online take (a flow), not the closing online
+    // balance, and feeding it to the brain quoted Dec 7's 2,130
+    // take as the closing online when the balance was 11,880.
     final yesterdayClosing = latestClosingForDay(inputs.closings, yesterdayDay);
     final lowStock = _brainProducts == null
         ? (low: const <BrainLowStock>[], out: 0)
@@ -1737,9 +1763,17 @@ class _DashboardScreenState extends State<DashboardScreen>
     final brainWithShop = brain.copyWith(
       shop: BrainShopContext(
         yesterdayTotals: yesterdayTotals,
+        // Both closings from the history row (v2.7.112): the row's
+        // two balances come from the SAME Daily Cash summary call,
+        // so the brain's yesterday answer can never quote a take
+        // as a balance or a balance from different data. The
+        // counted pile is passed through for its own sentence —
+        // it is never added to either balance.
         yesterdayClosingCash:
             _historyBalanceForDay(historyRows, yesterdayDay),
-        yesterdayClosingOnline: yesterdayClosing?.onlineAmount,
+        yesterdayClosingOnline:
+            _historyOnlineBalanceForDay(historyRows, yesterdayDay),
+        yesterdayCountedPile: yesterdayClosing?.countedPile,
         vendorDues: brainVendorDues(inputs.orders),
         pendingDeliveries: brainPendingDeliveries(inputs.orders),
         lowStock: lowStock.low,

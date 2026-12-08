@@ -156,8 +156,23 @@ class BrainShopContext {
   /// Yesterday's closing cash from the history row, when one exists.
   final double? yesterdayClosingCash;
 
-  /// Yesterday's closing online from the closing record, when one exists.
+  /// Yesterday's closing online from the history row, when one
+  /// exists (v2.7.112): the Daily Cash summary's carried-forward
+  /// online balance — the same summary the cash balance comes
+  /// from. NEVER the closing record's onlineAmount: that is the
+  /// day's online take (a flow — Dec 7's 2,130), not the closing
+  /// balance (Dec 7's 11,880), and quoting it as the closing
+  /// online was the v2.7.111 wrong answer.
   final double? yesterdayClosingOnline;
+
+  /// The pile the shopkeeper counted by hand for yesterday, or
+  /// null when they have not counted it (v2.7.112): the counted
+  /// pile on yesterday's closing record. It is stated separately
+  /// in words when it differs from the app's pile — it is NEVER
+  /// added to a closing balance, because the closing already
+  /// includes the pile. Adding it double-counts (Dec 7: closing
+  /// 16,810 + counted 6,000 = the wrong 22,810).
+  final double? yesterdayCountedPile;
 
   /// What the shop owes vendors, biggest first (top 5).
   final List<BrainVendorDue> vendorDues;
@@ -185,6 +200,7 @@ class BrainShopContext {
     this.yesterdayTotals,
     this.yesterdayClosingCash,
     this.yesterdayClosingOnline,
+    this.yesterdayCountedPile,
     this.vendorDues = const [],
     this.pendingDeliveries = const [],
     this.lowStock = const [],
@@ -1540,12 +1556,35 @@ BrainAnswer brainAnswerQuestion(String question, BrainDayData d) {
     final buf = StringBuffer(
         'Yesterday\'s sale was ${_rs(ya.totalSale)}.');
     if (shop?.yesterdayClosingCash != null) {
-      buf.write(' The day closed with '
-          '${_rs(shop!.yesterdayClosingCash!)} cash');
+      // Both closings are the history row's carried-forward
+      // balances (v2.7.112): the cash you still have is the closing
+      // cash balance, and the online is the closing online balance.
+      // The counted pile is never added — the closing already
+      // includes the pile.
+      final closingCash = shop!.yesterdayClosingCash!;
+      buf.write(' The day closed with ${_rs(closingCash)} cash');
       if (shop.yesterdayClosingOnline != null) {
         buf.write(' and ${_rs(shop.yesterdayClosingOnline!)} online');
       }
       buf.write('.');
+      // The cash carried over, split so the shopkeeper can see it:
+      // drawer (yesterday's counted take) + pile (balance minus
+      // drawer). Only when the take is known — never invented.
+      final drawer = ya.closingCash;
+      if (drawer != null) {
+        final appPile = closingCash - drawer;
+        buf.write(' That cash is drawer ${_rs(drawer)} + pile '
+            '${_rs(appPile)}.');
+        // A counted pile that disagrees with the app's pile is
+        // stated in words, on its own — it never moves a figure.
+        final counted = shop.yesterdayCountedPile;
+        if (counted != null && (counted - appPile).abs() > 0.005) {
+          final diff = counted - appPile;
+          buf.write(' You counted ${_rs(counted)} for the pile, the '
+              'app says ${_rs(appPile)} — ${_rs(diff.abs())} '
+              '${diff > 0 ? 'more' : 'less'} in hand.');
+        }
+      }
     }
     return BrainAnswer(text: buf.toString(), kind: BrainAnswerKind.summary);
   }
