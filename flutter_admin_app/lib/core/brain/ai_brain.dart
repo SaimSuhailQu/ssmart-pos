@@ -756,6 +756,144 @@ List<BrainFigure> brainStatementSummaryFigures(BrainDayData d) {
   ];
 }
 
+/// The Daily Closing SALE detail (v2.7.109): the same legs as the
+/// statement's sale section, laid out as the closing card's rows —
+/// Recorded POS bills, Unbilled cash, Unbilled online, of which
+/// Udhaar — with the card's own headline as the total. The headline
+/// is the closing stream's total (or the recorded bills when the
+/// stream could not build a model), so the detail can never
+/// disagree with the summary line that opens it.
+List<BrainFigure> brainClosingSaleFigures(
+  DayAccounting a,
+  double headlineSale,
+) {
+  return [
+    BrainFigure(
+      id: 'recordedBills',
+      label: 'Recorded POS bills',
+      value: a.recordedBills,
+      whyTitle: 'Why are the recorded bills ${_n(a.recordedBills)}?',
+      whyBody: 'Cash ${_n(a.cashBills)} + online ${_n(a.onlineBills)} + '
+          'udhaar ${_n(a.udhaarBills)} = ${_n(a.recordedBills)}.',
+    ),
+    BrainFigure(
+      id: 'unbilledCash',
+      label: 'Unbilled cash',
+      value: a.extraCashSales,
+      whyTitle: 'Why is the unbilled cash ${_n(a.extraCashSales)}?',
+      whyBody: a.hasClosing
+          ? 'Counted ${_n(a.closingCash ?? 0)} + payouts '
+              '${_n(a.todayCashOut)} − billed cash ${_n(a.cashBills)} − '
+              'older wasool ${_n(a.khataWasoolOlderCash)} = '
+              '${_n(a.extraCashSales)}.'
+          : 'No closing counted yet, so there is no unbilled figure.',
+    ),
+    BrainFigure(
+      id: 'unbilledOnline',
+      label: 'Unbilled online',
+      value: a.extraOnlineSales,
+      whyTitle: 'Why is the unbilled online ${_n(a.extraOnlineSales)}?',
+      whyBody: a.hasClosing
+          ? 'Counted online ${_n(a.closingOnline ?? 0)} − online '
+              'bills ${_n(a.onlineBills)} − older wasool online '
+              '${_n(a.khataWasoolOlderOnline)} = '
+              '${_n(a.extraOnlineSales)}.'
+          : 'No closing counted yet, so there is no unbilled figure.',
+    ),
+    BrainFigure(
+      id: 'udhaarBills',
+      label: 'of which Udhaar',
+      value: a.udhaarBills,
+      whyTitle: 'Why is ${_n(a.udhaarBills)} of the bills udhaar?',
+      whyBody: 'Goods sold on credit today — part of the recorded '
+          'bills, never added again.',
+    ),
+    BrainFigure(
+      id: 'totalSale',
+      label: 'Total sale',
+      value: headlineSale,
+      highlight: true,
+      whyTitle: 'Why is the sale ${_n(headlineSale)}?',
+      whyBody: a.hasClosing
+          ? 'Bills ${_n(a.recordedBills)} (cash ${_n(a.cashBills)} + '
+              'online ${_n(a.onlineBills)} + udhaar '
+              '${_n(a.udhaarBills)}) + unbilled cash '
+              '${_n(a.extraCashSales)} + unbilled online '
+              '${_n(a.extraOnlineSales)} = ${_n(headlineSale)}.'
+          : 'No closing counted yet, so the sale is the recorded '
+              'bills only: ${_n(a.recordedBills)}.',
+    ),
+  ];
+}
+
+/// The Daily Closing summary (v2.7.109): five lines in the statement
+/// summary's style — Total sale, Cash in, Cash out, Closing cash,
+/// Closing online. The first four ARE the statement's summary lines
+/// (same figures, never a second computation), so the two cards can
+/// never disagree; the sale line's value is the closing card's own
+/// headline, which the day model guarantees equals the statement's
+/// sale — and when it does not (the stream could not build a model),
+/// the why says so plainly instead of printing a false sum. The
+/// online line is the closing record's carried-forward online
+/// balance, or null (an em dash) when no closing is counted.
+List<BrainFigure> brainClosingSummaryFigures(
+  BrainDayData d, {
+  required double headlineSale,
+  required DailyCashSummary? closingSummary,
+}) {
+  final a = d.totals.accounting;
+  final statement = brainStatementSummaryFigures(d);
+  final s = closingSummary;
+  final onlineNet =
+      s == null ? null : s.effectiveOnlineIn - s.onlineTotalOut;
+  var onlineWhy = 'No closing counted yet, so there is no online '
+      'balance to show.';
+  if (s != null && onlineNet != null) {
+    onlineWhy = 'Opening online ${_n(s.openingOnline)} + today net '
+        '${_n(onlineNet)}';
+    if (s.movementOnlineNet != 0) {
+      onlineWhy += ' + pool transfers ${_n(s.movementOnlineNet)}';
+    }
+    if (s.refundOnlineOut > 0) {
+      onlineWhy += ' − refunds ${_n(s.refundOnlineOut)}';
+    }
+    onlineWhy += ' = ${_n(s.closingOnlineBalance)}.';
+  }
+  return [
+    BrainFigure(
+      id: 'totalSale',
+      label: 'Total sale',
+      value: headlineSale,
+      highlight: true,
+      whyTitle: 'Why is the sale ${_n(headlineSale)}?',
+      whyBody: !a.hasClosing
+          ? 'No closing counted yet, so the sale is the recorded '
+              'bills only: ${_n(a.recordedBills)}.'
+          : headlineSale == a.totalSale
+              ? 'Bills ${_n(a.recordedBills)} (cash ${_n(a.cashBills)} + '
+                  'online ${_n(a.onlineBills)} + udhaar '
+                  '${_n(a.udhaarBills)}) + unbilled cash '
+                  '${_n(a.extraCashSales)} + unbilled online '
+                  '${_n(a.extraOnlineSales)} = ${_n(headlineSale)}.'
+              : 'The closing model could not be built, so the sale is '
+                  'the recorded bills only: ${_n(a.recordedBills)}.',
+    ),
+    statement[1],
+    statement[2],
+    statement[3],
+    BrainFigure(
+      id: 'closingOnline',
+      label: 'Closing online',
+      value: s?.closingOnlineBalance,
+      highlight: true,
+      whyTitle: s == null
+          ? 'Why is the closing online not known yet?'
+          : 'Why is the closing online ${_n(s.closingOnlineBalance)}?',
+      whyBody: onlineWhy,
+    ),
+  ];
+}
+
 /// The proactive flags, worst first. Every flag cites its exact
 /// figures; a flag the model cannot prove is never raised — in
 /// particular the pile-gap flag needs a counted pile, and the

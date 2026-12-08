@@ -498,6 +498,144 @@ void main() {
     });
   });
 
+  group('closing summary — five lines, same style (v2.7.109)', () {
+    /// Dec 7's closing record as a DailyCashSummary: opening online
+    /// 360 (Dec 6's closing), online in 2,130, no online out, pool
+    /// transfers +9,390 (the 3,000 + 6,390 deposits), closing online
+    /// balance 11,880. 360 + 2,130 + 9,390 = 11,880.
+    DailyCashSummary dec7Summary() {
+      return DailyCashSummary(
+        day: _dec7,
+        openingCash: 9694,
+        openingOnline: 360,
+        cashSales: 300,
+        cashSaleCount: 1,
+        khataReceived: 9820,
+        khataReceivedCount: 2,
+        khataLoans: 6000,
+        khataLoanCount: 1,
+        vendorPayments: 4450,
+        vendorPaymentCount: 1,
+        expenses: 0,
+        expenseCount: 0,
+        adjustmentsIn: 6390,
+        adjustmentInCount: 1,
+        adjustmentsOut: 4,
+        adjustmentOutCount: 1,
+        countedClosing: 12320,
+        todaysEvents: const [],
+        hasHistory: true,
+        hasClosingRecord: true,
+        closingOnlineTake: 2130,
+        extraCashSales: 21650,
+        extraOnlineSales: 2130,
+        effectiveCashIn: 25770,
+        effectiveOnlineIn: 2130,
+        todayCashOut: 13450,
+        savedCashOut: 2000,
+        expectedTillCash: 12320,
+        expectedTillOnline: 2130,
+        closingCashBalance: 16810,
+        closingOnlineBalance: 11880,
+        movementOnlineNet: 9390,
+      );
+    }
+
+    test('five lines, Dec 7 values, only sale and closings highlight',
+        () {
+      final brain = _dec7Brain();
+      final summary = brainClosingSummaryFigures(
+        brain,
+        headlineSale: 28330,
+        closingSummary: dec7Summary(),
+      );
+
+      expect(
+        summary.map((f) => f.id).toList(),
+        [
+          'totalSale',
+          'totalCashIn',
+          'totalCashOut',
+          'closingCash',
+          'closingOnline',
+        ],
+      );
+      expect(
+        summary.map((f) => f.label).toList(),
+        [
+          'Total sale',
+          'Cash in',
+          'Cash out',
+          'Closing cash',
+          'Closing online',
+        ],
+      );
+      expect(summary[0].value, 28330);
+      expect(summary[1].value, 25770);
+      expect(summary[2].value, 15450);
+      expect(summary[3].value, 16810);
+      expect(summary[4].value, 11880);
+      expect(summary[0].highlight, isTrue);
+      expect(summary[1].highlight, isFalse);
+      expect(summary[2].highlight, isFalse);
+      expect(summary[3].highlight, isTrue);
+      expect(summary[4].highlight, isTrue);
+      // The first four lines ARE the statement's summary lines.
+      final statement = brainStatementSummaryFigures(brain);
+      expect(summary[1].value, statement[1].value);
+      expect(summary[2].value, statement[2].value);
+      expect(summary[3].value, statement[3].value);
+      // The online why reconciles exactly.
+      expect(
+        summary[4].whyBody,
+        'Opening online 360 + today net 2,130 + pool transfers 9,390 '
+        '= 11,880.',
+      );
+    });
+
+    test('no closing summary means the online line is unknown', () {
+      final brain = _dec7Brain();
+      final summary = brainClosingSummaryFigures(
+        brain,
+        headlineSale: 28330,
+        closingSummary: null,
+      );
+
+      expect(summary[4].value, isNull);
+      expect(summary[4].whyBody, contains('No closing counted yet'));
+    });
+
+    test('SALE detail rows, Dec 7, headline as the total', () {
+      final brain = _dec7Brain();
+      final figures = brainClosingSaleFigures(
+        brain.totals.accounting,
+        28330,
+      );
+
+      expect(
+        figures.map((f) => f.label).toList(),
+        [
+          'Recorded POS bills',
+          'Unbilled cash',
+          'Unbilled online',
+          'of which Udhaar',
+          'Total sale',
+        ],
+      );
+      expect(figures[0].value, 4550);
+      expect(figures[1].value, 21650);
+      expect(figures[2].value, 2130);
+      expect(figures[3].value, 4250);
+      expect(figures[4].value, 28330);
+      expect(figures[4].highlight, isTrue);
+      expect(
+        figures[4].whyBody,
+        'Bills 4,550 (cash 300 + online 0 + udhaar 4,250) + unbilled '
+        'cash 21,650 + unbilled online 2,130 = 28,330.',
+      );
+    });
+  });
+
   group('brain flags and cash check — Dec 7', () {
     test('a clean day has no flags and the check adds up', () {
       final brain = _dec7Brain();

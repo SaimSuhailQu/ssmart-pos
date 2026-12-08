@@ -371,6 +371,11 @@ class BrainFiguresCard extends StatefulWidget {
   /// Flags rendered at the bottom of the card, below a divider.
   final List<BrainFlag>? footerFlags;
 
+  /// Extra content below the total's workings caption — the closing
+  /// SALE detail's wasool caption and Copy Note button (v2.7.109).
+  /// Null on every other card.
+  final Widget? footer;
+
   const BrainFiguresCard({
     super.key,
     required this.title,
@@ -380,6 +385,7 @@ class BrainFiguresCard extends StatefulWidget {
     required this.cardWhyTitle,
     required this.cardWhyBody,
     this.footerFlags,
+    this.footer,
   });
 
   @override
@@ -461,6 +467,12 @@ class _BrainFiguresCardState extends State<BrainFiguresCard> {
           if (totalIndex >= 0) ...[
             Container(height: 1, color: GraphiteTheme.cardBorder),
             _whyCaption(widget.figures[totalIndex].whyBody),
+          ],
+          if (widget.footer != null) ...[
+            const SizedBox(height: 10),
+            Container(height: 1, color: GraphiteTheme.cardBorder),
+            const SizedBox(height: 10),
+            widget.footer!,
           ],
           if (widget.footerFlags != null &&
               widget.footerFlags!.isNotEmpty) ...[
@@ -573,6 +585,12 @@ class _BrainFiguresCardState extends State<BrainFiguresCard> {
 /// open. The figures are the section totals from
 /// [brainStatementSummaryFigures] — the same numbers the detail
 /// cards total to, never a second computation.
+///
+/// The Daily Closing summary (v2.7.109) shares this card with five
+/// lines instead of four: [hintText] and [aboutBody] let it say
+/// "Tap a line" (the closing opens on tap, the user's word) and
+/// describe five lines instead of four. Nothing else differs — same
+/// rows, same chevrons, same tap/long-press.
 class BrainStatementSummaryCard extends StatelessWidget {
   final List<BrainFigure> figures;
 
@@ -583,11 +601,22 @@ class BrainStatementSummaryCard extends StatelessWidget {
   /// line's index (0 sale, 1 cash in, 2 cash out, 3 closing).
   final ValueChanged<int> onToggleSection;
 
+  /// The hint line at the bottom of the card.
+  final String hintText;
+
+  /// The (i) dialog body: what the summary lines are.
+  final String aboutBody;
+
   const BrainStatementSummaryCard({
     super.key,
     required this.figures,
     required this.openSections,
     required this.onToggleSection,
+    this.hintText = 'Long-press a line to open its full detail.',
+    this.aboutBody = 'The day in four lines: what you sold, what came in, '
+        'what went out, and what is left. Long-press a line to '
+        'open its full detail — every row, its workings, and any '
+        'flags — and long-press it again to close it.',
   });
 
   void _showSummaryWhy(BuildContext context) {
@@ -595,12 +624,7 @@ class BrainStatementSummaryCard extends StatelessWidget {
       context: context,
       builder: (context) => CupertinoAlertDialog(
         title: const Text('About this summary'),
-        content: const Text(
-          'The day in four lines: what you sold, what came in, '
-          'what went out, and what is left. Long-press a line to '
-          'open its full detail — every row, its workings, and any '
-          'flags — and long-press it again to close it.',
-        ),
+        content: Text(aboutBody),
         actions: [
           CupertinoDialogAction(
             child: const Text('OK'),
@@ -639,9 +663,9 @@ class BrainStatementSummaryCard extends StatelessWidget {
           const SizedBox(height: 10),
           Container(height: 1, color: GraphiteTheme.cardBorder),
           const SizedBox(height: 8),
-          const Text(
-            'Long-press a line to open its full detail.',
-            style: TextStyle(
+          Text(
+            hintText,
+            style: const TextStyle(
               fontSize: 12,
               color: GraphiteTheme.slate,
             ),

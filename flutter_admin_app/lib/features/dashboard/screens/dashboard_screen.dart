@@ -290,6 +290,27 @@ class _DashboardScreenState extends State<DashboardScreen>
     });
   }
 
+  /// Which Daily Closing detail sections are open (v2.7.109):
+  /// 0 SALE, 1 CASH, 2 ONLINE — session-only, same pattern as the
+  /// statement's. The five summary lines map onto them: Total sale
+  /// opens SALE, Cash in / Cash out / Closing cash open CASH,
+  /// Closing online opens ONLINE. Several can be open at once.
+  final Set<int> _openClosingDetails = <int>{};
+
+  int _closingLineSection(int line) => line == 0 ? 0 : line == 4 ? 2 : 1;
+
+  void _toggleClosingDetail(int line) {
+    Haptics.fire(Haptics.tap());
+    final section = _closingLineSection(line);
+    setState(() {
+      if (_openClosingDetails.contains(section)) {
+        _openClosingDetails.remove(section);
+      } else {
+        _openClosingDetails.add(section);
+      }
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
@@ -1695,7 +1716,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 children: [
                   GraphiteTheme.sectionHeader('Daily Closing'),
                   const SizedBox(height: 10),
-                  _closingCard(todaysMetrics, todayTotals),
+                  _closingCard(todaysMetrics, todayTotals, brain),
                 ],
               ),
             ),
@@ -1937,7 +1958,21 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// record at all it says so instead of inventing numbers. The card
   /// uses plain GraphiteTheme.cardDecoration like every other
   /// dashboard card — no special border or glow.
-  Widget _closingCard(DashboardMetrics m, DashboardDayTotals totals) {
+  /// The Daily Closing card, restyled as a SUMMARY card (v2.7.109)
+  /// in exactly the Daily Statement's style (v2.7.106): five lines —
+  /// Total sale, Cash in, Cash out, Closing cash, Closing online —
+  /// and tapping a line opens its full detail below as a sub-card.
+  /// The first four lines ARE the statement's summary lines (same
+  /// figures, never a second computation); the fifth is the closing
+  /// record's carried-forward online balance. The full detail
+  /// content is unchanged from the old card — same rows, same
+  /// caption, same Copy Note, same CASH/ONLINE sections — only the
+  /// default view is compact, and nothing is removed.
+  Widget _closingCard(
+    DashboardMetrics m,
+    DashboardDayTotals totals,
+    BrainDayData brain,
+  ) {
     return StreamBuilder<LatestClosingSnapshot?>(
       stream: _latestClosingStream,
       builder: (context, snapshot) {
@@ -1955,6 +1990,17 @@ class _DashboardScreenState extends State<DashboardScreen>
         // disagreed with each other and with the hero.
         final cardTotals = closing?.totals;
         final headlineSale = cardTotals?.totalSale ?? netSales;
+        // The summary's figures: the statement's four lines plus the
+        // closing online balance. The SALE detail reads the same
+        // model the headline came from, falling back to today's
+        // model when the stream could not build one.
+        final summaryFigures = brainClosingSummaryFigures(
+          brain,
+          headlineSale: headlineSale,
+          closingSummary: closing?.summary,
+        );
+        final saleAccounting =
+            cardTotals?.accounting ?? totals.accounting;
         return Container(
           decoration: GraphiteTheme.cardDecoration,
           padding: const EdgeInsets.all(AppTheme.spacingM),
@@ -1969,163 +2015,212 @@ class _DashboardScreenState extends State<DashboardScreen>
                 // latest-closing summary group (v2.7.32 readability
                 // pass): the groups were running together.
                 const ClosingDivider(),
-              if (closing != null) ...[
-                Text(
-                  _closingEyebrow(closing.day),
-                  style: GraphiteTheme.metricLabel.copyWith(
-                    letterSpacing: 2.4,
-                  ),
-                ),
-                const SizedBox(height: 6),
-              ],
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'TOTAL SALE',
-                          style: GraphiteTheme.metricLabel,
-                        ),
-                        const SizedBox(height: 4),
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            AppDateUtils.formatCurrency(headlineSale),
-                            style: GraphiteTheme.metricValue.copyWith(
-                              fontSize: 26,
-                              color: GraphiteTheme.platinumLight,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 5),
-                        ClosingCaption(
-                          cardTotals == null
-                              ? netSalesCaption
-                              : totalSaleHeadlineCaption,
-                        ),
-                      ],
+                if (closing != null) ...[
+                  Text(
+                    _closingEyebrow(closing.day),
+                    style: GraphiteTheme.metricLabel.copyWith(
+                      letterSpacing: 2.4,
                     ),
                   ),
-                  GestureDetector(
-                    onTap: () {
-                      Haptics.fire(Haptics.medium());
-                      _copyDailySummary(totals);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 9,
-                      ),
-                      // Solid platinum, never a gradient: the old
-                      // light-to-dark fade put the dark label text
-                      // over the dark right end of the pill, washing
-                      // out the end of "Copy Note". Uniform
-                      // background, uniform contrast across the
-                      // whole label.
-                      decoration: BoxDecoration(
-                        color: GraphiteTheme.platinumLight,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: const Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            CupertinoIcons.doc_on_clipboard,
-                            size: 14,
-                            color: GraphiteTheme.graphiteDeep,
-                          ),
-                          SizedBox(width: 6),
-                          Text(
-                            'Copy Note',
-                            style: TextStyle(
-                              color: GraphiteTheme.graphiteDeep,
-                              fontWeight: FontWeight.w800,
-                              fontSize: 13,
-                            ),
-                          ),
-                        ],
-                      ),
+                  const SizedBox(height: 6),
+                ],
+                BrainStatementSummaryCard(
+                  figures: summaryFigures,
+                  openSections: {
+                    for (var i = 0; i < summaryFigures.length; i++)
+                      if (_openClosingDetails
+                          .contains(_closingLineSection(i)))
+                        i,
+                  },
+                  onToggleSection: _toggleClosingDetail,
+                  hintText: 'Tap a line to open its full detail.',
+                  aboutBody:
+                      'The day in five lines: what you sold, what came in, '
+                      'what went out, what is left in the drawer, and what '
+                      'is left online. Tap a line to open its full detail '
+                      '— every row and its workings — and tap it again to '
+                      'close it.',
+                ),
+                if (_openClosingDetails.contains(0)) ...[
+                  const SizedBox(height: 12),
+                  _closingSaleDetail(
+                    closing: closing,
+                    cardTotals: cardTotals,
+                    saleAccounting: saleAccounting,
+                    headlineSale: headlineSale,
+                    totals: totals,
+                    metrics: m,
+                    loading: loading,
+                  ),
+                ],
+                if (_openClosingDetails.contains(1)) ...[
+                  const SizedBox(height: 12),
+                  if (closing != null)
+                    ClosingCashSection(summary: closing.summary)
+                  else
+                    _closingDetailNote(
+                      loading
+                          ? 'Loading the closing…'
+                          : 'No closing counted yet — the cash detail '
+                              'appears once the day\'s closing is counted.',
                     ),
-                  ),
                 ],
-              ),
-              if (cardTotals != null) ...[
-                const SizedBox(height: 12),
-                _closingFigureRow(
-                  'Recorded POS bills',
-                  cardTotals.accounting.recordedBills,
-                ),
-                const SizedBox(height: 5),
-                _closingFigureRow(
-                  'Unbilled cash',
-                  cardTotals.accounting.extraCashSales,
-                ),
-                const SizedBox(height: 5),
-                _closingFigureRow(
-                  'Unbilled online',
-                  cardTotals.accounting.extraOnlineSales,
-                ),
-                const SizedBox(height: 5),
-                _closingFigureRow(
-                  'of which Udhaar',
-                  cardTotals.accounting.udhaarBills,
-                ),
-              ],
-              if (closing != null) ...[
-                // Divider between the summary rows and the full
-                // cash/online breakdown.
-                const ClosingDivider(),
-                _closingBreakdown(closing.summary),
-              ] else ...[
-                if (!loading) ...[
-                  const SizedBox(height: 10),
-                  const Text(
-                    'No closing recorded yet — add one at the end of the day.',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
-                      color: GraphiteTheme.slate,
+                if (_openClosingDetails.contains(2)) ...[
+                  const SizedBox(height: 12),
+                  if (closing != null)
+                    ClosingOnlineSection(summary: closing.summary)
+                  else
+                    _closingDetailNote(
+                      loading
+                          ? 'Loading the closing…'
+                          : 'No closing counted yet — the online detail '
+                              'appears once the day\'s closing is counted.',
                     ),
-                  ),
                 ],
-                if (m.revenueByPaymentMethod.isNotEmpty) ...[
-                  const SizedBox(height: 10),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: m.revenueByPaymentMethod.entries.map((e) {
-                      return Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: GraphiteTheme.cardSurface,
-                          borderRadius: BorderRadius.circular(8),
-                          border:
-                              Border.all(color: GraphiteTheme.cardBorder),
-                        ),
-                        child: Text(
-                          '${e.key}: ${AppDateUtils.formatCurrency(e.value)}',
-                          style: const TextStyle(
-                            fontSize: 10,
-                            color: GraphiteTheme.slate,
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ],
-              ],
               ],
             ],
           ),
         );
       },
+    );
+  }
+
+  /// The SALE detail sub-card: the closing card's old rows (Recorded
+  /// POS bills, Unbilled cash, Unbilled online, of which Udhaar)
+  /// with the headline as the total, the wasool caption and Copy
+  /// Note below it. When no closing is recorded yet the no-closing
+  /// text and the payment chips show in the footer, exactly as the
+  /// old card body showed them.
+  Widget _closingSaleDetail({
+    required LatestClosingSnapshot? closing,
+    required DashboardDayTotals? cardTotals,
+    required DayAccounting saleAccounting,
+    required double headlineSale,
+    required DashboardDayTotals totals,
+    required DashboardMetrics metrics,
+    required bool loading,
+  }) {
+    return BrainFiguresCard(
+      title: 'Sale',
+      figures: brainClosingSaleFigures(saleAccounting, headlineSale),
+      cardWhyTitle: 'About this section',
+      cardWhyBody:
+          'Billed sales plus sales with no bill, from today\'s closing. The total is the same sale the hero card shows above.',
+      footer: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (closing == null && !loading) ...[
+            const Text(
+              'No closing recorded yet — add one at the end of the day.',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: GraphiteTheme.slate,
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
+          ClosingCaption(
+            cardTotals == null ? netSalesCaption : totalSaleHeadlineCaption,
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: Alignment.centerRight,
+            child: _copyNoteButton(totals),
+          ),
+          if (closing == null &&
+              metrics.revenueByPaymentMethod.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: metrics.revenueByPaymentMethod.entries.map((e) {
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: GraphiteTheme.cardSurface,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: GraphiteTheme.cardBorder),
+                  ),
+                  child: Text(
+                    '${e.key}: ${AppDateUtils.formatCurrency(e.value)}',
+                    style: const TextStyle(
+                      fontSize: 10,
+                      color: GraphiteTheme.slate,
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// The placeholder inside a CASH/ONLINE detail that cannot render
+  /// yet — no closing counted, so there is no summary to show.
+  Widget _closingDetailNote(String text) {
+    return Container(
+      decoration: GraphiteTheme.cardDecoration,
+      padding: const EdgeInsets.all(AppTheme.spacingM),
+      child: Text(
+        text,
+        style: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w500,
+          color: GraphiteTheme.slate,
+        ),
+      ),
+    );
+  }
+
+  /// The platinum Copy Note pill, extracted from the old headline
+  /// row: it now lives in the SALE detail footer.
+  Widget _copyNoteButton(DashboardDayTotals totals) {
+    return GestureDetector(
+      onTap: () {
+        Haptics.fire(Haptics.medium());
+        _copyDailySummary(totals);
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: 14,
+          vertical: 9,
+        ),
+        // Solid platinum, never a gradient: the old
+        // light-to-dark fade put the dark label text
+        // over the dark right end of the pill, washing
+        // out the end of "Copy Note". Uniform
+        // background, uniform contrast across the
+        // whole label.
+        decoration: BoxDecoration(
+          color: GraphiteTheme.platinumLight,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              CupertinoIcons.doc_on_clipboard,
+              size: 14,
+              color: GraphiteTheme.graphiteDeep,
+            ),
+            SizedBox(width: 6),
+            Text(
+              'Copy Note',
+              style: TextStyle(
+                color: GraphiteTheme.graphiteDeep,
+                fontWeight: FontWeight.w800,
+                fontSize: 13,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -2260,60 +2355,6 @@ class _DashboardScreenState extends State<DashboardScreen>
         day.day == now.day;
     if (isToday) return 'TODAY · LATEST CLOSING';
     return '${_weekday(day.weekday).toUpperCase()} ${day.day} ${_month(day.month).toUpperCase()} · LATEST CLOSING';
-  }
-
-  /// Whole rupees for the dense breakdown rows: drawer counts are
-  /// whole rupees in practice, and "11,200" reads cleaner than
-  /// "11,200.00" at this size. Paisa is kept when present.
-  String _wholeRs(double value) {
-    final formatted = AppDateUtils.formatAmount(value);
-    return formatted.endsWith('.00')
-        ? formatted.substring(0, formatted.length - 3)
-        : formatted;
-  }
-
-  /// The Daily Closing breakdown: two distinct containers, CASH
-  /// then ONLINE, each with its flow grid, count line, and balance
-  /// roll-forward ([ClosingCashSection]/[ClosingOnlineSection]).
-  /// The formula paragraphs live behind the (i) button in the cash
-  /// container, not in the card body.
-  Widget _closingBreakdown(DailyCashSummary s) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        ClosingCashSection(summary: s),
-        const SizedBox(height: 12),
-        ClosingOnlineSection(summary: s),
-      ],
-    );
-  }
-
-  Widget _closingFigureRow(String label, double value) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Text(
-            // Labels wrap: no label may ever truncate.
-            label,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: GraphiteTheme.platinum.withValues(alpha: 0.72),
-            ),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Text(
-          'Rs. ${_wholeRs(value)}',
-          style: const TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w700,
-            color: GraphiteTheme.ink,
-          ),
-        ),
-      ],
-    );
   }
 
   /// Bottom-docked action bar: the five icon-only shortcuts (Make Bill /

@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.109] - 2026-12-08
+
+### Fixed
+
+- **"Make the above daily closing the same as this with clicking line to show details" (2026-12-08 12:02 PKT), "Yes" (12:26 PKT) — the Daily Closing card is now a SUMMARY card in exactly the Daily Statement's style (v2.7.106): five lines — Total sale, Cash in, Cash out, Closing cash, Closing online (five, not four — the closing card covers online too) — and tapping a line (long-press works too) opens its full detail below as a sub-card: SALE (Recorded POS bills, Unbilled cash, Unbilled online, of which Udhaar, wasool caption, Copy Note), CASH (the two-column flow grid, count line and roll-forward), ONLINE (Opening online, Today net, Pool transfers, Closing online balance). The View All / Daily Cash / + Add buttons, the DAILY CLOSING label and the collapse chevron are unchanged. The full detail content is unchanged — nothing removed, just behind a tap. No figures move (Dec 7 stays 28,330, closing 16,810, pile 4,490). Desktop dashboard is NOT in this release (phone only).**
+
 ## [2.7.108] - 2026-12-08
 
 ### Fixed
