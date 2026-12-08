@@ -1,0 +1,197 @@
+/// The shared write path for parsed shop commands (v2.7.110, the
+/// alive brain). Quick Entry's `_execute` lived only in its screen,
+/// so the Ask bar could not write an entry the brain understood.
+/// This file is that switch, moved verbatim — the same Firebase
+/// writes, the same vendor-PO selection, the same saved-cash pile
+/// guard — so an entry written from the Ask bar is identical to one
+/// written from Quick Entry. Quick Entry now calls this; its
+/// fingerprint check, duplicate warning and success overlay stay in
+/// the screen, where they belong.
+///
+/// SAFETY: this function writes money. Every caller must show the
+/// parsed entry and get an explicit Confirm first — the executor
+/// never asks, it only writes. It returns false when the pile guard
+/// refused (nothing written) or the action is unknown, true when the
+/// write landed. Failures throw, so the caller can show them.
+library;
+
+import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
+import 'package:ssmart_pos_admin/models/vendor.dart';
+import 'package:ssmart_pos_admin/services/firebase_service.dart';
+import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
+
+/// The PO a typed vendor payment/bill attaches to: the most recent PO
+/// with a balance due, else the most recent PO. Null when the vendor
+/// has no PO at all — the caller must refuse to write then.
+PurchaseOrderModel? selectTargetPo(List<PurchaseOrderModel> pos) {
+  if (pos.isEmpty) return null;
+  DateTime stampOf(PurchaseOrderModel po) {
+    try {
+      return DateTime.parse(po.timestamp.replaceAll(' ', 'T'));
+    } catch (_) {
+      return DateTime.fromMillisecondsSinceEpoch(0);
+    }
+  }
+
+  final sorted = List<PurchaseOrderModel>.from(pos)
+    ..sort((a, b) {
+      final c = stampOf(b).compareTo(stampOf(a));
+      return c != 0 ? c : b.id.compareTo(a.id);
+    });
+  for (final po in sorted) {
+    if (po.balanceDue > 0) return po;
+  }
+  return sorted.first;
+}
+
+/// One-shot read of a vendor's purchase orders, matched by record id
+/// or name. No cache here — Quick Entry keeps its own per-vendor
+/// cache for its duplicate check; the executor always reads fresh.
+Future<List<PurchaseOrderModel>> vendorPOsFor(
+  FirebaseService svc,
+  String entityId,
+  String entityName,
+) async {
+  final all = await svc.getPurchaseOrdersStream().first;
+  final name = entityName.trim().toLowerCase();
+  return all
+      .where((po) =>
+          po.vendorId.toString() == entityId ||
+          po.vendorName.trim().toLowerCase() == name)
+      .toList();
+}
+
+/// Write a confident parsed command. [cashSource] is the today's/
+/// saved-cash source for money-out entries (v2.7.96); [paymentMethod],
+/// [vendorMethod] and [expenseMethod] are the method selectors the
+/// caller owns. [entryDate] is the book date (today stays null, so
+/// the write stamps now, as the dialogs do). [confirmPile] is the
+/// caller's saved-cash pile guard — it must ask the shopkeeper and
+/// return false to refuse a payout bigger than the pile.
+Future<bool> executeParsedCommand({
+  required FirebaseService svc,
+  required ParsedCommand parsed,
+  required CashSource cashSource,
+  required String paymentMethod,
+  required String vendorMethod,
+  required String expenseMethod,
+  required DateTime entryDate,
+  required String rawText,
+  String notesPrefix = 'Quick entry',
+  required Future<bool> Function({
+    required double amount,
+    required double pile,
+  }) confirmPile,
+}) async {
+  final p = parsed;
+  if (!p.confident || p.amount == null) return false;
+  final today = DateTime.now();
+  final todayDay = DateTime(today.year, today.month, today.day);
+
+  // The effective method for a cash money-out entry carries the
+  // source the preview asked (today's cash, or 'Cash (Previous
+  // Day)' for yesterday's). Wasool never asks.
+  String effectiveMethod(String method) =>
+      method == 'Cash' ? cashMethodForSource(cashSource) : method;
+  // Pile guard: a yesterday's-cash payment larger than the saved
+  // pile warns instead of silently driving the pile negative.
+  final guardMethod = switch (p.action) {
+    CommandAction.khataLoan => effectiveMethod(paymentMethod),
+    CommandAction.vendorPayment => effectiveMethod(vendorMethod),
+    CommandAction.expense => effectiveMethod(expenseMethod),
+    _ => null,
+  };
+  if (guardMethod != null && isPreviousDayCashMethod(guardMethod)) {
+    final pileDay = p.action == CommandAction.vendorPayment
+        ? entryDate
+        : DateTime.now();
+    final pile = await loadAvailableSavedCashPile(svc, pileDay);
+    if (pile != null &&
+        !await confirmPile(amount: p.amount!, pile: pile)) {
+      return false;
+    }
+  }
+
+  // Book date for the service call: today stays null (now-stamp, as
+  // the dialogs do); a picked past date goes through (noon-local
+  // stamp in the service).
+  final DateTime? bookDate =
+      entryDate == todayDay ? null : entryDate;
+  final notes = '$notesPrefix: ${rawText.trim()}';
+
+  switch (p.action) {
+    case CommandAction.khataLoan:
+    case CommandAction.khataWasool:
+      // Look up current balance for the authoritative write.
+      final customers = await svc.getCustomersStream().first;
+      final cust = customers.firstWhere(
+        (c) => (c.key.isNotEmpty ? c.key : c.id) == p.entityId,
+        orElse: () => customers.firstWhere((c) => c.name == p.entityName),
+      );
+      await svc.recordKhataTransaction(
+        customerId: cust.key.isNotEmpty ? cust.key : cust.id,
+        customerName: cust.name,
+        currentBalance: cust.balance,
+        amount: p.amount!,
+        type: p.action == CommandAction.khataLoan ? 'LOAN' : 'PAYMENT',
+        paymentMethod: p.action == CommandAction.khataLoan
+            ? effectiveMethod(paymentMethod)
+            : paymentMethod,
+        notes: notes,
+      );
+      break;
+    case CommandAction.vendorOrder:
+      await svc.saveVendorPurchaseOrder(
+        vendorName: p.entityName!,
+        totalAmount: p.amount!,
+        paidAmount: 0,
+        paymentStatus: 'unpaid',
+        status: 'pending',
+        notes: notes,
+      );
+      break;
+    case CommandAction.vendorPayment:
+    case CommandAction.vendorBill:
+      // Same service methods the vendor Pay / Add Bill dialogs use,
+      // so transaction protection, recomputed totals and backdate
+      // rules are identical. The entry attaches to the vendor's most
+      // recent PO with a balance due (else their latest PO); with no
+      // PO at all there is nowhere to attach it.
+      final pos = await vendorPOsFor(svc, p.entityId!, p.entityName!);
+      final po = selectTargetPo(pos);
+      if (po == null) {
+        throw Exception(
+            'No purchase order found for ${p.entityName} — create an order first.');
+      }
+      final poId = po.key.isNotEmpty ? po.key : po.id.toString();
+      if (p.action == CommandAction.vendorPayment) {
+        await svc.recordVendorPayment(
+          poId: poId,
+          vendorId: po.vendorId,
+          amount: p.amount!,
+          paymentMethod: effectiveMethod(vendorMethod),
+          notes: notes,
+          entryDate: bookDate,
+        );
+      } else {
+        await svc.addVendorOrderEntry(
+          poId: poId,
+          amount: p.amount!,
+          notes: notes,
+          entryDate: bookDate,
+        );
+      }
+      break;
+    case CommandAction.expense:
+      await svc.addExpense(
+        amount: p.amount!,
+        description: p.entityName ?? rawText.trim(),
+        category: 'Quick entry',
+        paymentMethod: effectiveMethod(expenseMethod),
+      );
+      break;
+    case CommandAction.unknown:
+      return false;
+  }
+  return true;
+}

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/commands/command_parser.dart';
+import '../../../core/commands/command_execution.dart';
 import '../../../core/commands/ai_interpreter.dart';
 import '../../../core/commands/duplicate_check.dart';
 import '../../../models/daily_cash.dart';
@@ -340,14 +341,6 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
     return sorted.first;
   }
 
-  /// Book date for the service call: today stays null (now-stamp, as the
-  /// dialogs do); a picked past date goes through (noon-local stamp in
-  /// the service).
-  DateTime? get _bookDate {
-    final today = _today();
-    return _entryDate == today ? null : _entryDate;
-  }
-
   /// AI fallback: only when rules aren't confident. Manual tap to avoid
   /// spamming the API on every keystroke.
   Future<void> _tryAi() async {
@@ -561,109 +554,24 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         }
       }
 
-      // v2.7.96: the effective method for a cash money-out entry
-      // carries the source the preview asked (today's cash, or
-      // 'Cash (Previous Day)' for yesterday's). Wasool never asks.
-      String effectiveMethod(String method) =>
-          method == 'Cash' ? cashMethodForSource(_cashSource) : method;
-      // v2.7.96 pile guard: a yesterday's-cash payment larger than
-      // the saved-cash pile warns instead of silently driving the
-      // pile negative.
-      final guardMethod = switch (p.action) {
-        CommandAction.khataLoan => effectiveMethod(_paymentMethod),
-        CommandAction.vendorPayment => effectiveMethod(_vendorMethod),
-        CommandAction.expense => effectiveMethod(_expenseMethod),
-        _ => null,
-      };
-      if (guardMethod != null && isPreviousDayCashMethod(guardMethod)) {
-        final pileDay = p.action == CommandAction.vendorPayment
-            ? _entryDate
-            : DateTime.now();
-        final pile = await loadAvailableSavedCashPile(svc, pileDay);
-        if (pile != null &&
-            !await confirmSavedCashPile(
-              context,
-              amount: p.amount!,
-              pile: pile,
-            )) {
-          return;
-        }
-      }
-
-      switch (p.action) {
-        case CommandAction.khataLoan:
-        case CommandAction.khataWasool:
-          // look up current balance for the authoritative write
-          final customers = await svc.getCustomersStream().first;
-          final cust = customers.firstWhere(
-            (c) => (c.key.isNotEmpty ? c.key : c.id) == p.entityId,
-            orElse: () => customers.firstWhere((c) => c.name == p.entityName),
-          );
-          await svc.recordKhataTransaction(
-            customerId: cust.key.isNotEmpty ? cust.key : cust.id,
-            customerName: cust.name,
-            currentBalance: cust.balance,
-            amount: p.amount!,
-            type: p.action == CommandAction.khataLoan ? 'LOAN' : 'PAYMENT',
-            paymentMethod: p.action == CommandAction.khataLoan
-                ? effectiveMethod(_paymentMethod)
-                : _paymentMethod,
-            notes: 'Quick entry: ${_ctrl.text.trim()}',
-          );
-          break;
-        case CommandAction.vendorOrder:
-          await svc.saveVendorPurchaseOrder(
-            vendorName: p.entityName!,
-            totalAmount: p.amount!,
-            paidAmount: 0,
-            paymentStatus: 'unpaid',
-            status: 'pending',
-            notes: 'Quick entry: ${_ctrl.text.trim()}',
-          );
-          break;
-        case CommandAction.vendorPayment:
-        case CommandAction.vendorBill:
-          // Same service methods the vendor Pay / Add Bill dialogs use,
-          // so transaction protection, recomputed totals and backdate
-          // rules are identical. The entry attaches to the vendor's
-          // most recent PO with a balance due (else their latest PO);
-          // with no PO at all there is nowhere to attach it.
-          final pos = await _vendorPOsFor(p.entityId!, p.entityName!);
-          final po = _selectTargetPo(pos);
-          if (po == null) {
-            throw Exception(
-                'No purchase order found for ${p.entityName} — create an order first.');
-          }
-          final poId = po.key.isNotEmpty ? po.key : po.id.toString();
-          if (p.action == CommandAction.vendorPayment) {
-            await svc.recordVendorPayment(
-              poId: poId,
-              vendorId: po.vendorId,
-              amount: p.amount!,
-              paymentMethod: effectiveMethod(_vendorMethod),
-              notes: 'Quick entry: ${_ctrl.text.trim()}',
-              entryDate: _bookDate,
-            );
-          } else {
-            await svc.addVendorOrderEntry(
-              poId: poId,
-              amount: p.amount!,
-              notes: 'Quick entry: ${_ctrl.text.trim()}',
-              entryDate: _bookDate,
-            );
-          }
-          break;
-        case CommandAction.expense:
-          await svc.addExpense(
-            amount: p.amount!,
-            description: p.entityName ?? _ctrl.text.trim(),
-            category: 'Quick entry',
-            paymentMethod: effectiveMethod(_expenseMethod),
-          );
-          break;
-        case CommandAction.unknown:
-          return;
-      }
+      // The write itself lives in the shared executor
+      // (command_execution.dart) so the Ask bar writes exactly what
+      // Quick Entry writes. The pile guard runs inside it, via the
+      // same confirm dialog; a refusal returns false and nothing is
+      // written, so the fingerprint below is never recorded for it.
+      final written = await executeParsedCommand(
+        svc: svc,
+        parsed: p,
+        cashSource: _cashSource,
+        paymentMethod: _paymentMethod,
+        vendorMethod: _vendorMethod,
+        expenseMethod: _expenseMethod,
+        entryDate: _entryDate,
+        rawText: _ctrl.text,
+        confirmPile: ({required double amount, required double pile}) =>
+            confirmSavedCashPile(context, amount: amount, pile: pile),
+      );
+      if (!written) return;
       // The write landed: record the fingerprint so a retry of the
       // same entry within 2 minutes prompts instead of duplicating.
       // Failed writes throw above and are never recorded.

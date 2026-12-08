@@ -5,6 +5,8 @@
 ///   "wasool jamshad mamu 700" -> khata PAYMENT Rs 700 from Jamshad Mamu
 ///   "walls merchant order 7000" -> vendor PO Rs 7,000 (unpaid)
 ///   "falak naz pay 3000 cash"  -> vendor PAYMENT Rs 3,000 (Cash)
+///   "falak got 5000"          -> vendor PAYMENT Rs 5,000 (Cash)
+///   "jamshad got 500"         -> khata LOAN Rs 500 to Jamshad (he got it)
 ///   "coca cola bill 8520"      -> vendor BILL Rs 8,520 on the open PO
 ///   "electricity bill kharcha 2500" -> expense Rs 2,500
 ///   "jamshad ko 2.5k udhaar"   -> khata LOAN Rs 2,500 (k = thousand)
@@ -76,6 +78,28 @@ class ParsedCommand {
         preview: why,
         confident: false,
       );
+
+  /// An edit of the parsed entry — the Ask sheet's Change step
+  /// (v2.7.110) amends the amount or method before Confirm, and the
+  /// dashboard records the change as a correction.
+  ParsedCommand copyWith({
+    double? amount,
+    String? method,
+    String? entityName,
+    String? entityId,
+  }) {
+    return ParsedCommand(
+      action: action,
+      amount: amount ?? this.amount,
+      entityName: entityName ?? this.entityName,
+      entityId: entityId ?? this.entityId,
+      method: method ?? this.method,
+      preview: preview,
+      confident: confident,
+      candidates: candidates,
+      entryDate: entryDate,
+    );
+  }
 }
 
 /// A named record the parser can match against (customer or vendor).
@@ -110,7 +134,7 @@ class CommandParser {
   /// there, add it here too, or verb-after-amount phrasings using
   /// it will stay unknown.
   static const _tailFillers = {
-    'paisay', 'paisa', 'rupees', 'rupee', 'hua', 'hue', 'gaya', 'gayi',
+    'paisay', 'paisa', 'rupees', 'rupee', 'got', 'hua', 'hue', 'gaya', 'gayi',
     'kiya', 'kar', 'hai', 'ko', 'ka', 'ki', 'se', 'ne',
   };
 
@@ -251,7 +275,14 @@ class CommandParser {
     if (action == CommandAction.unknown && actionHint != null) {
       action = actionHint;
     }
-    if (action == CommandAction.unknown && !hasBill) {
+    // 'got' with no other action word is resolved by who got it
+    // (step 5): a vendor who got money was paid; a customer who got
+    // something took it on credit. 'bill' is resolved the same way
+    // in step 6.
+    final gotPending = action == CommandAction.unknown &&
+        !hasBill &&
+        _hasWord(combinedRest, {'got'});
+    if (action == CommandAction.unknown && !hasBill && !gotPending) {
       return ParsedCommand.unknown(
           'Unknown action — use loan/udhaar, wasool, order, pay, bill, or kharcha.');
     }
@@ -295,6 +326,37 @@ class CommandParser {
       }
       match = scored.first;
       candidates = scored.skip(1).take(2).map((e) => e.name).toList();
+    }
+    // 'got' deferred from step 3: resolve by who got it. A vendor
+    // match means they were paid; a customer match means they took
+    // it on credit. The method is detected here, now that the
+    // action is known (step 4 ran while it was still unknown).
+    if (gotPending && !billPending && namePart.isNotEmpty) {
+      if (vendors.isNotEmpty) {
+        final vScored = _rankMatches(namePart, vendors);
+        if (vScored.isNotEmpty) {
+          action = CommandAction.vendorPayment;
+          match = vScored.first;
+          candidates =
+              vScored.skip(1).take(2).map((e) => e.name).toList();
+        }
+      }
+      if (action == CommandAction.unknown && customers.isNotEmpty) {
+        final cScored = _rankMatches(namePart, customers);
+        if (cScored.isNotEmpty) {
+          action = CommandAction.khataLoan;
+          match = cScored.first;
+          candidates =
+              cScored.skip(1).take(2).map((e) => e.name).toList();
+        }
+      }
+      if (action == CommandAction.unknown) {
+        return ParsedCommand.unknown(
+            'No match for "$namePart" — check the spelling or add them first.');
+      }
+      if (action == CommandAction.vendorPayment) {
+        method = tailMethod ?? _detectMethod(combinedRest);
+      }
     }
 
     // 6. 'bill' with no other action: vendor bill when the name matches
@@ -490,11 +552,14 @@ class CommandParser {
       'cash',
       // Roman Urdu fillers: postpositions and verb tails that carry
       // no action of their own ("jamshad ko 500 dena", "wasool hua").
-      // Word-boundary matched, so names are never clipped.
+      // 'got' strips here too — it decides the action by who got it
+      // (step 5), so it must not pollute the name. Word-boundary
+      // matched, so names are never clipped.
       'paisay',
       'paisa',
       'rupees',
       'rupee',
+      'got',
       'hua',
       'hue',
       'gaya',

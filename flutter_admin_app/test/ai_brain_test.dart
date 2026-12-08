@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
@@ -1207,4 +1208,316 @@ void main() {
       expect(parsed.rawName, 'Hafiz Bilal');
     });
   });
+  group('brain shop context — v2.7.110, the alive brain', () {
+    // Yesterday reuses the Dec 7 fixture as its numbers: the intents
+    // read figures, not dates, so the day label is irrelevant here.
+    BrainDayData shopBrain({double? countedPile}) {
+      return _dec7Brain(countedPile: countedPile).copyWith(
+        shop: const BrainShopContext(
+          yesterdayTotals: null,
+          yesterdayClosingCash: 16810,
+          yesterdayClosingOnline: 2130,
+          vendorDues: [
+            BrainVendorDue(
+                name: 'Falak Naz', key: 'v1', due: 8800, openOrders: 1),
+            BrainVendorDue(
+                name: 'Zia ur Rehman',
+                key: 'v2',
+                due: 5000,
+                openOrders: 2),
+          ],
+          pendingDeliveries: [
+            BrainPendingDelivery(
+              vendorName: 'Nestle Distributor',
+              label:
+                  'Nestle Distributor — PO #12 · Rs. 3,000 still to pay',
+            ),
+          ],
+          lowStock: [
+            BrainLowStock(name: 'Sugar', stock: 3),
+            BrainLowStock(name: 'Atta', stock: 8),
+          ],
+          outOfStockCount: 1,
+          stockLoaded: true,
+          stockByName: {'sugar': 3, 'atta': 8, 'rice': 40},
+        ),
+      );
+    }
+
+    test('yesterday cash? → yesterday closing, never today', () {
+      // The fixture's yesterday totals are the Dec 7 numbers.
+      final brain = shopBrain().copyWith(
+        shop: BrainShopContext(
+          yesterdayTotals: _dec7Totals(),
+          yesterdayClosingCash: 16810,
+          yesterdayClosingOnline: 2130,
+        ),
+      );
+      final a = brainAnswerQuestion('yesterday cash?', brain);
+      expect(a.kind, BrainAnswerKind.summary);
+      expect(
+        a.text,
+        'Yesterday\'s sale was Rs. 28,330. The day closed with '
+        'Rs. 16,810 cash and Rs. 2,130 online.',
+      );
+    });
+
+    test('yesterday sale? does not answer with today', () {
+      final brain = shopBrain().copyWith(
+        shop: BrainShopContext(
+          yesterdayTotals: _dec7Totals(),
+          yesterdayClosingCash: 16810,
+        ),
+      );
+      final a = brainAnswerQuestion('yesterday sale?', brain);
+      expect(a.text, startsWith('Yesterday\'s sale was Rs. 28,330'));
+    });
+
+    test('how much stock of atta? → the shelf quantity', () {
+      final a = brainAnswerQuestion('how much stock of atta?', shopBrain());
+      expect(a.kind, BrainAnswerKind.summary);
+      expect(a.text, 'Atta: 8 in stock.');
+    });
+
+    test('what is low on stock? → the low list and the out count', () {
+      final a = brainAnswerQuestion('what is low on stock?', shopBrain());
+      expect(a.kind, BrainAnswerKind.summary);
+      expect(
+        a.text,
+        'Running low: Sugar (3), Atta (8). 1 item is out of stock.',
+      );
+    });
+
+    test('what do we owe vendors? → the total and the biggest dues', () {
+      final a =
+          brainAnswerQuestion('what do we owe vendors?', shopBrain());
+      expect(a.kind, BrainAnswerKind.summary);
+      expect(
+        a.text,
+        'You owe vendors Rs. 13,800 in total — most of it Falak Naz '
+        'Rs. 8,800, Zia ur Rehman Rs. 5,000.',
+      );
+    });
+
+    test('what is still to arrive? → the pending deliveries', () {
+      final a =
+          brainAnswerQuestion('what is still to arrive?', shopBrain());
+      expect(a.kind, BrainAnswerKind.summary);
+      expect(
+        a.text,
+        'Still to arrive: Nestle Distributor — PO #12 · Rs. 3,000 '
+        'still to pay.',
+      );
+    });
+
+    test('no shop context → says so, never invents', () {
+      expect(
+        brainAnswerQuestion('yesterday cash?', _dec7Brain()).text,
+        'I have not loaded yesterday\'s figures yet — open the '
+        'dashboard and ask again.',
+      );
+      expect(
+        brainAnswerQuestion('how much stock of atta?', _dec7Brain()).text,
+        'I have not read the stock list yet — open the dashboard '
+        'and ask again.',
+      );
+      expect(
+        brainAnswerQuestion('what do we owe vendors?', _dec7Brain()).text,
+        'I have not loaded the vendor dues yet — open the '
+        'dashboard and ask again.',
+      );
+    });
+  });
+
+  group('brain entry sentences — v2.7.110', () {
+    test('Falak got 5000 → the due drops 8,800 to 3,800', () {
+      const parsed = ParsedCommand(
+        action: CommandAction.vendorPayment,
+        entityName: 'Falak Naz',
+        amount: 5000,
+        preview: 'Pay Rs 5000 to Falak Naz (Cash)',
+        confident: true,
+        method: 'Cash',
+      );
+      final s = brainEntrySentence(parsed, dueBefore: 8800);
+      expect(s.sentence, 'Pay Falak Naz Rs. 5,000 (Cash).');
+      expect(
+        s.reasoning,
+        'You owe them Rs. 8,800. A payment drops what you owe — '
+        '8,800 − 5,000 = 3,800.',
+      );
+      expect(s.dueAfter, 3800);
+    });
+
+    test('a loan adds to the khata balance', () {
+      const parsed = ParsedCommand(
+        action: CommandAction.khataLoan,
+        entityName: 'Jamshad Mamu',
+        amount: 500,
+        preview: 'Add Rs 500 loan to Jamshad Mamu',
+        confident: true,
+      );
+      final s = brainEntrySentence(parsed, dueBefore: 20100);
+      expect(s.sentence, 'Give Jamshad Mamu Rs. 500 on udhaar (Cash).');
+      expect(
+        s.reasoning,
+        'They owe Rs. 20,100. Giving on credit adds to it — '
+        '20,100 + 500 = 20,600.',
+      );
+      expect(s.dueAfter, 20600);
+    });
+
+    test('a wasool drops the khata balance', () {
+      const parsed = ParsedCommand(
+        action: CommandAction.khataWasool,
+        entityName: 'Shoaib Ries',
+        amount: 5000,
+        preview: 'Record Rs 5000 received (wasool) from Shoaib Ries',
+        confident: true,
+      );
+      final s = brainEntrySentence(parsed, dueBefore: 15880);
+      expect(s.sentence, 'Shoaib Ries paid back Rs. 5,000 (Cash).');
+      expect(
+        s.reasoning,
+        'They owe Rs. 15,880. A wasool drops what they owe — '
+        '15,880 − 5,000 = 10,880.',
+      );
+      expect(s.dueAfter, 10880);
+    });
+
+    test('paying more than the due says so, plainly', () {
+      const parsed = ParsedCommand(
+        action: CommandAction.vendorPayment,
+        entityName: 'Falak Naz',
+        amount: 10000,
+        preview: 'Pay Rs 10000 to Falak Naz (Cash)',
+        confident: true,
+        method: 'Cash',
+      );
+      final s = brainEntrySentence(parsed, dueBefore: 8800);
+      expect(s.sentence, contains('more than you owe them'));
+      expect(s.dueAfter, -1200);
+    });
+
+    test('no due known → no arithmetic claimed', () {
+      const parsed = ParsedCommand(
+        action: CommandAction.vendorPayment,
+        entityName: 'Falak Naz',
+        amount: 5000,
+        preview: 'Pay Rs 5000 to Falak Naz (Cash)',
+        confident: true,
+        method: 'Cash',
+      );
+      final s = brainEntrySentence(parsed);
+      expect(s.sentence, 'Pay Falak Naz Rs. 5,000 (Cash).');
+      expect(s.reasoning, isNull);
+      expect(s.dueAfter, isNull);
+    });
+  });
+
+  group('brain shop snapshot — v2.7.110', () {
+    test('carries yesterday, vendors, stock and pending', () {
+      final brain = _dec7Brain().copyWith(
+        shop: BrainShopContext(
+          yesterdayTotals: _dec7Totals(),
+          yesterdayClosingCash: 16810,
+          yesterdayClosingOnline: 2130,
+          vendorDues: const [
+            BrainVendorDue(
+                name: 'Falak Naz', key: 'v1', due: 8800, openOrders: 1),
+            BrainVendorDue(
+                name: 'Zia ur Rehman',
+                key: 'v2',
+                due: 5000,
+                openOrders: 2),
+          ],
+          pendingDeliveries: const [
+            BrainPendingDelivery(
+              vendorName: 'Nestle Distributor',
+              label:
+                  'Nestle Distributor — PO #12 · Rs. 3,000 still to pay',
+            ),
+          ],
+          lowStock: const [
+            BrainLowStock(name: 'Sugar', stock: 3),
+            BrainLowStock(name: 'Atta', stock: 8),
+          ],
+          outOfStockCount: 1,
+          stockLoaded: true,
+        ),
+      );
+      final snap = brainShopSnapshot(brain);
+      expect(snap, contains('Yesterday: sale 28,330'));
+      expect(snap, contains('Vendors you owe in total 13,800'));
+      expect(snap, contains('low: Sugar (3 left), Atta (8 left)'));
+      expect(
+        snap,
+        contains(
+            'Pending deliveries: Nestle Distributor — PO #12 · Rs. 3,000 '
+            'still to pay.'),
+      );
+    });
+
+    test('an unloaded stock list is omitted, not invented', () {
+      final snap = brainShopSnapshot(
+        _dec7Brain().copyWith(shop: BrainShopContext.empty),
+      );
+      expect(snap, isNot(contains('Low stock')));
+      expect(snap, contains('Vendors you owe: none on the books.'));
+    });
+  });
+
+  group('brain watch items — v2.7.110', () {
+    BrainDayData shopBrain({double? countedPile}) {
+      return _dec7Brain(countedPile: countedPile).copyWith(
+        shop: const BrainShopContext(
+          vendorDues: [
+            BrainVendorDue(
+                name: 'Falak Naz', key: 'v1', due: 8800, openOrders: 1),
+          ],
+          pendingDeliveries: [
+            BrainPendingDelivery(
+              vendorName: 'Nestle Distributor',
+              label: 'Nestle Distributor — PO #12 · not received yet',
+            ),
+          ],
+          lowStock: [BrainLowStock(name: 'Sugar', stock: 3)],
+          outOfStockCount: 1,
+          stockLoaded: true,
+        ),
+      );
+    }
+
+    test('a counted pile of 6,000 flags the 1,510 gap, in plain words', () {
+      final items = brainWatchItems(shopBrain(countedPile: 6000));
+      final gap = items.firstWhere((i) => i.title.contains('pile'));
+      expect(gap.severity, BrainFlagSeverity.amber);
+      expect(gap.detail, contains('Rs. 1,510'));
+      expect(gap.detail, contains('extra in hand'));
+      expect(gap.question, 'How big is the pile?');
+    });
+
+    test('red sorts first: out of stock before the amber pile gap', () {
+      final items = brainWatchItems(shopBrain(countedPile: 6000));
+      expect(items.first.severity, BrainFlagSeverity.red);
+      expect(items.first.title, contains('out of stock'));
+    });
+
+    test('vendor dues and pending deliveries join the watch list', () {
+      final items = brainWatchItems(shopBrain());
+      expect(
+        items.any((i) => i.title == 'Vendors are owed Rs. 8,800'),
+        isTrue,
+      );
+      expect(
+        items.any((i) => i.title == 'One delivery is still pending'),
+        isTrue,
+      );
+    });
+
+    test('a clean day with no shop context has nothing to warn about', () {
+      expect(brainWatchItems(_dec7Brain()), isEmpty);
+    });
+  });
+
 }

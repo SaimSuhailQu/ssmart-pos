@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.109",
+      "version": "2.7.110",
       "versionDate": "2026-12-08",
-      "versionDescription": "SSmart POS v2.7.109 — Daily Closing is now a SUMMARY card in exactly the Daily Statement's style: five lines (Total sale, Cash in, Cash out, Closing cash, Closing online); tap a line to open its full detail. Supersedes v2.7.108 (install this version instead). Dec 7 stays 28,330, closing 16,810, pile 4,490.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.109/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.110 — The alive brain: the Ask bar now understands instructions ('Falak got 5000' → understood-entry card with the reasoning, Confirm / Change / Cancel, nothing written until Confirm), remembers the whole shop (yesterday's closing, vendor dues, pending deliveries, stock and low stock), warns on the dashboard when something doesn't add up, and learns from your corrections on-device so it doesn't repeat a mistake; on-device first, Gemini then NVIDIA only as fallback. Supersedes v2.7.109 (install this version instead). No figures move (Dec 7 stays 28,330, closing 16,810, pile 4,490).",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.110/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.110 Released!",
+      "identifier": "release-v2.7.110",
+      "caption": "SSmart POS v2.7.110 Update — The alive brain: the Ask bar now understands instructions ('Falak got 5000' → understood-entry card, Confirm / Change / Cancel), remembers the whole shop, warns on the dashboard when something doesn't add up, and learns from your corrections on-device. Supersedes v2.7.109 (install this version instead). Dec 7 stays 28,330.",
+      "date": "2026-12-08",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.109 Released!",
       "identifier": "release-v2.7.109",

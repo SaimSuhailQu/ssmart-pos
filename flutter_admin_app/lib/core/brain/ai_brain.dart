@@ -2,12 +2,14 @@
 ///
 /// The brain READS the single-source-of-truth day model ([DayAccounting]
 /// via [DashboardDayTotals]) and turns it into words a shopkeeper can
-/// check at a glance. It never computes its own figures, never changes
-/// the accounting model, and never writes or moves money: the Ask bar
-/// answers questions, and every answer cites the exact figures behind
-/// it. No figure in this file is hardcoded — Dec 7 reads 28,330 here
-/// only because the live model says so, and the same code reads any
-/// other day from its own data.
+/// check at a glance. It never computes its own figures and never
+/// changes the accounting model. It still never writes or moves money
+/// on its own: the Ask bar answers questions, and an understood entry
+/// ([BrainAnswerKind.entry]) is only a sentence with its reasoning —
+/// the caller writes it through the shared executor, and only after
+/// the shopkeeper taps Confirm (v2.7.110). No figure in this file is
+/// hardcoded — Dec 7 reads 28,330 here only because the live model
+/// says so, and the same code reads any other day from its own data.
 ///
 /// The three brain elements (dashboard Variant B, v2.7.100):
 /// 1. The plain-words summary ([brainSummaryText]) — the whole day in
@@ -32,6 +34,7 @@
 /// snapshot ([brainDaySnapshot]) Gemini may read.
 library;
 
+import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
@@ -66,6 +69,12 @@ class BrainDayData {
   /// means "not counted", and no pile-gap flag is raised from it.
   final double? countedPile;
 
+  /// Everything the brain remembers beyond today — yesterday, vendor
+  /// dues, pending deliveries, stock ([BrainShopContext], v2.7.110).
+  /// Null on the old call sites that only carry today; the intents
+  /// then answer from today only and say so plainly.
+  final BrainShopContext? shop;
+
   const BrainDayData({
     required this.day,
     required this.totals,
@@ -73,9 +82,13 @@ class BrainDayData {
     required this.khata,
     this.customerNames = const {},
     this.countedPile,
+    this.shop,
   });
 
-  BrainDayData copyWith({Map<String, String>? customerNames}) {
+  BrainDayData copyWith({
+    Map<String, String>? customerNames,
+    BrainShopContext? shop,
+  }) {
     return BrainDayData(
       day: day,
       totals: totals,
@@ -83,8 +96,108 @@ class BrainDayData {
       khata: khata,
       customerNames: customerNames ?? this.customerNames,
       countedPile: countedPile,
+      shop: shop ?? this.shop,
     );
   }
+}
+
+/// The catalog's own low-stock rule (catalog_screen.dart): below 15 is
+/// low, at 0 it is out. The brain reuses it so the two can never disagree.
+const int brainLowStockThreshold = 15;
+
+/// What the shop owes one vendor, across their open purchase orders.
+class BrainVendorDue {
+  /// Vendor name as on the orders.
+  final String name;
+
+  /// The vendor's node key, when any of their orders carries one.
+  final String key;
+
+  /// What is still owed across their open orders.
+  final double due;
+
+  /// How many of their orders still carry a balance.
+  final int openOrders;
+
+  const BrainVendorDue({
+    required this.name,
+    required this.key,
+    required this.due,
+    required this.openOrders,
+  });
+}
+
+/// One delivery still to arrive: a purchase order not received yet.
+class BrainPendingDelivery {
+  final String vendorName;
+  final String label;
+
+  const BrainPendingDelivery({
+    required this.vendorName,
+    required this.label,
+  });
+}
+
+/// One item low on the shelf.
+class BrainLowStock {
+  final String name;
+  final int stock;
+
+  const BrainLowStock({required this.name, required this.stock});
+}
+
+/// Everything the brain remembers beyond today. All fields are optional
+/// in the sense that an unloaded section is empty/absent — the snapshot
+/// omits it and the intents say so plainly, rather than inventing.
+class BrainShopContext {
+  /// Yesterday's day totals, when the dashboard computed them.
+  final DashboardDayTotals? yesterdayTotals;
+
+  /// Yesterday's closing cash from the history row, when one exists.
+  final double? yesterdayClosingCash;
+
+  /// Yesterday's closing online from the closing record, when one exists.
+  final double? yesterdayClosingOnline;
+
+  /// What the shop owes vendors, biggest first (top 5).
+  final List<BrainVendorDue> vendorDues;
+
+  /// Deliveries still to arrive, oldest first (top 5).
+  final List<BrainPendingDelivery> pendingDeliveries;
+
+  /// Items low on the shelf, lowest stock first (top 5).
+  final List<BrainLowStock> lowStock;
+
+  /// How many items are out of stock entirely.
+  final int outOfStockCount;
+
+  /// True when the catalog was read. False means the stock section is
+  /// unknown, not empty — the brain says so instead of claiming
+  /// nothing is low.
+  final bool stockLoaded;
+
+  /// Name (lowercased) -> stock on hand, for "how much stock of X?"
+  /// lookups. Never sent to the cloud — the snapshot carries only the
+  /// low-stock list.
+  final Map<String, int> stockByName;
+
+  const BrainShopContext({
+    this.yesterdayTotals,
+    this.yesterdayClosingCash,
+    this.yesterdayClosingOnline,
+    this.vendorDues = const [],
+    this.pendingDeliveries = const [],
+    this.lowStock = const [],
+    this.outOfStockCount = 0,
+    this.stockLoaded = false,
+    this.stockByName = const {},
+  });
+
+  static const BrainShopContext empty = BrainShopContext();
+
+  /// Everything vendors are still owed, in total.
+  double get totalVendorDue =>
+      vendorDues.fold<double>(0.0, (sum, d) => sum + d.due);
 }
 
 /// One figure on the dashboard, with its workings attached.
@@ -146,10 +259,16 @@ class BrainFlag {
   final String title;
   final String detail;
 
+  /// The question the Ask bar should open with when the shopkeeper
+  /// taps "Check it" on this flag, or null when there is none
+  /// (v2.7.110 watch banner).
+  final String? question;
+
   const BrainFlag({
     required this.severity,
     required this.title,
     required this.detail,
+    this.question,
   });
 }
 
@@ -162,6 +281,11 @@ enum BrainAnswerKind {
   out,
   pile,
   closing,
+
+  /// An understood entry, waiting for the shopkeeper's Confirm.
+  /// The brain never writes it — the caller executes it only after
+  /// Confirm, through the shared executor (v2.7.110).
+  entry,
   gemini,
   nvidia,
   unknown,
@@ -177,11 +301,29 @@ class BrainAnswer {
   /// True when the answer came from the NVIDIA NIM fallback.
   final bool viaNvidia;
 
+  /// The parsed entry, when [kind] is [BrainAnswerKind.entry].
+  final ParsedCommand? entry;
+
+  /// How the brain worked the entry out, in plain words — the
+  /// arithmetic behind the new due, when one applies.
+  final String? entryReasoning;
+
+  /// What was owed before this entry, when the brain could read it.
+  /// Null means "not known" — the sentence then claims no due.
+  final double? entryDueBefore;
+
+  /// What will be owed after this entry, when [entryDueBefore] is known.
+  final double? entryDueAfter;
+
   const BrainAnswer({
     required this.text,
     required this.kind,
     this.viaGemini = false,
     this.viaNvidia = false,
+    this.entry,
+    this.entryReasoning,
+    this.entryDueBefore,
+    this.entryDueAfter,
   });
 }
 
@@ -196,9 +338,12 @@ class BrainDebtor {
 /// The questions the on-device brain can answer. The Ask sheet shows
 /// these when it does not know a question.
 const String brainCapabilitiesText =
-    'I can answer these for now: how was today, who owes me the most, '
-    'is the cash right, how much wasool came back, what did we pay, '
-    'and how big is the pile.';
+    'I can answer these for now: how was today, how was yesterday, who '
+    'owes me the most, what do we owe vendors, what is low on stock, '
+    'what is still to arrive, is the cash right, how much wasool came '
+    'back, what did we pay, and how big is the pile. You can also tell '
+    'me what happened — "Falak got 5000" — and I will write the entry '
+    'for you to confirm.';
 
 String _rs(double v) => AppDateUtils.formatCurrency(v);
 String _n(double v) => AppDateUtils.formatAmount(v);
@@ -905,6 +1050,7 @@ List<BrainFlag> brainFlags(BrainDayData d) {
     flags.add(BrainFlag(
       severity: BrainFlagSeverity.red,
       title: 'Cash is short by ${_rs(a.cashShortage)}',
+      question: 'Is the cash right?',
       detail: 'After today\'s payouts, the recorded bills and older '
           'wasool leave ${_rs(a.expectedTillCash)} that should be in '
           'the drawer, but you counted ${_rs(a.closingCash ?? 0)}. '
@@ -916,6 +1062,7 @@ List<BrainFlag> brainFlags(BrainDayData d) {
     flags.add(BrainFlag(
       severity: BrainFlagSeverity.red,
       title: 'Online is short by ${_rs(a.onlineShortage)}',
+      question: 'Is the cash right?',
       detail: 'The online bills and older wasool leave '
           '${_rs(a.expectedTillOnline)} that should have come in, but '
           'the counted online is ${_rs(a.closingOnline ?? 0)}. '
@@ -927,6 +1074,7 @@ List<BrainFlag> brainFlags(BrainDayData d) {
     flags.add(BrainFlag(
       severity: BrainFlagSeverity.red,
       title: 'The saved pile is short by ${_rs(-pile)}',
+      question: 'How big is the pile?',
       detail: 'Saved-cash payouts of ${_rs(a.savedCashOut)} went out, '
           'but the pile cannot fund that much — it is ${_rs(-pile)} '
           'short. Check the saved-cash payouts.',
@@ -939,6 +1087,7 @@ List<BrainFlag> brainFlags(BrainDayData d) {
     flags.add(BrainFlag(
       severity: BrainFlagSeverity.amber,
       title: 'The saved pile does not match your count',
+      question: 'How big is the pile?',
       detail: 'The app says ${_rs(pile)}, but you counted '
           '${_rs(d.countedPile!)}. That is ${_rs(diff.abs())} '
           '${diff > 0 ? 'extra' : 'less'} in hand. It is not in the '
@@ -1111,6 +1260,51 @@ const _outWords = {
   'did we pay',
 };
 
+/// Yesterday's figures — checked before today's sale/out intents so
+/// "yesterday's sale?" never answers with today.
+const _yesterdayWords = {
+  'yesterday',
+  'kal ka',
+  'kal ki',
+  'kal',
+};
+
+/// Stock on the shelf — a named item, or what is running low.
+const _stockWords = {
+  'stock',
+  'khatam',
+  'kam hai',
+  'out of stock',
+  'what is low',
+  'whats low',
+  'low stock',
+};
+
+/// What the shop owes its vendors.
+const _vendorDueWords = {
+  'vendor',
+  'supplier',
+  'dues',
+  'kitna dena',
+  'dena hai',
+  'who do we owe',
+  'we owe',
+  'payable',
+};
+
+/// Orders still to arrive.
+const _pendingWords = {
+  'pending',
+  'delivery',
+  'deliveries',
+  'aane wala',
+  'order pending',
+  'not received',
+  'kab aayega',
+  'arrive',
+  'still to come',
+};
+
 const _summaryWords = {
   'how was today',
   'aaj',
@@ -1194,6 +1388,134 @@ BrainAnswer _debtorsAnswer(BrainDayData d) {
 /// [BrainAnswerKind.unknown] when no intent covers it — the caller
 /// then tries Gemini (when a key is saved) and otherwise shows
 /// [brainCapabilitiesText]. Never writes, never moves money.
+/// The understood-entry sentence for the Confirm card (v2.7.110),
+/// with the reasoning in plain words. [dueBefore] is what was owed
+/// before this entry, when the caller could read it — the vendor due
+/// for a vendor payment, the khata balance for wasool/loan. When it
+/// is null the sentence claims no due and shows no arithmetic.
+/// [dueAfter] is what will be owed after the entry, when known.
+({String sentence, String? reasoning, double? dueAfter})
+    brainEntrySentence(ParsedCommand p, {double? dueBefore}) {
+  final amt = p.amount ?? 0;
+  final amtRs = _rs(amt);
+  switch (p.action) {
+    case CommandAction.vendorPayment:
+      if (dueBefore == null) {
+        return (
+          sentence: 'Pay ${p.entityName} $amtRs (${p.method ?? 'Cash'}).',
+          reasoning: null,
+          dueAfter: null,
+        );
+      }
+      final after = dueBefore - amt;
+      if (after < 0) {
+        return (
+          sentence:
+              'Pay ${p.entityName} $amtRs (${p.method ?? 'Cash'}) — that is more than you owe them.',
+          reasoning:
+              'You owe them ${_rs(dueBefore)}, so this is ${_rs(-after)} over the due. Check before confirming.',
+          dueAfter: after,
+        );
+      }
+      return (
+        sentence: 'Pay ${p.entityName} $amtRs (${p.method ?? 'Cash'}).',
+        reasoning:
+            'You owe them ${_rs(dueBefore)}. A payment drops what you owe — ${_n(dueBefore)} − ${_n(amt)} = ${_n(after)}.',
+        dueAfter: after,
+      );
+    case CommandAction.khataWasool:
+      if (dueBefore == null) {
+        return (
+          sentence: '${p.entityName} paid back $amtRs (${p.method ?? 'Cash'}).',
+          reasoning: null,
+          dueAfter: null,
+        );
+      }
+      final after = dueBefore - amt;
+      if (after < 0) {
+        return (
+          sentence:
+              '${p.entityName} paid back $amtRs (${p.method ?? 'Cash'}) — that is more than they owe.',
+          reasoning:
+              'They owe ${_rs(dueBefore)}, so this is ${_rs(-after)} over what they owe. Check before confirming.',
+          dueAfter: after,
+        );
+      }
+      return (
+        sentence: '${p.entityName} paid back $amtRs (${p.method ?? 'Cash'}).',
+        reasoning:
+            'They owe ${_rs(dueBefore)}. A wasool drops what they owe — ${_n(dueBefore)} − ${_n(amt)} = ${_n(after)}.',
+        dueAfter: after,
+      );
+    case CommandAction.khataLoan:
+      if (dueBefore == null) {
+        return (
+          sentence: 'Give ${p.entityName} $amtRs on udhaar (${p.method ?? 'Cash'}).',
+          reasoning: null,
+          dueAfter: null,
+        );
+      }
+      final after = dueBefore + amt;
+      return (
+        sentence: 'Give ${p.entityName} $amtRs on udhaar (${p.method ?? 'Cash'}).',
+        reasoning:
+            'They owe ${_rs(dueBefore)}. Giving on credit adds to it — ${_n(dueBefore)} + ${_n(amt)} = ${_n(after)}.',
+        dueAfter: after,
+      );
+    case CommandAction.vendorOrder:
+      return (
+        sentence: 'Order $amtRs of goods from ${p.entityName}.',
+        reasoning: null,
+        dueAfter: null,
+      );
+    case CommandAction.vendorBill:
+      return (
+        sentence: 'Add a bill of $amtRs to ${p.entityName}\'s order.',
+        reasoning: null,
+        dueAfter: null,
+      );
+    case CommandAction.expense:
+      return (
+        sentence: 'Record $amtRs spent on ${p.entityName} (${p.method ?? 'Cash'}).',
+        reasoning: null,
+        dueAfter: null,
+      );
+    case CommandAction.unknown:
+      return (sentence: p.preview, reasoning: null, dueAfter: null);
+  }
+}
+
+/// Which item a "how much stock of X?" question names, from the
+/// lowercased stock map. Exact name first, then a name containing the
+/// asked words. Null when the question names nothing on the shelf —
+/// the caller then answers with the low-stock list instead.
+String? brainStockNameFromQuestion(
+    String question, Map<String, int> stockByName) {
+  var rest = _normQuestion(question);
+  for (final w in [
+    'how much stock of',
+    'how much stock',
+    'kitna stock',
+    'stock',
+    'kitna',
+    'hai',
+    'ka',
+    'ki',
+    'ko',
+    'of',
+    'the',
+  ]) {
+    rest = rest.replaceAll(w, ' ');
+  }
+  rest = rest.replaceAll(RegExp(r'\s+'), ' ').trim();
+  if (rest.isEmpty) return null;
+  if (stockByName.containsKey(rest)) return rest;
+  for (final name in stockByName.keys) {
+    if (name.contains(rest)) return name;
+  }
+  return null;
+}
+
 BrainAnswer brainAnswerQuestion(String question, BrainDayData d) {
   final a = d.totals.accounting;
   final q = _normQuestion(question);
@@ -1202,6 +1524,120 @@ BrainAnswer brainAnswerQuestion(String question, BrainDayData d) {
       text: brainCapabilitiesText,
       kind: BrainAnswerKind.unknown,
     );
+  }
+  // Yesterday first: "yesterday's sale?" must never answer with today.
+  if (_hasAny(q, _yesterdayWords)) {
+    final shop = d.shop;
+    final y = shop?.yesterdayTotals;
+    if (y == null) {
+      return const BrainAnswer(
+        text: 'I have not loaded yesterday\'s figures yet — open the '
+            'dashboard and ask again.',
+        kind: BrainAnswerKind.summary,
+      );
+    }
+    final ya = y.accounting;
+    final buf = StringBuffer(
+        'Yesterday\'s sale was ${_rs(ya.totalSale)}.');
+    if (shop?.yesterdayClosingCash != null) {
+      buf.write(' The day closed with '
+          '${_rs(shop!.yesterdayClosingCash!)} cash');
+      if (shop.yesterdayClosingOnline != null) {
+        buf.write(' and ${_rs(shop.yesterdayClosingOnline!)} online');
+      }
+      buf.write('.');
+    }
+    return BrainAnswer(text: buf.toString(), kind: BrainAnswerKind.summary);
+  }
+  // Stock: a named item, else what is running low.
+  if (_hasAny(q, _stockWords)) {
+    final shop = d.shop;
+    if (shop == null || !shop.stockLoaded) {
+      return const BrainAnswer(
+        text: 'I have not read the stock list yet — open the dashboard '
+            'and ask again.',
+        kind: BrainAnswerKind.summary,
+      );
+    }
+    final named = brainStockNameFromQuestion(q, shop.stockByName);
+    if (named != null) {
+      final qty = shop.stockByName[named]!;
+      final display = named
+          .split(' ')
+          .map((w) => w.isEmpty ? w : w[0].toUpperCase() + w.substring(1))
+          .join(' ');
+      return BrainAnswer(
+        text: '$display: $qty in stock.',
+        kind: BrainAnswerKind.summary,
+      );
+    }
+    if (shop.lowStock.isEmpty && shop.outOfStockCount == 0) {
+      return const BrainAnswer(
+        text: 'Nothing is low right now — everything is above 15.',
+        kind: BrainAnswerKind.summary,
+      );
+    }
+    final low = shop.lowStock
+        .take(5)
+        .map((s) => '${s.name} (${s.stock})')
+        .join(', ');
+    final buf = StringBuffer('Running low: $low.');
+    if (shop.outOfStockCount > 0) {
+      buf.write(' ${shop.outOfStockCount} item'
+          '${shop.outOfStockCount == 1 ? ' is' : 's are'} out of stock.');
+    }
+    return BrainAnswer(text: buf.toString(), kind: BrainAnswerKind.summary);
+  }
+  // What the shop owes its vendors.
+  if (_hasAny(q, _vendorDueWords)) {
+    final shop = d.shop;
+    if (shop == null) {
+      return const BrainAnswer(
+        text: 'I have not loaded the vendor dues yet — open the '
+            'dashboard and ask again.',
+        kind: BrainAnswerKind.summary,
+      );
+    }
+    if (shop.vendorDues.isEmpty) {
+      return const BrainAnswer(
+        text: 'No vendor dues are open right now — nothing to pay.',
+        kind: BrainAnswerKind.summary,
+      );
+    }
+    final top = shop.vendorDues
+        .take(3)
+        .map((v) => '${v.name} ${_rs(v.due)}')
+        .join(', ');
+    return BrainAnswer(
+      text: 'You owe vendors ${_rs(shop.totalVendorDue)} in total — '
+          'most of it $top.',
+      kind: BrainAnswerKind.summary,
+    );
+  }
+  // Deliveries still to arrive.
+  if (_hasAny(q, _pendingWords)) {
+    final shop = d.shop;
+    if (shop == null) {
+      return const BrainAnswer(
+        text: 'I have not loaded the pending orders yet — open the '
+            'dashboard and ask again.',
+        kind: BrainAnswerKind.summary,
+      );
+    }
+    if (shop.pendingDeliveries.isEmpty) {
+      return const BrainAnswer(
+        text: 'Nothing is waiting to arrive — every order is received.',
+        kind: BrainAnswerKind.summary,
+      );
+    }
+    final top = shop.pendingDeliveries
+        .take(3)
+        .map((p) => p.label)
+        .join('; ');
+    final extra = shop.pendingDeliveries.length - 3;
+    final buf = StringBuffer('Still to arrive: $top.');
+    if (extra > 0) buf.write(' And $extra more.');
+    return BrainAnswer(text: buf.toString(), kind: BrainAnswerKind.summary);
   }
   if (_hasAny(q, _cashCheckWords) || q == 'cash') {
     return _cashCheckAnswer(d);

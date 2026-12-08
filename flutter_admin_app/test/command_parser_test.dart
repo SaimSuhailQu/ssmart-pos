@@ -335,4 +335,64 @@ void main() {
       expect(p.action, CommandAction.unknown);
     });
   });
+  group('got — v2.7.110, the alive brain', () {
+    test('Falak got 5000 → vendor payment', () {
+      final p = parser.parse(
+        'falak got 5000',
+        customers: customers,
+        vendors: vendors,
+      );
+      expect(p.action, CommandAction.vendorPayment);
+      expect(p.entityName, 'Coca cola falak naz bhai');
+      expect(p.amount, 5000);
+      expect(p.method, 'Cash');
+      expect(p.confident, true);
+    });
+
+    test('Falak got 5000 bank → vendor payment, bank method', () {
+      final p = parser.parse(
+        'falak got 5000 bank',
+        customers: customers,
+        vendors: vendors,
+      );
+      expect(p.action, CommandAction.vendorPayment);
+      expect(p.entityName, 'Coca cola falak naz bhai');
+      expect(p.amount, 5000);
+      expect(p.method, 'Bank Transfer');
+      expect(p.confident, true);
+    });
+
+    test('Jamshad got 500 → khata loan (a customer who got it)', () {
+      final p = parser.parse(
+        'jamshad got 500',
+        customers: customers,
+        vendors: vendors,
+      );
+      expect(p.action, CommandAction.khataLoan);
+      expect(p.entityName, 'Jamshad Mamu');
+      expect(p.amount, 500);
+      expect(p.confident, true);
+    });
+
+    test('got with no match stays unknown, never guessed', () {
+      final p = parser.parse(
+        'some stranger got 5000',
+        customers: customers,
+        vendors: vendors,
+      );
+      expect(p.action, CommandAction.unknown);
+      expect(p.confident, false);
+    });
+
+    test('got with no name asks who', () {
+      final p = parser.parse(
+        'got 5000',
+        customers: customers,
+        vendors: vendors,
+      );
+      expect(p.action, CommandAction.unknown);
+      expect(p.preview, contains('Who is this for'));
+    });
+  });
+
 }

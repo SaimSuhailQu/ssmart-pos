@@ -12,6 +12,8 @@ library;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
+import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
@@ -167,7 +169,7 @@ class BrainAskBar extends StatelessWidget {
             const SizedBox(width: 8),
             const Expanded(
               child: Text(
-                'Ask anything — "how was today?"',
+                'Tell me what happened — I\'ll handle it',
                 style: TextStyle(color: GraphiteTheme.slate, fontSize: 14),
               ),
             ),
@@ -839,9 +841,19 @@ class BrainPileRow extends StatelessWidget {
 /// The Ask sheet: a field, three suggestion chips, and the answer.
 /// Stays open for follow-up questions; the answer says whether it
 /// came on-device or from Gemini.
+/// Opens the Ask sheet (v2.7.110, the alive brain).
+///
+/// [initialQuestion] pre-fills the bar and submits it at once — the
+/// watch banner uses it to open the sheet on a flag's question.
+/// [onConfirmEntry] runs when the shopkeeper taps Confirm on an
+/// understood entry: it must execute the entry through the shared
+/// executor and return true when the write landed. The sheet never
+/// writes anything itself.
 Future<void> showBrainAskSheet(
   BuildContext context, {
   required Future<BrainAnswer> Function(String question) onAsk,
+  String? initialQuestion,
+  Future<bool> Function(ParsedCommand entry)? onConfirmEntry,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -851,14 +863,103 @@ Future<void> showBrainAskSheet(
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (context) => _BrainAskSheet(onAsk: onAsk),
+    builder: (context) => _BrainAskSheet(
+      onAsk: onAsk,
+      initialQuestion: initialQuestion,
+      onConfirmEntry: onConfirmEntry,
+    ),
   );
+}
+
+/// The watch banner (v2.7.110): one thing the assistant noticed, in
+/// plain words, visible without opening anything. Tapping it opens
+/// the Ask sheet on the item's question. Red for money that does not
+/// add up, amber for things to look at.
+class BrainWatchBanner extends StatelessWidget {
+  final BrainWatchItem item;
+  final VoidCallback onTap;
+
+  const BrainWatchBanner({super.key, required this.item, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final red = item.severity == BrainFlagSeverity.red;
+    final color = red ? GraphiteTheme.danger : _brainAmber;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: color.withValues(alpha: 0.45)),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              red
+                  ? CupertinoIcons.exclamationmark_triangle_fill
+                  : CupertinoIcons.bell_fill,
+              color: color,
+              size: 18,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    item.title,
+                    style: const TextStyle(
+                      color: GraphiteTheme.ink,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    item.detail,
+                    style: const TextStyle(
+                      color: GraphiteTheme.slate,
+                      fontSize: 12.5,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Text(
+              'Check it',
+              style: TextStyle(
+                color: GraphiteTheme.platinumLight,
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const Icon(
+              CupertinoIcons.chevron_right,
+              color: GraphiteTheme.platinumLight,
+              size: 15,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _BrainAskSheet extends StatefulWidget {
   final Future<BrainAnswer> Function(String question) onAsk;
+  final String? initialQuestion;
+  final Future<bool> Function(ParsedCommand entry)? onConfirmEntry;
 
-  const _BrainAskSheet({required this.onAsk});
+  const _BrainAskSheet({
+    required this.onAsk,
+    this.initialQuestion,
+    this.onConfirmEntry,
+  });
 
   @override
   State<_BrainAskSheet> createState() => _BrainAskSheetState();
@@ -867,19 +968,61 @@ class _BrainAskSheet extends StatefulWidget {
 class _BrainAskSheetState extends State<_BrainAskSheet> {
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
+  final _amountController = TextEditingController();
   BrainAnswer? _answer;
   bool _thinking = false;
 
+  /// The entry being confirmed, after any Change edits. Null while
+  /// the answer is a plain question answer.
+  ParsedCommand? _entry;
+
+  bool _editingEntry = false;
+  String? _editMethod;
+  bool _confirming = false;
+  bool _entryDone = false;
+  String? _entryError;
+
   static const _suggestions = [
     'How was today?',
-    'Who owes me the most?',
-    'Is the cash right?',
+    'Yesterday\'s cash?',
+    'What is low on stock?',
+    'Falak got 5000',
   ];
+
+  /// Methods the Change step can pick. Wasool never offers
+  /// 'Cash (Previous Day)' — money coming in has no source split.
+  static List<String> _methodsFor(CommandAction action) {
+    const all = [
+      'Cash',
+      'Cash (Previous Day)',
+      'Bank Transfer',
+      'JazzCash',
+      'EasyPaisa',
+      'Cheque',
+    ];
+    if (action == CommandAction.khataWasool) {
+      return all.where((m) => m != 'Cash (Previous Day)').toList();
+    }
+    return all;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialQuestion;
+    if (initial != null && initial.trim().isNotEmpty) {
+      _controller.text = initial;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _submit(initial);
+      });
+    }
+  }
 
   @override
   void dispose() {
     _controller.dispose();
     _focusNode.dispose();
+    _amountController.dispose();
     super.dispose();
   }
 
@@ -890,12 +1033,76 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
     setState(() {
       _thinking = true;
       _answer = null;
+      _entry = null;
+      _editingEntry = false;
+      _entryDone = false;
+      _entryError = null;
     });
     final answer = await widget.onAsk(question);
     if (!mounted) return;
     setState(() {
       _thinking = false;
       _answer = answer;
+      if (answer.kind == BrainAnswerKind.entry && answer.entry != null) {
+        _entry = answer.entry;
+      }
+    });
+  }
+
+  Future<void> _confirmEntry() async {
+    final entry = _entry;
+    final confirm = widget.onConfirmEntry;
+    if (entry == null || confirm == null || _confirming) return;
+    setState(() {
+      _confirming = true;
+      _entryError = null;
+    });
+    bool ok = false;
+    try {
+      ok = await confirm(entry);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _confirming = false;
+        _entryError = e.toString().replaceFirst('Exception: ', '');
+      });
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _confirming = false;
+      if (ok) {
+        _entryDone = true;
+      } else {
+        _entryError = 'Not saved — the pile guard refused it.';
+      }
+    });
+  }
+
+  void _startEditEntry() {
+    final entry = _entry;
+    if (entry == null) return;
+    _amountController.text = entry.amount == null
+        ? ''
+        : AppDateUtils.formatAmount(entry.amount!);
+    _editMethod = entry.method ?? 'Cash';
+    setState(() => _editingEntry = true);
+  }
+
+  void _applyEditEntry() {
+    final entry = _entry;
+    if (entry == null) return;
+    final amount = double.tryParse(
+      _amountController.text.replaceAll(',', '').trim(),
+    );
+    if (amount == null || amount <= 0) {
+      setState(() => _entryError = 'Enter an amount first.');
+      return;
+    }
+    setState(() {
+      _entry = entry.copyWith(amount: amount, method: _editMethod);
+      _editingEntry = false;
+      _entryError = null;
     });
   }
 
@@ -942,7 +1149,7 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
             TextField(
               controller: _controller,
               focusNode: _focusNode,
-              autofocus: true,
+              autofocus: widget.initialQuestion == null,
               textInputAction: TextInputAction.send,
               onSubmitted: _submit,
               style: const TextStyle(
@@ -950,7 +1157,7 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
                 fontSize: 15,
               ),
               decoration: InputDecoration(
-                hintText: 'Ask anything — "how was today?"',
+                hintText: 'Tell me what happened — I\'ll handle it',
                 hintStyle: const TextStyle(color: GraphiteTheme.slateDim),
                 filled: true,
                 fillColor: GraphiteTheme.cardSurface,
@@ -1034,44 +1241,66 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
             ],
             if (_answer != null) ...[
               const SizedBox(height: 16),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: GraphiteTheme.cardSurface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: GraphiteTheme.cardBorder),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    buildMoneyRichText(
-                      _answer!.text,
-                      style: const TextStyle(
-                        color: GraphiteTheme.ink,
-                        fontSize: 14.5,
-                        height: 1.45,
+              if (_entry != null)
+                _EntryCard(
+                  answer: _answer!,
+                  entry: _entry!,
+                  editing: _editingEntry,
+                  editMethod: _editMethod,
+                  amountController: _amountController,
+                  confirming: _confirming,
+                  done: _entryDone,
+                  error: _entryError,
+                  onMethodPicked: (m) => setState(() => _editMethod = m),
+                  onStartEdit: _startEditEntry,
+                  onApplyEdit: _applyEditEntry,
+                  onCancelEdit: () => setState(() {
+                    _editingEntry = false;
+                    _entryError = null;
+                  }),
+                  onConfirm: _confirmEntry,
+                  onCancel: () => Navigator.pop(context),
+                  onDone: () => Navigator.pop(context),
+                )
+              else
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: GraphiteTheme.cardSurface,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: GraphiteTheme.cardBorder),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      buildMoneyRichText(
+                        _answer!.text,
+                        style: const TextStyle(
+                          color: GraphiteTheme.ink,
+                          fontSize: 14.5,
+                          height: 1.45,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      _answer!.viaNvidia
-                          ? 'Answered by NVIDIA'
-                          : _answer!.viaGemini
-                              ? 'Answered by Gemini'
-                              : 'Answered on-device',
-                      style: const TextStyle(
-                        color: GraphiteTheme.slateDim,
-                        fontSize: 11,
+                      const SizedBox(height: 6),
+                      Text(
+                        _answer!.viaNvidia
+                            ? 'Answered by NVIDIA'
+                            : _answer!.viaGemini
+                                ? 'Answered by Gemini'
+                                : 'Answered by your assistant',
+                        style: const TextStyle(
+                          color: GraphiteTheme.slateDim,
+                          fontSize: 11,
+                        ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
             ],
             const SizedBox(height: 12),
             const Text(
-              'The brain answers from today\'s figures. It never moves money — entries still need your confirm.',
+              'Your assistant answers from the shop\'s figures. It never moves money — entries still need your confirm.',
               style: TextStyle(
                 color: GraphiteTheme.slateDim,
                 fontSize: 11.5,
@@ -1083,6 +1312,280 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
     );
   }
 }
+
+/// The understood-entry card (v2.7.110): what the brain heard, in
+/// plain words, with its reasoning and the due before/after — and
+/// nothing is written until Confirm. Change edits the amount and the
+/// method; Cancel throws it away. Confirm disables after the first
+/// tap, so a double-tap cannot write twice.
+class _EntryCard extends StatelessWidget {
+  final BrainAnswer answer;
+  final ParsedCommand entry;
+  final bool editing;
+  final String? editMethod;
+  final TextEditingController amountController;
+  final bool confirming;
+  final bool done;
+  final String? error;
+  final ValueChanged<String> onMethodPicked;
+  final VoidCallback onStartEdit;
+  final VoidCallback onApplyEdit;
+  final VoidCallback onCancelEdit;
+  final VoidCallback onConfirm;
+  final VoidCallback onCancel;
+  final VoidCallback onDone;
+
+  const _EntryCard({
+    required this.answer,
+    required this.entry,
+    required this.editing,
+    required this.editMethod,
+    required this.amountController,
+    required this.confirming,
+    required this.done,
+    required this.error,
+    required this.onMethodPicked,
+    required this.onStartEdit,
+    required this.onApplyEdit,
+    required this.onCancelEdit,
+    required this.onConfirm,
+    required this.onCancel,
+    required this.onDone,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final sentence = brainEntrySentence(
+      entry,
+      dueBefore: answer.entryDueBefore,
+    );
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: GraphiteTheme.cardSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: GraphiteTheme.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          buildMoneyRichText(
+            sentence.sentence,
+            style: const TextStyle(
+              color: GraphiteTheme.ink,
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              height: 1.4,
+            ),
+          ),
+          if (sentence.reasoning != null) ...[
+            const SizedBox(height: 6),
+            buildMoneyRichText(
+              sentence.reasoning!,
+              style: const TextStyle(
+                color: GraphiteTheme.slate,
+                fontSize: 13,
+                height: 1.4,
+              ),
+            ),
+          ],
+          if (answer.entryDueBefore != null &&
+              sentence.dueAfter != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              'Owed before: ${AppDateUtils.formatCurrency(answer.entryDueBefore!)}'
+              ' → after: ${AppDateUtils.formatCurrency(sentence.dueAfter!)}',
+              style: const TextStyle(
+                color: GraphiteTheme.slate,
+                fontSize: 12.5,
+              ),
+            ),
+          ],
+          if (editing) ...[
+            const SizedBox(height: 12),
+            TextField(
+              controller: amountController,
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
+              style: const TextStyle(
+                color: GraphiteTheme.ink,
+                fontSize: 15,
+              ),
+              decoration: const InputDecoration(
+                labelText: 'Amount',
+                labelStyle: TextStyle(color: GraphiteTheme.slateDim),
+                filled: true,
+                fillColor: GraphiteTheme.screenBase,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(10)),
+                  borderSide: BorderSide(color: GraphiteTheme.cardBorder),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _BrainAskSheetState._methodsFor(entry.action)
+                  .map(
+                    (m) => GestureDetector(
+                      onTap: () => onMethodPicked(m),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(16),
+                          color: editMethod == m
+                              ? GraphiteTheme.platinum.withValues(alpha: 0.2)
+                              : Colors.transparent,
+                          border: Border.all(
+                            color: editMethod == m
+                                ? GraphiteTheme.platinum
+                                : GraphiteTheme.cardBorder,
+                          ),
+                        ),
+                        child: Text(
+                          m,
+                          style: TextStyle(
+                            color: editMethod == m
+                                ? GraphiteTheme.platinumLight
+                                : GraphiteTheme.slate,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton(
+                    onPressed: onApplyEdit,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: GraphiteTheme.platinum,
+                      foregroundColor: Colors.black,
+                    ),
+                    child: const Text('Update'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: onCancelEdit,
+                  child: const Text(
+                    'Back',
+                    style: TextStyle(color: GraphiteTheme.slate),
+                  ),
+                ),
+              ],
+            ),
+          ] else if (done) ...[
+            const SizedBox(height: 12),
+            const Row(
+              children: [
+                Icon(
+                  CupertinoIcons.check_mark_circled_solid,
+                  color: GraphiteTheme.success,
+                  size: 18,
+                ),
+                SizedBox(width: 8),
+                Text(
+                  'Done — the entry is saved.',
+                  style: TextStyle(
+                    color: GraphiteTheme.success,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: onDone,
+                style: FilledButton.styleFrom(
+                  backgroundColor: GraphiteTheme.platinum,
+                  foregroundColor: Colors.black,
+                ),
+                child: const Text('Done'),
+              ),
+            ),
+          ] else ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: FilledButton(
+                    onPressed: confirming ? null : onConfirm,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: GraphiteTheme.success,
+                      foregroundColor: Colors.white,
+                    ),
+                    child: confirming
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CupertinoActivityIndicator(
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Text('Confirm'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: OutlinedButton(
+                    onPressed: confirming ? null : onStartEdit,
+                    style: OutlinedButton.styleFrom(
+                      side: const BorderSide(color: GraphiteTheme.platinum),
+                      foregroundColor: GraphiteTheme.platinumLight,
+                    ),
+                    child: const Text('Change'),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: confirming ? null : onCancel,
+                  child: const Text(
+                    'Cancel',
+                    style: TextStyle(color: GraphiteTheme.slate),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Nothing is written until you tap Confirm.',
+              style: TextStyle(
+                color: GraphiteTheme.slateDim,
+                fontSize: 11.5,
+              ),
+            ),
+          ],
+          if (error != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              error!,
+              style: const TextStyle(
+                color: GraphiteTheme.danger,
+                fontSize: 12.5,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+
 
 /// The "count the pile" dialog: one number, the pile the shopkeeper
 /// counted by hand. Returns the amount, or null on cancel / an

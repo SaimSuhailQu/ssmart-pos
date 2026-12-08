@@ -5,7 +5,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_corrections.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
+import 'package:ssmart_pos_admin/core/commands/command_execution.dart';
+import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/dashboard_section_prefs.dart';
 import 'package:ssmart_pos_admin/core/printing/print_relay_host.dart';
@@ -49,9 +53,13 @@ import 'package:ssmart_pos_admin/features/vendors/screens/vendors_screen.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
+import 'package:ssmart_pos_admin/models/customer.dart';
+import 'package:ssmart_pos_admin/models/product.dart';
+import 'package:ssmart_pos_admin/models/vendor.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/auth_service.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
+import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
 import 'package:ssmart_pos_admin/widgets/error_widget.dart';
 import 'package:ssmart_pos_admin/widgets/manual_closing_dialog.dart';
 
@@ -164,6 +172,29 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// recomputes and any other rebuild reuses the same figures.
   final _metricsMemo = IdentityMemo<_DashboardBundle>();
 
+  /// The alive brain's memory (v2.7.110): the catalog, read once at
+  /// startup for the stock section of the shop context. Null until
+  /// the read lands — the brain then says the stock list is not
+  /// loaded yet, never that nothing is low. A failed read stays
+  /// null; the dashboard does not retry on every build.
+  List<Product>? _brainProducts;
+
+  /// The corrections memory, opened lazily on first use so a secure
+  /// storage read never blocks the dashboard's first paint.
+  BrainCorrections? _brainCorrectionsMemo;
+
+  /// The rule parser the Ask bar shares with Quick Entry.
+  final _brainParser = CommandParser();
+
+  /// The last words the Ask bar was asked, for the entry notes
+  /// ('Brain: Falak got 5000') and the correction record.
+  String? _lastBrainQuestion;
+
+  /// A name alias the cloud interpreter resolved, waiting for the
+  /// shopkeeper's Confirm before it is learned (v2.7.110).
+  ({String wrongName, String entityId, String entityName})?
+      _pendingBrainAlias;
+
   /// The PKT business day the screen is currently showing, and the
   /// timer that fires at the next PKT midnight. A session left open
   /// overnight must roll "Today" forward on its own (see
@@ -206,6 +237,10 @@ class _DashboardScreenState extends State<DashboardScreen>
         context.read<FirebaseService>().getLatestDailyCashStream();
     _dashboardInputsStream =
         context.read<FirebaseService>().getDashboardInputsStream();
+    // The alive brain's stock section (v2.7.110): one shot of the
+    // catalog, cached copy first. The dashboard rebuilds when it
+    // lands, and the shop context gains its stock section then.
+    unawaited(_loadBrainProducts());
     // Restart the print relay server when sharing is switched on
     // (Android only; the host no-ops on iOS and when sharing is off).
     // Without this, sharing would die with the app process and only
@@ -1196,26 +1231,55 @@ class _DashboardScreenState extends State<DashboardScreen>
     return null;
   }
 
-  /// Answer one Ask-bar question. On-device intents first; anything
-  /// they do not cover goes to the cloud fallback — Gemini, then NVIDIA
-  /// NIM when a key is saved — and otherwise the brain lists what it can
-  /// answer. A cloud failure shows the real error, not a generic line.
-  /// The brain never writes or moves money — an answer is words only.
+  /// Answer one Ask-bar question (v2.7.110, the alive brain). The
+  /// order matters:
+  /// 1. Entry attempt — the Ask bar understands instructions, not
+  ///    just questions. Stored name aliases rewrite the text first;
+  ///    the rule parser runs next; a stored phrase correction
+  ///    overrides by synthesising the corrected command and
+  ///    re-parsing it; the cloud interpreter is the last resort, and
+  ///    only when the text looks like an instruction (digits + an
+  ///    action word). A confident parse returns an understood-entry
+  ///    answer — words only, nothing written until Confirm.
+  /// 2. On-device question intents — yesterday, stock, vendor dues,
+  ///    pending deliveries, then the day's own intents.
+  /// 3. Cloud fallback — Gemini, then NVIDIA NIM — over the
+  ///    whole-shop snapshot. A cloud failure shows the real error,
+  ///    not a generic line.
+  /// The brain never writes or moves money here — an entry answer is
+  /// words only; [_executeEntry] writes, after Confirm.
   Future<BrainAnswer> _askBrain(String question, BrainDayData brain) async {
+    _lastBrainQuestion = question;
+    _pendingBrainAlias = null;
+    // 1. Entry attempt — only when the text looks like an instruction
+    // (a number plus an action word). A bare question never pays the
+    // name-list loads or the cloud call, so "yesterday cash?" answers
+    // as fast as it did before the Ask bar learned entries.
+    if (_looksLikeInstruction(question)) {
+      final entry = await _tryParseEntry(question);
+      if (entry != null) return _entryAnswer(entry);
+    }
+
+    // 2. On-device question intents.
     var contextBrain = brain;
     if (brainLooksLikeDebtorsQuestion(question)) {
       // Debtor names come from the customers node, loaded on demand
       // so the dashboard does not carry a seventh stream for a
-      // question asked once in a while. Cached customers win; a
-      // one-shot stream with a timeout is the fallback; no names at
-      // all still answers, with the ledger's quick names.
-      final names = await _loadCustomerNames();
+      // question asked once in a while. No names at all still
+      // answers, with the ledger's quick names.
+      final customers = await _loadBrainCustomers();
+      final names = {
+        for (final c in customers) c.id: c.name,
+        for (final c in customers) c.key: c.name,
+      };
       if (names.isNotEmpty) {
         contextBrain = brain.copyWith(customerNames: names);
       }
     }
     final direct = brainAnswerQuestion(question, contextBrain);
     if (direct.kind != BrainAnswerKind.unknown) return direct;
+
+    // 3. Cloud fallback over the whole-shop snapshot.
     if (!await AiCommandInterpreter.isEnabled &&
         !await AiCommandInterpreter.isNvidiaEnabled) {
       return BrainAnswer(
@@ -1227,7 +1291,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     try {
       final answer = await AiCommandInterpreter.answerQuestion(
         question,
-        brainDaySnapshot(contextBrain),
+        brainShopSnapshot(contextBrain),
       );
       if (answer != null && answer.text.trim().isNotEmpty) {
         return BrainAnswer(
@@ -1255,32 +1319,323 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
   }
 
-  /// Customer id and node key -> display name, from the cached
-  /// customers when available, else one shot of the customers
-  /// stream. Empty on any failure — the brain falls back to quick
-  /// names, never to a made-up name.
-  Future<Map<String, String>> _loadCustomerNames() async {
+  /// Try to understand [question] as an entry to write. Null when it
+  /// is not an entry — a question, or words the brain cannot resolve.
+  /// The order: stored name aliases rewrite the text first; the rule
+  /// parser runs next; a stored phrase correction overrides by
+  /// synthesising the corrected command and re-parsing it; the cloud
+  /// interpreter is the last resort. A confident parse is returned
+  /// for the Confirm card — nothing is written here.
+  Future<ParsedCommand?> _tryParseEntry(String question) async {
+    final customers = await _loadBrainCustomers();
+    final vendors = await _loadBrainVendors();
+    final customerEntries = [
+      for (final c in customers)
+        NameEntry(c.key.isNotEmpty ? c.key : c.id, c.name),
+    ];
+    final vendorEntries = [
+      for (final v in vendors) NameEntry(v.key, v.name),
+    ];
+    final corrections = _brainCorrections();
+    final aliases = await corrections.aliases();
+    final aliased = brainApplyAliases(question, aliases);
+    var parsed = _brainParser.parse(
+      aliased,
+      customers: customerEntries,
+      vendors: vendorEntries,
+    );
+    if (!parsed.confident) {
+      // A stored correction for these words overrides: synthesise
+      // the corrected command (canonical name + action keyword +
+      // the amount as typed) and re-parse it through the same
+      // fuzzy matcher, so the correction can never mis-resolve.
+      final stored = await corrections.phraseFor(aliased);
+      final amount = brainCorrectionExtractAmount(aliased);
+      if (stored != null && amount != null) {
+        final synth =
+            '${stored.entityName} ${commandKeywordForAction(stored.action)} $amount';
+        final reparsed = _brainParser.parse(
+          synth,
+          customers: customerEntries,
+          vendors: vendorEntries,
+        );
+        if (reparsed.confident) parsed = reparsed;
+      }
+    }
+    if (!parsed.confident) {
+      try {
+        final ai = await AiCommandInterpreter.interpret(
+          question,
+          customers: customerEntries,
+          vendors: vendorEntries,
+        );
+        if (ai != null && ai.action != CommandAction.unknown) {
+          // The AI's raw name runs through the SAME fuzzy matcher
+          // and safety rules as typed text (Quick Entry's pattern):
+          // the synthesised string carries its action keyword,
+          // method and date, and the rule parser resolves them.
+          var synth =
+              '${ai.rawName} ${commandKeywordForAction(ai.action)}';
+          if (ai.method != null && ai.method!.isNotEmpty) {
+            synth +=
+                ' ${ai.method!.toLowerCase().replaceAll(RegExp(r'[()]'), '')}';
+          }
+          if (ai.entryDate != null) {
+            final d = ai.entryDate!;
+            synth +=
+                ' ${d.day.toString().padLeft(2, '0')}-${d.month.toString().padLeft(2, '0')}-${d.year}';
+          }
+          synth += ' ${ai.amount}';
+          final reparsed = _brainParser.parse(
+            synth,
+            customers: customerEntries,
+            vendors: vendorEntries,
+            actionHint: ai.action,
+          );
+          if (reparsed.confident) {
+            parsed = reparsed;
+            // Learn the name, once confirmed: the typed name the
+            // cloud resolved, against the record it picked.
+            final typedName = _namePartOf(question);
+            if (typedName.isNotEmpty &&
+                reparsed.entityName != null &&
+                typedName != reparsed.entityName!.toLowerCase() &&
+                reparsed.entityId != null) {
+              _pendingBrainAlias = (
+                wrongName: typedName,
+                entityId: reparsed.entityId!,
+                entityName: reparsed.entityName!,
+              );
+            }
+          }
+        }
+      } catch (_) {
+        // The interpreter failing never blocks a question answer.
+      }
+    }
+    return parsed.confident ? parsed : null;
+  }
+
+  /// The understood-entry answer for a confident parse: the plain
+  /// sentence with its reasoning, and the due before/after when the
+  /// caller could read it — the vendor's open dues for a vendor
+  /// payment, the khata balance for wasool/loan. Null due means
+  /// "not known", and the sentence claims no due.
+  Future<BrainAnswer> _entryAnswer(ParsedCommand parsed) async {
+    double? dueBefore;
+    if (parsed.action == CommandAction.vendorPayment &&
+        parsed.entityName != null) {
+      final svc = context.read<FirebaseService>();
+      final pos = await vendorPOsFor(
+        svc,
+        parsed.entityId ?? '',
+        parsed.entityName!,
+      );
+      dueBefore = pos.fold<double>(0, (sum, po) => sum + po.balanceDue);
+    } else if ((parsed.action == CommandAction.khataLoan ||
+            parsed.action == CommandAction.khataWasool) &&
+        parsed.entityId != null) {
+      final customers = await _loadBrainCustomers();
+      for (final c in customers) {
+        if ((c.key.isNotEmpty ? c.key : c.id) == parsed.entityId) {
+          dueBefore = c.balance;
+          break;
+        }
+      }
+    }
+    final sentence = brainEntrySentence(parsed, dueBefore: dueBefore);
+    return BrainAnswer(
+      text: sentence.sentence,
+      kind: BrainAnswerKind.entry,
+      entry: parsed,
+      entryReasoning: sentence.reasoning,
+      entryDueBefore: dueBefore,
+      entryDueAfter: sentence.dueAfter,
+    );
+  }
+
+  /// Write a confirmed entry through the shared executor — the same
+  /// writes Quick Entry makes, with the same pile guard. The Ask
+  /// bar's entries are today's cash by default: the brain does not
+  /// ask the source question, it writes what was understood. Returns
+  /// true when the write landed. On a write, the correction is
+  /// learned: the confirmed interpretation for these words, and any
+  /// name alias the cloud interpreter resolved.
+  Future<bool> _executeEntry(ParsedCommand entry) async {
+    final svc = context.read<FirebaseService>();
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final written = await executeParsedCommand(
+      svc: svc,
+      parsed: entry,
+      cashSource: CashSource.today,
+      paymentMethod: entry.method ?? 'Cash',
+      vendorMethod: entry.method ?? 'Cash',
+      expenseMethod: entry.method ?? 'Cash',
+      entryDate: entry.entryDate ?? today,
+      rawText: _lastBrainQuestion ?? entry.preview,
+      notesPrefix: 'Brain',
+      confirmPile: ({required double amount, required double pile}) =>
+          confirmSavedCashPile(context, amount: amount, pile: pile),
+    );
+    if (!written) return false;
+    final corrections = _brainCorrections();
+    if (_lastBrainQuestion != null && _lastBrainQuestion!.isNotEmpty) {
+      await corrections.recordPhrase(
+        typedText: _lastBrainQuestion!,
+        finalParsed: entry,
+      );
+    }
+    final alias = _pendingBrainAlias;
+    if (alias != null) {
+      await corrections.recordAlias(
+        wrongName: alias.wrongName,
+        entityId: alias.entityId,
+        entityName: alias.entityName,
+      );
+      _pendingBrainAlias = null;
+    }
+    Haptics.fire(Haptics.success());
+    return true;
+  }
+
+  /// True when the text looks like an instruction the cloud
+  /// interpreter should try: a number plus an action word. A bare
+  /// question ("how much cash?") never reaches the interpreter.
+  bool _looksLikeInstruction(String q) {
+    final lower = q.toLowerCase();
+    if (!RegExp(r'\d').hasMatch(lower)) return false;
+    const words = {
+      'got',
+      'pay',
+      'paid',
+      'loan',
+      'udhaar',
+      'udhar',
+      'wasool',
+      'wasooli',
+      'order',
+      'bill',
+      'kharcha',
+      'expense',
+      'diya',
+      'dena',
+      'jama',
+    };
+    return words.any((w) => RegExp('\\b$w\\b').hasMatch(lower));
+  }
+
+  /// The name as typed, for the alias record: the question with the
+  /// amount, action words, method words and fillers stripped. Empty
+  /// when nothing that looks like a name is left.
+  String _namePartOf(String q) {
+    var s = q.toLowerCase().replaceAll(RegExp(r'[^a-z0-9 ]'), ' ');
+    s = s.replaceAll(RegExp(r'\d+(\.\d+)?k?'), ' ');
+    const drop = {
+      'rs',
+      'rps',
+      'got',
+      'pay',
+      'paid',
+      'payment',
+      'loan',
+      'udhaar',
+      'udhar',
+      'wasool',
+      'wasooli',
+      'order',
+      'bill',
+      'kharcha',
+      'expense',
+      'diya',
+      'diye',
+      'dena',
+      'jama',
+      'cash',
+      'bank',
+      'jazzcash',
+      'easypaisa',
+      'cheque',
+      'ko',
+      'ka',
+      'ki',
+      'se',
+      'ne',
+      'hua',
+      'hai',
+      'paisay',
+      'paisa',
+      'rupees',
+      'rupee',
+    };
+    return s
+        .split(' ')
+        .where((w) => w.isNotEmpty && !drop.contains(w))
+        .join(' ')
+        .trim();
+  }
+
+  /// The corrections memory, opened lazily on first use.
+  BrainCorrections _brainCorrections() =>
+      _brainCorrectionsMemo ??= BrainCorrections();
+
+  /// One shot of the catalog for the brain's stock section. Cached
+  /// copy first, else a 5-second one-shot read. Empty on any
+  /// failure — the brain says the stock list is not loaded yet.
+  Future<void> _loadBrainProducts() async {
     final service = context.read<FirebaseService>();
-    final cached = service.cachedCustomers;
+    final cached = service.cachedProducts;
     if (cached != null && cached.isNotEmpty) {
-      return {
-        for (final c in cached) c.id: c.name,
-        for (final c in cached) c.key: c.name,
-      };
+      if (!mounted) return;
+      setState(() => _brainProducts = cached);
+      return;
     }
     try {
-      final customers = await service
+      final products = await service
+          .getProductsStream()
+          .first
+          .timeout(const Duration(seconds: 5));
+      if (!mounted) return;
+      setState(() => _brainProducts = products);
+    } catch (_) {
+      // Stock stays unloaded; the brain says so plainly.
+    }
+  }
+
+  /// Customers for the entry parse and debtor names. Cached copy
+  /// first, else a 5-second one-shot read. Empty on any failure —
+  /// the brain falls back to quick names, never to a made-up name.
+  Future<List<CustomerModel>> _loadBrainCustomers() async {
+    final service = context.read<FirebaseService>();
+    final cached = service.cachedCustomers;
+    if (cached != null && cached.isNotEmpty) return cached;
+    try {
+      return await service
           .getCustomersStream()
           .first
           .timeout(const Duration(seconds: 5));
-      return {
-        for (final c in customers) c.id: c.name,
-        for (final c in customers) c.key: c.name,
-      };
     } catch (_) {
-      return const {};
+      return const [];
     }
   }
+
+  /// Vendors for the entry parse. Cached copy first, else a 5-second
+  /// one-shot read. Empty on any failure.
+  Future<List<VendorModel>> _loadBrainVendors() async {
+    final service = context.read<FirebaseService>();
+    final cached = service.cachedVendors;
+    if (cached != null && cached.isNotEmpty) return cached;
+    try {
+      return await service
+          .getVendorsStream()
+          .first
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {
+      return const [];
+    }
+  }
+
+
 
   /// The "count the pile" flow: ask the shopkeeper for the pile they
   /// counted by hand, save it on the day's closing record, and let
@@ -1367,6 +1722,37 @@ class _DashboardScreenState extends State<DashboardScreen>
       khata: inputs.khata,
       countedPile: todayClosing?.countedPile,
     );
+    // The alive brain's shop context (v2.7.110): everything beyond
+    // today, from data the dashboard already holds — yesterday's
+    // totals and closing, the vendor dues and pending deliveries
+    // from all purchase orders — plus the catalog, read once at
+    // startup. Nothing here computes a new money figure; the
+    // brain only turns these into words. No section is invented:
+    // an unloaded stock list stays unloaded, not empty.
+    final yesterdayDay = today.subtract(const Duration(days: 1));
+    final yesterdayClosing = latestClosingForDay(inputs.closings, yesterdayDay);
+    final lowStock = _brainProducts == null
+        ? (low: const <BrainLowStock>[], out: 0)
+        : brainLowStock(_brainProducts!);
+    final brainWithShop = brain.copyWith(
+      shop: BrainShopContext(
+        yesterdayTotals: yesterdayTotals,
+        yesterdayClosingCash:
+            _historyBalanceForDay(historyRows, yesterdayDay),
+        yesterdayClosingOnline: yesterdayClosing?.onlineAmount,
+        vendorDues: brainVendorDues(inputs.orders),
+        pendingDeliveries: brainPendingDeliveries(inputs.orders),
+        lowStock: lowStock.low,
+        outOfStockCount: lowStock.out,
+        stockLoaded: _brainProducts != null,
+        stockByName: _brainProducts == null
+            ? const {}
+            : {
+                for (final p in _brainProducts!)
+                  p.name.trim().toLowerCase(): p.stock,
+              },
+      ),
+    );
     final brainFlagsList = brainFlags(brain);
     final pile = brainPile(brain);
 
@@ -1376,6 +1762,43 @@ class _DashboardScreenState extends State<DashboardScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // The alive brain's watch banner (v2.7.110): the first
+          // thing the assistant noticed, in plain words, visible
+          // without opening anything. Tapping it opens the Ask sheet
+          // on that item's question. Nothing here is new UI chrome
+          // for its own sake — the banner only appears when there is
+          // something to warn about.
+          Builder(
+            builder: (context) {
+              final watchItems = brainWatchItems(brainWithShop);
+              if (watchItems.isEmpty) return const SizedBox.shrink();
+              final first = watchItems.first;
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppTheme.spacingM,
+                ),
+                child: Column(
+                  children: [
+                    BrainWatchBanner(
+                      item: first,
+                      onTap: () {
+                        Haptics.fire(Haptics.tap());
+                        unawaited(showBrainAskSheet(
+                          context,
+                          initialQuestion: first.question,
+                          onAsk: (question) =>
+                              _askBrain(question, brainWithShop),
+                          onConfirmEntry: _executeEntry,
+                        ));
+                      },
+                    ),
+                    const SizedBox(height: AppTheme.spacingS),
+                  ],
+                ),
+              );
+            },
+          ),
+
           // Greeting
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
@@ -1792,7 +2215,9 @@ class _DashboardScreenState extends State<DashboardScreen>
           if (!_statementCollapsed) ...[
           const SizedBox(height: AppTheme.spacingM),
 
-          // Ask bar — answers from the real day model, never writes.
+          // Ask bar — answers from the whole shop, and writes an
+          // entry only after the shopkeeper taps Confirm in the
+          // sheet (v2.7.110).
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
             child: StaggeredEntrance(
@@ -1803,7 +2228,8 @@ class _DashboardScreenState extends State<DashboardScreen>
                   Haptics.fire(Haptics.tap());
                   unawaited(showBrainAskSheet(
                     context,
-                    onAsk: (question) => _askBrain(question, brain),
+                    onAsk: (question) => _askBrain(question, brainWithShop),
+                    onConfirmEntry: _executeEntry,
                   ));
                 },
               ),
