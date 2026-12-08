@@ -72,6 +72,7 @@ KhataCashEntry _khata({
   double amount = 800,
   dynamic saleId,
   String timestamp = '2026-12-02T12:00:00',
+  String? wasoolFor,
 }) {
   return KhataCashEntry(
     customerId: '1',
@@ -81,6 +82,7 @@ KhataCashEntry _khata({
     paymentMethod: paymentMethod,
     timestamp: timestamp,
     saleId: saleId,
+    wasoolFor: wasoolFor,
   );
 }
 
@@ -314,14 +316,43 @@ void main() {
     });
 
     test('wasool buckets by its own method', () {
+      // Same-day Wasool is today's cash in, bucketed by its own
+      // method (v2.7.113): JazzCash wasool is online in, Cash wasool
+      // is offline in.
       final t = _totals(
         khata: [
-          _khata(type: 'PAYMENT', paymentMethod: 'JazzCash', amount: 250),
-          _khata(type: 'PAYMENT', paymentMethod: 'Cash', amount: 100),
+          _khata(
+              type: 'PAYMENT',
+              paymentMethod: 'JazzCash',
+              amount: 250,
+              wasoolFor: 'today'),
+          _khata(
+              type: 'PAYMENT',
+              paymentMethod: 'Cash',
+              amount: 100,
+              wasoolFor: 'today'),
         ],
       );
       expect(t.totalOnline, 250);
       expect(t.totalOffline, 100);
+    });
+
+    test('older wasool is previous cash, never today\'s money in', () {
+      // Wasool for older credit — legacy entries with no field, and
+      // explicit older — counts in the pile, not today's cash in
+      // (v2.7.113), in either bucket.
+      final t = _totals(
+        khata: [
+          _khata(type: 'PAYMENT', paymentMethod: 'JazzCash', amount: 250),
+          _khata(
+              type: 'PAYMENT',
+              paymentMethod: 'Cash',
+              amount: 100,
+              wasoolFor: 'older'),
+        ],
+      );
+      expect(t.totalOnline, 0);
+      expect(t.totalOffline, 0);
     });
   });
 

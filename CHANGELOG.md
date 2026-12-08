@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.114] - 2026-12-08
+
+### Fixed
+
+- **Supersedes v2.7.113 — do not install that version; install this one instead.** v2.7.113's tag Android build failed on 1 Flutter unit test: the "wasool buckets by its own method" test in `dashboard_day_totals_test.dart` still expected legacy (older) wasool to land in today's cash in (250 online / 100 offline), which v2.7.113's rule deliberately no longer does — older wasool is previous cash. The test now marks those entries same-day (method bucketing for today's cash in, unchanged) and adds the older-wasool case (both totals 0). The app code is unchanged from v2.7.113: wasool follows the today/previous selection for cash in, the sale rule is unchanged, no Dec 7 figures move. The v2.7.113 tag was not moved.**
+
 ## [2.7.113] - 2026-12-08
 
 ### Fixed

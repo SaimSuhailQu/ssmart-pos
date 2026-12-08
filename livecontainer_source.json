@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.113",
+      "version": "2.7.114",
       "versionDate": "2026-12-08",
-      "versionDescription": "SSmart POS v2.7.113 — Wasool now follows the today/previous selection for cash in ('the wasool i told you should get counted in the previous cash if previous is selected todays only if todays selected', 2026-12-08 15:22 PKT): wasool marked previous/older counts in previous cash (the pile), never in today's cash in, drawer cash or cash total — the selection used to drive only the sale rule, so Dec 8 wasool 6,060 entered as previous still showed in today's CASH IN and drawer cash. Same for online wasool. The sale rule is unchanged and no Dec 7 figures move (sale 28,330, closing 16,810, online 11,880). Dec 8 restated: today's cash in 0, drawer 0, pile +6,060. Supersedes v2.7.112 (install this version instead).",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.113/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.114 — Supersedes v2.7.113 (do not install it: its tag Android build failed on 1 Flutter unit test). The 'wasool buckets by its own method' test still expected older wasool in today's cash in; the app code is unchanged from v2.7.113 — wasool follows the today/previous selection for cash in (2026-12-08 15:22 PKT), previous/older wasool counts in the pile, never today's cash in, drawer cash or cash total. Sale rule unchanged; Dec 7 stays 28,330, closing 16,810, online 11,880. Dec 8 restated: today's cash in 0, drawer 0, pile +6,060. Install this version instead.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.114/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.114 Released!",
+      "identifier": "release-v2.7.114",
+      "caption": "SSmart POS v2.7.114 Update — Supersedes v2.7.113 (do not install it: its tag Android build failed on 1 stale test expectation). Same wasool fix as v2.7.113 — previous wasool counts in the pile, never today's cash in. Sale rule unchanged; Dec 7 stays 28,330. Install this version instead.",
+      "date": "2026-12-08",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.113 Released!",
       "identifier": "release-v2.7.113",
