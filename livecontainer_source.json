@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.100",
+      "version": "2.7.101",
       "versionDate": "2026-12-08",
-      "versionDescription": "SSmart POS v2.7.100 — Dashboard Variant B (plain words) + the AI brain: an Ask bar that answers from the live day model and khata data, plain-words flags that cite exact figures, and workings on every figure. Supersedes v2.7.99 (install this version instead). No figures move: Dec 7 stays 28,330, closing 16,810, pile 4,490.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.100/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.101 — Supersedes v2.7.100 (do not install that version): fixes the four unescaped apostrophes that stopped the Flutter builds compiling. Dashboard Variant B + the AI brain, unchanged. Dec 7 stays 28,330, closing 16,810, pile 4,490.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.101/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.101 Released!",
+      "identifier": "release-v2.7.101",
+      "caption": "SSmart POS v2.7.101 Update — Supersedes v2.7.100 (do not install that version): fixes the apostrophes that stopped the Flutter builds compiling. Dashboard Variant B + the AI brain. Dec 7 stays 28,330.",
+      "date": "2026-12-08",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.100 Released!",
       "identifier": "release-v2.7.100",

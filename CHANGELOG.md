@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.101] - 2026-12-08
+
+### Fixed
+
+- **Supersedes v2.7.100 — do not install that version.** v2.7.100's Flutter builds failed in CI: the new dashboard screen had four unescaped apostrophes in single-quoted strings ("Today's cash vs saved cash", the glance/split "why" texts, the footer line), so the app did not compile and one dashboard test file failed to load. The other 828 Flutter tests passed, including all 25 new AI-brain tests. Fixed here by escaping the apostrophes; v2.7.100's changes are included in full. No figures move (Dec 7 stays 28,330, closing 16,810, pile 4,490).
+
 ## [2.7.100] - 2026-12-08
 
 ### Added

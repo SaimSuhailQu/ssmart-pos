@@ -1374,7 +1374,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                 defaultOpenIndex: 0,
                 cardWhyTitle: 'About these figures',
                 cardWhyBody:
-                    'These figures come from today's closing and the day's bills. Tap any ? to see how one figure is worked out.',
+                    'These figures come from today\'s closing and the day\'s bills. Tap any ? to see how one figure is worked out.',
               ),
             ),
           ),
@@ -1388,11 +1388,11 @@ class _DashboardScreenState extends State<DashboardScreen>
               delay: const Duration(milliseconds: 280),
               repeatKey: _refreshCycle,
               child: BrainFiguresCard(
-                title: 'Today's cash vs saved cash',
+                title: 'Today\'s cash vs saved cash',
                 figures: splitFigures,
                 cardWhyTitle: 'About this split',
                 cardWhyBody:
-                    'Today's cash is money from today's drawer; saved cash comes from the pile. Wasool for credit given today counts in the sale; older wasool does not.',
+                    'Today\'s cash is money from today\'s drawer; saved cash comes from the pile. Wasool for credit given today counts in the sale; older wasool does not.',
               ),
             ),
           ),
@@ -1424,7 +1424,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
             child: Text(
               todayTotals.accounting.hasClosing
-                  ? 'Figures from today's closing • Tap any row for detail'
+                  ? 'Figures from today\'s closing • Tap any row for detail'
                   : 'No closing counted yet — figures are recorded bills only',
               textAlign: TextAlign.center,
               style: const TextStyle(
