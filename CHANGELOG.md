@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.111] - 2026-12-08
+
+### Fixed
+
+- **Supersedes v2.7.110 — do not install that version; install this one instead.** v2.7.110's tag iOS and Android builds failed on 3 Dart compile errors in the new alive-brain code: `brain_corrections.dart` passed bare `FlutterSecureStorage.read`/`write` tear-offs whose named key/value parameters don't match the store's positional function types (now wrapped in adapting closures), and `command_execution.dart` used `isPreviousDayCashMethod` without importing `models/daily_cash.dart`, where it lives (now imported). The tag was not moved. This release is v2.7.110's alive brain unchanged, plus those two fixes. No figures move (Dec 7 stays 28,330, closing 16,810, pile 4,490).**
+
 ## [2.7.110] - 2026-12-08
 
 ### Added

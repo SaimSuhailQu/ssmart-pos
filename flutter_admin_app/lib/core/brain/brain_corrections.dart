@@ -142,8 +142,13 @@ class BrainCorrections {
   BrainCorrections({
     Future<String?> Function(String key)? read,
     Future<void> Function(String key, String value)? write,
-  })  : _read = read ?? _storage.read,
-        _write = write ?? _storage.write;
+  })  : _read = read ?? ((String key) => _storage.read(key: key)),
+        // FlutterSecureStorage takes its key/value as NAMED parameters,
+        // so a bare tear-off does not match the positional function
+        // types above — the wrappers adapt them (v2.7.110 CI fix).
+        _write = write ??
+            ((String key, String value) =>
+                _storage.write(key: key, value: value));
 
   Future<Map<String, dynamic>> _load() async {
     try {
