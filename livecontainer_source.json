@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.102",
+      "version": "2.7.103",
       "versionDate": "2026-12-08",
-      "versionDescription": "SSmart POS v2.7.102 — Dashboard restored + Daily Statement beneath it: the hero TOTAL SALE card and Performance grid are back exactly as before, and the new statement section (Ask bar, Sale / Cash In / Cash Out / Closing that add up line by line, flags, pile check) sits beneath them. Dec 7 stays 28,330, closing 16,810, pile 4,490.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.102/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.103 — Collapsible Daily Closing + Daily Statement: tap either header to fold it away, tap again to bring it back; the choice sticks across restarts. Plus the wasool caption now states the v2.7.99 rule. Dec 7 stays 28,330, closing 16,810, pile 4,490.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.103/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.103 Released!",
+      "identifier": "release-v2.7.103",
+      "caption": "SSmart POS v2.7.103 Update — Daily Closing and Daily Statement now fold away: tap either header to collapse it, tap again to bring it back; the choice sticks across restarts. Wasool caption fixed to the new rule. Supersedes v2.7.102 (install this version instead). Dec 7 stays 28,330.",
+      "date": "2026-12-08",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.102 Released!",
       "identifier": "release-v2.7.102",

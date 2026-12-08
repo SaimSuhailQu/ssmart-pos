@@ -4,6 +4,17 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.103] - 2026-12-08
+
+### Added
+
+- **"Can you make the daily closing and daily statement retractable?" (2026-12-08 09:36 PKT) — the Daily Closing card and the Daily Statement section fold away and back.** Each header now carries a chevron: tap the Daily Closing title row or the Daily Statement header to fold that section to just its header row, tap again to bring it back. Both start expanded, and the choice persists across restarts (per section, in secure storage like the other phone settings), so a folded section stays folded. Folding hides content only — nothing is removed, no figure moves: Dec 7 stays 28,330, closing 16,810, pile 4,490. Desktop dashboard is NOT in this release (phone only) — follow-up.
+- **Supersedes v2.7.102 — install this version; v2.7.102 need not be installed separately.** All v2.7.102 changes are included in full.
+
+### Fixed
+
+- **Stale wasool caption in the Daily Closing card.** The headline caption still said "Wasool is inflow, never new sales" — the pre-v2.7.99 rule. It now states the v2.7.99 rule plainly: wasool for today's credit counts in the sale, older wasool is inflow only. Wording only; no figure moves.
+
 ## [2.7.102] - 2026-12-08
 
 ### Fixed

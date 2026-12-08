@@ -370,6 +370,22 @@ void main() {
     });
   });
 
+  group('total sale headline caption', () {
+    test('states the v2.7.99 wasool rule: today counts, older is inflow',
+        () {
+      // The old wording ("Wasool is inflow, never new sales") was
+      // the pre-v2.7.99 rule and contradicted the sale once same-day
+      // wasool started counting in it.
+      expect(
+        totalSaleHeadlineCaption,
+        'Bills plus unbilled sales from the closing count. '
+        'Wasool for today\'s credit counts in the sale; older '
+        'wasool is inflow only.',
+      );
+      expect(totalSaleHeadlineCaption, isNot(contains('never new sales')));
+    });
+  });
+
   group('negative balance caption', () {
     test('online negative balance states the month-so-far meaning', () {
       expect(

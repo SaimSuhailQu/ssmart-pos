@@ -51,7 +51,8 @@ const String netSalesCaption =
 
 const String totalSaleHeadlineCaption =
     'Bills plus unbilled sales from the closing count. '
-    'Wasool is inflow, never new sales.';
+    'Wasool for today\'s credit counts in the sale; older '
+    'wasool is inflow only.';
 
 const String openingCashCaption = 'Cash carried in from before today.';
 

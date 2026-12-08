@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
+import 'package:ssmart_pos_admin/core/dashboard_section_prefs.dart';
 import 'package:ssmart_pos_admin/core/printing/print_relay_host.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
@@ -98,6 +99,15 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// Bumped on every successful refresh so entrance animations replay.
   int _refreshCycle = 0;
 
+  /// Collapsible Daily Closing card and Daily Statement section
+  /// (v2.7.103): each header folds its section away and back, tap
+  /// to collapse, tap again to expand. Both start expanded; the
+  /// choice persists across restarts, per section, in
+  /// [DashboardSectionPrefs]. Collapsing hides the section's
+  /// content — nothing is removed, no figure moves.
+  bool _closingCollapsed = false;
+  bool _statementCollapsed = false;
+
   /// Header action icons (Option J): hidden by default; tapping the
   /// title swaps the status cluster out for the five icons. Local state
   /// only — collapsed again on every fresh dashboard build, no persistence,
@@ -167,6 +177,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   @override
   void initState() {
     super.initState();
+    unawaited(_loadSectionCollapse());
     _headerController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 490),
@@ -228,6 +239,36 @@ class _DashboardScreenState extends State<DashboardScreen>
     DriveBackupScheduler.unbind();
     _headerController.dispose();
     super.dispose();
+  }
+
+  /// Collapsed state, loaded once at startup (v2.7.103). Both
+  /// sections start expanded; a saved choice restores itself, and
+  /// a read failure just keeps the expanded default.
+  Future<void> _loadSectionCollapse() async {
+    final closing = await DashboardSectionPrefs.closingCollapsed();
+    final statement = await DashboardSectionPrefs.statementCollapsed();
+    if (!mounted) return;
+    setState(() {
+      _closingCollapsed = closing;
+      _statementCollapsed = statement;
+    });
+  }
+
+  /// Fold/unfold the Daily Closing card. The in-memory toggle moves
+  /// at once; the saved choice follows best-effort.
+  void _toggleClosingCollapsed() {
+    Haptics.fire(Haptics.tap());
+    final next = !_closingCollapsed;
+    setState(() => _closingCollapsed = next);
+    unawaited(DashboardSectionPrefs.setClosingCollapsed(next));
+  }
+
+  /// Fold/unfold the Daily Statement section, same pattern.
+  void _toggleStatementCollapsed() {
+    Haptics.fire(Haptics.tap());
+    final next = !_statementCollapsed;
+    setState(() => _statementCollapsed = next);
+    unawaited(DashboardSectionPrefs.setStatementCollapsed(next));
   }
 
   @override
@@ -1656,30 +1697,49 @@ class _DashboardScreenState extends State<DashboardScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          'Daily Statement',
-                          style: GraphiteTheme.bodyStrong.copyWith(
-                            fontSize: 20,
-                            fontWeight: FontWeight.w800,
+                  // Tap the header to fold the whole statement away
+                  // and back (v2.7.103). Folded, only this row
+                  // shows; the Ask bar, the four sections, the pile
+                  // row and the footer hide — nothing is removed.
+                  GestureDetector(
+                    onTap: _toggleStatementCollapsed,
+                    behavior: HitTestBehavior.opaque,
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Daily Statement',
+                            style: GraphiteTheme.bodyStrong.copyWith(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w800,
+                            ),
                           ),
                         ),
-                      ),
-                      _statementSyncPill(),
-                    ],
+                        _statementSyncPill(),
+                        const SizedBox(width: 8),
+                        Icon(
+                          _statementCollapsed
+                              ? CupertinoIcons.chevron_right
+                              : CupertinoIcons.chevron_down,
+                          size: 18,
+                          color: GraphiteTheme.slate,
+                        ),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '$dateLabel ${now.year} • Opening '
-                    '${AppDateUtils.formatCurrency(todayTotals.accounting.openingCash)}',
-                    style: GraphiteTheme.metricLabel,
-                  ),
+                  if (!_statementCollapsed) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      '$dateLabel ${now.year} • Opening '
+                      '${AppDateUtils.formatCurrency(todayTotals.accounting.openingCash)}',
+                      style: GraphiteTheme.metricLabel,
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
+          if (!_statementCollapsed) ...[
           const SizedBox(height: AppTheme.spacingM),
 
           // Ask bar — answers from the real day model, never writes.
@@ -1802,6 +1862,7 @@ class _DashboardScreenState extends State<DashboardScreen>
               ),
             ),
           ),
+          ],
           const SizedBox(height: AppTheme.spacingL),
           // Bottom clearance for the overlaid dock: the last content
           // must scroll fully clear of the pill. kDashboardDockClearance
@@ -1847,10 +1908,13 @@ class _DashboardScreenState extends State<DashboardScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               _closingHeader(),
-              // Divider between the header/buttons group and the
-              // latest-closing summary group (v2.7.32 readability
-              // pass): the groups were running together.
-              const ClosingDivider(),
+              if (!_closingCollapsed) ...[
+                const SizedBox(height: 12),
+                _closingActions(),
+                // Divider between the header/buttons group and the
+                // latest-closing summary group (v2.7.32 readability
+                // pass): the groups were running together.
+                const ClosingDivider(),
               if (closing != null) ...[
                 Text(
                   _closingEyebrow(closing.day),
@@ -2003,6 +2067,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                   ),
                 ],
               ],
+              ],
             ],
           ),
         );
@@ -2010,70 +2075,84 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
   }
 
-  /// Card header: title row, then the three actions as equal-width
-  /// pills on their own row — all three survive at 360px wide with
-  /// room to spare, where a single row would clip.
+  /// Card header: the title row is the collapse toggle (v2.7.103)
+  /// — tap it to fold the card to just this row, tap again to
+  /// bring the rest back. The chevron shows the state: down when
+  /// open, right when folded. The three action pills live on their
+  /// own row below ([_closingActions]) — all three survive at 360px
+  /// wide with room to spare, where a single row would clip.
   Widget _closingHeader() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(7),
-              decoration: BoxDecoration(
-                color: GraphiteTheme.platinumFaint,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(
-                  color: GraphiteTheme.platinum.withValues(alpha: 0.3),
-                ),
-              ),
-              child: const Icon(
-                CupertinoIcons.doc_on_clipboard_fill,
-                color: GraphiteTheme.platinumLight,
-                size: 16,
+    return GestureDetector(
+      onTap: _toggleClosingCollapsed,
+      behavior: HitTestBehavior.opaque,
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(7),
+            decoration: BoxDecoration(
+              color: GraphiteTheme.platinumFaint,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: GraphiteTheme.platinum.withValues(alpha: 0.3),
               ),
             ),
-            const SizedBox(width: 10),
-            Text(
+            child: const Icon(
+              CupertinoIcons.doc_on_clipboard_fill,
+              color: GraphiteTheme.platinumLight,
+              size: 16,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
               'Daily Closing',
               style: GraphiteTheme.bodyStrong.copyWith(
                 fontWeight: FontWeight.w700,
                 fontSize: 15,
               ),
             ),
-          ],
+          ),
+          Icon(
+            _closingCollapsed
+                ? CupertinoIcons.chevron_right
+                : CupertinoIcons.chevron_down,
+            size: 16,
+            color: GraphiteTheme.slate,
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The three actions as equal-width pills on their own row.
+  Widget _closingActions() {
+    return Row(
+      children: [
+        Expanded(
+          child: _closingBtn(
+            'View All',
+            CupertinoIcons.calendar,
+            GraphiteTheme.platinum,
+            () => _go(const DailyClosingsScreen()),
+          ),
         ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: _closingBtn(
-                'View All',
-                CupertinoIcons.calendar,
-                GraphiteTheme.platinum,
-                () => _go(const DailyClosingsScreen()),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _closingBtn(
-                'Daily Cash',
-                CupertinoIcons.money_dollar_circle_fill,
-                AppTheme.successGreen,
-                () => _go(const DailyCashScreen()),
-              ),
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: _closingBtn(
-                'Add',
-                CupertinoIcons.plus,
-                GraphiteTheme.platinumLight,
-                () => ManualClosingDialog.show(context),
-              ),
-            ),
-          ],
+        const SizedBox(width: 6),
+        Expanded(
+          child: _closingBtn(
+            'Daily Cash',
+            CupertinoIcons.money_dollar_circle_fill,
+            AppTheme.successGreen,
+            () => _go(const DailyCashScreen()),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: _closingBtn(
+            'Add',
+            CupertinoIcons.plus,
+            GraphiteTheme.platinumLight,
+            () => ManualClosingDialog.show(context),
+          ),
         ),
       ],
     );
