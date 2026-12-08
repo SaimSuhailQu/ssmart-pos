@@ -4,6 +4,15 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.107] - 2026-12-08
+
+### Fixed
+
+- **"Ai fix?" (2026-12-08 11:44 PKT) after the retry "No luck" (11:22 PKT) — the Ask-bar brain's Gemini fallback kept saying "I couldn't reach Gemini just now" with no reason visible. Root cause: the app called `gemini-2.0-flash`, which Google shut down on 2026-06-01 — every Gemini call 404'd. The key was never the problem; the earlier wrong-key theory is withdrawn. The model is now `gemini-3.6-flash`, Google's documented replacement (gemini-2.5-flash is also deprecated and was NOT used). Endpoint, prompts and timeouts are unchanged.**
+- **Same messages — the brain now shows the real failure instead of the generic line.** A Gemini/NVIDIA call failure carries its status code + the provider's error message through to the Ask bar, e.g. "Gemini failed (404): models/gemini-3.6-flash is not found." A 400 carrying API_KEY_INVALID now reads as the key-rejected message (Google returns 400, not 401, for an invalid key); 401/403 still read as key-rejected; timeout, offline and bad replies each name their reason; the on-device question list still follows. On-device answers are unchanged and the brain never writes or moves money.
+- **"the ai doesnt works use nvidia api as well" (2026-12-08 11:46 PKT) — NVIDIA NIM is now the fallback behind Gemini.** Order: on-device intents → Gemini → NVIDIA NIM (`nvidia/nemotron-3-nano-omni-30b-a3b-reasoning`, hello-probed 2026-11-17) → the real-error message. The Ask bar and Quick Entry "Try AI" share it. The NVIDIA key is saved in Settings → AI Settings ("NVIDIA key", `nvapi-…`, secure storage, never in chat or logs); a 401/403 from NVIDIA says plainly the NVIDIA key was rejected. No NVIDIA key saved means Gemini's error shows as before. Empty NVIDIA content (thinking only) counts as a failed call.
+- **"DAILY STATEMENT" label (2026-12-08 11:46 PKT, screenshot) — the Daily Statement now has the same small-caps grey section label above it as the DAILY CLOSING label above the Daily Closing card.** Label only; no other layout change. No figures move (Dec 7 stays 28,330, closing 16,810, pile 4,490). Desktop dashboard is NOT in this release (phone only).
+
 ## [2.7.106] - 2026-12-08
 
 ### Fixed

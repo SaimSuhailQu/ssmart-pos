@@ -1031,9 +1031,11 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      _answer!.viaGemini
-                          ? 'Answered by Gemini'
-                          : 'Answered on-device',
+                      _answer!.viaNvidia
+                          ? 'Answered by NVIDIA'
+                          : _answer!.viaGemini
+                              ? 'Answered by Gemini'
+                              : 'Answered on-device',
                       style: const TextStyle(
                         color: GraphiteTheme.slateDim,
                         fontSize: 11,

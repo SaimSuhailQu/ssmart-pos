@@ -163,6 +163,7 @@ enum BrainAnswerKind {
   pile,
   closing,
   gemini,
+  nvidia,
   unknown,
 }
 
@@ -173,10 +174,14 @@ class BrainAnswer {
   /// True when the answer came from Gemini, not the on-device intents.
   final bool viaGemini;
 
+  /// True when the answer came from the NVIDIA NIM fallback.
+  final bool viaNvidia;
+
   const BrainAnswer({
     required this.text,
     required this.kind,
     this.viaGemini = false,
+    this.viaNvidia = false,
   });
 }
 

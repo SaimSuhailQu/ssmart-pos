@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException;
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -20,8 +21,23 @@ import 'command_parser.dart';
 /// same Confirm screen as rule-based parses. The AI never writes anything.
 class AiCommandInterpreter {
   static const _storageKey = 'gemini_api_key';
+  static const _nvidiaStorageKey = 'nvidia_api_key';
   static const _storage = FlutterSecureStorage();
-  static const _model = 'gemini-2.0-flash';
+
+  /// Gemini model for the Ask bar and Quick Entry AI fallback.
+  /// gemini-2.0-flash was shut down by Google on 2026-06-01 and
+  /// gemini-2.5-flash was deprecated too; gemini-3.6-flash is the
+  /// documented replacement. Pinned in a test — change it deliberately.
+  static const geminiModel = 'gemini-3.6-flash';
+
+  /// NVIDIA NIM reasoning model for the fallback when Gemini fails.
+  /// Hello-probed 2026-11-17 (~1.5s). Do NOT use any other model id —
+  /// untested ids are forbidden. Pinned in a test.
+  static const nvidiaModel =
+      'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning';
+  static const _nvidiaUrl =
+      'https://integrate.api.nvidia.com/v1/chat/completions';
+
   static const _timeout = Duration(seconds: 12);
 
   /// The saved API key, or null if the user hasn't set one.
@@ -37,74 +53,312 @@ class AiCommandInterpreter {
     return k != null && k.isNotEmpty;
   }
 
+  /// The saved NVIDIA NIM API key (`nvapi-…`), or null if not set.
+  static Future<String?> getNvidiaApiKey() =>
+      _storage.read(key: _nvidiaStorageKey);
+
+  static Future<void> saveNvidiaApiKey(String key) =>
+      _storage.write(key: _nvidiaStorageKey, value: key.trim());
+
+  static Future<void> clearNvidiaApiKey() =>
+      _storage.delete(key: _nvidiaStorageKey);
+
+  static Future<bool> get isNvidiaEnabled async {
+    final k = await getNvidiaApiKey();
+    return k != null && k.isNotEmpty;
+  }
+
+  /// Questions the on-device brain can answer, named in the Ask-bar
+  /// fallback when Gemini fails. Keep in sync with brainAnswerQuestion.
+  static const onDeviceQuestions =
+      'how was today, who owes me the most, is the cash right, how much '
+      'wasool came back, what did we pay, and how big is the pile.';
+
+  /// Ask-bar line for a Gemini/NVIDIA failure: the real error, then the
+  /// on-device questions. Pure — unit-tested in ai_brain_test.dart.
+  static String askBarMessage(Object error) {
+    if (error is AiAuthException) {
+      return 'The ${error.provider} key was rejected — check it in Settings → '
+          'AI Settings (${error.provider} key).';
+    }
+    if (error is GeminiFailure) {
+      return '${error.message} Or ask one of these: $onDeviceQuestions.';
+    }
+    return "I couldn't reach Gemini just now — try again, or ask one of "
+        'these: $onDeviceQuestions.';
+  }
+
+  /// Classify a Gemini/NVIDIA HTTP response. Returns [AiAuthException]
+  /// for a rejected key — 401/403, or a 400 whose body carries
+  /// API_KEY_INVALID (Google returns 400, not 401, for an invalid key)
+  /// — and a [GeminiFailure] carrying the real status + the provider's
+  /// message otherwise. Pure — unit-tested.
+  static Object failureForResponse(int statusCode, String body,
+      {String provider = 'Gemini'}) {
+    String? detail;
+    String? errorReason;
+    try {
+      final decoded = jsonDecode(body) as Map<String, dynamic>;
+      final error = decoded['error'] as Map<String, dynamic>?;
+      detail = error?['message'] as String?;
+      final details = error?['details'] as List?;
+      for (final d in details ?? const <Object?>[]) {
+        final reason = (d as Map?)?['reason'] as String?;
+        if (reason != null && reason.isNotEmpty) {
+          errorReason = reason;
+          break;
+        }
+      }
+    } catch (_) {
+      // Body isn't JSON — detail stays null.
+    }
+    if (statusCode == 401 ||
+        statusCode == 403 ||
+        errorReason == 'API_KEY_INVALID') {
+      return AiAuthException(provider);
+    }
+    final d = (detail ?? '').trim();
+    return GeminiFailure(
+      statusCode: statusCode,
+      reason: 'http',
+      provider: provider,
+      detail: d.isEmpty ? null : (d.length > 200 ? d.substring(0, 200) : d),
+    );
+  }
+
+  /// Classify a thrown error from the HTTP call: timeout (12s),
+  /// offline, or a reply the app couldn't read. Pure — unit-tested.
+  static GeminiFailure failureForError(Object error,
+      {String provider = 'Gemini'}) {
+    if (error is TimeoutException) {
+      return GeminiFailure(reason: 'timeout', provider: provider);
+    }
+    if (error is SocketException || error is http.ClientException) {
+      return GeminiFailure(reason: 'offline', provider: provider);
+    }
+    if (error is FormatException) {
+      return GeminiFailure(reason: 'bad_response', provider: provider);
+    }
+    final detail = error.toString();
+    return GeminiFailure(
+      reason: 'unknown',
+      provider: provider,
+      detail: detail.length > 200 ? detail.substring(0, 200) : detail,
+    );
+  }
+
+  /// POST via an injected client in tests, else the shared http client.
+  static Future<http.Response> _post(
+    http.Client? client,
+    Uri url, {
+    required Map<String, String> headers,
+    required String body,
+  }) {
+    if (client != null) return client.post(url, headers: headers, body: body);
+    return http.post(url, headers: headers, body: body);
+  }
+
+  /// One POST to Gemini's generateContent. Returns the decoded body on
+  /// 200; throws [AiAuthException] for a rejected key and
+  /// [GeminiFailure] carrying the real failure otherwise. Request,
+  /// model, timeout and prompt are unchanged.
+  static Future<Map<String, dynamic>> _postToGemini({
+    required String apiKey,
+    required String prompt,
+    required double temperature,
+    required int maxOutputTokens,
+    http.Client? client,
+  }) async {
+    final http.Response res;
+    try {
+      res = await _post(
+        client,
+        Uri.parse(
+            'https://generativelanguage.googleapis.com/v1beta/models/$geminiModel:generateContent?key=$apiKey'),
+        headers: {'Content-Type': 'application/json'},
+        body: jsonEncode({
+          'contents': [
+            {
+              'parts': [
+                {'text': prompt}
+              ]
+            }
+          ],
+          'generationConfig': {
+            'temperature': temperature,
+            'maxOutputTokens': maxOutputTokens,
+          },
+        }),
+      ).timeout(_timeout);
+    } catch (e) {
+      throw failureForError(e);
+    }
+    if (res.statusCode != 200) {
+      throw failureForResponse(res.statusCode, res.body);
+    }
+    return _decodeBody(res.body);
+  }
+
+  /// One POST to NVIDIA NIM's OpenAI-compatible chat completions.
+  /// Same failure contract as [_postToGemini], with provider 'NVIDIA'.
+  /// The model is a reasoning model: generous max tokens, and an empty
+  /// `content` (thinking only in `reasoning_content`) counts as a
+  /// failed call — the caller checks that.
+  static Future<Map<String, dynamic>> _postToNvidia({
+    required String apiKey,
+    required String prompt,
+    required double temperature,
+    required int maxOutputTokens,
+    http.Client? client,
+  }) async {
+    final http.Response res;
+    try {
+      res = await _post(
+        client,
+        Uri.parse(_nvidiaUrl),
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': 'Bearer $apiKey',
+        },
+        body: jsonEncode({
+          'model': nvidiaModel,
+          'messages': [
+            {'role': 'user', 'content': prompt}
+          ],
+          'temperature': temperature,
+          'max_tokens': maxOutputTokens,
+        }),
+      ).timeout(_timeout);
+    } catch (e) {
+      throw failureForError(e, provider: 'NVIDIA');
+    }
+    if (res.statusCode != 200) {
+      throw failureForResponse(res.statusCode, res.body, provider: 'NVIDIA');
+    }
+    return _decodeBody(res.body, provider: 'NVIDIA');
+  }
+
+  /// Decode a 200 body as a JSON object; a non-object or unparsable
+  /// body is a bad reply from that provider.
+  static Map<String, dynamic> _decodeBody(String body,
+      {String provider = 'Gemini'}) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is! Map<String, dynamic>) {
+        throw GeminiFailure(reason: 'bad_response', provider: provider);
+      }
+      return decoded;
+    } on GeminiFailure {
+      rethrow;
+    } catch (_) {
+      throw GeminiFailure(reason: 'bad_response', provider: provider);
+    }
+  }
+
+  /// Plain text of a Gemini reply, or '' when there is none.
+  static String _geminiText(Map<String, dynamic> body) {
+    final parts = (body['candidates'] as List?)?.firstOrNull
+        ?['content']?['parts'] as List?;
+    return (parts?.firstOrNull?['text'] as String?) ?? '';
+  }
+
+  /// Plain text of a NVIDIA reply, or null when the model answered
+  /// with thinking only (empty content) — that counts as a failed call.
+  static String? _nvidiaContent(Map<String, dynamic> body) {
+    final choices = body['choices'] as List?;
+    final message = choices?.firstOrNull?['message'] as Map<String, dynamic>?;
+    final content = message?['content'] as String?;
+    final text = (content ?? '').trim();
+    return text.isEmpty ? null : text;
+  }
+
+  /// Read one saved key; secure storage throwing (e.g. in tests)
+  /// means no key.
+  static Future<String?> _readKey(
+      Future<String?> Function() read) async {
+    try {
+      return await read();
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Ask Gemini to interpret [text]. Returns the extracted action/name/amount,
-  /// or null when AI is unavailable, fails, or can't make sense of it.
+  /// or null when there is no key or the reply can't be parsed.
+  /// Order: Gemini, then NVIDIA NIM when a key is saved. Throws
+  /// [AiAuthException] for a rejected key and [GeminiFailure] carrying
+  /// the real failure otherwise — the caller falls back to the rule
+  /// parser (Quick Entry shows the failure's message).
   static Future<AiInterpretation?> interpret(
     String text, {
     List<NameEntry> customers = const [],
     List<NameEntry> vendors = const [],
+    http.Client? client,
+    String? geminiKeyOverride,
+    String? nvidiaKeyOverride,
   }) async {
-    final apiKey = await getApiKey();
-    if (apiKey == null || apiKey.isEmpty) return null;
+    final geminiKey = geminiKeyOverride ?? await _readKey(getApiKey);
+    final nvidiaKey = nvidiaKeyOverride ?? await _readKey(getNvidiaApiKey);
+    final hasGemini = geminiKey != null && geminiKey.isNotEmpty;
+    final hasNvidia = nvidiaKey != null && nvidiaKey.isNotEmpty;
+    if (!hasGemini && !hasNvidia) return null;
 
     final prompt = _buildPrompt(text, customers, vendors);
-    try {
-      final res = await http
-          .post(
-            Uri.parse(
-                'https://generativelanguage.googleapis.com/v1beta/models/$_model:generateContent?key=$apiKey'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'contents': [
-                {
-                  'parts': [
-                    {'text': prompt}
-                  ]
-                }
-              ],
-              'generationConfig': {
-                'temperature': 0.1,
-                'maxOutputTokens': 200,
-              },
-            }),
-          )
-          .timeout(_timeout);
-
-      if (res.statusCode == 401 || res.statusCode == 403) {
-        throw AiAuthException();
+    Object? geminiFailure;
+    if (hasGemini) {
+      try {
+        final body = await _postToGemini(
+          apiKey: geminiKey!,
+          prompt: prompt,
+          temperature: 0.1,
+          maxOutputTokens: 200,
+          client: client,
+        );
+        return _parseResponse(_geminiText(body));
+      } on Object catch (e) {
+        geminiFailure = e;
       }
-      if (res.statusCode != 200) return null;
-
-      final body = jsonDecode(res.body) as Map<String, dynamic>;
-      final parts = (body['candidates'] as List?)?.firstOrNull
-          ?['content']?['parts'] as List?;
-      final raw = (parts?.firstOrNull?['text'] as String?) ?? '';
-      return _parseResponse(raw);
-    } on AiAuthException {
-      rethrow;
-    } catch (_) {
-      return null; // offline, timeout, bad JSON — caller falls back to rules
     }
+    if (!hasNvidia) {
+      if (geminiFailure != null) throw geminiFailure;
+      return null; // Unreachable: both keys missing handled above.
+    }
+    // Gemini unavailable or failed — NVIDIA NIM fallback.
+    final body = await _postToNvidia(
+      apiKey: nvidiaKey!,
+      prompt: prompt,
+      temperature: 0.1,
+      maxOutputTokens: 1024,
+      client: client,
+    );
+    final content = _nvidiaContent(body);
+    if (content == null) {
+      throw const GeminiFailure(reason: 'empty', provider: 'NVIDIA');
+    }
+    return _parseResponse(content);
   }
 
-  /// Ask Gemini a free-form question about today's figures (the Ask
-  /// bar's fallback when the on-device brain has no intent for it).
+  /// Ask the cloud fallback a free-form question about today's figures
+  /// (the Ask bar's fallback when the on-device brain has no intent for
+  /// it). Order: Gemini, then NVIDIA NIM when a key is saved.
   /// Read-only: the prompt carries the day snapshot only, and the
   /// model is told to answer from it and never to suggest moving
-  /// money. Returns the plain-words answer, or null when there is no
-  /// key, the call fails, or the reply is empty. Auth errors rethrow
-  /// ([AiAuthException]) so the caller can say the key was rejected.
-  static Future<String?> answerQuestion(
+  /// money. Returns the answer with its source, or null when no key
+  /// is saved at all. Throws [AiAuthException] for a rejected key and
+  /// [GeminiFailure] carrying the real failure otherwise, so the Ask
+  /// bar can name it instead of "couldn't reach Gemini".
+  static Future<AiAnswer?> answerQuestion(
     String question,
-    String daySnapshot,
-  ) async {
-    String? apiKey;
-    try {
-      apiKey = await getApiKey();
-    } catch (_) {
-      return null; // secure storage unavailable in this context
-    }
-    if (apiKey == null || apiKey.isEmpty) return null;
+    String daySnapshot, {
+    http.Client? client,
+    String? geminiKeyOverride,
+    String? nvidiaKeyOverride,
+  }) async {
+    final geminiKey = geminiKeyOverride ?? await _readKey(getApiKey);
+    final nvidiaKey = nvidiaKeyOverride ?? await _readKey(getNvidiaApiKey);
+    final hasGemini = geminiKey != null && geminiKey.isNotEmpty;
+    final hasNvidia = nvidiaKey != null && nvidiaKey.isNotEmpty;
+    if (!hasGemini && !hasNvidia) return null;
 
     final prompt = '''
 You answer the shopkeeper's questions about today's shop figures, in plain words (English or Roman Urdu, matching the question). Use ONLY the figures in the snapshot below — never invent a figure. If the snapshot does not contain the answer, say so plainly. Never suggest moving money or making an entry. Keep the answer to 2–3 short sentences.
@@ -113,44 +367,40 @@ Snapshot:
 $daySnapshot
 
 Question: "$question"''';
-    try {
-      final res = await http
-          .post(
-            Uri.parse(
-                'https://generativelanguage.googleapis.com/v1beta/models/$_model:generateContent?key=$apiKey'),
-            headers: {'Content-Type': 'application/json'},
-            body: jsonEncode({
-              'contents': [
-                {
-                  'parts': [
-                    {'text': prompt}
-                  ]
-                }
-              ],
-              'generationConfig': {
-                'temperature': 0.2,
-                'maxOutputTokens': 300,
-              },
-            }),
-          )
-          .timeout(_timeout);
-
-      if (res.statusCode == 401 || res.statusCode == 403) {
-        throw AiAuthException();
+    Object? geminiFailure;
+    if (hasGemini) {
+      try {
+        final body = await _postToGemini(
+          apiKey: geminiKey!,
+          prompt: prompt,
+          temperature: 0.2,
+          maxOutputTokens: 300,
+          client: client,
+        );
+        final text = _geminiText(body).trim();
+        if (text.isEmpty) throw const GeminiFailure(reason: 'empty');
+        return AiAnswer(text, AiAnswerSource.gemini);
+      } on Object catch (e) {
+        geminiFailure = e;
       }
-      if (res.statusCode != 200) return null;
-
-      final body = jsonDecode(res.body) as Map<String, dynamic>;
-      final parts = (body['candidates'] as List?)?.firstOrNull
-          ?['content']?['parts'] as List?;
-      final raw = (parts?.firstOrNull?['text'] as String?) ?? '';
-      final text = raw.trim();
-      return text.isEmpty ? null : text;
-    } on AiAuthException {
-      rethrow;
-    } catch (_) {
-      return null; // offline, timeout, bad JSON — caller falls back
     }
+    if (!hasNvidia) {
+      if (geminiFailure != null) throw geminiFailure;
+      return null; // Unreachable: both keys missing handled above.
+    }
+    // Gemini unavailable or failed — NVIDIA NIM fallback.
+    final body = await _postToNvidia(
+      apiKey: nvidiaKey!,
+      prompt: prompt,
+      temperature: 0.2,
+      maxOutputTokens: 1024,
+      client: client,
+    );
+    final text = _nvidiaContent(body);
+    if (text == null) {
+      throw const GeminiFailure(reason: 'empty', provider: 'NVIDIA');
+    }
+    return AiAnswer(text, AiAnswerSource.nvidia);
   }
 
   static String _buildPrompt(
@@ -264,4 +514,71 @@ class AiInterpretation {
   });
 }
 
-class AiAuthException implements Exception {}
+/// A Gemini/NVIDIA call failed for a reason the user can act on. Thrown by
+/// [AiCommandInterpreter.answerQuestion] and [AiCommandInterpreter.interpret]
+/// instead of the old silent `null`, so the caller can show the real
+/// failure instead of "couldn't reach Gemini". A bad key is NOT this
+/// failure — it throws [AiAuthException].
+class GeminiFailure implements Exception {
+  /// HTTP status when the provider answered, null when no response arrived.
+  final int? statusCode;
+
+  /// 'timeout' | 'offline' | 'bad_response' | 'empty' | 'http' | 'unknown'.
+  final String reason;
+
+  /// The provider's error message from the response body, when there is one.
+  final String? detail;
+
+  /// 'Gemini' or 'NVIDIA' — which provider failed.
+  final String provider;
+
+  const GeminiFailure({
+    this.statusCode,
+    required this.reason,
+    this.detail,
+    this.provider = 'Gemini',
+  });
+
+  /// Plain-words line naming the real failure. Never contains the key.
+  String get message {
+    switch (reason) {
+      case 'timeout':
+        return '$provider timed out after 12 seconds — try again.';
+      case 'offline':
+        return "The phone looks offline — $provider needs internet. Try again when you're back online.";
+      case 'bad_response':
+        return "$provider sent a reply the app couldn't read — try again.";
+      case 'empty':
+        return '$provider answered but said nothing — try again.';
+      case 'http':
+        final d = (detail ?? '').trim();
+        if (statusCode != null && d.isNotEmpty) {
+          return '$provider failed ($statusCode): $d';
+        }
+        if (statusCode != null) {
+          return '$provider failed ($statusCode) — try again.';
+        }
+        return '$provider failed — try again.';
+      default:
+        return '$provider failed — try again.';
+    }
+  }
+}
+
+/// A provider rejected the saved key (401/403, or Google's 400 with
+/// API_KEY_INVALID). [provider] is 'Gemini' or 'NVIDIA'.
+class AiAuthException implements Exception {
+  final String provider;
+  const AiAuthException([this.provider = 'Gemini']);
+}
+
+/// Where an Ask-bar answer came from: Gemini first, NVIDIA NIM fallback.
+enum AiAnswerSource { gemini, nvidia }
+
+/// One Ask-bar answer from the cloud fallback, with its source so the
+/// sheet can say who answered.
+class AiAnswer {
+  final String text;
+  final AiAnswerSource source;
+  const AiAnswer(this.text, this.source);
+}

@@ -1,6 +1,12 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
+import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
@@ -768,6 +774,299 @@ void main() {
         ),
         isNull,
       );
+    });
+
+    test('model ids are the live ones', () {
+      // gemini-2.0-flash was shut down by Google on 2026-06-01 and
+      // gemini-2.5-flash was deprecated too; gemini-3.6-flash is the
+      // documented replacement. The NVIDIA id is the hello-probed one —
+      // never swap in an untested model id.
+      expect(AiCommandInterpreter.geminiModel, 'gemini-3.6-flash');
+      expect(
+        AiCommandInterpreter.nvidiaModel,
+        'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+      );
+    });
+
+    test('400 with API_KEY_INVALID is a rejected key', () {
+      const body = '''
+{"error": {"code": 400, "message": "API key not valid. Please pass a valid API key.", "status": "INVALID_ARGUMENT", "details": [{"reason": "API_KEY_INVALID", "domain": "googleapis.com"}]}}''';
+      final failure = AiCommandInterpreter.failureForResponse(400, body);
+      expect(failure, isA<AiAuthException>());
+      expect(
+        AiCommandInterpreter.askBarMessage(failure),
+        contains('key was rejected'),
+      );
+      expect(
+        AiCommandInterpreter.askBarMessage(failure),
+        contains('Settings → AI Settings'),
+      );
+    });
+
+    test('401 and 403 are rejected keys', () {
+      for (final status in [401, 403]) {
+        final failure = AiCommandInterpreter.failureForResponse(status, '{}');
+        expect(failure, isA<AiAuthException>());
+      }
+    });
+
+    test('429 names the status and Google message, then the on-device list',
+        () {
+      const body =
+          '{"error": {"code": 429, "message": "Quota exceeded for quota metric.", "status": "RESOURCE_EXHAUSTED"}}';
+      final failure = AiCommandInterpreter.failureForResponse(429, body);
+      expect(failure, isA<GeminiFailure>());
+      final message = AiCommandInterpreter.askBarMessage(failure);
+      expect(message, contains('(429)'));
+      expect(message, contains('Quota exceeded'));
+      expect(message, contains('how was today'));
+    });
+
+    test('500 names the status even with a non-JSON body', () {
+      final failure = AiCommandInterpreter.failureForResponse(500, 'not json');
+      expect(failure, isA<GeminiFailure>());
+      final message = AiCommandInterpreter.askBarMessage(failure);
+      expect(message, contains('(500)'));
+      expect(message, contains('how was today'));
+    });
+
+    test('timeout, offline and bad reply each name their reason', () {
+      expect(
+        AiCommandInterpreter
+            .askBarMessage(AiCommandInterpreter.failureForError(
+                TimeoutException('timed out', const Duration(seconds: 12))))
+            .toLowerCase(),
+        contains('timed out'),
+      );
+      expect(
+        AiCommandInterpreter.askBarMessage(AiCommandInterpreter
+            .failureForError(const SocketException('Failed host lookup'))),
+        contains('offline'),
+      );
+      expect(
+        AiCommandInterpreter.askBarMessage(AiCommandInterpreter
+            .failureForError(const FormatException('bad json'))),
+        contains("couldn't read"),
+      );
+    });
+
+    test('anything else keeps the old generic line', () {
+      final message = AiCommandInterpreter.askBarMessage(StateError('boom'));
+      expect(message, contains("couldn't reach Gemini"));
+      expect(message, contains('how was today'));
+    });
+
+    test('Gemini fails → NVIDIA answers', () async {
+      final seen = <http.BaseRequest>[];
+      final client = MockClient((request) async {
+        seen.add(request);
+        if (request.url.host.contains('generativelanguage')) {
+          return http.Response(
+            '{"error": {"code": 404, "message": "models/gemini-3.6-flash is not found.", "status": "NOT_FOUND"}}',
+            404,
+          );
+        }
+        return http.Response(
+          '{"choices": [{"message": {"role": "assistant", "content": "Today was a good day."}}]}',
+          200,
+        );
+      });
+      final answer = await AiCommandInterpreter.answerQuestion(
+        'was today good?',
+        'Total sale 28,330',
+        client: client,
+        geminiKeyOverride: 'gemini-test-key',
+        nvidiaKeyOverride: 'nvapi-test-key',
+      );
+      expect(answer, isNotNull);
+      expect(answer!.text, 'Today was a good day.');
+      expect(answer.source, AiAnswerSource.nvidia);
+      // Gemini was asked first, with the live model id.
+      expect(
+        seen.first.url.toString(),
+        contains('gemini-3.6-flash'),
+      );
+      // NVIDIA got a Bearer key and the pinned model id.
+      final nvidiaCall = seen.firstWhere(
+        (r) => r.url.host.contains('nvidia'),
+      );
+      expect(nvidiaCall.headers['authorization'], 'Bearer nvapi-test-key');
+      expect(nvidiaCall, isA<http.Request>());
+      expect((nvidiaCall as http.Request).body,
+          contains('nemotron-3-nano-omni-30b-a3b-reasoning'));
+    });
+
+    test('Gemini answers → NVIDIA is never called', () async {
+      var nvidiaCalls = 0;
+      final client = MockClient((request) async {
+        if (request.url.host.contains('nvidia')) nvidiaCalls++;
+        return http.Response(
+          '{"candidates": [{"content": {"parts": [{"text": "Gemini says hi."}]}}]}',
+          200,
+        );
+      });
+      final answer = await AiCommandInterpreter.answerQuestion(
+        'was today good?',
+        'Total sale 28,330',
+        client: client,
+        geminiKeyOverride: 'gemini-test-key',
+        nvidiaKeyOverride: 'nvapi-test-key',
+      );
+      expect(answer, isNotNull);
+      expect(answer!.text, 'Gemini says hi.');
+      expect(answer.source, AiAnswerSource.gemini);
+      expect(nvidiaCalls, 0);
+    });
+
+    test('both fail → the message names the NVIDIA failure', () async {
+      final client = MockClient((request) async {
+        if (request.url.host.contains('generativelanguage')) {
+          return http.Response(
+            '{"error": {"code": 404, "message": "models not found.", "status": "NOT_FOUND"}}',
+            404,
+          );
+        }
+        return http.Response(
+          '{"error": {"message": "Rate limit exceeded.", "type": "rate_limit"}}',
+          429,
+        );
+      });
+      Object? thrown;
+      try {
+        await AiCommandInterpreter.answerQuestion(
+          'was today good?',
+          'Total sale 28,330',
+          client: client,
+          geminiKeyOverride: 'gemini-test-key',
+          nvidiaKeyOverride: 'nvapi-test-key',
+        );
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown, isA<GeminiFailure>());
+      final failure = thrown as GeminiFailure;
+      expect(failure.provider, 'NVIDIA');
+      expect(failure.statusCode, 429);
+      final message = AiCommandInterpreter.askBarMessage(failure);
+      expect(message, contains('(429)'));
+      expect(message, contains('Rate limit exceeded'));
+      expect(message, contains('how was today'));
+    });
+
+    test('both fail with NVIDIA 401 → NVIDIA key rejected', () async {
+      final client = MockClient((request) async {
+        if (request.url.host.contains('generativelanguage')) {
+          return http.Response(
+            '{"error": {"code": 404, "message": "models not found.", "status": "NOT_FOUND"}}',
+            404,
+          );
+        }
+        return http.Response(
+          '{"error": {"message": "Invalid API key.", "type": "invalid_request_error"}}',
+          401,
+        );
+      });
+      Object? thrown;
+      try {
+        await AiCommandInterpreter.answerQuestion(
+          'was today good?',
+          'Total sale 28,330',
+          client: client,
+          geminiKeyOverride: 'gemini-test-key',
+          nvidiaKeyOverride: 'nvapi-test-key',
+        );
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown, isA<AiAuthException>());
+      expect((thrown as AiAuthException).provider, 'NVIDIA');
+      expect(
+        AiCommandInterpreter.askBarMessage(thrown),
+        contains('NVIDIA key was rejected'),
+      );
+    });
+
+    test('Gemini fails and no NVIDIA key → the Gemini error only', () async {
+      final client = MockClient((request) async {
+        return http.Response(
+          '{"error": {"code": 404, "message": "models/gemini-3.6-flash is not found.", "status": "NOT_FOUND"}}',
+          404,
+        );
+      });
+      Object? thrown;
+      try {
+        await AiCommandInterpreter.answerQuestion(
+          'was today good?',
+          'Total sale 28,330',
+          client: client,
+          geminiKeyOverride: 'gemini-test-key',
+        );
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown, isA<GeminiFailure>());
+      final failure = thrown as GeminiFailure;
+      expect(failure.provider, 'Gemini');
+      expect(failure.statusCode, 404);
+      expect(
+        AiCommandInterpreter.askBarMessage(failure),
+        contains('(404)'),
+      );
+    });
+
+    test('NVIDIA empty content counts as a failed call', () async {
+      final client = MockClient((request) async {
+        if (request.url.host.contains('generativelanguage')) {
+          return http.Response(
+            '{"error": {"code": 404, "message": "models not found.", "status": "NOT_FOUND"}}',
+            404,
+          );
+        }
+        return http.Response(
+          '{"choices": [{"message": {"role": "assistant", "content": "", "reasoning_content": "thinking…"}}]}',
+          200,
+        );
+      });
+      Object? thrown;
+      try {
+        await AiCommandInterpreter.answerQuestion(
+          'was today good?',
+          'Total sale 28,330',
+          client: client,
+          geminiKeyOverride: 'gemini-test-key',
+          nvidiaKeyOverride: 'nvapi-test-key',
+        );
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown, isA<GeminiFailure>());
+      expect((thrown as GeminiFailure).reason, 'empty');
+      expect(thrown.provider, 'NVIDIA');
+    });
+
+    test('interpret falls back to NVIDIA too', () async {
+      final client = MockClient((request) async {
+        if (request.url.host.contains('generativelanguage')) {
+          return http.Response(
+            '{"error": {"code": 500, "message": "Internal error.", "status": "INTERNAL"}}',
+            500,
+          );
+        }
+        return http.Response(
+          '{"choices": [{"message": {"role": "assistant", "content": "{\\"action\\":\\"wasool\\",\\"name\\":\\"Hafiz Bilal\\",\\"amount\\":5000,\\"method\\":\\"Cash\\",\\"date\\":\\"\\"}"}}]}',
+          200,
+        );
+      });
+      final parsed = await AiCommandInterpreter.interpret(
+        'Hafiz Bilal se 5000 wasool',
+        client: client,
+        geminiKeyOverride: 'gemini-test-key',
+        nvidiaKeyOverride: 'nvapi-test-key',
+      );
+      expect(parsed, isNotNull);
+      expect(parsed!.action, CommandAction.khataWasool);
+      expect(parsed.amount, 5000);
+      expect(parsed.rawName, 'Hafiz Bilal');
     });
   });
 }

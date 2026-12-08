@@ -1176,10 +1176,10 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   /// Answer one Ask-bar question. On-device intents first; anything
-  /// they do not cover goes to Gemini when a key is saved (the same
-  /// key and model as Quick Entry's AI fallback), and otherwise the
-  /// brain lists what it can answer. The brain never writes or moves
-  /// money — an answer is words only.
+  /// they do not cover goes to the cloud fallback — Gemini, then NVIDIA
+  /// NIM when a key is saved — and otherwise the brain lists what it can
+  /// answer. A cloud failure shows the real error, not a generic line.
+  /// The brain never writes or moves money — an answer is words only.
   Future<BrainAnswer> _askBrain(String question, BrainDayData brain) async {
     var contextBrain = brain;
     if (brainLooksLikeDebtorsQuestion(question)) {
@@ -1195,7 +1195,8 @@ class _DashboardScreenState extends State<DashboardScreen>
     }
     final direct = brainAnswerQuestion(question, contextBrain);
     if (direct.kind != BrainAnswerKind.unknown) return direct;
-    if (!await AiCommandInterpreter.isEnabled) {
+    if (!await AiCommandInterpreter.isEnabled &&
+        !await AiCommandInterpreter.isNvidiaEnabled) {
       return BrainAnswer(
         text: '${direct.text} For anything else, add a Gemini key in '
             'Settings → AI Settings and ask again.',
@@ -1203,34 +1204,34 @@ class _DashboardScreenState extends State<DashboardScreen>
       );
     }
     try {
-      final text = await AiCommandInterpreter.answerQuestion(
+      final answer = await AiCommandInterpreter.answerQuestion(
         question,
         brainDaySnapshot(contextBrain),
       );
-      if (text != null && text.trim().isNotEmpty) {
+      if (answer != null && answer.text.trim().isNotEmpty) {
         return BrainAnswer(
-          text: text.trim(),
-          kind: BrainAnswerKind.gemini,
-          viaGemini: true,
+          text: answer.text.trim(),
+          kind: answer.source == AiAnswerSource.nvidia
+              ? BrainAnswerKind.nvidia
+              : BrainAnswerKind.gemini,
+          viaGemini: answer.source == AiAnswerSource.gemini,
+          viaNvidia: answer.source == AiAnswerSource.nvidia,
         );
       }
-    } on AiAuthException {
-      return const BrainAnswer(
-        text: 'The Gemini key was rejected — check it in Settings → '
-            'AI Settings (Gemini key).',
+      // The cloud fallback replied but said nothing usable.
+      return BrainAnswer(
+        text: AiCommandInterpreter.askBarMessage(
+          const GeminiFailure(reason: 'empty'),
+        ),
         kind: BrainAnswerKind.unknown,
       );
-    } catch (_) {
-      // Offline / timeout / bad reply — fall through to the
-      // on-device list below.
+    } catch (e) {
+      // The real failure, then the on-device list — no more guessing.
+      return BrainAnswer(
+        text: AiCommandInterpreter.askBarMessage(e),
+        kind: BrainAnswerKind.unknown,
+      );
     }
-    return const BrainAnswer(
-      text: 'I couldn\'t reach Gemini just now — try again, or ask one '
-          'of these: how was today, who owes me the most, is the cash '
-          'right, how much wasool came back, what did we pay, and how '
-          'big is the pile.',
-      kind: BrainAnswerKind.unknown,
-    );
   }
 
   /// Customer id and node key -> display name, from the cached
@@ -1721,6 +1722,10 @@ class _DashboardScreenState extends State<DashboardScreen>
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  // Section label, same as the DAILY CLOSING label above
+                  // the Daily Closing card (v2.7.107).
+                  GraphiteTheme.sectionHeader('Daily Statement'),
+                  const SizedBox(height: 10),
                   // Tap the header to fold the whole statement away
                   // and back (v2.7.103). Folded, only this row
                   // shows; the Ask bar, the four sections, the pile

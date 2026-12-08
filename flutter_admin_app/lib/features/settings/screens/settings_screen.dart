@@ -197,7 +197,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           _section('Quick Entry'),
           ListTile(
             leading: const Icon(Icons.auto_awesome_outlined),
-            title: const Text('AI Settings (Gemini key)'),
+            title: const Text('AI Settings (Gemini + NVIDIA keys)'),
             subtitle: const Text('Quick Entry voice and AI setup.'),
             trailing: const Icon(Icons.chevron_right),
             onTap: () => _open(const QuickEntrySettingsScreen()),

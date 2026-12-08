@@ -457,6 +457,8 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
       if (parsed.confident) _scheduleDuplicateCheck();
     } on AiAuthException {
       if (mounted) setState(() => _aiError = 'Gemini key rejected — check it in Settings.');
+    } on GeminiFailure catch (e) {
+      if (mounted) setState(() => _aiError = e.message);
     } catch (_) {
       if (mounted) setState(() => _aiError = 'AI request failed (offline?).');
     } finally {
