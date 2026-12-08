@@ -1213,6 +1213,84 @@ void main() {
       expect(a.onlineTillIdentityHolds, isTrue);
     });
 
+    test('Dec 8 (v2.7.115): the counted drawer is pure today\'s cash', () {
+      // Live Dec 8, counted 2026-12-08 23:33 PKT: drawer 19,980,
+      // all-udhaar bills 7,790, older Wasool 6,100 (500 + 4,500 +
+      // 1,060 Babu Rao + 40 Sahib Khan) straight to the pile,
+      // saved-cash out 17,570, opening 16,810 (the corrected Dec 7
+      // closing). The take holds no older Wasool, so nothing is
+      // subtracted: unbilled is the whole counted drawer.
+      final a = DayAccounting.fromParts(
+        day: DateTime(2026, 12, 8),
+        openingCash: 16810,
+        openingOnline: 11880,
+        cashBills: 0,
+        onlineBills: 0,
+        udhaarBills: 7790,
+        khataWasoolCash: 6100,
+        khataWasoolOnline: 0,
+        khataWasoolSameDayCash: 0,
+        khataWasoolOlderCash: 6100,
+        todayCashOut: 0,
+        savedCashOut: 17570,
+        onlineOut: 0,
+        closingCash: 19980,
+        closingOnline: 0,
+      );
+      expect(a.extraCashSales, 19980);
+      expect(a.effectiveCashSales, 19980);
+      expect(a.effectiveCashIn, 19980);
+      expect(a.totalSale, 27770);
+      expect(a.cashShortage, 0);
+      expect(a.expectedTillCash, 0);
+      // The balance keeps the older Wasool whole (the pile): 16,810
+      // + 19,980 − 17,570 + 6,100 = 25,320 at this level; the 3,000
+      // Cash → Online deposit movement lands in the summary and
+      // brings it to 22,320 (see the summarize test below).
+      expect(a.closingCashBalance, 25320);
+      expect(a.cashTillIdentityHolds, isTrue);
+      expect(a.onlineTillIdentityHolds, isTrue);
+    });
+
+    test('Dec 7 is locked: the older Wasool WAS in the drawer then', () {
+      // Live Dec 7, before the practice changed: opening 9,694
+      // (after the two −3,000 drawer corrections), cash bills 300,
+      // udhaar 4,250, Wasool 9,820 (6,000 same-day + 3,820 older),
+      // today's out 13,450, saved 2,000, counted drawer 12,320,
+      // counted online 2,130. The old math subtracts the older
+      // Wasool — and must keep doing so for this day.
+      final a = DayAccounting.fromParts(
+        day: DateTime(2026, 12, 7),
+        openingCash: 9694,
+        openingOnline: 0,
+        cashBills: 300,
+        onlineBills: 0,
+        udhaarBills: 4250,
+        khataWasoolCash: 9820,
+        khataWasoolOnline: 0,
+        khataWasoolSameDayCash: 6000,
+        khataWasoolOlderCash: 3820,
+        todayCashOut: 13450,
+        savedCashOut: 2000,
+        onlineOut: 0,
+        closingCash: 12320,
+        closingOnline: 2130,
+      );
+      expect(a.extraCashSales, 21650);
+      expect(a.effectiveCashSales, 21950);
+      expect(a.effectiveCashIn, 21950);
+      expect(a.extraOnlineSales, 2130);
+      expect(a.totalSale, 28330);
+      expect(a.cashShortage, 0);
+      expect(a.expectedTillCash, -9330);
+      // Accounting level: 9,694 + 21,950 − 15,450 + 3,820 = 20,014;
+      // the summary adds the Dec 7 adjustments (+6,386) and
+      // movements (−9,590) to reach the locked closing 16,810.
+      expect(a.closingCashBalance, 20014);
+      expect(a.cashTillIdentityHolds, isTrue);
+      expect(a.onlineTillIdentityHolds, isTrue);
+    });
+
     test('(a) no-closing fallback: bills only, no vendor/expense double-count', () {
       final a = parts(
         openingCash: 1000,
@@ -1967,11 +2045,86 @@ void main() {
       );
     });
 
-    test('the sale is untouched for both legs (v2.7.99 stands)', () {
-      // Same inputs, only the Wasool leg moves: same-day counts in
-      // the sale, older does not — exactly as before. The balance is
-      // identical either way: the money came in both times.
-      DayAccounting both({required double sameDay, required double older}) {
+    test('Dec 8 restated end to end (v2.7.115): sale 27,770, pile 2,340, closing 22,320', () {
+      // Live Dec 8 after the 23:33 count: drawer counted 19,980,
+      // older Wasool 6,100 (500 + 4,500 + 1,060 Babu Rao + 40 Sahib
+      // Khan) straight to the pile, saved-cash payouts 17,570, two
+      // saved-cash deposits 500 + 2,500 (Cash → Online, pool
+      // transfers −3,000). Opening 16,810 is the corrected Dec 7
+      // closing balance, anchoring the chain the way the earlier
+      // restated test anchored 22,810. The udhaar bills 7,790 are
+      // not in the event list (it carries no udhaar classification)
+      // — the sale total lives in the fromParts test above.
+      final events = [
+        wasool(500),
+        wasool(4500),
+        wasool(1060),
+        wasool(40),
+        _event(CashFlowKind.vendorPayment, dec8, 17570,
+            timestamp: DateTime(2026, 12, 8, 13), isSavedCash: true),
+      ];
+      const movements = [
+        CashMovement(
+          id: 'm-dep-500',
+          kind: CashMovementKind.deposit,
+          sourcePool: 'cash',
+          amount: 500,
+          note: 'Deposit',
+          timestamp: '2026-12-08T12:00:00',
+          cashSource: 'saved',
+        ),
+        CashMovement(
+          id: 'm-dep-2500',
+          kind: CashMovementKind.deposit,
+          sourcePool: 'cash',
+          amount: 2500,
+          note: 'Deposit',
+          timestamp: '2026-12-08T12:00:00',
+          cashSource: 'saved',
+        ),
+      ];
+      final s = summarizeDailyCash(
+        dec8,
+        events,
+        countedClosing: 19980,
+        countedClosingsByDay: {DateTime(2026, 12, 7): 16810},
+        movements: movements,
+      );
+      expect(s.openingCash, 16810);
+      expect(s.khataReceived, 0);
+      expect(s.khataReceivedOlder, 6100);
+      // Recorded inflow is zero — no bills, no same-day Wasool —
+      // but the counted drawer IS today's cash in.
+      expect(s.totalIn, 0);
+      expect(s.extraCashSales, 19980);
+      expect(s.effectiveCashIn, 19980);
+      expect(s.todayCashOut, 0);
+      expect(s.savedCashOut, 17570);
+      expect(s.movementCashNet, -3000);
+      expect(s.closingCashBalance, 22320);
+      // Pile: balance 22,320 minus drawer 19,980 — the 6,100 older
+      // Wasool is in the pile, never subtracted from the drawer.
+      expect(
+        s.closingCashBalance - (s.effectiveCashIn - s.todayCashOut),
+        2340,
+      );
+      expect(drawerCashUnrecorded(s), 19980);
+      expect(drawerCashExtra(s), 19980);
+    });
+
+    test('the sale follows the take, not the leg (v2.7.99 under v2.7.115)', () {
+      // v2.7.115: from Dec 8 the counted drawer holds same-day
+      // Wasool only — older Wasool goes straight to the pile and was
+      // never in the take. So the leg moves the TAKE, not the
+      // inference: the same 6,000 of Wasool counts in the sale when
+      // it is same-day (inside the take) and does not when it is
+      // older (outside the take). The balance is identical either
+      // way: the money came in both times.
+      DayAccounting both({
+        required double take,
+        required double sameDay,
+        required double older,
+      }) {
         return DayAccounting.fromParts(
           day: dec8,
           cashBills: 300,
@@ -1984,22 +2137,27 @@ void main() {
           todayCashOut: 1000,
           savedCashOut: 0,
           onlineOut: 0,
-          closingCash: 12000,
+          closingCash: take,
           closingOnline: 0,
           openingCash: 1000,
         );
       }
 
-      final today = both(sameDay: 6000, older: 3820);
-      expect(today.totalSale, 13430);
-      expect(today.effectiveCashIn, 9180);
-      expect(today.closingCashBalance, 13000);
+      // Same-day 6,000 inside a 12,000 take: unbilled is
+      // 12,000 + 1,000 − 300 = 12,700.
+      final today = both(take: 12000, sameDay: 6000, older: 3820);
+      expect(today.totalSale, 17250);
+      expect(today.effectiveCashIn, 13000);
+      expect(today.closingCashBalance, 16820);
       expect(today.cashTillIdentityHolds, isTrue);
 
-      final previous = both(sameDay: 0, older: 9820);
-      expect(previous.totalSale, 7430);
-      expect(previous.effectiveCashIn, 3180);
-      expect(previous.closingCashBalance, 13000);
+      // The same 6,000 as older Wasool: it leaves the drawer, so the
+      // take is 6,000 lower — and the sale is 6,000 lower. The
+      // balance is unchanged: the money is in the pile.
+      final previous = both(take: 6000, sameDay: 0, older: 9820);
+      expect(previous.totalSale, 11250);
+      expect(previous.effectiveCashIn, 7000);
+      expect(previous.closingCashBalance, 16820);
       expect(previous.cashTillIdentityHolds, isTrue);
     });
   });

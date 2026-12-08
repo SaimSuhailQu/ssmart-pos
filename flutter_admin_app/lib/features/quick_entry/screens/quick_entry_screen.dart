@@ -67,6 +67,13 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
   /// before). Non-cash methods flow through khataEntryMovesCash in
   /// Daily Cash, so a bank/wallet Wasool adds no drawer cash.
   String _paymentMethod = 'Cash';
+  /// v2.7.115: whether the current Wasool arrived as Cash (offline)
+  /// or Online — asked on the preview, never assumed. Null until the
+  /// user picks; Confirm is blocked until it is set. Reset on every
+  /// new parse and after save, so a pick never leaks into the next
+  /// entry. Khata loans do not use it (the method dropdown above is
+  /// their picker).
+  String? _wasoolChannel;
 
   /// Vendor payment method (one of the six Pay-dialog values) and book
   /// date for vendorPayment/vendorBill commands. Both come from the
@@ -203,6 +210,9 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         // a new command resets the duplicate warning + acknowledgement
         _duplicateWarning = null;
         _duplicateAck = false;
+        // v2.7.115: a new command also clears the Wasool channel pick
+        // — the entry changed, so Cash/Online is asked again.
+        _wasoolChannel = null;
         // v2.7.96: the parser's saved-cash method becomes the Cash
         // method + the Yesterday's source on the selector.
         if (parsed.method != null) {
@@ -435,6 +445,9 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         // re-check duplicates for the new parse.
         _duplicateWarning = null;
         _duplicateAck = false;
+        // v2.7.115: the AI result is a new entry, so the Wasool
+        // channel pick is cleared and Cash/Online is asked again.
+        _wasoolChannel = null;
         // v2.7.96: the parser's saved-cash method becomes the Cash
         // method + the Yesterday's source on the selector.
         if (parsed.method != null) {
@@ -501,6 +514,16 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         const SnackBar(
             content: Text(
                 'Possible duplicate — tick "Add anyway" if this is a separate entry.')),
+      );
+      return;
+    }
+    // v2.7.115: a Wasool must say Cash or Online — never silently
+    // default to Cash. The preview asks; Confirm is blocked until
+    // the user picks a chip.
+    if (p.action == CommandAction.khataWasool && _wasoolChannel == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Please choose Cash or Online for this wasool')),
       );
       return;
     }
@@ -584,6 +607,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         _parsed = null;
         _chosenCandidate = null;
         _paymentMethod = 'Cash';
+        _wasoolChannel = null;
         _vendorMethod = 'Cash';
         _cashSource = CashSource.today;
         _expenseMethod = 'Cash';
@@ -712,6 +736,38 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
     );
   }
 
+  /// One Cash/Online chip for the Wasool preview (v2.7.115). Tapping
+  /// picks the channel and sets the method: Cash needs no further
+  /// choice, Online starts at the bank transfer and the dropdown
+  /// below refines it.
+  Widget _wasoolChip(String channel, String label) {
+    final selected = _wasoolChannel == channel;
+    return GestureDetector(
+      onTap: () => setState(() {
+        _wasoolChannel = channel;
+        _paymentMethod = channel == 'cash' ? 'Cash' : 'Bank Transfer';
+      }),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xFFD4AF37) : Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: selected ? const Color(0xFFD4AF37) : Colors.white54,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected ? Colors.black : Colors.white,
+            fontWeight: FontWeight.bold,
+            fontSize: 13,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildPreview(ParsedCommand p) {
     final ok = p.confident;
     return Container(
@@ -748,32 +804,51 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
           if (p.action == CommandAction.khataLoan ||
               p.action == CommandAction.khataWasool) ...[
             const SizedBox(height: 10),
-            Row(
-              children: [
-                const Text('Payment method: ',
-                    style: TextStyle(color: Colors.white54, fontSize: 13)),
-                const SizedBox(width: 6),
-                DropdownButton<String>(
-                  value: _paymentMethod,
-                  dropdownColor: GraphiteTheme.graphiteCard,
-                  style: const TextStyle(color: Colors.white, fontSize: 13),
-                  underline: const SizedBox.shrink(),
-                  items: const [
-                    DropdownMenuItem(value: 'Cash', child: Text('Cash')),
-                    DropdownMenuItem(
-                        value: 'Bank Transfer',
-                        child: Text('Bank Transfer / Online')),
-                    DropdownMenuItem(
-                        value: 'JazzCash / EasyPaisa',
-                        child: Text('JazzCash / EasyPaisa')),
-                    DropdownMenuItem(value: 'Card', child: Text('Card')),
-                  ],
-                  onChanged: (val) {
-                    if (val != null) setState(() => _paymentMethod = val);
-                  },
-                ),
-              ],
-            ),
+            // v2.7.115: a Wasool asks Cash or Online explicitly — the
+            // chips start unpicked and Confirm is blocked until one
+            // is tapped. Cash needs no further choice; Online opens
+            // the channel dropdown below.
+            if (p.action == CommandAction.khataWasool)
+              Row(
+                children: [
+                  const Text('Received as: ',
+                      style: TextStyle(color: Colors.white54, fontSize: 13)),
+                  const SizedBox(width: 6),
+                  _wasoolChip('cash', 'Cash'),
+                  const SizedBox(width: 8),
+                  _wasoolChip('online', 'Online'),
+                ],
+              ),
+            if (p.action == CommandAction.khataLoan ||
+                (p.action == CommandAction.khataWasool &&
+                    _wasoolChannel == 'online'))
+              Row(
+                children: [
+                  const Text('Payment method: ',
+                      style:
+                          TextStyle(color: Colors.white54, fontSize: 13)),
+                  const SizedBox(width: 6),
+                  DropdownButton<String>(
+                    value: _paymentMethod,
+                    dropdownColor: GraphiteTheme.graphiteCard,
+                    style: const TextStyle(color: Colors.white, fontSize: 13),
+                    underline: const SizedBox.shrink(),
+                    items: const [
+                      DropdownMenuItem(value: 'Cash', child: Text('Cash')),
+                      DropdownMenuItem(
+                          value: 'Bank Transfer',
+                          child: Text('Bank Transfer / Online')),
+                      DropdownMenuItem(
+                          value: 'JazzCash / EasyPaisa',
+                          child: Text('JazzCash / EasyPaisa')),
+                      DropdownMenuItem(value: 'Card', child: Text('Card')),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) setState(() => _paymentMethod = val);
+                    },
+                  ),
+                ],
+              ),
             // v2.7.96: a cash loan asks its source — today's cash or
             // yesterday's (saved) cash. Wasool never asks.
             if (p.action == CommandAction.khataLoan &&

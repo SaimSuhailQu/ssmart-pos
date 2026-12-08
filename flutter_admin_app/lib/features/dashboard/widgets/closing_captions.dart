@@ -232,8 +232,11 @@ const String breakdownSubsetCaption =
 /// bills and OLDER wasool, plus TODAY's cash paid out (saved-cash
 /// payouts come from the pool, not today's drawer, so they never
 /// enter it). Same-day Wasool is NOT subtracted: it is inside the
-/// unbilled sale (v2.7.97). When the counted pile falls below the
-/// recorded cash, the line says so and nothing is added.
+/// unbilled sale (v2.7.97). From 2026-12-08 older Wasool is not
+/// subtracted either: it goes straight to the pile and was never in
+/// the counted drawer (v2.7.115), so the caption shows no older
+/// wasool term for those days. When the counted pile falls below
+/// the recorded cash, the line says so and nothing is added.
 String drawerExtraCaption(DailyCashSummary s) {
   final counted = s.countedClosing ?? 0;
   final paidOut = s.todayCashOut;
@@ -241,6 +244,11 @@ String drawerExtraCaption(DailyCashSummary s) {
   final result = raw < 0
       ? 'Rs. ${_captionRs(-raw)} short, so Rs. 0 added.'
       : 'Rs. ${_captionRs(drawerCashExtra(s) ?? 0)} unbilled cash sale.';
+  if (!countedDrawerHoldsOlderWasool(s.day)) {
+    return 'Counted Rs. ${_captionRs(counted)} - cash bills '
+        'Rs. ${_captionRs(s.cashSales)} + today\'s cash out '
+        'Rs. ${_captionRs(paidOut)} = $result';
+  }
   return 'Counted Rs. ${_captionRs(counted)} - cash bills '
       'Rs. ${_captionRs(s.cashSales)} - older wasool '
       'Rs. ${_captionRs(s.khataReceivedOlder)} + today\'s cash out '

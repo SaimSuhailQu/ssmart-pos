@@ -118,6 +118,27 @@ DashboardDayTotals _totals({
   );
 }
 
+/// Same as [_totals] for an explicit day (v2.7.115): the Dec 2
+/// fixtures above use the pre-cutoff math, the Dec 8 ones the new
+/// drawer rule.
+DashboardDayTotals _totalsOn(
+  DateTime day, {
+  List<Sale> sales = const [],
+  List<ExpenseModel> expenses = const [],
+  List<PurchaseOrderModel> orders = const [],
+  List<KhataCashEntry> khata = const [],
+  List<DailyClosingModel> closings = const [],
+}) {
+  return dashboardDayTotals(
+    day: day,
+    sales: sales,
+    expenses: expenses,
+    orders: orders,
+    khata: khata,
+    closings: closings,
+  );
+}
+
 void main() {
   group('dashboardDayTotals Total Sale formula', () {
     test('closing take + outflows recover gross sales; udhaar is of-which, never double-added', () {
@@ -351,6 +372,39 @@ void main() {
               wasoolFor: 'older'),
         ],
       );
+      expect(t.totalOnline, 0);
+      expect(t.totalOffline, 0);
+    });
+
+    test('online older wasool lands in online buckets only (v2.7.115)', () {
+      // The Wasool channel ask (v2.7.115): an older Wasool received
+      // online goes to the online buckets and nowhere else. With an
+      // online closing take of 500, the 500 older online Wasool is
+      // inside the take (so the unbilled online is 0), sits in the
+      // online balance (the online pile), and never touches cash in,
+      // the drawer, or the cash pile.
+      final t = _totalsOn(
+        DateTime(2026, 12, 8),
+        khata: [
+          _khata(
+            type: 'PAYMENT',
+            paymentMethod: 'JazzCash',
+            amount: 500,
+            wasoolFor: 'older',
+            timestamp: '2026-12-08T11:00:00',
+          ),
+        ],
+        closings: [_closing(cash: 0, online: 500, date: '2026-12-08')],
+      );
+      final a = t.accounting;
+      expect(a.khataWasoolOlderOnline, 500);
+      expect(a.khataWasoolSameDayOnline, 0);
+      expect(a.extraOnlineSales, 0);
+      expect(a.effectiveOnlineIn, 0);
+      expect(a.closingOnlineBalance, 500);
+      expect(a.extraCashSales, 0);
+      expect(a.effectiveCashIn, 0);
+      expect(a.closingCashBalance, 0);
       expect(t.totalOnline, 0);
       expect(t.totalOffline, 0);
     });

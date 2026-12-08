@@ -447,6 +447,44 @@ String _todayOutLegs(DayAccounting a) {
   return legs.join(' + ');
 }
 
+/// The unbilled-cash workings for one day: counted take plus
+/// today's payouts minus billed cash — and, on days before
+/// 2026-12-08 only, minus older wasool (the take held it then).
+/// From 2026-12-08 the older wasool goes straight to the pile and
+/// was never in the drawer (v2.7.115), so it is not subtracted.
+/// The pre-cutoff text is pinned by the Dec 7 brain tests.
+String _unbilledCashWhy(DayAccounting a) {
+  if (!a.hasClosing) {
+    return 'No closing counted yet, so there is no unbilled figure.';
+  }
+  if (countedDrawerHoldsOlderWasool(a.day)) {
+    return 'Counted ${_n(a.closingCash ?? 0)} + payouts '
+        '${_n(a.todayCashOut)} − billed cash ${_n(a.cashBills)} − '
+        'older wasool ${_n(a.khataWasoolOlderCash)} = '
+        '${_n(a.extraCashSales)}.';
+  }
+  return 'Counted ${_n(a.closingCash ?? 0)} + payouts '
+      '${_n(a.todayCashOut)} − billed cash ${_n(a.cashBills)} = '
+      '${_n(a.extraCashSales)}. Older wasool '
+      '${_n(a.khataWasoolOlderCash)} went straight to the pile, '
+      'never in the drawer, so it is not subtracted.';
+}
+
+/// Why older wasool does not count in the sale: on days before
+/// 2026-12-08 it was taken out of the unbilled figure (the take
+/// held it); from that day on it goes straight to the pile and was
+/// never in the counted drawer (v2.7.115), so it never enters the
+/// figure at all.
+String _olderWasoolWhy(DayAccounting a) {
+  if (countedDrawerHoldsOlderWasool(a.day)) {
+    return 'Wasool for older credit is old debt coming back, not '
+        'a new sale: it is taken out of the unbilled figure. ';
+  }
+  return 'Wasool for older credit is old debt coming back, not '
+      'a new sale: it goes straight to the pile and was never in '
+      'the counted drawer, so it never enters the unbilled figure. ';
+}
+
 /// "Today at a glance": the sale, the money in and out, the counted
 /// drawer, the closing — each with its workings. An "Online came in"
 /// row sits beside "Cash came in" so the glance is complete: the
@@ -602,7 +640,8 @@ List<BrainFigure> brainSplitFigures(BrainDayData d) {
       whyTitle: 'Why does today\'s wasool count in the sale?',
       whyBody: 'Wasool for credit given today stays inside the sale: '
           'the counted cash holds it, and only the older wasool is '
-          'taken out. ${_n(wasoolToday)} today'
+          '${countedDrawerHoldsOlderWasool(a.day) ? 'taken out' : 'never in it — it goes straight to the pile'}. '
+          '${_n(wasoolToday)} today'
           '${a.khataWasoolSameDayOnline > 0 ? ' (cash '
               '${_n(a.khataWasoolSameDayCash)} + online '
               '${_n(a.khataWasoolSameDayOnline)})' : ''}.',
@@ -613,8 +652,7 @@ List<BrainFigure> brainSplitFigures(BrainDayData d) {
       value: wasoolOlder,
       sublabel: 'Old credit — not in today\'s sale',
       whyTitle: 'Why doesn\'t older wasool count in the sale?',
-      whyBody: 'Wasool for older credit is old debt coming back, not '
-          'a new sale: it is taken out of the unbilled figure. '
+      whyBody: _olderWasoolWhy(a) +
           '${_n(wasoolOlder)} older'
           '${a.khataWasoolOlderOnline > 0 ? ' (cash '
               '${_n(a.khataWasoolOlderCash)} + online '
@@ -654,12 +692,7 @@ List<BrainFigure> brainStatementSaleFigures(BrainDayData d) {
       label: 'Unbilled cash — sales with no bill',
       value: a.extraCashSales,
       whyTitle: 'Why is the unbilled cash ${_n(a.extraCashSales)}?',
-      whyBody: a.hasClosing
-          ? 'Counted ${_n(a.closingCash ?? 0)} + payouts '
-              '${_n(a.todayCashOut)} − billed cash ${_n(a.cashBills)} − '
-              'older wasool ${_n(a.khataWasoolOlderCash)} = '
-              '${_n(a.extraCashSales)}.'
-          : 'No closing counted yet, so there is no unbilled figure.',
+      whyBody: _unbilledCashWhy(a),
     ),
     BrainFigure(
       id: 'unbilledOnline',
@@ -712,12 +745,7 @@ List<BrainFigure> brainStatementCashInFigures(BrainDayData d) {
       label: 'Unbilled cash — sales with no bill',
       value: a.extraCashSales,
       whyTitle: 'Why is the unbilled cash ${_n(a.extraCashSales)}?',
-      whyBody: a.hasClosing
-          ? 'Counted ${_n(a.closingCash ?? 0)} + payouts '
-              '${_n(a.todayCashOut)} − billed cash ${_n(a.cashBills)} − '
-              'older wasool ${_n(a.khataWasoolOlderCash)} = '
-              '${_n(a.extraCashSales)}.'
-          : 'No closing counted yet, so there is no unbilled figure.',
+      whyBody: _unbilledCashWhy(a),
     ),
     BrainFigure(
       id: 'wasoolOlder',
@@ -728,8 +756,7 @@ List<BrainFigure> brainStatementCashInFigures(BrainDayData d) {
               'the unbilled figure'
           : 'Old credit coming back — not in today\'s sale',
       whyTitle: 'Why doesn\'t older wasool count in the sale?',
-      whyBody: 'Wasool for older credit is old debt coming back, not '
-          'a new sale: it is taken out of the unbilled figure. '
+      whyBody: _olderWasoolWhy(a) +
           '${_n(a.khataWasoolOlderCash)} older.',
     ),
     BrainFigure(
@@ -956,12 +983,7 @@ List<BrainFigure> brainClosingSaleFigures(
       label: 'Unbilled cash',
       value: a.extraCashSales,
       whyTitle: 'Why is the unbilled cash ${_n(a.extraCashSales)}?',
-      whyBody: a.hasClosing
-          ? 'Counted ${_n(a.closingCash ?? 0)} + payouts '
-              '${_n(a.todayCashOut)} − billed cash ${_n(a.cashBills)} − '
-              'older wasool ${_n(a.khataWasoolOlderCash)} = '
-              '${_n(a.extraCashSales)}.'
-          : 'No closing counted yet, so there is no unbilled figure.',
+      whyBody: _unbilledCashWhy(a),
     ),
     BrainFigure(
       id: 'unbilledOnline',

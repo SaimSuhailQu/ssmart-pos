@@ -7,6 +7,7 @@ import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_online_secti
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 
 DailyCashSummary _summary({
+  DateTime? day,
   double openingCash = 0,
   double openingOnline = 0,
   double cashSales = 0,
@@ -39,7 +40,7 @@ DailyCashSummary _summary({
   bool hasClosingRecord = false,
 }) {
   return DailyCashSummary(
-    day: DateTime(2026, 12, 3),
+    day: day ?? DateTime(2026, 12, 3),
     openingCash: openingCash,
     openingOnline: openingOnline,
     cashSales: cashSales,
@@ -124,6 +125,28 @@ void main() {
         'Counted Rs. 15,640 - cash bills Rs. 3,000 - older wasool '
         'Rs. 5,842 + today\'s cash out Rs. 7,210 = '
         'Rs. 14,008 unbilled cash sale.',
+      );
+    });
+
+    test('from Dec 8 the caption shows no older-wasool subtraction (v2.7.115)', () {
+      final s = _summary(
+        day: DateTime(2026, 12, 8),
+        cashSales: 0,
+        khataReceived: 6100,
+        khataReceivedOlder: 6100,
+        todayCashOut: 0,
+        countedClosing: 19980,
+      );
+      // 19,980 - 0 + 0 = 19,980: the older Wasool was never in the
+      // drawer, so it is not subtracted — and the caption omits the
+      // older-wasool term instead of printing a subtraction that
+      // never happened.
+      expect(drawerCashUnrecorded(s), 19980);
+      expect(drawerCashExtra(s), 19980);
+      expect(
+        drawerExtraCaption(s),
+        'Counted Rs. 19,980 - cash bills Rs. 0 + today\'s cash out '
+        'Rs. 0 = Rs. 19,980 unbilled cash sale.',
       );
     });
 

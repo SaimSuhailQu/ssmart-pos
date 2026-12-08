@@ -928,28 +928,52 @@ class DailyCashSummary {
 
   /// The TODAY-SCOPED till gap: counted take minus what today's
   /// recorded flows say the till should hold (bills + OLDER Wasool
-  /// − today's outflows; same-day Wasool is inside the unbilled
-  /// sale, v2.7.97). Positive = extra / unbilled cash sales;
-  /// negative = short. Zero means the count matches the day. It is
-  /// NEVER computed against opening + todayIn (that comparison made
-  /// the fake −10,540). Null when no counted figure exists.
+  /// − today's outflows on days before 2026-12-08; bills − today's
+  /// outflows from that day on, because older Wasool cash goes
+  /// straight to the pile and is never in the drawer, v2.7.115;
+  /// same-day Wasool is inside the unbilled sale, v2.7.97).
+  /// Positive = extra / unbilled cash sales; negative = short.
+  /// Zero means the count matches the day. It is NEVER computed
+  /// against opening + todayIn (that comparison made the fake
+  /// −10,540). Null when no counted figure exists.
   double? get countedDifference => countedClosing == null
       ? null
       : countedClosing! - expectedTillCash;
 }
+
+/// The day the counted drawer stopped holding older Wasool cash
+/// (v2.7.115, the shopkeeper's word 2026-12-08 23:49 PKT): from
+/// 2026-12-08 older Wasool cash goes straight to the pile and is
+/// never in the drawer, so the count-time inference must not
+/// subtract it. Before that date the older Wasool cash WAS in the
+/// drawer — Dec 7's subtraction is correct and its figures are
+/// locked (sale 28,330, unbilled 21,650, closing 16,810) — so the
+/// old math is kept for earlier days. The pile leg is never gated:
+/// the money sits in previous cash either way.
+const DateTime _olderWasoolLeavesDrawerOn = DateTime(2026, 12, 8);
+
+/// Whether the counted drawer of [day] holds older Wasool cash.
+/// True before 2026-12-08, false from that day on.
+bool countedDrawerHoldsOlderWasool(DateTime day) =>
+    DateTime(day.year, day.month, day.day)
+        .isBefore(_olderWasoolLeavesDrawerOn);
 
 /// The unrecorded hard-cash part of the counted drawer pile, before
 /// clamping: counted minus recorded cash bills and OLDER Wasool,
 /// plus TODAY's cash paid out (saved-cash outflows come from the
 /// pool, not today's drawer, so they never enter it — see
 /// [DayAccounting.extraCashSales]). Same-day Wasool is NOT
-/// subtracted: it is inside the unbilled sale (v2.7.97). May be
-/// negative — cash left the drawer unrecorded. Zero when no counted
-/// closing exists.
+/// subtracted: it is inside the unbilled sale (v2.7.97). From
+/// 2026-12-08 older Wasool is not subtracted either: it goes
+/// straight to the pile and was never in the counted drawer
+/// (v2.7.115). May be negative — cash left the drawer unrecorded.
+/// Zero when no counted closing exists.
 double drawerCashUnrecorded(DailyCashSummary s) {
   final counted = s.countedClosing;
   if (counted == null) return 0;
-  return counted - s.cashSales - s.khataReceivedOlder + s.todayCashOut;
+  final older =
+      countedDrawerHoldsOlderWasool(s.day) ? s.khataReceivedOlder : 0.0;
+  return counted - s.cashSales - older + s.todayCashOut;
 }
 
 /// The drawer extra that counts as sale: [drawerCashUnrecorded]
@@ -1253,12 +1277,14 @@ DailyCashSummary summarizeDailyCash(
   var khataReceived = 0.0;
   var khataReceivedCount = 0;
   // The Wasool split (v2.7.97): same-day Wasool is inside the
-  // unbilled sale; older Wasool is subtracted from it. From the
-  // event flag the builders set from `wasool_for` or the
-  // read-time same-day-loan match. The summary's [khataReceived]
-  // is the same-day leg only (v2.7.113): older Wasool counts in
-  // previous cash, never in today's cash in — so the same-day
-  // count is tracked apart from the total count.
+  // unbilled sale; older Wasool is subtracted from it on days
+  // before 2026-12-08 and never enters it from that day on — the
+  // counted drawer no longer holds it (v2.7.115). From the event
+  // flag the builders set from `wasool_for` or the read-time
+  // same-day-loan match. The summary's [khataReceived] is the
+  // same-day leg only (v2.7.113): older Wasool counts in previous
+  // cash, never in today's cash in — so the same-day count is
+  // tracked apart from the total count.
   var khataReceivedSameDay = 0.0;
   var khataReceivedSameDayCount = 0;
   var khataReceivedOlder = 0.0;
@@ -2813,8 +2839,10 @@ class DayAccounting {
   /// Closing headline. NEVER adds onlineOut, expenses or vendors
   /// on top of bills. Wasool for TODAY's credit counts in it (it
   /// is inside the unbilled inference, v2.7.97); Wasool for OLDER
-  /// credit never does — it is subtracted from the unbilled
-  /// inference, so old debt recovery is never today's sale.
+  /// credit never does — on days before 2026-12-08 it is subtracted
+  /// from the unbilled inference, and from that day on it was never
+  /// in the counted drawer at all (v2.7.115), so old debt recovery
+  /// is never today's sale either way.
   double get totalSale =>
       effectiveCashSales + effectiveOnlineSales + udhaarBills;
 
@@ -2826,14 +2854,19 @@ class DayAccounting {
   /// shortage == opening + typed take. The older-Wasool term is the
   /// v2.7.113 counterpart of the cash-in rule: today's cash in
   /// excludes it, but the counted take holds it (the unchanged
-  /// v2.7.99 assumption), so it is added back here and only here.
+  /// v2.7.99 assumption), so it is added back here and only here —
+  /// on days before 2026-12-08. From that day on the take never
+  /// holds older Wasool cash (v2.7.115), so nothing is added back.
   /// Saved-cash outflows are deliberately absent: they come from the
   /// pool, not from today's drawer.
   bool get cashTillIdentityHolds {
     if (!hasClosing) return true;
+    final olderInTake = countedDrawerHoldsOlderWasool(day)
+        ? khataWasoolOlderCash
+        : 0.0;
     final left = openingCash +
         effectiveCashIn +
-        khataWasoolOlderCash -
+        olderInTake -
         todayCashOut -
         cashShortage;
     final right = openingCash + (closingCash ?? 0.0);
@@ -2931,11 +2964,20 @@ class DayAccounting {
               khataWasoolOlderOnline,
         );
     // Same-day Wasool stays inside the unbilled inference; only the
-    // older Wasool is subtracted — that is the whole rule.
+    // older Wasool is subtracted — that is the whole rule, on days
+    // before 2026-12-08. From that day on the counted take never
+    // holds older Wasool cash (it goes straight to the pile,
+    // v2.7.115), so nothing is subtracted: the older leg is absent
+    // from the inference, not removed from it. The balance leg below
+    // keeps the FULL older amount either way — the money is still in
+    // the shop, in previous cash.
+    final khataWasoolOlderCashInTake =
+        countedDrawerHoldsOlderWasool(day) ? khataWasoolOlderCashEff : 0.0;
     final extraCashSales = hasClosing
         ? math.max(
             0.0,
-            (takeCash + todayCashOut) - (cashBills + khataWasoolOlderCashEff),
+            (takeCash + todayCashOut) -
+                (cashBills + khataWasoolOlderCashInTake),
           )
         : 0.0;
     final effectiveCashSales = cashBills + extraCashSales;
@@ -2950,7 +2992,8 @@ class DayAccounting {
     // carried-forward balance below — never in effectiveCashIn. The
     // sale inference above is untouched (v2.7.99): same-day Wasool
     // stays inside the unbilled sale, older Wasool is subtracted
-    // from it.
+    // from it on days before 2026-12-08 and never enters it from
+    // that day on (v2.7.115 — the take no longer holds it).
     final effectiveCashIn = hasClosing
         ? effectiveCashSales
         : cashBills + khataWasoolSameDayCashEff;
@@ -2967,7 +3010,7 @@ class DayAccounting {
         ? effectiveOnlineSales
         : onlineBills + khataWasoolSameDayOnlineEff;
     final expectedTillCash =
-        cashBills + khataWasoolOlderCashEff - todayCashOut;
+        cashBills + khataWasoolOlderCashInTake - todayCashOut;
     // The online till check compares the typed take against the
     // GROSS recorded inflow (bills + older Wasool) with NO outflow
     // subtraction: the take is gross money received, before online
@@ -3037,9 +3080,10 @@ class DayAccounting {
       // pile), so the balance keeps it whole even though today's
       // cash in excludes it (v2.7.113). Without this the money would
       // vanish from every later opening. The till identities below
-      // add it back the same way: the counted take holds the older
-      // Wasool (the unchanged v2.7.99 assumption), so the identity
-      // is opening + today's cash in + older Wasool − out − shortage.
+      // add it back the same way on days before 2026-12-08, when the
+      // counted take held the older Wasool (the unchanged v2.7.99
+      // assumption); from that day on the take never holds it
+      // (v2.7.115), so the identity adds nothing back.
       closingCashBalance:
           openingCash + effectiveCashIn - (todayCashOut + savedCashOut) +
               khataWasoolOlderCashEff +

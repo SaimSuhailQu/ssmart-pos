@@ -1238,6 +1238,16 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
     // Wasool counts in today's sale, the older one never does.
     // Defaults 'older': most Wasool is old credit.
     String wasoolFor = 'older';
+    // v2.7.115: whether this Wasool arrived as Cash (offline) or
+    // Online — asked on every Wasool entry, next to the today/older
+    // question (the shopkeeper's word 2026-12-08 23:51 PKT: "the
+    // wasool sometimes is online"). Null until picked: a Wasool is
+    // never silently defaulted to Cash. Cash Wasool goes to the cash
+    // buckets, online Wasool to the online buckets.
+    String? wasoolChannel;
+    // The online channel, when the Wasool is online. Defaults to the
+    // bank transfer — the usual online route.
+    String wasoolOnlineMethod = 'Bank Transfer';
 
     // Items mode: goods given on credit without going through Make
     // Bill. The catalog stream is created here (not in build) so the
@@ -1434,6 +1444,77 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                   style: const TextStyle(color: GraphiteTheme.ink),
                   decoration: const InputDecoration(labelText: 'Description / Notes (Optional)', prefixIcon: Icon(CupertinoIcons.doc_text)),
                 ),
+                // v2.7.115: Wasool asks Cash or Online explicitly —
+                // the loan dropdown below is hidden for Wasool, and
+                // no Wasool is ever silently stored as Cash. The
+                // online channel picker appears once Online is
+                // picked; Cash needs no further choice.
+                if (type == 'PAYMENT') ...[
+                  const SizedBox(height: AppTheme.spacingM),
+                  const Text(
+                    'Wasool received as',
+                    style: TextStyle(
+                      color: GraphiteTheme.slate,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: AppTheme.spacingS),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _khataTypeToggle(
+                          label: 'Cash',
+                          selected: wasoolChannel == 'cash',
+                          selectedColor: AppTheme.successGreen,
+                          onTap: () {
+                            Haptics.select();
+                            setModalState(() => wasoolChannel = 'cash');
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: AppTheme.spacingS),
+                      Expanded(
+                        child: _khataTypeToggle(
+                          label: 'Online',
+                          selected: wasoolChannel == 'online',
+                          selectedColor: AppTheme.successGreen,
+                          onTap: () {
+                            Haptics.select();
+                            setModalState(() => wasoolChannel = 'online');
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (wasoolChannel == 'online') ...[
+                    const SizedBox(height: AppTheme.spacingM),
+                    DropdownButtonFormField<String>(
+                      initialValue: wasoolOnlineMethod,
+                      dropdownColor: AppTheme.surfaceDark,
+                      style: const TextStyle(color: GraphiteTheme.ink),
+                      decoration: InputDecoration(
+                        labelText: 'Online method',
+                        prefixIcon: const Icon(CupertinoIcons.creditcard),
+                        filled: true,
+                        fillColor: AppTheme.cardBackground,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          borderSide: const BorderSide(color: GraphiteTheme.cardBorder),
+                        ),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'Bank Transfer', child: Text('Bank Transfer / Online')),
+                        DropdownMenuItem(value: 'JazzCash / EasyPaisa', child: Text('JazzCash / EasyPaisa')),
+                        DropdownMenuItem(value: 'Card', child: Text('Card')),
+                      ],
+                      onChanged: (val) {
+                        if (val != null) setModalState(() => wasoolOnlineMethod = val);
+                      },
+                    ),
+                  ],
+                ],
+                if (type == 'LOAN') ...[
                 const SizedBox(height: AppTheme.spacingM),
                 DropdownButtonFormField<String>(
                   initialValue: paymentMethod,
@@ -1459,6 +1540,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                     if (val != null) setModalState(() => paymentMethod = val);
                   },
                 ),
+                ],
                 // v2.7.96: a cash loan asks its source — today's cash or
                 // yesterday's (saved) cash — before saving. Wasool
                 // never asks; non-cash methods hide the selector.
@@ -1842,13 +1924,36 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                         return;
                       }
 
+                      // v2.7.115: a Wasool must say Cash or Online —
+                      // never silently default to Cash. The toggle
+                      // starts unpicked; saving without a pick shakes
+                      // and asks again.
+                      if (type == 'PAYMENT' && wasoolChannel == null) {
+                        Haptics.error();
+                        shakeCtrl.shake();
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Please choose Cash or Online for this wasool'),
+                            backgroundColor: AppTheme.errorRed,
+                          ),
+                        );
+                        return;
+                      }
+
                       // v2.7.96: a cash loan stores its source — today's
                       // cash, or 'Cash (Previous Day)' for yesterday's.
-                      // Wasool keeps its picked method untouched.
-                      final effectiveMethod =
-                          type == 'LOAN' && paymentMethod == 'Cash'
+                      // v2.7.115: a Wasool's method comes from the
+                      // explicit Cash/Online ask — 'Cash', or the
+                      // picked online channel — never the loan dropdown
+                      // (hidden for Wasool) and never a silent default.
+                      final wasoolMethod = wasoolChannel == 'cash'
+                          ? 'Cash'
+                          : wasoolOnlineMethod;
+                      final effectiveMethod = type == 'PAYMENT'
+                          ? wasoolMethod
+                          : (type == 'LOAN' && paymentMethod == 'Cash'
                               ? cashMethodForSource(cashSource)
-                              : paymentMethod;
+                              : paymentMethod);
                       // v2.7.96 pile guard: a yesterday's-cash loan
                       // larger than the saved-cash pile warns instead
                       // of silently driving the pile negative.
