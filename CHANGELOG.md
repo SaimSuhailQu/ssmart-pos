@@ -4,12 +4,19 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.105] - 2026-12-08
+
+### Fixed
+
+- **Supersedes v2.7.104 — do not install that version; install this one instead.** v2.7.104's Flutter builds failed in CI: the new summary card header used `const Expanded` around a `Text` styled with the non-const `GraphiteTheme.sectionLabel` (GoogleFonts), a constant-evaluation error, so neither the iOS IPA nor the Android APK built and the Flutter unit tests could not compile. The desktop Electron build and its unit tests were green. Fixed here by dropping the `const`; v2.7.104's changes are included in full, the tag was not moved. No figures move (Dec 7 stays 28,330, closing 16,810, pile 4,490).
+
 ## [2.7.104] - 2026-12-08
 
 ### Added
 
 - **"Make this design similar to the one above it" (2026-12-08 10:23 PKT) + "show summary sorta or useful 4 lines and long pressing them opens this complete information" (10:24 PKT) — the Daily Statement is restyled like the Daily Closing card above it, as mocked in Variant S1, and compact by default.** The statement is now one SUMMARY card with four lines — Total sale, Cash in, Cash out, Closing cash — in the Closing card's plain label-value rows with small-caps headers and an (i) for the workings. Long-press (or tap) a line to open that section's full detail below as its own sub-card (Sale / Cash in / Cash out / Closing), long-press again to close it; several can be open at once. The detail content is unchanged from Variant A — same rows, same workings, same TODAY'S CASH / SAVED CASH badges, same pile/shortage flags in the Closing footer — only the default view is compact. The "?" circles are gone and there are no grey sublabels under rows: each section total's workings are a caption paragraph under the total ("Why? Bills 4,550 ... = 28,330."), and tapping any other row shows its workings as the same caption. The Ask bar, Synced pill and the v2.7.103 collapse chevron are untouched, and the dashboard above (hero, Performance grid, Last 7 Days, Daily Closing) is exactly as before. No figures move: Dec 7 stays 28,330, cash in 25,770, cash out 15,450, closing 16,810, pile 4,490. Desktop dashboard is NOT in this release (phone only) — follow-up.
 - **Supersedes v2.7.103 — install this version; v2.7.103 need not be installed separately.** All v2.7.103 changes are included in full.
+- **Do not install v2.7.104 — superseded by v2.7.105 (see above): its Flutter builds failed in CI on a `const` error in the new summary card header.**
 
 ## [2.7.103] - 2026-12-08
 

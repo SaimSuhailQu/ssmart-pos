@@ -621,7 +621,7 @@ class BrainStatementSummaryCard extends StatelessWidget {
         children: [
           Row(
             children: [
-              const Expanded(
+              Expanded(
                 child: Text(
                   'SUMMARY',
                   style: GraphiteTheme.sectionLabel,
