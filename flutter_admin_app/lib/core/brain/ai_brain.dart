@@ -721,6 +721,31 @@ List<BrainFigure> brainStatementClosingFigures(BrainDayData d) {
   ];
 }
 
+/// The Daily Statement summary (Variant S1, v2.7.104): the four
+/// section totals as one compact card — sale, cash in, cash out,
+/// closing. Same figures as the four section totals, no new
+/// computation: each line copies its section's total figure, with
+/// the short summary label the mockup shows. The detail cards
+/// below the summary render the same lists, so the summary can
+/// never disagree with the detail it opens.
+List<BrainFigure> brainStatementSummaryFigures(BrainDayData d) {
+  BrainFigure asSummary(BrainFigure total, String label) => BrainFigure(
+        id: total.id,
+        label: label,
+        value: total.value,
+        highlight: total.highlight,
+        bad: total.bad,
+        whyTitle: total.whyTitle,
+        whyBody: total.whyBody,
+      );
+  return [
+    asSummary(brainStatementSaleFigures(d).last, 'Total sale'),
+    asSummary(brainStatementCashInFigures(d).last, 'Cash in'),
+    asSummary(brainStatementCashOutFigures(d).last, 'Cash out'),
+    asSummary(brainStatementClosingFigures(d).last, 'Closing cash'),
+  ];
+}
+
 /// The proactive flags, worst first. Every flag cites its exact
 /// figures; a flag the model cannot prove is never raised — in
 /// particular the pile-gap flag needs a counted pile, and the

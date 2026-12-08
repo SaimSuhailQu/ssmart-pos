@@ -67,10 +67,14 @@ Widget _aiChip() {
   );
 }
 
-class _QuestionCircle extends StatelessWidget {
+/// The small (i) circle in a card header (Variant S1, v2.7.104):
+/// tap it for "About this section". The old "?" circles on every
+/// row are gone — the workings live in the caption under the total
+/// and in a tap on the row itself.
+class _InfoCircle extends StatelessWidget {
   final VoidCallback onTap;
 
-  const _QuestionCircle({required this.onTap});
+  const _InfoCircle({required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -87,7 +91,7 @@ class _QuestionCircle extends StatelessWidget {
         ),
         alignment: Alignment.center,
         child: const Text(
-          '?',
+          'i',
           style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w700,
@@ -97,6 +101,38 @@ class _QuestionCircle extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The "Why?" caption under a section total (Variant S1, v2.7.104):
+/// the Daily Closing card's wasool-caption style — a plain
+/// paragraph in slate with a bold "Why?", not the old grey box.
+Widget _whyCaption(String body) {
+  return Padding(
+    padding: const EdgeInsets.only(top: 8, bottom: 4),
+    child: RichText(
+      text: TextSpan(
+        children: [
+          const TextSpan(
+            text: 'Why? ',
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w800,
+              color: GraphiteTheme.ink,
+              height: 1.4,
+            ),
+          ),
+          TextSpan(
+            text: body,
+            style: const TextStyle(
+              fontSize: 13,
+              color: GraphiteTheme.slate,
+              height: 1.4,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 /// The Ask bar: a tap opens the Ask sheet. The bar itself never takes
@@ -308,10 +344,18 @@ class _BrainFlagRow extends StatelessWidget {
   }
 }
 
-/// A card of labeled figures, each with a "?" that opens its workings
-/// inline (the mockup's open why-row). Tapping a row toggles the same
-/// row. [defaultOpenIndex] opens one row on first paint — the sale
-/// row on the glance card, none on the split card.
+/// A detail sub-card of the Daily Statement (Variant S1,
+/// v2.7.104): one section's full rows in the Daily Closing card's
+/// style — plain label-value rows, a small-caps header with an (i)
+/// for "About this section", no "?" circles anywhere, no grey
+/// sublabels under rows. The section total's workings are a caption
+/// paragraph under the total, always visible; tapping any other row
+/// toggles that row's workings as the same caption under the row,
+/// so no working is ever removed, only tucked away. The flags
+/// render at the bottom of the card, below a divider — the
+/// statement's closing card carries the pile/shortage flags here,
+/// where the count happened, instead of a separate flags card.
+/// Null or empty renders no footer.
 class BrainFiguresCard extends StatefulWidget {
   final String title;
   final List<BrainFigure> figures;
@@ -320,17 +364,11 @@ class BrainFiguresCard extends StatefulWidget {
   final String? headerActionLabel;
   final VoidCallback? onHeaderAction;
 
-  /// Index of the row open on first paint, or -1 for none open.
-  final int defaultOpenIndex;
-
-  /// The header "?" dialog: what the card's figures are.
+  /// The header (i) dialog: what the card's figures are.
   final String cardWhyTitle;
   final String cardWhyBody;
 
-  /// Flags rendered at the bottom of the card, below a divider — the
-  /// statement's closing card carries the pile/shortage flags here,
-  /// where the count happened, instead of a separate flags card.
-  /// Null or empty renders no footer.
+  /// Flags rendered at the bottom of the card, below a divider.
   final List<BrainFlag>? footerFlags;
 
   const BrainFiguresCard({
@@ -339,7 +377,6 @@ class BrainFiguresCard extends StatefulWidget {
     required this.figures,
     this.headerActionLabel,
     this.onHeaderAction,
-    this.defaultOpenIndex = -1,
     required this.cardWhyTitle,
     required this.cardWhyBody,
     this.footerFlags,
@@ -350,13 +387,10 @@ class BrainFiguresCard extends StatefulWidget {
 }
 
 class _BrainFiguresCardState extends State<BrainFiguresCard> {
-  late int _openIndex;
-
-  @override
-  void initState() {
-    super.initState();
-    _openIndex = widget.defaultOpenIndex;
-  }
+  /// The row whose workings are open, or -1 for none open. The
+  /// total row's workings are always shown as the caption under
+  /// the total, so tapping it toggles nothing.
+  int _openIndex = -1;
 
   void _toggle(int index) {
     Haptics.fire(Haptics.tap());
@@ -383,6 +417,10 @@ class _BrainFiguresCardState extends State<BrainFiguresCard> {
 
   @override
   Widget build(BuildContext context) {
+    // The section total is the highlighted row (the last row in
+    // every statement section); its workings are the caption under
+    // the total, always visible.
+    final totalIndex = widget.figures.lastIndexWhere((f) => f.highlight);
     return Container(
       decoration: GraphiteTheme.cardDecoration,
       padding: const EdgeInsets.all(AppTheme.spacingM),
@@ -411,14 +449,18 @@ class _BrainFiguresCardState extends State<BrainFiguresCard> {
                 ),
                 const SizedBox(width: 10),
               ],
-              _QuestionCircle(onTap: _showCardWhy),
+              _InfoCircle(onTap: _showCardWhy),
             ],
           ),
           const SizedBox(height: 4),
           for (var i = 0; i < widget.figures.length; i++) ...[
             if (i > 0)
               Container(height: 1, color: GraphiteTheme.cardBorder),
-            _figureRow(widget.figures[i], i),
+            _figureRow(widget.figures[i], i, i == totalIndex),
+          ],
+          if (totalIndex >= 0) ...[
+            Container(height: 1, color: GraphiteTheme.cardBorder),
+            _whyCaption(widget.figures[totalIndex].whyBody),
           ],
           if (widget.footerFlags != null &&
               widget.footerFlags!.isNotEmpty) ...[
@@ -435,8 +477,8 @@ class _BrainFiguresCardState extends State<BrainFiguresCard> {
     );
   }
 
-  Widget _figureRow(BrainFigure fig, int index) {
-    final open = _openIndex == index;
+  Widget _figureRow(BrainFigure fig, int index, bool isTotal) {
+    final open = _openIndex == index && !isTotal;
     final valueColor = fig.value == null
         ? GraphiteTheme.slateDim
         : fig.bad
@@ -449,36 +491,23 @@ class _BrainFiguresCardState extends State<BrainFiguresCard> {
       children: [
         GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: () => _toggle(index),
+          // The total's workings are already the caption below it;
+          // tapping any other row toggles that row's workings.
+          onTap: isTotal ? null : () => _toggle(index),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Row(
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        fig.label,
-                        style: TextStyle(
-                          fontSize: fig.highlight ? 16 : 15,
-                          fontWeight: fig.highlight
-                              ? FontWeight.w800
-                              : FontWeight.w600,
-                          color: GraphiteTheme.ink,
-                        ),
-                      ),
-                      if (fig.sublabel != null) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          fig.sublabel!,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: GraphiteTheme.slate,
-                          ),
-                        ),
-                      ],
-                    ],
+                  child: Text(
+                    fig.label,
+                    style: TextStyle(
+                      fontSize: fig.highlight ? 16 : 15,
+                      fontWeight: fig.highlight
+                          ? FontWeight.w800
+                          : FontWeight.w600,
+                      color: GraphiteTheme.ink,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -523,45 +552,154 @@ class _BrainFiguresCardState extends State<BrainFiguresCard> {
                     ),
                   ),
                 ],
-                const SizedBox(width: 8),
-                _QuestionCircle(onTap: () => _toggle(index)),
               ],
             ),
           ),
         ),
-        if (open)
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.only(bottom: 10),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: GraphiteTheme.platinumFaint,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  fig.whyTitle,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w800,
-                    color: GraphiteTheme.ink,
-                  ),
+        if (open) _whyCaption(fig.whyBody),
+      ],
+    );
+  }
+}
+
+/// The Daily Statement summary (Variant S1, v2.7.104): the four
+/// section totals as one compact card in the Daily Closing card's
+/// style — plain label-value rows, a small-caps SUMMARY header with
+/// an (i), and a hint line at the bottom. This is the statement's
+/// default view: long-pressing (or tapping) a line opens that
+/// section's full detail via [onToggleSection]; the detail cards
+/// live below this card and are owned by the screen, so several can
+/// be open at once. [openSections] carries the indices currently
+/// open. The figures are the section totals from
+/// [brainStatementSummaryFigures] — the same numbers the detail
+/// cards total to, never a second computation.
+class BrainStatementSummaryCard extends StatelessWidget {
+  final List<BrainFigure> figures;
+
+  /// Indices of the sections whose detail card is open below.
+  final Set<int> openSections;
+
+  /// Called on tap or long-press of a summary line, with the
+  /// line's index (0 sale, 1 cash in, 2 cash out, 3 closing).
+  final ValueChanged<int> onToggleSection;
+
+  const BrainStatementSummaryCard({
+    super.key,
+    required this.figures,
+    required this.openSections,
+    required this.onToggleSection,
+  });
+
+  void _showSummaryWhy(BuildContext context) {
+    showCupertinoDialog(
+      context: context,
+      builder: (context) => CupertinoAlertDialog(
+        title: const Text('About this summary'),
+        content: const Text(
+          'The day in four lines: what you sold, what came in, '
+          'what went out, and what is left. Long-press a line to '
+          'open its full detail — every row, its workings, and any '
+          'flags — and long-press it again to close it.',
+        ),
+        actions: [
+          CupertinoDialogAction(
+            child: const Text('OK'),
+            onPressed: () => Navigator.pop(context),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: GraphiteTheme.cardDecoration,
+      padding: const EdgeInsets.all(AppTheme.spacingM),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'SUMMARY',
+                  style: GraphiteTheme.sectionLabel,
                 ),
-                const SizedBox(height: 3),
-                Text(
-                  fig.whyBody,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: GraphiteTheme.slate,
-                    height: 1.4,
-                  ),
-                ),
-              ],
+              ),
+              _InfoCircle(onTap: () => _showSummaryWhy(context)),
+            ],
+          ),
+          const SizedBox(height: 4),
+          for (var i = 0; i < figures.length; i++) ...[
+            if (i > 0)
+              Container(height: 1, color: GraphiteTheme.cardBorder),
+            _summaryRow(figures[i], i),
+          ],
+          const SizedBox(height: 10),
+          Container(height: 1, color: GraphiteTheme.cardBorder),
+          const SizedBox(height: 8),
+          const Text(
+            'Long-press a line to open its full detail.',
+            style: TextStyle(
+              fontSize: 12,
+              color: GraphiteTheme.slate,
             ),
           ),
-      ],
+        ],
+      ),
+    );
+  }
+
+  Widget _summaryRow(BrainFigure fig, int index) {
+    final valueColor = fig.value == null
+        ? GraphiteTheme.slateDim
+        : fig.bad
+            ? GraphiteTheme.danger
+            : fig.highlight
+                ? GraphiteTheme.success
+                : GraphiteTheme.ink;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () => onToggleSection(index),
+      onLongPress: () => onToggleSection(index),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                fig.label,
+                style: TextStyle(
+                  fontSize: fig.highlight ? 16 : 15,
+                  fontWeight:
+                      fig.highlight ? FontWeight.w800 : FontWeight.w600,
+                  color: GraphiteTheme.ink,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              fig.value == null
+                  ? '—'
+                  : AppDateUtils.formatAmount(fig.value!),
+              style: TextStyle(
+                fontSize: fig.highlight ? 19 : 16,
+                fontWeight: FontWeight.w800,
+                color: valueColor,
+              ),
+            ),
+            const SizedBox(width: 4),
+            Icon(
+              openSections.contains(index)
+                  ? CupertinoIcons.chevron_down
+                  : CupertinoIcons.chevron_right,
+              size: 14,
+              color: GraphiteTheme.slate,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -271,6 +271,25 @@ class _DashboardScreenState extends State<DashboardScreen>
     unawaited(DashboardSectionPrefs.setStatementCollapsed(next));
   }
 
+  /// Which Daily Statement detail sections are open (Variant S1,
+  /// v2.7.104): session-only — the summary is the default view, a
+  /// long-press (or tap) on a summary line opens that section's
+  /// full detail below the summary, again closes it. Several can
+  /// be open at once. Not persisted; the whole statement still
+  /// folds via the chevron above.
+  final Set<int> _openStatementDetails = <int>{};
+
+  void _toggleStatementDetail(int index) {
+    Haptics.fire(Haptics.tap());
+    setState(() {
+      if (_openStatementDetails.contains(index)) {
+        _openStatementDetails.remove(index);
+      } else {
+        _openStatementDetails.add(index);
+      }
+    });
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
@@ -1682,13 +1701,18 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
           const SizedBox(height: AppTheme.spacingL),
 
-          // Daily Statement (Variant A, v2.7.102) — the brain as a
-          // statement that adds up line by line, BENEATH the
-          // dashboard as it is. Nothing above changed: the hero,
-          // the Performance grid, the chart and the Daily Closing
-          // card are exactly as before. The statement reuses the
-          // v2.7.101 brain (Ask bar, flags, workings, pile check)
-          // and reads the same day model, so no figure moves.
+          // Daily Statement (Variant S1, v2.7.104) — the Variant A
+          // statement restyled like the Daily Closing card above
+          // it: one compact SUMMARY card with the four section
+          // totals, long-press (or tap) a line to open that
+          // section's full detail below. The detail content is
+          // unchanged from Variant A — same figures, same
+          // workings, same badges and flags. Nothing above
+          // changed: the hero, the Performance grid, the chart
+          // and the Daily Closing card are exactly as before.
+          // The statement reuses the v2.7.101 brain (Ask bar,
+          // flags, workings, pile check) and reads the same day
+          // model, so no figure moves.
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
             child: StaggeredEntrance(
@@ -1761,80 +1785,105 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
           const SizedBox(height: AppTheme.spacingM),
 
-          // 1 • Sale — what you sold. The total row's why starts
-          // open, as the mockup shows it.
+          // Daily Statement summary (Variant S1, v2.7.104) — the
+          // statement restyled like the Daily Closing card above
+          // it: one compact card with the four section totals,
+          // long-press (or tap) a line to open that section's full
+          // detail below. The detail content is unchanged from
+          // Variant A (same figures, same workings, same badges
+          // and flags) — only the default view is compact, and
+          // nothing is removed.
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
             child: StaggeredEntrance(
               delay: const Duration(milliseconds: 440),
               repeatKey: _refreshCycle,
-              child: BrainFiguresCard(
-                title: '1 • Sale — what you sold',
-                figures: brainStatementSaleFigures(brain),
-                defaultOpenIndex: 3,
-                cardWhyTitle: 'About this section',
-                cardWhyBody:
-                    'Billed sales plus sales with no bill, from today\'s closing. The total is the same sale the hero card shows above.',
+              child: BrainStatementSummaryCard(
+                figures: brainStatementSummaryFigures(brain),
+                openSections: _openStatementDetails,
+                onToggleSection: _toggleStatementDetail,
               ),
             ),
           ),
-          const SizedBox(height: AppTheme.spacingM),
 
-          // 2 • Cash in — money into the drawer.
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
-            child: StaggeredEntrance(
-              delay: const Duration(milliseconds: 470),
-              repeatKey: _refreshCycle,
-              child: BrainFiguresCard(
-                title: '2 • Cash in — money into the drawer',
-                figures: brainStatementCashInFigures(brain),
-                cardWhyTitle: 'About this section',
-                cardWhyBody:
-                    'Money into the drawer: billed cash, unbilled cash from the closing count, and older wasool that came back. Same-day wasool is already inside the unbilled figure.',
+          // Detail sub-cards, one per summary line, open only
+          // while their line is open. Each is the same full
+          // section as before — rows, workings caption under the
+          // total, badges, and (for Closing) the flags footer.
+          if (_openStatementDetails.contains(0)) ...[
+            const SizedBox(height: AppTheme.spacingM),
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
+              child: StaggeredEntrance(
+                delay: const Duration(milliseconds: 470),
+                repeatKey: _refreshCycle,
+                child: BrainFiguresCard(
+                  title: 'Sale',
+                  figures: brainStatementSaleFigures(brain),
+                  cardWhyTitle: 'About this section',
+                  cardWhyBody:
+                      'Billed sales plus sales with no bill, from today\'s closing. The total is the same sale the hero card shows above.',
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: AppTheme.spacingM),
-
-          // 3 • Cash out — money out of the drawer, each leg badged
-          // with its source.
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
-            child: StaggeredEntrance(
-              delay: const Duration(milliseconds: 500),
-              repeatKey: _refreshCycle,
-              child: BrainFiguresCard(
-                title: '3 • Cash out — money out of the drawer',
-                figures: brainStatementCashOutFigures(brain),
-                cardWhyTitle: 'About this section',
-                cardWhyBody:
-                    'Money out of the drawer, split by source: today\'s cash counts in the sale, saved cash does not.',
+          ],
+          if (_openStatementDetails.contains(1)) ...[
+            const SizedBox(height: AppTheme.spacingM),
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
+              child: StaggeredEntrance(
+                delay: const Duration(milliseconds: 470),
+                repeatKey: _refreshCycle,
+                child: BrainFiguresCard(
+                  title: 'Cash in',
+                  figures: brainStatementCashInFigures(brain),
+                  cardWhyTitle: 'About this section',
+                  cardWhyBody:
+                      'Money into the drawer: billed cash, unbilled cash from the closing count, and older wasool that came back. Same-day wasool is already inside the unbilled figure.',
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: AppTheme.spacingM),
-
-          // 4 • Closing — what is left. The flags live in this
-          // card's footer, where the count happened: the pile-gap
-          // flag when the counted pile disagrees, the shortage
-          // flags when money is missing.
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
-            child: StaggeredEntrance(
-              delay: const Duration(milliseconds: 530),
-              repeatKey: _refreshCycle,
-              child: BrainFiguresCard(
-                title: '4 • Closing — what is left',
-                figures: brainStatementClosingFigures(brain),
-                footerFlags:
-                    brainFlagsList.isEmpty ? null : brainFlagsList,
-                cardWhyTitle: 'About this section',
-                cardWhyBody:
-                    'What is left after today: the counted drawer plus the saved pile. The pile is the balance minus the drawer.',
+          ],
+          if (_openStatementDetails.contains(2)) ...[
+            const SizedBox(height: AppTheme.spacingM),
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
+              child: StaggeredEntrance(
+                delay: const Duration(milliseconds: 470),
+                repeatKey: _refreshCycle,
+                child: BrainFiguresCard(
+                  title: 'Cash out',
+                  figures: brainStatementCashOutFigures(brain),
+                  cardWhyTitle: 'About this section',
+                  cardWhyBody:
+                      'Money out of the drawer, split by source: today\'s cash counts in the sale, saved cash does not.',
+                ),
               ),
             ),
-          ),
+          ],
+          if (_openStatementDetails.contains(3)) ...[
+            const SizedBox(height: AppTheme.spacingM),
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
+              child: StaggeredEntrance(
+                delay: const Duration(milliseconds: 470),
+                repeatKey: _refreshCycle,
+                child: BrainFiguresCard(
+                  title: 'Closing',
+                  figures: brainStatementClosingFigures(brain),
+                  footerFlags:
+                      brainFlagsList.isEmpty ? null : brainFlagsList,
+                  cardWhyTitle: 'About this section',
+                  cardWhyBody:
+                      'What is left after today: the counted drawer plus the saved pile. The pile is the balance minus the drawer.',
+                ),
+              ),
+            ),
+          ],
           if (todayTotals.accounting.hasClosing && pile != null) ...[
             const SizedBox(height: AppTheme.spacingS),
             Padding(
@@ -1853,7 +1902,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
             child: Text(
               todayTotals.accounting.hasClosing
-                  ? 'Figures from today\'s closing • Tap any row for detail'
+                  ? 'Figures from today\'s closing • Long-press a summary line for its full detail'
                   : 'No closing counted yet — figures are recorded bills only',
               textAlign: TextAlign.center,
               style: const TextStyle(

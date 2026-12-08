@@ -450,6 +450,48 @@ void main() {
     });
   });
 
+  group('statement summary — S1 compact card (v2.7.104)', () {
+    test('four lines, same totals as the sections', () {
+      final brain = _dec7Brain();
+      final summary = brainStatementSummaryFigures(brain);
+
+      expect(
+        summary.map((f) => f.id).toList(),
+        ['totalSale', 'totalCashIn', 'totalCashOut', 'closingCash'],
+      );
+      expect(
+        summary.map((f) => f.label).toList(),
+        ['Total sale', 'Cash in', 'Cash out', 'Closing cash'],
+      );
+      expect(summary[0].value, 28330);
+      expect(summary[1].value, 25770);
+      expect(summary[2].value, 15450);
+      expect(summary[3].value, 16810);
+      expect(summary[0].highlight, isTrue);
+      expect(summary[1].highlight, isFalse);
+      expect(summary[2].highlight, isFalse);
+      expect(summary[3].highlight, isTrue);
+      // The summary copies the section totals, never a second
+      // computation — it cannot disagree with the detail it opens.
+      expect(
+        summary[0].value,
+        brainStatementSaleFigures(brain).last.value,
+      );
+      expect(
+        summary[1].value,
+        brainStatementCashInFigures(brain).last.value,
+      );
+      expect(
+        summary[2].value,
+        brainStatementCashOutFigures(brain).last.value,
+      );
+      expect(
+        summary[3].value,
+        brainStatementClosingFigures(brain).last.value,
+      );
+    });
+  });
+
   group('brain flags and cash check — Dec 7', () {
     test('a clean day has no flags and the check adds up', () {
       final brain = _dec7Brain();
