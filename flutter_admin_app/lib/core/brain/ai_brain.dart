@@ -110,6 +110,14 @@ class BrainFigure {
   /// red so it cannot be mistaken for a healthy number.
   final bool bad;
 
+  /// Small chip beside the amount ("TODAY'S CASH", "SAVED CASH") —
+  /// the statement's cash-out legs. Null when the row needs none.
+  final String? badge;
+
+  /// True for the saved-cash chip (grey); false renders the green
+  /// today's-cash chip.
+  final bool badgeMuted;
+
   /// The "Why?" title and body, in plain words with the exact
   /// arithmetic. Never a bare number.
   final String whyTitle;
@@ -122,6 +130,8 @@ class BrainFigure {
     this.sublabel,
     this.highlight = false,
     this.bad = false,
+    this.badge,
+    this.badgeMuted = false,
     required this.whyTitle,
     required this.whyBody,
   });
@@ -435,6 +445,278 @@ List<BrainFigure> brainSplitFigures(BrainDayData d) {
           '${a.khataWasoolOlderOnline > 0 ? ' (cash '
               '${_n(a.khataWasoolOlderCash)} + online '
               '${_n(a.khataWasoolOlderOnline)})' : ''}.',
+    ),
+  ];
+}
+
+/// The Daily Statement (Variant A, v2.7.102): the same figures as the
+/// glance and split cards, re-laid as four numbered sections that add
+/// up line by line — billed + unbilled = sale, in − out = closing.
+/// Every row carries its workings; the section totals are the
+/// highlight rows. Nothing here computes a new figure: every value
+/// is one of the day model's own fields, so the statement can never
+/// disagree with the hero or the glance.
+List<BrainFigure> brainStatementSaleFigures(BrainDayData d) {
+  final a = d.totals.accounting;
+  final legs = <String>[];
+  if (a.cashBills > 0) legs.add('Cash bills ${_n(a.cashBills)}');
+  if (a.onlineBills > 0) legs.add('Online bills ${_n(a.onlineBills)}');
+  if (a.udhaarBills > 0) {
+    legs.add('Credit (udhaar) ${_n(a.udhaarBills)}');
+  }
+  return [
+    BrainFigure(
+      id: 'billedSales',
+      label: 'Billed sales',
+      value: a.recordedBills,
+      sublabel:
+          legs.isEmpty ? 'No bills recorded yet' : legs.join(' + '),
+      whyTitle: 'Why are the billed sales ${_n(a.recordedBills)}?',
+      whyBody: 'Cash ${_n(a.cashBills)} + online ${_n(a.onlineBills)} + '
+          'udhaar ${_n(a.udhaarBills)} = ${_n(a.recordedBills)}.',
+    ),
+    BrainFigure(
+      id: 'unbilledCash',
+      label: 'Unbilled cash — sales with no bill',
+      value: a.extraCashSales,
+      whyTitle: 'Why is the unbilled cash ${_n(a.extraCashSales)}?',
+      whyBody: a.hasClosing
+          ? 'Counted ${_n(a.closingCash ?? 0)} + payouts '
+              '${_n(a.todayCashOut)} − billed cash ${_n(a.cashBills)} − '
+              'older wasool ${_n(a.khataWasoolOlderCash)} = '
+              '${_n(a.extraCashSales)}.'
+          : 'No closing counted yet, so there is no unbilled figure.',
+    ),
+    BrainFigure(
+      id: 'unbilledOnline',
+      label: 'Unbilled online — sales with no bill',
+      value: a.extraOnlineSales,
+      whyTitle: 'Why is the unbilled online ${_n(a.extraOnlineSales)}?',
+      whyBody: a.hasClosing
+          ? 'Counted online ${_n(a.closingOnline ?? 0)} − online '
+              'bills ${_n(a.onlineBills)} − older wasool online '
+              '${_n(a.khataWasoolOlderOnline)} = '
+              '${_n(a.extraOnlineSales)}.'
+          : 'No closing counted yet, so there is no unbilled figure.',
+    ),
+    BrainFigure(
+      id: 'totalSale',
+      label: 'Total sale',
+      value: a.totalSale,
+      highlight: true,
+      whyTitle: 'Why is the sale ${_n(a.totalSale)}?',
+      whyBody: a.hasClosing
+          ? 'Bills ${_n(a.recordedBills)} (cash ${_n(a.cashBills)} + '
+              'online ${_n(a.onlineBills)} + udhaar '
+              '${_n(a.udhaarBills)}) + unbilled cash '
+              '${_n(a.extraCashSales)} + unbilled online '
+              '${_n(a.extraOnlineSales)} = ${_n(a.totalSale)}.'
+          : 'No closing counted yet, so the sale is the recorded '
+              'bills only: ${_n(a.recordedBills)}.',
+    ),
+  ];
+}
+
+/// Statement section 2: money into the drawer. The total is the
+/// effective cash in — billed cash + unbilled cash + older wasool.
+/// Same-day wasool is already inside the unbilled figure, so it is
+/// named in the sublabel, never added again.
+List<BrainFigure> brainStatementCashInFigures(BrainDayData d) {
+  final a = d.totals.accounting;
+  return [
+    BrainFigure(
+      id: 'billedCash',
+      label: 'Billed cash',
+      value: a.cashBills,
+      whyTitle: 'Why is the billed cash ${_n(a.cashBills)}?',
+      whyBody: 'The bills paid in cash today: ${_n(a.cashBills)}.',
+    ),
+    BrainFigure(
+      id: 'unbilledCash',
+      label: 'Unbilled cash — sales with no bill',
+      value: a.extraCashSales,
+      whyTitle: 'Why is the unbilled cash ${_n(a.extraCashSales)}?',
+      whyBody: a.hasClosing
+          ? 'Counted ${_n(a.closingCash ?? 0)} + payouts '
+              '${_n(a.todayCashOut)} − billed cash ${_n(a.cashBills)} − '
+              'older wasool ${_n(a.khataWasoolOlderCash)} = '
+              '${_n(a.extraCashSales)}.'
+          : 'No closing counted yet, so there is no unbilled figure.',
+    ),
+    BrainFigure(
+      id: 'wasoolOlder',
+      label: 'Wasool older — old credit back',
+      value: a.khataWasoolOlderCash,
+      sublabel: a.khataWasoolSameDayCash > 0
+          ? 'Same-day wasool ${_n(a.khataWasoolSameDayCash)} is inside '
+              'the unbilled figure'
+          : 'Old credit coming back — not in today\'s sale',
+      whyTitle: 'Why doesn\'t older wasool count in the sale?',
+      whyBody: 'Wasool for older credit is old debt coming back, not '
+          'a new sale: it is taken out of the unbilled figure. '
+          '${_n(a.khataWasoolOlderCash)} older.',
+    ),
+    BrainFigure(
+      id: 'totalCashIn',
+      label: 'Total cash in',
+      value: a.effectiveCashIn,
+      highlight: true,
+      whyTitle: 'Why did ${_n(a.effectiveCashIn)} come in?',
+      whyBody: a.hasClosing
+          ? 'Bills ${_n(a.cashBills)} + unbilled '
+              '${_n(a.extraCashSales)} + wasool older '
+              '${_n(a.khataWasoolOlderCash)} = '
+              '${_n(a.effectiveCashIn)}.'
+              '${a.khataWasoolSameDayCash > 0 ? ' The same-day wasool '
+                  '${_n(a.khataWasoolSameDayCash)} is already inside '
+                  'the unbilled figure, so it is not listed again.' : ''}'
+          : 'Bills ${_n(a.cashBills)} + wasool '
+              '${_n(a.khataWasoolCash)} = ${_n(a.effectiveCashIn)}. '
+              'No closing yet, so there is no unbilled figure.',
+    ),
+  ];
+}
+
+/// Statement section 3: money out of the drawer, leg by leg, each
+/// badged with its source. Only nonzero legs are listed, so the legs
+/// always sum to the "From today's cash" row; the saved-cash row and
+/// the total always show.
+List<BrainFigure> brainStatementCashOutFigures(BrainDayData d) {
+  final a = d.totals.accounting;
+  final todayLegs = _todayOutLegs(a);
+  final figures = <BrainFigure>[];
+  if (a.todayVendorPayments > 0) {
+    figures.add(BrainFigure(
+      id: 'vendorPayments',
+      label: 'Vendor payments',
+      value: a.todayVendorPayments,
+      badge: 'TODAY\'S CASH',
+      whyTitle: 'Why do vendor payments count in the sale?',
+      whyBody: 'Vendor payments from today\'s drawer: '
+          '${_n(a.todayVendorPayments)}. This money left today\'s '
+          'drawer, so the sale counts it back in.',
+    ));
+  }
+  if (a.todayKhataLoans > 0) {
+    figures.add(BrainFigure(
+      id: 'loanGiven',
+      label: 'Loan given (khata)',
+      value: a.todayKhataLoans,
+      badge: 'TODAY\'S CASH',
+      whyTitle: 'Why does the loan count in the sale?',
+      whyBody: 'Cash loans given from today\'s drawer: '
+          '${_n(a.todayKhataLoans)}. This money left today\'s drawer, '
+          'so the sale counts it back in.',
+    ));
+  }
+  if (a.todayDepositOut > 0) {
+    figures.add(BrainFigure(
+      id: 'depositOut',
+      label: 'Deposit to online',
+      value: a.todayDepositOut,
+      badge: 'TODAY\'S CASH',
+      whyTitle: 'Why does the deposit count in the sale?',
+      whyBody: 'Deposits from today\'s cash count here too, because '
+          'the money left the drawer today, just like a vendor '
+          'payment: ${_n(a.todayDepositOut)}.',
+    ));
+  }
+  if (a.todayExpenses > 0) {
+    figures.add(BrainFigure(
+      id: 'expenses',
+      label: 'Expenses',
+      value: a.todayExpenses,
+      badge: 'TODAY\'S CASH',
+      whyTitle: 'Why do expenses count in the sale?',
+      whyBody: 'Expenses paid from today\'s drawer: '
+          '${_n(a.todayExpenses)}. This money left today\'s drawer, '
+          'so the sale counts it back in.',
+    ));
+  }
+  figures.add(BrainFigure(
+    id: 'fromTodaysCash',
+    label: 'From today\'s cash',
+    value: a.todayCashOut,
+    whyTitle: 'Why does today\'s cash count in the sale?',
+    whyBody: todayLegs.isEmpty
+        ? 'Nothing left today\'s drawer yet.'
+        : '$todayLegs = ${_n(a.todayCashOut)}. This money left '
+            'today\'s drawer, so the sale counts it back in — the '
+            'counted cash had to come from sales.',
+  ));
+  figures.add(BrainFigure(
+    id: 'savedCashOut',
+    label: 'Saved cash out',
+    value: a.savedCashOut,
+    badge: 'SAVED CASH',
+    badgeMuted: true,
+    whyTitle: 'Why doesn\'t saved cash change the sale?',
+    whyBody: 'Saved-cash payouts come from the pile, not today\'s '
+        'drawer, so they never enter the unbilled figure. '
+        '${_n(a.savedCashOut)} went out of the pile today.',
+  ));
+  figures.add(BrainFigure(
+    id: 'totalCashOut',
+    label: 'Total cash out',
+    value: a.cashOut,
+    highlight: true,
+    whyTitle: 'Why did ${_n(a.cashOut)} go out?',
+    whyBody: 'Today\'s cash ${_n(a.todayCashOut)} + saved cash '
+        '${_n(a.savedCashOut)} = ${_n(a.cashOut)}.',
+  ));
+  return figures;
+}
+
+/// Statement section 4: what is left. The drawer is the counted
+/// take, the pile is the balance minus the drawer, and the closing is
+/// their sum — the same drawer + pile = closing the cash-check strip
+/// used to show.
+List<BrainFigure> brainStatementClosingFigures(BrainDayData d) {
+  final a = d.totals.accounting;
+  final drawer = brainDrawer(d);
+  final pile = brainPile(d);
+  final closing = d.closingCashBalance;
+  return [
+    BrainFigure(
+      id: 'drawerCounted',
+      label: 'Drawer counted',
+      value: drawer,
+      whyTitle: 'Where is the drawer figure from?',
+      whyBody: drawer != null
+          ? 'You counted ${_rs(drawer)} in the drawer at closing.'
+          : 'Not counted yet. Count the drawer at the end of the day '
+              'and the closing appears here.',
+    ),
+    BrainFigure(
+      id: 'savedPile',
+      label: 'Saved pile (app)',
+      value: pile,
+      bad: pile != null && pile < 0,
+      whyTitle: 'Where is the pile figure from?',
+      whyBody: pile == null
+          ? 'No closing balance yet, so the pile is not known.'
+          : 'Closing ${_n(closing ?? 0)} − drawer ${_n(drawer ?? 0)} = '
+              '${_n(pile)}. The pile is the saved cash carried from '
+              'earlier days.',
+    ),
+    BrainFigure(
+      id: 'closingCash',
+      label: 'Closing cash',
+      value: closing,
+      highlight: true,
+      bad: closing != null && closing < 0,
+      whyTitle: 'Why is the closing '
+          '${closing == null ? 'not known yet' : _n(closing)}?',
+      whyBody: closing == null
+          ? 'No closing counted yet, so there is no closing balance '
+              'to show.'
+          : drawer != null && pile != null
+              ? 'Drawer ${_n(drawer)} + pile ${_n(pile)} = '
+                  '${_n(closing)}.'
+              : 'Drawer (expected) '
+                  '${_n(a.effectiveCashIn - a.todayCashOut)} + pile '
+                  '${_n(pile ?? 0)} = ${_n(closing)}. The closing is '
+                  'final once you count the drawer.',
     ),
   ];
 }

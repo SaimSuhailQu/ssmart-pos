@@ -333,6 +333,123 @@ void main() {
     });
   });
 
+  group('statement sections — Dec 7 adds up line by line (v2.7.102)', () {
+    test('sale: billed + unbilled = 28,330', () {
+      final figures = brainStatementSaleFigures(_dec7Brain());
+      BrainFigure byId(String id) =>
+          figures.firstWhere((f) => f.id == id);
+
+      expect(
+        figures.map((f) => f.id).toList(),
+        ['billedSales', 'unbilledCash', 'unbilledOnline', 'totalSale'],
+      );
+      expect(byId('billedSales').value, 4550);
+      expect(
+        byId('billedSales').sublabel,
+        'Cash bills 300 + Credit (udhaar) 4,250',
+      );
+      expect(byId('unbilledCash').value, 21650);
+      expect(
+        byId('unbilledCash').whyBody,
+        'Counted 12,320 + payouts 13,450 − billed cash 300 − older '
+        'wasool 3,820 = 21,650.',
+      );
+      expect(byId('unbilledOnline').value, 2130);
+      expect(byId('totalSale').value, 28330);
+      expect(byId('totalSale').highlight, isTrue);
+      expect(
+        byId('totalSale').whyBody,
+        'Bills 4,550 (cash 300 + online 0 + udhaar 4,250) + unbilled '
+        'cash 21,650 + unbilled online 2,130 = 28,330.',
+      );
+    });
+
+    test('cash in: billed + unbilled + older wasool = 25,770', () {
+      final figures = brainStatementCashInFigures(_dec7Brain());
+      BrainFigure byId(String id) =>
+          figures.firstWhere((f) => f.id == id);
+
+      expect(byId('billedCash').value, 300);
+      expect(byId('unbilledCash').value, 21650);
+      expect(byId('wasoolOlder').value, 3820);
+      expect(
+        byId('wasoolOlder').sublabel,
+        'Same-day wasool 6,000 is inside the unbilled figure',
+      );
+      expect(byId('totalCashIn').value, 25770);
+      expect(byId('totalCashIn').highlight, isTrue);
+    });
+
+    test('cash out: legs badged by source, legs + saved = 15,450', () {
+      final figures = brainStatementCashOutFigures(_dec7Brain());
+      BrainFigure byId(String id) =>
+          figures.firstWhere((f) => f.id == id);
+
+      expect(
+        figures.map((f) => f.id).toList(),
+        [
+          'vendorPayments',
+          'loanGiven',
+          'depositOut',
+          'fromTodaysCash',
+          'savedCashOut',
+          'totalCashOut',
+        ],
+      );
+      expect(byId('vendorPayments').value, 4450);
+      expect(byId('vendorPayments').badge, 'TODAY\'S CASH');
+      expect(byId('vendorPayments').badgeMuted, isFalse);
+      expect(byId('loanGiven').value, 6000);
+      expect(byId('loanGiven').badge, 'TODAY\'S CASH');
+      expect(byId('depositOut').value, 3000);
+      expect(byId('depositOut').badge, 'TODAY\'S CASH');
+      expect(byId('fromTodaysCash').value, 13450);
+      expect(byId('savedCashOut').value, 2000);
+      expect(byId('savedCashOut').badge, 'SAVED CASH');
+      expect(byId('savedCashOut').badgeMuted, isTrue);
+      expect(byId('totalCashOut').value, 15450);
+      expect(byId('totalCashOut').highlight, isTrue);
+    });
+
+    test('closing: drawer + pile = 16,810', () {
+      final figures = brainStatementClosingFigures(_dec7Brain());
+      BrainFigure byId(String id) =>
+          figures.firstWhere((f) => f.id == id);
+
+      expect(byId('drawerCounted').value, 12320);
+      expect(byId('savedPile').value, 4490);
+      expect(byId('closingCash').value, 16810);
+      expect(byId('closingCash').highlight, isTrue);
+      expect(
+        byId('closingCash').whyBody,
+        'Drawer 12,320 + pile 4,490 = 16,810.',
+      );
+    });
+
+    test('statement totals agree with the glance — no new figures', () {
+      final brain = _dec7Brain();
+      final glance = brainGlanceFigures(brain);
+      BrainFigure glanceById(String id) =>
+          glance.firstWhere((f) => f.id == id);
+      expect(
+        brainStatementSaleFigures(brain).last.value,
+        glanceById('sale').value,
+      );
+      expect(
+        brainStatementCashInFigures(brain).last.value,
+        glanceById('cashIn').value,
+      );
+      expect(
+        brainStatementCashOutFigures(brain).last.value,
+        glanceById('cashOut').value,
+      );
+      expect(
+        brainStatementClosingFigures(brain).last.value,
+        glanceById('closing').value,
+      );
+    });
+  });
+
   group('brain flags and cash check — Dec 7', () {
     test('a clean day has no flags and the check adds up', () {
       final brain = _dec7Brain();

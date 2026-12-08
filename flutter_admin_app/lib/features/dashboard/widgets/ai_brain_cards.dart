@@ -234,26 +234,76 @@ class BrainFlagsCard extends StatelessWidget {
           const SizedBox(height: 10),
           for (var i = 0; i < flags.length; i++) ...[
             if (i > 0) const SizedBox(height: 10),
-            Text(
-              flags[i].title,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w800,
-                color: GraphiteTheme.ink,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              flags[i].detail,
-              style: const TextStyle(
-                fontSize: 13,
-                color: GraphiteTheme.slate,
-                height: 1.4,
-              ),
-            ),
+            _BrainFlagRow(flag: flags[i]),
           ],
         ],
       ),
+    );
+  }
+}
+
+/// One flag row, shared by [BrainFlagsCard] and the statement's
+/// closing card footer: the severity-coloured "!" plus the title in
+/// the same colour, the detail in slate below. The title carries the
+/// exact figures; the detail carries the consequence.
+class _BrainFlagRow extends StatelessWidget {
+  final BrainFlag flag;
+
+  const _BrainFlagRow({required this.flag});
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = flag.severity == BrainFlagSeverity.red
+        ? GraphiteTheme.danger
+        : _brainAmber;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Container(
+              width: 20,
+              height: 20,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: 0.25),
+                shape: BoxShape.circle,
+              ),
+              alignment: Alignment.center,
+              child: Text(
+                '!',
+                style: TextStyle(
+                  color: accent,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                flag.title,
+                style: TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w800,
+                  color: accent,
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Padding(
+          padding: const EdgeInsets.only(left: 28),
+          child: Text(
+            flag.detail,
+            style: const TextStyle(
+              fontSize: 13,
+              color: GraphiteTheme.slate,
+              height: 1.4,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -277,6 +327,12 @@ class BrainFiguresCard extends StatefulWidget {
   final String cardWhyTitle;
   final String cardWhyBody;
 
+  /// Flags rendered at the bottom of the card, below a divider — the
+  /// statement's closing card carries the pile/shortage flags here,
+  /// where the count happened, instead of a separate flags card.
+  /// Null or empty renders no footer.
+  final List<BrainFlag>? footerFlags;
+
   const BrainFiguresCard({
     super.key,
     required this.title,
@@ -286,6 +342,7 @@ class BrainFiguresCard extends StatefulWidget {
     this.defaultOpenIndex = -1,
     required this.cardWhyTitle,
     required this.cardWhyBody,
+    this.footerFlags,
   });
 
   @override
@@ -363,6 +420,16 @@ class _BrainFiguresCardState extends State<BrainFiguresCard> {
               Container(height: 1, color: GraphiteTheme.cardBorder),
             _figureRow(widget.figures[i], i),
           ],
+          if (widget.footerFlags != null &&
+              widget.footerFlags!.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Container(height: 1, color: GraphiteTheme.cardBorder),
+            const SizedBox(height: 10),
+            for (var i = 0; i < widget.footerFlags!.length; i++) ...[
+              if (i > 0) const SizedBox(height: 10),
+              _BrainFlagRow(flag: widget.footerFlags![i]),
+            ],
+          ],
         ],
       ),
     );
@@ -425,6 +492,37 @@ class _BrainFiguresCardState extends State<BrainFiguresCard> {
                     color: valueColor,
                   ),
                 ),
+                if (fig.badge != null) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 7,
+                      vertical: 3,
+                    ),
+                    decoration: BoxDecoration(
+                      color: fig.badgeMuted
+                          ? GraphiteTheme.cardSurface
+                          : GraphiteTheme.success.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(
+                        color: fig.badgeMuted
+                            ? GraphiteTheme.cardBorder
+                            : GraphiteTheme.success.withValues(alpha: 0.5),
+                      ),
+                    ),
+                    child: Text(
+                      fig.badge!,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
+                        color: fig.badgeMuted
+                            ? GraphiteTheme.slate
+                            : GraphiteTheme.success,
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(width: 8),
                 _QuestionCircle(onTap: () => _toggle(index)),
               ],

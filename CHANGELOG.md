@@ -4,6 +4,17 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.102] - 2026-12-08
+
+### Fixed
+
+- **"Idiot instead of the daily closing or something like that you should have implemented this section you removed those cards daily sale etc" (2026-12-08 08:31 PKT) — the dashboard is restored and the statement is added beneath it.** v2.7.101 removed the hero TOTAL SALE card and the Performance grid; that was wrong and is undone here. The dashboard is exactly as photographed again — greeting, To Bring banner, TOTAL SALE hero card (sparkline, vs-yesterday, long-press for history), PERFORMANCE grid (Total Online, Total Offline, Total Udhaar, Total Expenses), LAST 7 DAYS, Daily Closing card, dock — and the new section sits beneath all of it, nothing removed or rearranged.
+
+### Added
+
+- **"Add A of this beneath that" / "Do it" (2026-12-08 08:44 / 09:00 PKT) — Daily Statement (Variant A) beneath the dashboard, as mocked.** A "Daily Statement" header (date + opening cash + Synced pill), the Ask bar, then four numbered sections that add up line by line: 1 • Sale (billed sales + unbilled cash + unbilled online = total sale), 2 • Cash in (billed cash + unbilled cash + wasool older = total cash in; same-day wasool is named inside the unbilled figure, never added again), 3 • Cash out (vendor payments, loan given, deposit to online — each badged TODAY'S CASH — from today's cash, saved cash out badged SAVED CASH = total cash out), 4 • Closing (drawer counted + saved pile = closing cash), with the pile/shortage flags in the closing card's footer and the counted-pile row beneath. Every figure has a "?" with its workings; the sale total's why starts open. The statement reuses the v2.7.101 brain code (Ask bar on-device first / Gemini fallback, flags with exact figures, counted-pile check) and reads the same day model — the hero's Total Sale is not duplicated in the statement. No figures move: Dec 7 stays 28,330, closing 16,810, pile 4,490. Desktop dashboard is NOT in this release (phone only) — follow-up.
+- **Supersedes v2.7.101 — install this version; v2.7.101 need not be installed separately.** All v2.7.101 changes are included in full.
+
 ## [2.7.101] - 2026-12-08
 
 ### Fixed
