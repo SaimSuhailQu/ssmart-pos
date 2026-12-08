@@ -87,6 +87,72 @@ class AiCommandInterpreter {
     }
   }
 
+  /// Ask Gemini a free-form question about today's figures (the Ask
+  /// bar's fallback when the on-device brain has no intent for it).
+  /// Read-only: the prompt carries the day snapshot only, and the
+  /// model is told to answer from it and never to suggest moving
+  /// money. Returns the plain-words answer, or null when there is no
+  /// key, the call fails, or the reply is empty. Auth errors rethrow
+  /// ([AiAuthException]) so the caller can say the key was rejected.
+  static Future<String?> answerQuestion(
+    String question,
+    String daySnapshot,
+  ) async {
+    String? apiKey;
+    try {
+      apiKey = await getApiKey();
+    } catch (_) {
+      return null; // secure storage unavailable in this context
+    }
+    if (apiKey == null || apiKey.isEmpty) return null;
+
+    final prompt = '''
+You answer the shopkeeper's questions about today's shop figures, in plain words (English or Roman Urdu, matching the question). Use ONLY the figures in the snapshot below — never invent a figure. If the snapshot does not contain the answer, say so plainly. Never suggest moving money or making an entry. Keep the answer to 2–3 short sentences.
+
+Snapshot:
+$daySnapshot
+
+Question: "$question"''';
+    try {
+      final res = await http
+          .post(
+            Uri.parse(
+                'https://generativelanguage.googleapis.com/v1beta/models/$_model:generateContent?key=$apiKey'),
+            headers: {'Content-Type': 'application/json'},
+            body: jsonEncode({
+              'contents': [
+                {
+                  'parts': [
+                    {'text': prompt}
+                  ]
+                }
+              ],
+              'generationConfig': {
+                'temperature': 0.2,
+                'maxOutputTokens': 300,
+              },
+            }),
+          )
+          .timeout(_timeout);
+
+      if (res.statusCode == 401 || res.statusCode == 403) {
+        throw AiAuthException();
+      }
+      if (res.statusCode != 200) return null;
+
+      final body = jsonDecode(res.body) as Map<String, dynamic>;
+      final parts = (body['candidates'] as List?)?.firstOrNull
+          ?['content']?['parts'] as List?;
+      final raw = (parts?.firstOrNull?['text'] as String?) ?? '';
+      final text = raw.trim();
+      return text.isEmpty ? null : text;
+    } on AiAuthException {
+      rethrow;
+    } catch (_) {
+      return null; // offline, timeout, bad JSON — caller falls back
+    }
+  }
+
   static String _buildPrompt(
       String text, List<NameEntry> customers, List<NameEntry> vendors) {
     final custNames = customers.map((e) => e.name).take(80).join(', ');

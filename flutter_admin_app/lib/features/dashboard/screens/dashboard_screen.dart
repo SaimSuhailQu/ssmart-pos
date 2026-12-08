@@ -4,6 +4,8 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
+import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/printing/print_relay_host.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
@@ -21,17 +23,12 @@ import 'package:ssmart_pos_admin/core/widgets/shimmer.dart';
 import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/daily_cash_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/daily_closings_screen.dart';
-import 'package:ssmart_pos_admin/features/dashboard/screens/day_udhaar_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/total_sale_history_screen.dart';
-import 'package:ssmart_pos_admin/features/dashboard/widgets/cash_detail_sheet.dart';
-import 'package:ssmart_pos_admin/features/dashboard/widgets/cash_detail_view.dart';
+import 'package:ssmart_pos_admin/features/dashboard/widgets/ai_brain_cards.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_captions.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/closing_online_section.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/dashboard_dock.dart';
-import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_hero_card.dart';
-import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_metric_card.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/graphite_sales_chart.dart';
-import 'package:ssmart_pos_admin/features/dashboard/widgets/performance_grid.dart';
 import 'package:ssmart_pos_admin/features/pos/screens/mobile_checkout_screen.dart';
 import 'package:ssmart_pos_admin/features/quick_entry/screens/quick_entry_screen.dart';
 import 'package:ssmart_pos_admin/core/drive_backup_scheduler.dart';
@@ -43,6 +40,7 @@ import 'package:ssmart_pos_admin/features/customers/screens/customers_khata_scre
 import 'package:ssmart_pos_admin/features/expenses/screens/expenses_screen.dart';
 import 'package:ssmart_pos_admin/features/vendors/screens/vendors_screen.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/auth_service.dart';
@@ -500,17 +498,18 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   /// Every dashboard figure derived from the snapshot lists, computed
   /// once per snapshot identity (v2.7.81). The day engine buckets by
-  /// calendar day and [_dayStats] by hour, so the memo key carries the
-  /// day bucket plus the hour: same lists + same day + same hour means
-  /// byte-identical figures, and any new emission or hour rollover
-  /// recomputes. No figure changes — only repeated work is skipped.
+  /// calendar day, so the memo key carries the lists plus the day
+  /// bucket: same lists + same day means byte-identical figures, and
+  /// any new emission recomputes. No figure changes — only repeated
+  /// work is skipped. (v2.7.100: the hero's hourly sparkline and the
+  /// vs-yesterday delta went with the hero — the key no longer
+  /// carries the hour.)
   _DashboardBundle _dashboardBundle(
     List<Sale> allSales,
     DashboardInputs inputs,
     DateTime now,
   ) {
     final today = DateTime(now.year, now.month, now.day);
-    final yesterday = today.subtract(const Duration(days: 1));
     return _metricsMemo.get(
       <Object?>[
         allSales,
@@ -521,14 +520,14 @@ class _DashboardScreenState extends State<DashboardScreen>
         inputs.movements,
         inputs.adjustments,
         today,
-        now.hour,
       ],
       () {
         // The chart rows and the week summary line read the SAME
-        // unified day engine as the hero (weeklyChartRevenue /
-        // weekSummaryLine), never the sales-only DashboardMetrics
-        // summation, so the LAST 7 DAYS total includes unbilled
-        // closing sales exactly as the hero does.
+        // unified day engine as the dashboard figures
+        // (weeklyChartRevenue / weekSummaryLine), never the
+        // sales-only DashboardMetrics summation, so the LAST 7 DAYS
+        // total includes unbilled closing sales exactly as the
+        // glance rows do.
         final weeklyRevenue = weeklyChartRevenue(
           now: now,
           sales: allSales,
@@ -551,7 +550,9 @@ class _DashboardScreenState extends State<DashboardScreen>
           adjustments: inputs.adjustments,
         );
         // Computed here, where the inputs live, alongside the day
-        // totals — the history itself only opens on a hero long-press.
+        // totals — the history opens from the glance card's History
+        // action, and the brain reads today's row for the true
+        // closing balance behind the drawer/pile split.
         final historyRows = totalSaleHistory(
           now: now,
           sales: allSales,
@@ -562,14 +563,10 @@ class _DashboardScreenState extends State<DashboardScreen>
           movements: inputs.movements,
           adjustments: inputs.adjustments,
         );
-        // The hero's "of which Udhaar" verification list: the same
-        // computation as the hero figure, built once here so the tap
-        // target and the line can never disagree.
         return _DashboardBundle(
           todaysMetrics: DashboardMetrics.todayFromSales(allSales),
           weeklyRevenue: weeklyRevenue,
           weekSummary: weekSummary,
-          dayStats: _dayStats(allSales),
           todayTotals: dashboardDayTotals(
             day: today,
             sales: allSales,
@@ -580,52 +577,9 @@ class _DashboardScreenState extends State<DashboardScreen>
             movements: inputs.movements,
             adjustments: inputs.adjustments,
           ),
-          yesterdayTotals: dashboardDayTotals(
-            day: yesterday,
-            sales: allSales,
-            expenses: inputs.expenses,
-            orders: inputs.orders,
-            khata: inputs.khata,
-            closings: inputs.closings,
-            movements: inputs.movements,
-            adjustments: inputs.adjustments,
-          ),
           historyRows: historyRows,
-          todayUdhaarBreakdown: dayUdhaarBreakdown(
-            day: today,
-            sales: allSales,
-            khata: inputs.khata,
-          ),
         );
       },
-    );
-  }
-
-  /// Yesterday's revenue (hero delta pill) + today's revenue bucketed by
-  /// hour (hero sparkline) in ONE pass over the sales list. The old code ran
-  /// two separate passes, each re-parsing every timestamp — on every sales
-  /// stream event. Empty day → all zeros (flat baseline).
-  ({double yesterday, List<double> hourly}) _dayStats(List<Sale> sales) {
-    final now = DateTime.now();
-    final yStart = DateTime(now.year, now.month, now.day - 1);
-    final yEnd = DateTime(now.year, now.month, now.day);
-    double yesterday = 0;
-    final buckets = List<double>.filled(24, 0);
-    for (final s in sales) {
-      final ts = AppDateUtils.parseDateTime(s.timestamp);
-      if (ts == null) continue;
-      final local = ts.isUtc ? ts.toLocal() : ts;
-      if (!local.isBefore(yStart) && local.isBefore(yEnd)) {
-        yesterday += s.total;
-      } else if (local.year == now.year &&
-          local.month == now.month &&
-          local.day == now.day) {
-        buckets[local.hour] += s.total;
-      }
-    }
-    return (
-      yesterday: yesterday,
-      hourly: buckets.sublist(0, now.hour + 1),
     );
   }
 
@@ -773,11 +727,9 @@ class _DashboardScreenState extends State<DashboardScreen>
                         todaysMetrics: bundle.todaysMetrics,
                         weeklyRevenue: bundle.weeklyRevenue,
                         weekSummary: bundle.weekSummary,
-                        hourlyRevenue: bundle.dayStats.hourly,
                         todayTotals: bundle.todayTotals,
-                        yesterdayTotals: bundle.yesterdayTotals,
                         historyRows: bundle.historyRows,
-                        todayUdhaarBreakdown: bundle.todayUdhaarBreakdown,
+                        inputs: inputs,
                       );
                     },
                   );
@@ -1022,49 +974,180 @@ class _DashboardScreenState extends State<DashboardScreen>
     graphitePush(context, screen);
   }
 
-  /// Percent change of [today] against [yesterday]; 0.0 when
-  /// yesterday is 0 so a first day never shows a surge.
-  double _pct(double today, double yesterday) =>
-      yesterday > 0 ? (today - yesterday) / yesterday * 100 : 0.0;
+  /// The true carried-forward closing cash balance for [day], from
+  /// the Total Sale history row — the Daily Cash summary's balance,
+  /// corrections and movements folded in. Null when the day has no
+  /// history row (an empty morning), so the brain shows dashes
+  /// instead of inventing a balance.
+  double? _historyBalanceForDay(
+    List<TotalSaleHistoryRow> rows,
+    DateTime day,
+  ) {
+    for (final row in rows) {
+      if (row.day.year == day.year &&
+          row.day.month == day.month &&
+          row.day.day == day.day) {
+        return row.closingCashBalance;
+      }
+    }
+    return null;
+  }
 
-  DeltaDirection _deltaDirection(double today, double yesterday) {
-    final pct = _pct(today, yesterday);
-    if (pct > 0) return DeltaDirection.up;
-    if (pct < 0) return DeltaDirection.down;
-    return DeltaDirection.flat;
+  /// Answer one Ask-bar question. On-device intents first; anything
+  /// they do not cover goes to Gemini when a key is saved (the same
+  /// key and model as Quick Entry's AI fallback), and otherwise the
+  /// brain lists what it can answer. The brain never writes or moves
+  /// money — an answer is words only.
+  Future<BrainAnswer> _askBrain(String question, BrainDayData brain) async {
+    var contextBrain = brain;
+    if (brainLooksLikeDebtorsQuestion(question)) {
+      // Debtor names come from the customers node, loaded on demand
+      // so the dashboard does not carry a seventh stream for a
+      // question asked once in a while. Cached customers win; a
+      // one-shot stream with a timeout is the fallback; no names at
+      // all still answers, with the ledger's quick names.
+      final names = await _loadCustomerNames();
+      if (names.isNotEmpty) {
+        contextBrain = brain.copyWith(customerNames: names);
+      }
+    }
+    final direct = brainAnswerQuestion(question, contextBrain);
+    if (direct.kind != BrainAnswerKind.unknown) return direct;
+    if (!await AiCommandInterpreter.isEnabled) {
+      return BrainAnswer(
+        text: '${direct.text} For anything else, add a Gemini key in '
+            'Settings → AI Settings and ask again.',
+        kind: BrainAnswerKind.unknown,
+      );
+    }
+    try {
+      final text = await AiCommandInterpreter.answerQuestion(
+        question,
+        brainDaySnapshot(contextBrain),
+      );
+      if (text != null && text.trim().isNotEmpty) {
+        return BrainAnswer(
+          text: text.trim(),
+          kind: BrainAnswerKind.gemini,
+          viaGemini: true,
+        );
+      }
+    } on AiAuthException {
+      return const BrainAnswer(
+        text: 'The Gemini key was rejected — check it in Settings → '
+            'AI Settings (Gemini key).',
+        kind: BrainAnswerKind.unknown,
+      );
+    } catch (_) {
+      // Offline / timeout / bad reply — fall through to the
+      // on-device list below.
+    }
+    return const BrainAnswer(
+      text: 'I couldn\'t reach Gemini just now — try again, or ask one '
+          'of these: how was today, who owes me the most, is the cash '
+          'right, how much wasool came back, what did we pay, and how '
+          'big is the pile.',
+      kind: BrainAnswerKind.unknown,
+    );
+  }
+
+  /// Customer id and node key -> display name, from the cached
+  /// customers when available, else one shot of the customers
+  /// stream. Empty on any failure — the brain falls back to quick
+  /// names, never to a made-up name.
+  Future<Map<String, String>> _loadCustomerNames() async {
+    final service = context.read<FirebaseService>();
+    final cached = service.cachedCustomers;
+    if (cached != null && cached.isNotEmpty) {
+      return {
+        for (final c in cached) c.id: c.name,
+        for (final c in cached) c.key: c.name,
+      };
+    }
+    try {
+      final customers = await service
+          .getCustomersStream()
+          .first
+          .timeout(const Duration(seconds: 5));
+      return {
+        for (final c in customers) c.id: c.name,
+        for (final c in customers) c.key: c.name,
+      };
+    } catch (_) {
+      return const {};
+    }
+  }
+
+  /// The "count the pile" flow: ask the shopkeeper for the pile they
+  /// counted by hand, save it on the day's closing record, and let
+  /// the dashboard inputs stream re-emit — the flag or the match
+  /// confirmation then appears on its own. No-op without a closing
+  /// record or a pile to check against.
+  Future<void> _countPile(
+    BrainDayData brain,
+    DailyClosingModel? closing,
+  ) async {
+    if (closing == null) return;
+    final pile = brainPile(brain);
+    if (pile == null) return;
+    final counted = await showCountPileDialog(
+      context,
+      appPile: pile,
+      currentCounted: brain.countedPile,
+    );
+    if (counted == null) return;
+    try {
+      await context.read<FirebaseService>().saveCountedPile(
+            closingId: closing.id,
+            amount: counted,
+          );
+      Haptics.fire(Haptics.success());
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not save the pile count: $e'),
+          backgroundColor: GraphiteTheme.graphiteCard,
+        ),
+      );
+    }
   }
 
   Widget _buildDashboardContent({
     required DashboardMetrics todaysMetrics,
     required List<DailyRevenue> weeklyRevenue,
     required String weekSummary,
-    required List<double> hourlyRevenue,
     required DashboardDayTotals todayTotals,
-    required DashboardDayTotals yesterdayTotals,
     required List<TotalSaleHistoryRow> historyRows,
-    required DayUdhaarBreakdown todayUdhaarBreakdown,
+    required DashboardInputs inputs,
   }) {
-    // Like-for-like: today's Total Sale against yesterday's Total
-    // Sale, same formula both days. A quiet yesterday (0) shows a
-    // flat 0.0% rather than a misleading surge.
-    final deltaPct = yesterdayTotals.totalSale > 0
-        ? (todayTotals.totalSale - yesterdayTotals.totalSale) /
-            yesterdayTotals.totalSale *
-            100
-        : 0.0;
-    // An empty morning must not read as a collapse: with no bills,
-    // no closing, and no sale yet, the vs-yesterday comparison is
-    // meaningless, so the hero pill and both Performance cards
-    // render neutrally until the first activity lands. The delta
-    // math above is untouched — only the display is gated.
-    final todayIsEmpty = dayHasNoActivityYet(
-      totals: todayTotals,
-      billCount: todaysMetrics.transactionCount,
-    );
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     final dateLabel =
         '${_weekday(now.weekday)}, ${now.day} ${_month(now.month)}';
+
+    // The AI brain (Variant B, v2.7.100): every figure below reads the
+    // same unified day model the hero used to read — the brain only
+    // turns it into words. The true closing balance comes from the
+    // Total Sale history row for today (the Daily Cash summary's
+    // balance, corrections and movements folded in); the history
+    // omits closed-day refunds, the one known gap, so the Daily Cash
+    // screen stays authoritative when a refund posted.
+    final todayBalance = _historyBalanceForDay(historyRows, today);
+    final todayClosing = latestClosingForDay(inputs.closings, today);
+    final brain = BrainDayData(
+      day: today,
+      totals: todayTotals,
+      closingCashBalance: todayBalance,
+      khata: inputs.khata,
+      countedPile: todayClosing?.countedPile,
+    );
+    final brainSummary = brainSummaryText(brain);
+    final brainFlagsList = brainFlags(brain);
+    final glanceFigures = brainGlanceFigures(brain);
+    final splitFigures = brainSplitFigures(brain);
+    final cashCheck = brainCashCheckText(brain);
+    final pile = brainPile(brain);
 
     return SingleChildScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
@@ -1222,163 +1305,131 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
           const SizedBox(height: AppTheme.spacingS),
 
-          // Hero — animated revenue, long-press opens sale history
+          // AI brain (Variant B, v2.7.100): the Ask bar, the
+          // plain-words summary, the flags, the glance rows, the
+          // today's/saved split, and the cash-check strip — in that
+          // order, exactly as the picked mockup lays them out. The
+          // hero and the Performance grid are gone: every number
+          // they showed lives in these rows, with its workings one
+          // tap away. The weekly chart and the Daily Closing card
+          // stay below — the trend and the closing actions are not
+          // duplicated anywhere above.
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
             child: StaggeredEntrance(
               delay: const Duration(milliseconds: 70),
               repeatKey: _refreshCycle,
-              child: GraphiteHeroCard(
-                revenue: todayTotals.totalSale,
-                // Bill count from today's bills; the average is the
-                // unified Total Sale spread over those bills (not
-                // the recorded-bills-only average), so the footer
-                // can never disagree with the hero number on a day
-                // with unbilled closing sales. The card rounds the
-                // average to whole rupees for display. An empty
-                // morning passes a flat 0.0 so the pill reads
-                // neutral slate, never a red collapse.
-                billCount: todaysMetrics.transactionCount,
-                averageBill: todaysMetrics.transactionCount > 0
-                    ? todayTotals.totalSale /
-                        todaysMetrics.transactionCount
-                    : 0,
-                deltaPct: todayIsEmpty ? 0.0 : deltaPct,
-                dateLabel: dateLabel,
-                hourlyRevenue: hourlyRevenue,
-                yesterdayRevenue: yesterdayTotals.totalSale,
-                onShowHistory: () => _go(
-                  TotalSaleHistoryScreen(rows: historyRows),
-                ),
-                breakdown: todayTotals.breakdownLine(
-                  AppDateUtils.formatAmount,
-                ),
-                ofWhichUdhaar: todayTotals.ofWhichUdhaarLine(
-                  AppDateUtils.formatAmount,
-                ),
-                onShowUdhaar: () => _go(
-                  DayUdhaarScreen(
-                    day: today,
-                    breakdown: todayUdhaarBreakdown,
-                  ),
-                ),
+              child: BrainAskBar(
+                onTap: () {
+                  Haptics.fire(Haptics.tap());
+                  unawaited(showBrainAskSheet(
+                    context,
+                    onAsk: (question) => _askBrain(question, brain),
+                  ));
+                },
               ),
             ),
           ),
           const SizedBox(height: AppTheme.spacingM),
 
-          // Metrics grid
+          // AI summary — the whole day in one paragraph.
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
             child: StaggeredEntrance(
               delay: const Duration(milliseconds: 140),
               repeatKey: _refreshCycle,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  GraphiteTheme.sectionHeader(
-                    'Performance',
-                    trailing: Text(
-                      '${todaysMetrics.transactionCount} bills',
-                      style: GraphiteTheme.deltaUp.copyWith(
-                        color: GraphiteTheme.platinum,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  // Rows size to their content: a fixed grid aspect
-                  // ratio clipped the "Tap or hold for detail" hint
-                  // off the bottom of the Online/Offline cards.
-                  PerformanceGrid(
-                    children: [
-                      // Note: the card paints its own ▲/▼ marker, so the
-                      // delta string here carries the text only. A tap
-                      // opens the day's cash detail for the side; the
-                      // ledger itself opens from a long-press, not a tap.
-                      GraphiteMetricCard(
-                        label: 'Total Online',
-                        value: AppDateUtils.formatCurrency(
-                          todayTotals.totalOnline,
-                        ),
-                        animatedValue: todayTotals.totalOnline,
-                        valueFormat: AppDateUtils.formatCurrency,
-                        delta: todayIsEmpty
-                            ? '— vs yesterday'
-                            : '${_pct(todayTotals.totalOnline, yesterdayTotals.totalOnline).abs().toStringAsFixed(1)}% vs yesterday',
-                        deltaDirection: todayIsEmpty
-                            ? DeltaDirection.none
-                            : _deltaDirection(
-                                todayTotals.totalOnline,
-                                yesterdayTotals.totalOnline,
-                              ),
-                        valueColor: GraphiteTheme.success,
-                        icon: CupertinoIcons.money_dollar_circle_fill,
-                        onTap: () => showCashDetailSheet(
-                          context,
-                          day: today,
-                          side: CashDetailSide.online,
-                        ),
-                        onLongPress: () => showCashDetailSheet(
-                          context,
-                          day: today,
-                          side: CashDetailSide.online,
-                        ),
-                        hint: 'Tap or hold for detail',
-                      ),
-                      GraphiteMetricCard(
-                        label: 'Total Offline',
-                        value: AppDateUtils.formatCurrency(
-                          todayTotals.totalOffline,
-                        ),
-                        animatedValue: todayTotals.totalOffline,
-                        valueFormat: AppDateUtils.formatCurrency,
-                        delta: todayIsEmpty
-                            ? '— vs yesterday'
-                            : '${_pct(todayTotals.totalOffline, yesterdayTotals.totalOffline).abs().toStringAsFixed(1)}% vs yesterday',
-                        deltaDirection: todayIsEmpty
-                            ? DeltaDirection.none
-                            : _deltaDirection(
-                                todayTotals.totalOffline,
-                                yesterdayTotals.totalOffline,
-                              ),
-                        icon: CupertinoIcons.doc_text_fill,
-                        onTap: () => showCashDetailSheet(
-                          context,
-                          day: today,
-                          side: CashDetailSide.cash,
-                        ),
-                        onLongPress: () => showCashDetailSheet(
-                          context,
-                          day: today,
-                          side: CashDetailSide.cash,
-                        ),
-                        hint: 'Tap or hold for detail',
-                      ),
-                      GraphiteMetricCard(
-                        label: 'Total Udhaar',
-                        value: AppDateUtils.formatCurrency(
-                          todayTotals.saleLinkedUdhaar,
-                        ),
-                        animatedValue: todayTotals.saleLinkedUdhaar,
-                        valueFormat: AppDateUtils.formatCurrency,
-                        delta: 'goods on credit',
-                        valueColor: GraphiteTheme.danger,
-                        icon: CupertinoIcons.chart_bar_fill,
-                      ),
-                      GraphiteMetricCard(
-                        label: 'Total Expenses',
-                        value: AppDateUtils.formatCurrency(
-                          todayTotals.expensesTotal,
-                        ),
-                        animatedValue: todayTotals.expensesTotal,
-                        valueFormat: AppDateUtils.formatCurrency,
-                        delta: 'spent today',
-                        valueColor: GraphiteTheme.danger,
-                        icon: CupertinoIcons.creditcard_fill,
-                      ),
-                    ],
-                  ),
-                ],
+              child: AiSummaryCard(text: brainSummary),
+            ),
+          ),
+          if (brainFlagsList.isNotEmpty) ...[
+            const SizedBox(height: AppTheme.spacingM),
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
+              child: StaggeredEntrance(
+                delay: const Duration(milliseconds: 180),
+                repeatKey: _refreshCycle,
+                child: BrainFlagsCard(flags: brainFlagsList),
+              ),
+            ),
+          ],
+          const SizedBox(height: AppTheme.spacingM),
+
+          // Today at a glance — the five plain numbers, each with
+          // its workings behind the "?". The sale row's why starts
+          // open, as the mockup shows it. History opens from the
+          // header: the hero's long-press used to own that path.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
+            child: StaggeredEntrance(
+              delay: const Duration(milliseconds: 210),
+              repeatKey: _refreshCycle,
+              child: BrainFiguresCard(
+                title: 'Today at a glance',
+                figures: glanceFigures,
+                headerActionLabel: 'History',
+                onHeaderAction: () => _go(
+                  TotalSaleHistoryScreen(rows: historyRows),
+                ),
+                defaultOpenIndex: 0,
+                cardWhyTitle: 'About these figures',
+                cardWhyBody:
+                    'These figures come from today's closing and the day's bills. Tap any ? to see how one figure is worked out.',
+              ),
+            ),
+          ),
+          const SizedBox(height: AppTheme.spacingM),
+
+          // Today's cash vs saved cash — the split, everywhere, and
+          // the wasool split beside it.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
+            child: StaggeredEntrance(
+              delay: const Duration(milliseconds: 280),
+              repeatKey: _refreshCycle,
+              child: BrainFiguresCard(
+                title: 'Today's cash vs saved cash',
+                figures: splitFigures,
+                cardWhyTitle: 'About this split',
+                cardWhyBody:
+                    'Today's cash is money from today's drawer; saved cash comes from the pile. Wasool for credit given today counts in the sale; older wasool does not.',
+              ),
+            ),
+          ),
+          if (cashCheck != null) ...[
+            const SizedBox(height: AppTheme.spacingS),
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
+              child: BrainCashCheckStrip(
+                text: cashCheck,
+                ok: brainCashCheckOk(brain),
+              ),
+            ),
+          ],
+          if (todayTotals.accounting.hasClosing && pile != null) ...[
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
+              child: BrainPileRow(
+                pile: pile,
+                countedPile: brain.countedPile,
+                matchText: brainPileMatchText(brain),
+                onCountPile: () => _countPile(brain, todayClosing),
+              ),
+            ),
+          ],
+          const SizedBox(height: AppTheme.spacingS),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
+            child: Text(
+              todayTotals.accounting.hasClosing
+                  ? 'Figures from today's closing • Tap any row for detail'
+                  : 'No closing counted yet — figures are recorded bills only',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 12,
+                color: GraphiteTheme.slate,
               ),
             ),
           ),
@@ -1980,20 +2031,14 @@ class _DashboardBundle {
   final DashboardMetrics todaysMetrics;
   final List<DailyRevenue> weeklyRevenue;
   final String weekSummary;
-  final ({double yesterday, List<double> hourly}) dayStats;
   final DashboardDayTotals todayTotals;
-  final DashboardDayTotals yesterdayTotals;
   final List<TotalSaleHistoryRow> historyRows;
-  final DayUdhaarBreakdown todayUdhaarBreakdown;
 
   const _DashboardBundle({
     required this.todaysMetrics,
     required this.weeklyRevenue,
     required this.weekSummary,
-    required this.dayStats,
     required this.todayTotals,
-    required this.yesterdayTotals,
     required this.historyRows,
-    required this.todayUdhaarBreakdown,
   });
 }

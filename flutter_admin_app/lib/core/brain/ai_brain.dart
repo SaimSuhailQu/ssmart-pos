@@ -1,0 +1,824 @@
+/// The AI brain: plain-words thinking over the live day model.
+///
+/// The brain READS the single-source-of-truth day model ([DayAccounting]
+/// via [DashboardDayTotals]) and turns it into words a shopkeeper can
+/// check at a glance. It never computes its own figures, never changes
+/// the accounting model, and never writes or moves money: the Ask bar
+/// answers questions, and every answer cites the exact figures behind
+/// it. No figure in this file is hardcoded — Dec 7 reads 28,330 here
+/// only because the live model says so, and the same code reads any
+/// other day from its own data.
+///
+/// The three brain elements (dashboard Variant B, v2.7.100):
+/// 1. The plain-words summary ([brainSummaryText]) — the whole day in
+///    one paragraph, computed from the model, never mock text.
+/// 2. Proactive flags ([brainFlags]) — the existing checks, in words:
+///    the cash/online shortage (recorded more than counted), a negative
+///    pile (saved payouts outran the pile), and the counted-pile gap —
+///    the app's pile against the pile the shopkeeper counted by hand
+///    ([BrainDayData.countedPile], entered from the dashboard and
+///    stored on the day's closing record). A flag the model cannot
+///    prove is never invented: with no counted pile there is no pile
+///    gap flag, only the prompt to count it.
+/// 3. Why on every figure ([brainGlanceFigures], [brainSplitFigures])
+///    — the workings behind each number, in the same words the day
+///    model uses. The cash-check strip ([brainCashCheckText]) is the
+///    drawer + pile = closing identity, in one line.
+///
+/// Questions ([brainAnswerQuestion]) are answered on-device first, by
+/// keyword intent (English + Roman Urdu). Anything the intents do not
+/// cover falls through to Gemini through [AiCommandInterpreter] — the
+/// caller decides that; this file only names the intents and the
+/// snapshot ([brainDaySnapshot]) Gemini may read.
+library;
+
+import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
+
+/// What the brain needs for one day. [closingCashBalance] is the TRUE
+/// carried-forward balance — the Daily Cash summary's balance (the
+/// Total Sale history row's figure), corrections and movements folded
+/// in — NOT the model balance ([DayAccounting.closingCashBalance]),
+/// which carries opening 0 here and omits corrections/movements:
+/// passing it would show a wrong (even negative) pile. Null when the
+/// day has no balance to split yet (an empty morning).
+class BrainDayData {
+  final DateTime day;
+  final DashboardDayTotals totals;
+
+  /// True carried-forward closing cash balance, or null when unknown.
+  final double? closingCashBalance;
+
+  /// Every khata entry (the dashboard inputs' full list, tombstones
+  /// already filtered) — the debtor ranking reads this, never a
+  /// second fetch.
+  final List<KhataCashEntry> khata;
+
+  /// Customer id (and node key) -> display name, when the caller has
+  /// loaded them. Missing names fall back to the entry's quick name,
+  /// then to "Customer <id>" — the ranking never invents a name.
+  final Map<String, String> customerNames;
+
+  /// The saved pile the shopkeeper counted by hand for this day, or
+  /// null when they have not counted it. Stored on the day's closing
+  /// record ([DailyClosingModel.countedPile]); null is not zero — it
+  /// means "not counted", and no pile-gap flag is raised from it.
+  final double? countedPile;
+
+  const BrainDayData({
+    required this.day,
+    required this.totals,
+    required this.closingCashBalance,
+    required this.khata,
+    this.customerNames = const {},
+    this.countedPile,
+  });
+
+  BrainDayData copyWith({Map<String, String>? customerNames}) {
+    return BrainDayData(
+      day: day,
+      totals: totals,
+      closingCashBalance: closingCashBalance,
+      khata: khata,
+      customerNames: customerNames ?? this.customerNames,
+      countedPile: countedPile,
+    );
+  }
+}
+
+/// One figure on the dashboard, with its workings attached.
+class BrainFigure {
+  /// Stable id: sale, cashIn, onlineIn, cashOut, drawer, closing,
+  /// todayOut, savedOut, wasoolToday, wasoolOlder.
+  final String id;
+  final String label;
+
+  /// The amount, or null when it is not known yet (the drawer before
+  /// the closing count, the closing before any balance exists).
+  /// Renders as an em dash, never as 0.
+  final double? value;
+
+  /// The small line under the label, or null when the label stands
+  /// alone (the split card's legs and count-notes live here).
+  final String? sublabel;
+
+  /// True for the closing figure: it renders larger and green.
+  final bool highlight;
+
+  /// True when the figure is a problem (a negative pile): it renders
+  /// red so it cannot be mistaken for a healthy number.
+  final bool bad;
+
+  /// The "Why?" title and body, in plain words with the exact
+  /// arithmetic. Never a bare number.
+  final String whyTitle;
+  final String whyBody;
+
+  const BrainFigure({
+    required this.id,
+    required this.label,
+    required this.value,
+    this.sublabel,
+    this.highlight = false,
+    this.bad = false,
+    required this.whyTitle,
+    required this.whyBody,
+  });
+}
+
+/// One thing to check. Amber is "look at this"; red is "money is
+/// missing or the pile cannot fund the payouts".
+enum BrainFlagSeverity { amber, red }
+
+class BrainFlag {
+  final BrainFlagSeverity severity;
+  final String title;
+  final String detail;
+
+  const BrainFlag({
+    required this.severity,
+    required this.title,
+    required this.detail,
+  });
+}
+
+enum BrainAnswerKind {
+  summary,
+  debtors,
+  cashCheck,
+  wasool,
+  sale,
+  out,
+  pile,
+  closing,
+  gemini,
+  unknown,
+}
+
+class BrainAnswer {
+  final String text;
+  final BrainAnswerKind kind;
+
+  /// True when the answer came from Gemini, not the on-device intents.
+  final bool viaGemini;
+
+  const BrainAnswer({
+    required this.text,
+    required this.kind,
+    this.viaGemini = false,
+  });
+}
+
+/// One customer who still owes the shop, biggest first.
+class BrainDebtor {
+  final String name;
+  final double balance;
+
+  const BrainDebtor({required this.name, required this.balance});
+}
+
+/// The questions the on-device brain can answer. The Ask sheet shows
+/// these when it does not know a question.
+const String brainCapabilitiesText =
+    'I can answer these for now: how was today, who owes me the most, '
+    'is the cash right, how much wasool came back, what did we pay, '
+    'and how big is the pile.';
+
+String _rs(double v) => AppDateUtils.formatCurrency(v);
+String _n(double v) => AppDateUtils.formatAmount(v);
+
+/// The drawer (today's cash): the counted take on a closed day, null
+/// before the closing count. Never the expected take — an uncounted
+/// drawer is unknown, not zero.
+double? brainDrawer(BrainDayData d) {
+  final a = d.totals.accounting;
+  return a.hasClosing ? a.closingCash : null;
+}
+
+/// The pile (saved/previous cash): the true balance minus the drawer.
+/// On an unclosed day the drawer is the expected take (in minus
+/// today's out), so the pile still splits the balance. Null when the
+/// balance itself is unknown.
+double? brainPile(BrainDayData d) {
+  final balance = d.closingCashBalance;
+  if (balance == null) return null;
+  final a = d.totals.accounting;
+  final drawer = a.hasClosing
+      ? (a.closingCash ?? 0.0)
+      : a.effectiveCashIn - a.todayCashOut;
+  return balance - drawer;
+}
+
+/// The whole day in one paragraph, computed from the model. The
+/// wasool sentence appears only when wasool came back; the same-day
+/// clause only when same-day wasool exists; the closing clause only
+/// when the day is closed and the balance is known.
+String brainSummaryText(BrainDayData d) {
+  final a = d.totals.accounting;
+  final sale = a.totalSale;
+  final wasool = a.khataWasoolCash + a.khataWasoolOnline;
+  final sameDay = a.khataWasoolSameDayCash + a.khataWasoolSameDayOnline;
+  final out = a.cashOut;
+  final closing = d.closingCashBalance;
+  final hasActivity = sale != 0 ||
+      out != 0 ||
+      wasool != 0 ||
+      a.hasClosing ||
+      a.recordedBills != 0;
+  if (!hasActivity) {
+    return 'Nothing yet today — no sales, no payments, and no closing '
+        'counted. The day starts when the first bill is rung.';
+  }
+  final buf = StringBuffer();
+  buf.write(a.hasClosing
+      ? 'Today you sold ${_rs(sale)}.'
+      : 'Today so far you sold ${_rs(sale)}.');
+  if (wasool > 0) {
+    buf.write(' ${_rs(wasool)} of old credit came back');
+    if (sameDay > 0) {
+      buf.write(' — ${_rs(sameDay)} of it was the loan you gave today '
+          'and got back the same day');
+    }
+    buf.write('.');
+  }
+  buf.write(' You paid out ${_rs(out)}');
+  if (a.hasClosing && closing != null) {
+    buf.write(' and closed with ${_rs(closing)} in cash.');
+  } else {
+    buf.write(' so far. No closing counted yet — count the drawer at '
+        'the end of the day and I will check the cash.');
+  }
+  return buf.toString();
+}
+
+/// The nonzero legs of today's-cash out, in the order the day model
+/// lists them. Empty when nothing left the drawer today.
+String _todayOutLegs(DayAccounting a) {
+  final legs = <String>[];
+  if (a.todayVendorPayments > 0) {
+    legs.add('Vendors ${_n(a.todayVendorPayments)}');
+  }
+  if (a.todayKhataLoans > 0) {
+    legs.add('Loan ${_n(a.todayKhataLoans)}');
+  }
+  if (a.todayExpenses > 0) {
+    legs.add('Expenses ${_n(a.todayExpenses)}');
+  }
+  if (a.todayDepositOut > 0) {
+    legs.add('Deposit ${_n(a.todayDepositOut)}');
+  }
+  return legs.join(' + ');
+}
+
+/// "Today at a glance": the sale, the money in and out, the counted
+/// drawer, the closing — each with its workings. An "Online came in"
+/// row sits beside "Cash came in" so the glance is complete: the
+/// mockup's cash-only rows hid the online side behind another screen.
+List<BrainFigure> brainGlanceFigures(BrainDayData d) {
+  final a = d.totals.accounting;
+  final drawer = brainDrawer(d);
+  final pile = brainPile(d);
+  final closing = d.closingCashBalance;
+  final expectedDrawer =
+      a.effectiveCashIn - a.todayCashOut;
+  return [
+    BrainFigure(
+      id: 'sale',
+      label: 'Sale today',
+      value: a.totalSale,
+      whyTitle: 'Why is the sale ${_n(a.totalSale)}?',
+      whyBody: a.hasClosing
+          ? 'Bills ${_n(a.recordedBills)} (cash ${_n(a.cashBills)} + '
+              'online ${_n(a.onlineBills)} + udhaar '
+              '${_n(a.udhaarBills)}) + unbilled cash '
+              '${_n(a.extraCashSales)} + unbilled online '
+              '${_n(a.extraOnlineSales)} = ${_n(a.totalSale)}.'
+          : 'No closing counted yet, so the sale is the recorded '
+              'bills only: ${_n(a.recordedBills)}.',
+    ),
+    BrainFigure(
+      id: 'cashIn',
+      label: 'Cash came in',
+      value: a.effectiveCashIn,
+      whyTitle: 'Why did ${_n(a.effectiveCashIn)} come in?',
+      whyBody: a.hasClosing
+          ? 'Bills ${_n(a.cashBills)} + unbilled '
+              '${_n(a.extraCashSales)} + wasool older '
+              '${_n(a.khataWasoolOlderCash)} = '
+              '${_n(a.effectiveCashIn)}.'
+              '${a.khataWasoolSameDayCash > 0 ? ' The same-day wasool '
+                  '${_n(a.khataWasoolSameDayCash)} is already inside '
+                  'the unbilled figure, so it is not listed again.' : ''}'
+          : 'Bills ${_n(a.cashBills)} + wasool '
+              '${_n(a.khataWasoolCash)} = ${_n(a.effectiveCashIn)}. '
+              'No closing yet, so there is no unbilled figure.',
+    ),
+    BrainFigure(
+      id: 'onlineIn',
+      label: 'Online came in',
+      value: a.effectiveOnlineIn,
+      whyTitle: 'Why did ${_n(a.effectiveOnlineIn)} come in online?',
+      whyBody: a.hasClosing
+          ? 'Bills ${_n(a.onlineBills)} + unbilled '
+              '${_n(a.extraOnlineSales)} + wasool older '
+              '${_n(a.khataWasoolOlderOnline)} = '
+              '${_n(a.effectiveOnlineIn)}.'
+              '${a.khataWasoolSameDayOnline > 0 ? ' The same-day '
+                  'wasool ${_n(a.khataWasoolSameDayOnline)} is already '
+                  'inside the unbilled figure, so it is not listed '
+                  'again.' : ''}'
+          : 'Bills ${_n(a.onlineBills)} + wasool '
+              '${_n(a.khataWasoolOnline)} = '
+              '${_n(a.effectiveOnlineIn)}. No closing yet, so there '
+              'is no unbilled figure.',
+    ),
+    BrainFigure(
+      id: 'cashOut',
+      label: 'Cash went out',
+      value: a.cashOut,
+      whyTitle: 'Why did ${_n(a.cashOut)} go out?',
+      whyBody: 'Today\'s cash ${_n(a.todayCashOut)} + saved cash '
+          '${_n(a.savedCashOut)} = ${_n(a.cashOut)}.',
+    ),
+    BrainFigure(
+      id: 'drawer',
+      label: 'Cash counted in drawer',
+      value: drawer,
+      whyTitle: 'Where is the drawer figure from?',
+      whyBody: drawer != null
+          ? 'You counted ${_rs(drawer)} in the drawer at closing.'
+          : 'Not counted yet. Count the drawer at the end of the day '
+              'and the closing appears here.',
+    ),
+    BrainFigure(
+      id: 'closing',
+      label: 'Closing cash',
+      value: closing,
+      highlight: true,
+      bad: closing != null && closing < 0,
+      whyTitle: 'Why is the closing '
+          '${closing == null ? 'not known yet' : _n(closing)}?',
+      whyBody: closing == null
+          ? 'No closing counted yet, so there is no closing balance '
+              'to show.'
+          : drawer != null && pile != null
+              ? 'Drawer ${_n(drawer)} + pile ${_n(pile)} = '
+                  '${_n(closing)}.'
+              : 'Drawer (expected) ${_n(expectedDrawer)} + pile '
+                  '${_n(pile ?? 0)} = ${_n(closing)}. The closing is '
+                  'final once you count the drawer.',
+    ),
+  ];
+}
+
+/// "Today's cash vs saved cash": the split the shopkeeper asked for
+/// everywhere, with the wasool split beside it. Wasool combines both
+/// channels (cash + online) — on a cash-only day that is exactly the
+/// cash figure; when online wasool exists the why breaks it out.
+List<BrainFigure> brainSplitFigures(BrainDayData d) {
+  final a = d.totals.accounting;
+  final wasoolToday =
+      a.khataWasoolSameDayCash + a.khataWasoolSameDayOnline;
+  final wasoolOlder =
+      a.khataWasoolOlderCash + a.khataWasoolOlderOnline;
+  final todayLegs = _todayOutLegs(a);
+  return [
+    BrainFigure(
+      id: 'todayOut',
+      label: 'Paid from today\'s cash',
+      value: a.todayCashOut,
+      sublabel: todayLegs.isEmpty
+          ? 'Nothing paid from today\'s cash yet.'
+          : todayLegs,
+      whyTitle: 'Why does today\'s cash count in the sale?',
+      whyBody: todayLegs.isEmpty
+          ? 'Nothing left today\'s drawer yet.'
+          : '$todayLegs = ${_n(a.todayCashOut)}. This money left '
+              'today\'s drawer, so the sale counts it back in — the '
+              'counted cash had to come from sales. Deposits from '
+              'today\'s cash count here too, because the money left '
+              'the drawer today, just like a vendor payment.',
+    ),
+    BrainFigure(
+      id: 'savedOut',
+      label: 'Paid from saved cash',
+      value: a.savedCashOut,
+      sublabel: 'From the saved pile — never in today\'s sale',
+      whyTitle: 'Why doesn\'t saved cash change the sale?',
+      whyBody: 'Saved-cash payouts come from the pile, not today\'s '
+          'drawer, so they never enter the unbilled figure. '
+          '${_n(a.savedCashOut)} went out of the pile today.',
+    ),
+    BrainFigure(
+      id: 'wasoolToday',
+      label: 'Wasool — today',
+      value: wasoolToday,
+      sublabel: 'Loan repaid today — counts in the sale',
+      whyTitle: 'Why does today\'s wasool count in the sale?',
+      whyBody: 'Wasool for credit given today stays inside the sale: '
+          'the counted cash holds it, and only the older wasool is '
+          'taken out. ${_n(wasoolToday)} today'
+          '${a.khataWasoolSameDayOnline > 0 ? ' (cash '
+              '${_n(a.khataWasoolSameDayCash)} + online '
+              '${_n(a.khataWasoolSameDayOnline)})' : ''}.',
+    ),
+    BrainFigure(
+      id: 'wasoolOlder',
+      label: 'Wasool — older',
+      value: wasoolOlder,
+      sublabel: 'Old credit — not in today\'s sale',
+      whyTitle: 'Why doesn\'t older wasool count in the sale?',
+      whyBody: 'Wasool for older credit is old debt coming back, not '
+          'a new sale: it is taken out of the unbilled figure. '
+          '${_n(wasoolOlder)} older'
+          '${a.khataWasoolOlderOnline > 0 ? ' (cash '
+              '${_n(a.khataWasoolOlderCash)} + online '
+              '${_n(a.khataWasoolOlderOnline)})' : ''}.',
+    ),
+  ];
+}
+
+/// The proactive flags, worst first. Every flag cites its exact
+/// figures; a flag the model cannot prove is never raised — in
+/// particular the pile-gap flag needs a counted pile, and the
+/// shortage flags need a closing count.
+List<BrainFlag> brainFlags(BrainDayData d) {
+  final a = d.totals.accounting;
+  final flags = <BrainFlag>[];
+  if (a.hasClosing && a.cashShortage > 0) {
+    flags.add(BrainFlag(
+      severity: BrainFlagSeverity.red,
+      title: 'Cash is short by ${_rs(a.cashShortage)}',
+      detail: 'After today\'s payouts, the recorded bills and older '
+          'wasool leave ${_rs(a.expectedTillCash)} that should be in '
+          'the drawer, but you counted ${_rs(a.closingCash ?? 0)}. '
+          '${_rs(a.cashShortage)} is missing — check the drawer '
+          'before you close the day.',
+    ));
+  }
+  if (a.hasClosing && a.onlineShortage > 0) {
+    flags.add(BrainFlag(
+      severity: BrainFlagSeverity.red,
+      title: 'Online is short by ${_rs(a.onlineShortage)}',
+      detail: 'The online bills and older wasool leave '
+          '${_rs(a.expectedTillOnline)} that should have come in, but '
+          'the counted online is ${_rs(a.closingOnline ?? 0)}. '
+          '${_rs(a.onlineShortage)} is missing.',
+    ));
+  }
+  final pile = brainPile(d);
+  if (pile != null && pile < 0) {
+    flags.add(BrainFlag(
+      severity: BrainFlagSeverity.red,
+      title: 'The saved pile is short by ${_rs(-pile)}',
+      detail: 'Saved-cash payouts of ${_rs(a.savedCashOut)} went out, '
+          'but the pile cannot fund that much — it is ${_rs(-pile)} '
+          'short. Check the saved-cash payouts.',
+    ));
+  }
+  if (d.countedPile != null &&
+      pile != null &&
+      (d.countedPile! - pile).abs() > 0.005) {
+    final diff = d.countedPile! - pile;
+    flags.add(BrainFlag(
+      severity: BrainFlagSeverity.amber,
+      title: 'The saved pile does not match your count',
+      detail: 'The app says ${_rs(pile)}, but you counted '
+          '${_rs(d.countedPile!)}. That is ${_rs(diff.abs())} '
+          '${diff > 0 ? 'extra' : 'less'} in hand. It is not in the '
+          'sale.',
+    ));
+  }
+  return flags;
+}
+
+/// The cash-check strip: drawer + pile = closing, in one line. Null
+/// when the day has no closing to check.
+String? brainCashCheckText(BrainDayData d) {
+  if (!d.totals.accounting.hasClosing) return null;
+  final drawer = brainDrawer(d);
+  final pile = brainPile(d);
+  final closing = d.closingCashBalance;
+  if (drawer == null || pile == null || closing == null) return null;
+  return 'Cash check: drawer ${_n(drawer)} + pile ${_n(pile)} = '
+      'closing ${_n(closing)}.';
+}
+
+/// True when the cash check passes: a closing exists and nothing is
+/// short. The strip stays green only then.
+bool brainCashCheckOk(BrainDayData d) {
+  final a = d.totals.accounting;
+  return a.hasClosing && a.cashShortage <= 0 && a.onlineShortage <= 0;
+}
+
+/// The pile-match confirmation, when the shopkeeper counted the pile
+/// and it agrees with the app. Null when there is no counted pile
+/// (the dashboard shows the "count the pile" prompt instead) or when
+/// it disagrees (the mismatch is a flag, not a confirmation).
+String? brainPileMatchText(BrainDayData d) {
+  final pile = brainPile(d);
+  if (d.countedPile == null || pile == null) return null;
+  if ((d.countedPile! - pile).abs() > 0.005) return null;
+  return 'Pile check: you counted ${_rs(d.countedPile!)}, the app '
+      'says ${_rs(pile)} — they match.';
+}
+
+/// The customers who owe the most, biggest first. Groups the ledger
+/// by customer (id + quick name, so a name-only quick ledger never
+/// merges into another customer's), LOAN adds, PAYMENT subtracts —
+/// the same ledger semantics as [khataBalanceFromEntries]. Only
+/// positive balances rank: a customer who overpaid is not a debtor.
+List<BrainDebtor> brainTopDebtors(BrainDayData d, {int count = 3}) {
+  final byKey = <String, double>{};
+  final quickNames = <String, String>{};
+  for (final e in d.khata) {
+    final key = '${e.customerId}::${e.quickName.trim().toLowerCase()}';
+    byKey[key] =
+        (byKey[key] ?? 0) + (e.isPayment ? -e.amount : e.amount);
+    if (e.quickName.trim().isNotEmpty) {
+      quickNames[key] = e.quickName.trim();
+    }
+  }
+  final out = <BrainDebtor>[];
+  for (final entry in byKey.entries) {
+    if (entry.value <= 0) continue;
+    final id = entry.key.split('::').first;
+    final name = d.customerNames[id] ??
+        quickNames[entry.key] ??
+        'Customer $id';
+    out.add(BrainDebtor(name: name, balance: entry.value));
+  }
+  out.sort((x, y) => y.balance.compareTo(x.balance));
+  return out.take(count).toList();
+}
+
+/// Everything customers still owe, across all debtors.
+double brainTotalUdhaar(BrainDayData d) {
+  final byKey = <String, double>{};
+  for (final e in d.khata) {
+    final key = '${e.customerId}::${e.quickName.trim().toLowerCase()}';
+    byKey[key] =
+        (byKey[key] ?? 0) + (e.isPayment ? -e.amount : e.amount);
+  }
+  var total = 0.0;
+  for (final v in byKey.values) {
+    if (v > 0) total += v;
+  }
+  return total;
+}
+
+/// The compact day snapshot Gemini may read when the on-device
+/// intents do not cover a question. Figures only — no raw ledger,
+/// no customer list beyond the top debtors.
+String brainDaySnapshot(BrainDayData d) {
+  final a = d.totals.accounting;
+  final top = brainTopDebtors(d, count: 5);
+  final buf = StringBuffer()
+    ..writeln('Today\'s figures (Rs.):')
+    ..writeln('Total sale ${_n(a.totalSale)} (bills ${_n(a.recordedBills)}, '
+        'unbilled cash ${_n(a.extraCashSales)}, unbilled online '
+        '${_n(a.extraOnlineSales)})')
+    ..writeln('Cash in ${_n(a.effectiveCashIn)}, online in '
+        '${_n(a.effectiveOnlineIn)}, cash out ${_n(a.cashOut)} '
+        '(today\'s cash ${_n(a.todayCashOut)}, saved cash '
+        '${_n(a.savedCashOut)})')
+    ..writeln('Wasool cash ${_n(a.khataWasoolCash)} (today '
+        '${_n(a.khataWasoolSameDayCash)}, older '
+        '${_n(a.khataWasoolOlderCash)}), wasool online '
+        '${_n(a.khataWasoolOnline)}')
+    ..writeln('Drawer counted '
+        '${brainDrawer(d) == null ? 'not counted yet' : _n(brainDrawer(d)!)}'
+        ', pile ${brainPile(d) == null ? 'unknown' : _n(brainPile(d)!)}'
+        ', closing '
+        '${d.closingCashBalance == null ? 'unknown' : _n(d.closingCashBalance!)}')
+    ..writeln('Cash shortage ${_n(a.cashShortage)}, online shortage '
+        '${_n(a.onlineShortage)}')
+    ..writeln('Closing recorded: ${a.hasClosing}')
+    ..writeln('Customers owe in total ${_n(brainTotalUdhaar(d))}. '
+        'Biggest debtors: ${top.isEmpty ? 'none' : top.map((e) => '${e.name} ${_n(e.balance)}').join(', ')}.');
+  return buf.toString();
+}
+
+// --- Ask: on-device intents ------------------------------------------
+
+const _cashCheckWords = {
+  'cash right',
+  'cash theek',
+  'cash sahi',
+  'cash check',
+  'is the cash',
+  'tally',
+  'hisab',
+};
+
+const _debtorsWords = {
+  'who owes',
+  'owes me',
+  'owes',
+  'sab se zyada',
+  'zyada udhaar',
+  'kitna udhaar',
+  'kis ka udhaar',
+  'udhaar',
+};
+
+const _wasoolWords = {
+  'wasool',
+  'wasooli',
+  'jama',
+  'recovered',
+  'wapas aaya',
+  'collection',
+};
+
+const _pileWords = {
+  'pile',
+  'saved cash',
+  'bacha hua',
+  'bacha',
+};
+
+const _saleWords = {
+  'sale',
+  'bikri',
+  'kitni sale',
+  'how much did we sell',
+  'sold',
+};
+
+const _outWords = {
+  'paid out',
+  'kharcha',
+  'kitna kharcha',
+  'payments',
+  'kitna diya',
+  'did we pay',
+};
+
+const _summaryWords = {
+  'how was today',
+  'aaj',
+  'today',
+  'kaisa',
+  'summary',
+  'din kaisa',
+  'how was',
+  'kya haal',
+};
+
+String _normQuestion(String q) => q
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^a-z0-9 ]'), ' ')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
+bool _hasAny(String q, Set<String> words) =>
+    words.any((w) => q.contains(w));
+
+/// True when the question is about who owes the shop — the caller
+/// loads customer names before answering, so the debtor names resolve.
+bool brainLooksLikeDebtorsQuestion(String question) =>
+    _hasAny(_normQuestion(question), _debtorsWords);
+
+BrainAnswer _cashCheckAnswer(BrainDayData d) {
+  final a = d.totals.accounting;
+  if (!a.hasClosing) {
+    return const BrainAnswer(
+      text: 'No closing counted yet, so I can\'t check the cash — count '
+          'the drawer at the end of the day and I will check it then.',
+      kind: BrainAnswerKind.cashCheck,
+    );
+  }
+  final flags = brainFlags(d);
+  if (flags.isNotEmpty) {
+    final first = flags.first;
+    return BrainAnswer(
+      text: 'No — ${first.title}. ${first.detail}',
+      kind: BrainAnswerKind.cashCheck,
+    );
+  }
+  final drawer = brainDrawer(d);
+  final pile = brainPile(d);
+  final closing = d.closingCashBalance;
+  if (drawer == null || pile == null || closing == null) {
+    return const BrainAnswer(
+      text: 'The closing counted online only, so I can\'t check the '
+          'cash drawer — count the drawer and I will check it.',
+      kind: BrainAnswerKind.cashCheck,
+    );
+  }
+  return BrainAnswer(
+    text: 'Yes — the cash adds up. You counted ${_rs(drawer)} in the '
+        'drawer, and drawer ${_n(drawer)} + pile ${_n(pile)} = '
+        'closing ${_n(closing)}.',
+    kind: BrainAnswerKind.cashCheck,
+  );
+}
+
+BrainAnswer _debtorsAnswer(BrainDayData d) {
+  final top = brainTopDebtors(d, count: 3);
+  if (top.isEmpty) {
+    return const BrainAnswer(
+      text: 'Nobody owes anything right now — every khata is clear.',
+      kind: BrainAnswerKind.debtors,
+    );
+  }
+  final buf = StringBuffer(
+      'The most is ${top.first.name} — ${_rs(top.first.balance)} still '
+      'to pay.');
+  if (top.length > 1) {
+    buf.write(' Then ${top.sublist(1).map((e) => '${e.name} '
+        '${_rs(e.balance)}').join(', ')}.');
+  }
+  buf.write(' In total, customers owe ${_rs(brainTotalUdhaar(d))}.');
+  return BrainAnswer(text: buf.toString(), kind: BrainAnswerKind.debtors);
+}
+
+/// Answer [question] from the live day data, on-device. Returns
+/// [BrainAnswerKind.unknown] when no intent covers it — the caller
+/// then tries Gemini (when a key is saved) and otherwise shows
+/// [brainCapabilitiesText]. Never writes, never moves money.
+BrainAnswer brainAnswerQuestion(String question, BrainDayData d) {
+  final a = d.totals.accounting;
+  final q = _normQuestion(question);
+  if (q.isEmpty) {
+    return const BrainAnswer(
+      text: brainCapabilitiesText,
+      kind: BrainAnswerKind.unknown,
+    );
+  }
+  if (_hasAny(q, _cashCheckWords) || q == 'cash') {
+    return _cashCheckAnswer(d);
+  }
+  if (_hasAny(q, _debtorsWords)) return _debtorsAnswer(d);
+  if (_hasAny(q, _wasoolWords)) {
+    final total = a.khataWasoolCash + a.khataWasoolOnline;
+    final sameDay = a.khataWasoolSameDayCash + a.khataWasoolSameDayOnline;
+    final older = a.khataWasoolOlderCash + a.khataWasoolOlderOnline;
+    return BrainAnswer(
+      text: '${_rs(total)} of old credit came back today — ${_rs(sameDay)} '
+          'for credit given today, which counts in the sale, and '
+          '${_rs(older)} for older credit, which does not.',
+      kind: BrainAnswerKind.wasool,
+    );
+  }
+  if (_hasAny(q, _pileWords)) {
+    final pile = brainPile(d);
+    if (pile == null) {
+      return const BrainAnswer(
+        text: 'No closing counted yet, so there is no pile to show.',
+        kind: BrainAnswerKind.pile,
+      );
+    }
+    final buf = StringBuffer('The saved pile is ${_rs(pile)} — closing '
+        '${_rs(d.closingCashBalance!)} minus the drawer '
+        '${_rs(brainDrawer(d) ?? a.effectiveCashIn - a.todayCashOut)}.');
+    if (d.countedPile != null) {
+      buf.write(' You counted ${_rs(d.countedPile!)}.');
+    }
+    return BrainAnswer(text: buf.toString(), kind: BrainAnswerKind.pile);
+  }
+  if (_hasAny(q, _saleWords)) {
+    return BrainAnswer(
+      text: 'Today\'s sale is ${_rs(a.totalSale)}: bills '
+          '${_rs(a.recordedBills)} + unbilled cash '
+          '${_rs(a.extraCashSales)} + unbilled online '
+          '${_rs(a.extraOnlineSales)}.',
+      kind: BrainAnswerKind.sale,
+    );
+  }
+  if (_hasAny(q, _outWords)) {
+    return BrainAnswer(
+      text: 'You paid out ${_rs(a.cashOut)} in cash today — '
+          '${_rs(a.todayCashOut)} from today\'s cash and '
+          '${_rs(a.savedCashOut)} from saved cash.',
+      kind: BrainAnswerKind.out,
+    );
+  }
+  if (q.contains('closing')) {
+    final closing = d.closingCashBalance;
+    if (closing == null) {
+      return const BrainAnswer(
+        text: 'No closing counted yet.',
+        kind: BrainAnswerKind.closing,
+      );
+    }
+    return BrainAnswer(
+      text: 'Closing cash is ${_rs(closing)}: drawer '
+          '${_rs(brainDrawer(d) ?? a.effectiveCashIn - a.todayCashOut)} '
+          '+ pile ${_rs(brainPile(d) ?? 0)}.',
+      kind: BrainAnswerKind.closing,
+    );
+  }
+  if (_hasAny(q, _summaryWords)) {
+    return BrainAnswer(
+      text: brainSummaryText(d),
+      kind: BrainAnswerKind.summary,
+    );
+  }
+  return const BrainAnswer(
+    text: brainCapabilitiesText,
+    kind: BrainAnswerKind.unknown,
+  );
+}

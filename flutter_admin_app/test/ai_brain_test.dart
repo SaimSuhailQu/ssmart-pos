@@ -1,0 +1,614 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
+import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
+import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/daily_closing.dart';
+import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
+import 'package:ssmart_pos_admin/models/sale.dart';
+import 'package:ssmart_pos_admin/models/vendor.dart';
+
+final _dec7 = DateTime(2026, 12, 7);
+
+Sale _sale({
+  required double total,
+  required String paymentMethod,
+  String timestamp = '2026-12-07T10:00:00',
+}) {
+  return Sale(
+    id: '1765000000000',
+    subtotal: total,
+    tax: 0,
+    discount: 0,
+    total: total,
+    paymentMethod: paymentMethod,
+    amountTendered: total,
+    changeGiven: 0,
+    timestamp: timestamp,
+  );
+}
+
+PurchaseOrderModel _po({
+  required List<Map<String, dynamic>> payments,
+}) {
+  return PurchaseOrderModel(
+    id: 18,
+    vendorId: 34,
+    vendorName: 'Test Vendor',
+    contactPerson: '',
+    phone: '',
+    email: '',
+    notes: '',
+    status: 'open',
+    totalCost: 10000,
+    paidAmount: 0,
+    paymentStatus: 'unpaid',
+    timestamp: '2026-12-07T09:00:00',
+    items: const [],
+    payments: payments,
+    orderEntries: const [],
+  );
+}
+
+KhataCashEntry _khata({
+  required String customerId,
+  required String type,
+  required double amount,
+  String key = 'k1',
+  String quickName = '',
+  String timestamp = '2026-12-07T12:00:00',
+}) {
+  return KhataCashEntry(
+    customerId: customerId,
+    key: key,
+    type: type,
+    amount: amount,
+    paymentMethod: 'Cash',
+    timestamp: timestamp,
+    quickName: quickName,
+  );
+}
+
+/// The Dec 7 day through the real day model — the same figures the
+/// v2.7.97/99 tests pin (cash_source_test.dart): cash bills 300,
+/// udhaar bills 4,250, wasool 9,820 = same-day 6,000 (the loan
+/// repayment) + older 3,820, vendor payments 4,450 (today) + 2,000
+/// (saved), the 6,000 loan in today's cash, closing count 12,320
+/// cash / 2,130 online, the 3,000 today's-cash deposit (the 6,390
+/// deposit is correction-paired and excluded).
+DashboardDayTotals _dec7Totals() {
+  return dashboardDayTotals(
+    day: _dec7,
+    sales: [
+      _sale(total: 300, paymentMethod: 'Cash'),
+      _sale(total: 4250, paymentMethod: 'Khata (Udhaar)'),
+    ],
+    expenses: const [],
+    orders: [
+      _po(payments: [
+        {
+          'amount': 4450,
+          'payment_method': 'Cash',
+          'timestamp': '2026-12-07T11:00:00',
+        },
+        {
+          'amount': 2000,
+          'payment_method': 'Cash (Previous Day)',
+          'timestamp': '2026-12-07T19:55:00',
+        },
+      ]),
+    ],
+    khata: [
+      _khata(customerId: '1', type: 'PAYMENT', amount: 6000, key: 'w1'),
+      _khata(customerId: '1', type: 'PAYMENT', amount: 3820, key: 'w2'),
+      _khata(customerId: '1', type: 'LOAN', amount: 6000, key: 'l1'),
+    ],
+    closings: [
+      DailyClosingModel(
+        id: 'c1',
+        date: '2026-12-07',
+        total: 14450,
+        cashAmount: 12320,
+        onlineAmount: 2130,
+        timestamp: '2026-12-07T21:00:00',
+      ),
+    ],
+    movements: [
+      CashMovement(
+        id: 'm1',
+        kind: CashMovementKind.deposit,
+        sourcePool: 'cash',
+        amount: 3000,
+        note: 'test',
+        timestamp: '2026-12-07T12:00:00',
+        cashSource: 'today',
+      ),
+      CashMovement(
+        id: 'm2',
+        kind: CashMovementKind.deposit,
+        sourcePool: 'cash',
+        amount: 6390,
+        note: 'test',
+        timestamp: '2026-12-07T12:00:00',
+        cashSource: 'today',
+      ),
+      CashMovement(
+        id: 'm3',
+        kind: CashMovementKind.ownerDraw,
+        sourcePool: 'cash',
+        amount: 200,
+        note: 'test',
+        timestamp: '2026-12-07T12:00:00',
+        cashSource: 'saved',
+      ),
+    ],
+    adjustments: [
+      DailyCashAdjustment(
+        id: 'a1',
+        amount: 6390,
+        reason: 'Re-baseline',
+        timestamp: '2026-12-07T15:00:00',
+      ),
+      DailyCashAdjustment(
+        id: 'a2',
+        amount: -4,
+        reason: 'Correction',
+        timestamp: '2026-12-07T16:00:00',
+      ),
+    ],
+  );
+}
+
+BrainDayData _dec7Brain({
+  double? countedPile,
+  List<KhataCashEntry>? khata,
+  Map<String, String> customerNames = const {},
+}) {
+  final totals = _dec7Totals();
+  // The brain does not move the model: pin the figures it reads.
+  expect(totals.totalSale, 28330);
+  expect(totals.accounting.effectiveCashIn, 25770);
+  expect(totals.accounting.cashOut, 15450);
+  return BrainDayData(
+    day: _dec7,
+    totals: totals,
+    // The true carried-forward balance for Dec 7 (the history row's
+    // figure): closing 16,810, drawer 12,320, pile 4,490.
+    closingCashBalance: 16810,
+    khata: khata ??
+        [
+          _khata(customerId: '1', type: 'PAYMENT', amount: 6000, key: 'w1'),
+          _khata(customerId: '1', type: 'PAYMENT', amount: 3820, key: 'w2'),
+          _khata(customerId: '1', type: 'LOAN', amount: 6000, key: 'l1'),
+        ],
+    customerNames: customerNames,
+    countedPile: countedPile,
+  );
+}
+
+void main() {
+  group('brain summary — Dec 7 (v2.7.99 model, not the mockup text)', () {
+    test('the whole day in one paragraph, from the live model', () {
+      expect(
+        brainSummaryText(_dec7Brain()),
+        'Today you sold Rs. 28,330. Rs. 9,820 of old credit came back — '
+        'Rs. 6,000 of it was the loan you gave today and got back the '
+        'same day. You paid out Rs. 15,450 and closed with Rs. 16,810 '
+        'in cash.',
+      );
+    });
+
+    test('no wasool, no same-day clause', () {
+      final totals = dashboardDayTotals(
+        day: _dec7,
+        sales: [_sale(total: 1000, paymentMethod: 'Cash')],
+        expenses: const [],
+        orders: const [],
+        khata: const [],
+        closings: [
+          DailyClosingModel(
+            id: 'c1',
+            date: '2026-12-07',
+            total: 1000,
+            cashAmount: 1000,
+            onlineAmount: 0,
+            timestamp: '2026-12-07T21:00:00',
+          ),
+        ],
+      );
+      final brain = BrainDayData(
+        day: _dec7,
+        totals: totals,
+        closingCashBalance: 1000,
+        khata: const [],
+      );
+      expect(
+        brainSummaryText(brain),
+        'Today you sold Rs. 1,000. You paid out Rs. 0 and closed with '
+        'Rs. 1,000 in cash.',
+      );
+    });
+
+    test('an empty morning says nothing happened yet', () {
+      final totals = dashboardDayTotals(
+        day: _dec7,
+        sales: const [],
+        expenses: const [],
+        orders: const [],
+        khata: const [],
+        closings: const [],
+      );
+      final brain = BrainDayData(
+        day: _dec7,
+        totals: totals,
+        closingCashBalance: null,
+        khata: const [],
+      );
+      expect(
+        brainSummaryText(brain),
+        'Nothing yet today — no sales, no payments, and no closing '
+        'counted. The day starts when the first bill is rung.',
+      );
+    });
+  });
+
+  group('brain glance figures — Dec 7', () {
+    test('every row with its workings', () {
+      final figures = brainGlanceFigures(_dec7Brain());
+      BrainFigure byId(String id) =>
+          figures.firstWhere((f) => f.id == id);
+
+      expect(byId('sale').value, 28330);
+      expect(
+        byId('sale').whyBody,
+        'Bills 4,550 (cash 300 + online 0 + udhaar 4,250) + unbilled '
+        'cash 21,650 + unbilled online 2,130 = 28,330.',
+      );
+      // The mockup's 22,770 was the pre-v2.7.97 basis; the live
+      // model reads 25,770 (the 3,000 deposit counts in the sale).
+      expect(byId('cashIn').value, 25770);
+      expect(
+        byId('cashIn').whyBody,
+        'Bills 300 + unbilled 21,650 + wasool older 3,820 = 25,770. '
+        'The same-day wasool 6,000 is already inside the unbilled '
+        'figure, so it is not listed again.',
+      );
+      expect(byId('onlineIn').value, 2130);
+      expect(byId('cashOut').value, 15450);
+      expect(byId('drawer').value, 12320);
+      expect(byId('closing').value, 16810);
+      expect(byId('closing').highlight, isTrue);
+      expect(
+        byId('closing').whyBody,
+        'Drawer 12,320 + pile 4,490 = 16,810.',
+      );
+    });
+
+    test('an uncounted drawer is a dash, never zero', () {
+      final totals = dashboardDayTotals(
+        day: _dec7,
+        sales: [_sale(total: 1000, paymentMethod: 'Cash')],
+        expenses: const [],
+        orders: const [],
+        khata: const [],
+        closings: const [],
+      );
+      final brain = BrainDayData(
+        day: _dec7,
+        totals: totals,
+        closingCashBalance: 1000,
+        khata: const [],
+      );
+      final figures = brainGlanceFigures(brain);
+      final drawer =
+          figures.firstWhere((f) => f.id == 'drawer');
+      expect(drawer.value, isNull);
+      expect(drawer.whyBody, contains('Not counted yet'));
+    });
+  });
+
+  group('brain split figures — Dec 7', () {
+    test('today/saved out and the wasool split', () {
+      final figures = brainSplitFigures(_dec7Brain());
+      BrainFigure byId(String id) =>
+          figures.firstWhere((f) => f.id == id);
+
+      // The mockup's 10,450 was the pre-v2.7.97 basis; the live
+      // model reads 13,450 (the 3,000 deposit is operating out).
+      expect(byId('todayOut').value, 13450);
+      expect(
+        byId('todayOut').sublabel,
+        'Vendors 4,450 + Loan 6,000 + Deposit 3,000',
+      );
+      expect(byId('savedOut').value, 2000);
+      expect(byId('wasoolToday').value, 6000);
+      expect(
+        byId('wasoolToday').sublabel,
+        'Loan repaid today — counts in the sale',
+      );
+      expect(byId('wasoolOlder').value, 3820);
+      expect(
+        byId('wasoolOlder').sublabel,
+        'Old credit — not in today\'s sale',
+      );
+    });
+  });
+
+  group('brain flags and cash check — Dec 7', () {
+    test('a clean day has no flags and the check adds up', () {
+      final brain = _dec7Brain();
+      expect(brainFlags(brain), isEmpty);
+      expect(
+        brainCashCheckText(brain),
+        'Cash check: drawer 12,320 + pile 4,490 = closing 16,810.',
+      );
+      expect(brainCashCheckOk(brain), isTrue);
+      expect(brainPile(brain), 4490);
+      expect(brainPileMatchText(brain), isNull);
+    });
+
+    test('a counted pile of 6,000 flags the 1,510 gap', () {
+      final brain = _dec7Brain(countedPile: 6000);
+      final flags = brainFlags(brain);
+      expect(flags, hasLength(1));
+      expect(flags.first.severity, BrainFlagSeverity.amber);
+      expect(flags.first.title, 'The saved pile does not match your count');
+      expect(
+        flags.first.detail,
+        'The app says Rs. 4,490, but you counted Rs. 6,000. That is '
+        'Rs. 1,510 extra in hand. It is not in the sale.',
+      );
+      expect(brainPileMatchText(brain), isNull);
+    });
+
+    test('a counted pile that matches confirms instead of flagging', () {
+      final brain = _dec7Brain(countedPile: 4490);
+      expect(brainFlags(brain), isEmpty);
+      expect(
+        brainPileMatchText(brain),
+        'Pile check: you counted Rs. 4,490, the app says Rs. 4,490 — '
+        'they match.',
+      );
+    });
+
+    test('a counted pile lower than the app flags the shortfall', () {
+      final brain = _dec7Brain(countedPile: 4000);
+      final flags = brainFlags(brain);
+      expect(flags, hasLength(1));
+      expect(flags.first.detail, contains('Rs. 490 less in hand'));
+    });
+
+    test('a counted take below the recorded inflow is a red shortage', () {
+      final accounting = DayAccounting.fromParts(
+        day: _dec7,
+        cashBills: 5000,
+        onlineBills: 0,
+        udhaarBills: 0,
+        khataWasoolCash: 0,
+        khataWasoolOnline: 0,
+        todayCashOut: 1000,
+        savedCashOut: 0,
+        onlineOut: 0,
+        closingCash: 3000,
+        closingOnline: 0,
+        openingCash: 0,
+      );
+      final brain = BrainDayData(
+        day: _dec7,
+        totals: DashboardDayTotals(
+          accounting: accounting,
+          expensesTotal: 0,
+          vendorPaymentsTotal: 0,
+          usedClosingRecord: true,
+        ),
+        closingCashBalance: 4000,
+        khata: const [],
+      );
+      expect(accounting.cashShortage, 1000);
+      final flags = brainFlags(brain);
+      expect(flags, hasLength(1));
+      expect(flags.first.severity, BrainFlagSeverity.red);
+      expect(flags.first.title, 'Cash is short by Rs. 1,000');
+      expect(brainCashCheckOk(brain), isFalse);
+    });
+
+    test('a pile driven negative by saved payouts is a red flag', () {
+      final accounting = DayAccounting.fromParts(
+        day: _dec7,
+        cashBills: 1000,
+        onlineBills: 0,
+        udhaarBills: 0,
+        khataWasoolCash: 0,
+        khataWasoolOnline: 0,
+        todayCashOut: 0,
+        savedCashOut: 20000,
+        onlineOut: 0,
+        closingCash: 1000,
+        closingOnline: 0,
+        openingCash: 0,
+      );
+      final brain = BrainDayData(
+        day: _dec7,
+        totals: DashboardDayTotals(
+          accounting: accounting,
+          expensesTotal: 0,
+          vendorPaymentsTotal: 0,
+          usedClosingRecord: true,
+        ),
+        closingCashBalance: -19000,
+        khata: const [],
+      );
+      expect(brainPile(brain), -20000);
+      final flags = brainFlags(brain);
+      expect(flags, hasLength(1));
+      expect(flags.first.severity, BrainFlagSeverity.red);
+      expect(
+        flags.first.title,
+        'The saved pile is short by Rs. 20,000',
+      );
+    });
+  });
+
+  group('brain Ask — on-device intents', () {
+    final debtorsKhata = [
+      _khata(customerId: '7', type: 'LOAN', amount: 20100, key: 'd1'),
+      _khata(customerId: '8', type: 'LOAN', amount: 20880, key: 'd2'),
+      _khata(customerId: '8', type: 'PAYMENT', amount: 5000, key: 'd3'),
+      _khata(
+          customerId: 'quick_ramzan',
+          type: 'LOAN',
+          amount: 130,
+          key: 'd4',
+          quickName: 'Ramzan'),
+    ];
+    const names = {'7': 'Jamshad Mamu', '8': 'Shoaib Ries'};
+
+    test('how was today → the summary', () {
+      final a = brainAnswerQuestion('how was today?', _dec7Brain());
+      expect(a.kind, BrainAnswerKind.summary);
+      expect(a.text, brainSummaryText(_dec7Brain()));
+    });
+
+    test('who owes me the most → the ranking, biggest first', () {
+      final brain = _dec7Brain(
+        khata: debtorsKhata,
+        customerNames: names,
+      );
+      final a = brainAnswerQuestion('who owes me the most?', brain);
+      expect(a.kind, BrainAnswerKind.debtors);
+      expect(
+        a.text,
+        'The most is Jamshad Mamu — Rs. 20,100 still to pay. Then '
+        'Shoaib Ries Rs. 15,880, Ramzan Rs. 130. In total, customers '
+        'owe Rs. 36,110.',
+      );
+    });
+
+    test('a clear ledger says so', () {
+      final a = brainAnswerQuestion(
+        'who owes me the most?',
+        _dec7Brain(khata: const []),
+      );
+      expect(
+        a.text,
+        'Nobody owes anything right now — every khata is clear.',
+      );
+    });
+
+    test('is the cash right → yes, with the check', () {
+      final a = brainAnswerQuestion('is the cash right?', _dec7Brain());
+      expect(a.kind, BrainAnswerKind.cashCheck);
+      expect(
+        a.text,
+        'Yes — the cash adds up. You counted Rs. 12,320 in the '
+        'drawer, and drawer 12,320 + pile 4,490 = closing 16,810.',
+      );
+    });
+
+    test('is the cash right → no, when a flag exists', () {
+      final a = brainAnswerQuestion(
+        'is the cash right?',
+        _dec7Brain(countedPile: 6000),
+      );
+      expect(a.text, startsWith('No — The saved pile does not match'));
+    });
+
+    test('wasool → the split', () {
+      final a = brainAnswerQuestion('how much wasool?', _dec7Brain());
+      expect(a.kind, BrainAnswerKind.wasool);
+      expect(
+        a.text,
+        'Rs. 9,820 of old credit came back today — Rs. 6,000 for '
+        'credit given today, which counts in the sale, and Rs. 3,820 '
+        'for older credit, which does not.',
+      );
+    });
+
+    test('what did we pay → the outflows', () {
+      final a = brainAnswerQuestion('what did we pay?', _dec7Brain());
+      expect(a.kind, BrainAnswerKind.out);
+      expect(
+        a.text,
+        'You paid out Rs. 15,450 in cash today — Rs. 13,450 from '
+        'today\'s cash and Rs. 2,000 from saved cash.',
+      );
+    });
+
+    test('the pile → drawer and pile', () {
+      final a = brainAnswerQuestion('how big is the pile?', _dec7Brain());
+      expect(a.kind, BrainAnswerKind.pile);
+      expect(
+        a.text,
+        'The saved pile is Rs. 4,490 — closing Rs. 16,810 minus the '
+        'drawer Rs. 12,320.',
+      );
+    });
+
+    test('Roman Urdu questions route to the same intents', () {
+      expect(
+        brainAnswerQuestion('aaj kaisa raha?', _dec7Brain()).kind,
+        BrainAnswerKind.summary,
+      );
+      expect(
+        brainAnswerQuestion(
+          'kis ka udhaar zyada hai?',
+          _dec7Brain(khata: debtorsKhata, customerNames: names),
+        ).kind,
+        BrainAnswerKind.debtors,
+      );
+    });
+
+    test('an unknown question lists what the brain can answer', () {
+      final a = brainAnswerQuestion('what is the weather?', _dec7Brain());
+      expect(a.kind, BrainAnswerKind.unknown);
+      expect(a.text, brainCapabilitiesText);
+    });
+  });
+
+  group('brain snapshot for Gemini', () {
+    test('carries the day figures, nothing else', () {
+      final snap = brainDaySnapshot(_dec7Brain());
+      expect(snap, contains('Total sale 28,330'));
+      expect(snap, contains('Cash in 25,770'));
+      expect(snap, contains('Wasool cash 9,820 (today 6,000, older 3,820)'));
+      expect(snap, contains('Drawer counted 12,320'));
+      expect(snap, contains('pile 4,490'));
+    });
+  });
+
+  group('DailyClosingModel.countedPile', () {
+    test('round-trips through JSON and stays out when null', () {
+      final withPile = DailyClosingModel.fromJson('c1', {
+        'date': '2026-12-07',
+        'total': 14450,
+        'cash_amount': 12320,
+        'online_amount': 2130,
+        'timestamp': '2026-12-07T21:00:00',
+        'counted_pile': 6000,
+      });
+      expect(withPile.countedPile, 6000);
+      expect(withPile.toJson()['counted_pile'], 6000);
+
+      final withoutPile = DailyClosingModel.fromJson('c1', {
+        'date': '2026-12-07',
+        'total': 14450,
+        'cash_amount': 12320,
+        'online_amount': 2130,
+        'timestamp': '2026-12-07T21:00:00',
+      });
+      expect(withoutPile.countedPile, isNull);
+      expect(withoutPile.toJson().containsKey('counted_pile'), isFalse);
+    });
+  });
+
+  group('Gemini fallback', () {
+    test('answers nothing without a saved key', () async {
+      expect(
+        await AiCommandInterpreter.answerQuestion(
+          'how was today?',
+          'Total sale 28,330',
+        ),
+        isNull,
+      );
+    });
+  });
+}

@@ -1,0 +1,912 @@
+/// Dashboard Variant B widgets (v2.7.100): the AI brain's cards.
+///
+/// Presentational only — every figure arrives precomputed from
+/// [BrainDayData] via the pure brain module ([ai_brain.dart]), so
+/// these widgets never compute money themselves. The layout follows
+/// the picked mockup: Ask bar, plain-words summary, anomaly flags,
+/// "Today at a glance", "Today's cash vs saved cash", the cash-check
+/// strip, and the pile row. The numbers on screen are the live day
+/// model, never the mockup's fixed text.
+library;
+
+import 'package:flutter/cupertino.dart';
+import 'package:flutter/material.dart';
+import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
+import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
+
+/// Amber used for "look at this" flags (the same amber as the
+/// items-to-bring banner).
+const Color _brainAmber = Color(0xFFF59E0B);
+
+/// Renders [text] with every "Rs. 28,330" occurrence bold and green,
+/// so the figures stand out of the plain-words sentences.
+Widget buildMoneyRichText(String text, {required TextStyle style}) {
+  final money = RegExp(r'Rs\. -?[\d,]+(\.\d+)?');
+  final spans = <TextSpan>[];
+  var start = 0;
+  for (final m in money.allMatches(text)) {
+    if (m.start > start) {
+      spans.add(TextSpan(text: text.substring(start, m.start), style: style));
+    }
+    spans.add(TextSpan(
+      text: m.group(0),
+      style: style.copyWith(
+        fontWeight: FontWeight.w800,
+        color: GraphiteTheme.success,
+      ),
+    ));
+    start = m.end;
+  }
+  if (start < text.length) {
+    spans.add(TextSpan(text: text.substring(start), style: style));
+  }
+  return RichText(text: TextSpan(children: spans));
+}
+
+Widget _aiChip() {
+  return Container(
+    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+    decoration: BoxDecoration(
+      color: GraphiteTheme.success.withValues(alpha: 0.18),
+      borderRadius: BorderRadius.circular(8),
+      border: Border.all(
+        color: GraphiteTheme.success.withValues(alpha: 0.45),
+      ),
+    ),
+    child: const Text(
+      'AI',
+      style: TextStyle(
+        color: GraphiteTheme.success,
+        fontSize: 10,
+        fontWeight: FontWeight.w900,
+      ),
+    ),
+  );
+}
+
+class _QuestionCircle extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const _QuestionCircle({required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 26,
+        height: 26,
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: GraphiteTheme.slate.withValues(alpha: 0.5),
+          ),
+        ),
+        alignment: Alignment.center,
+        child: const Text(
+          '?',
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: GraphiteTheme.slate,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The Ask bar: a tap opens the Ask sheet. The bar itself never takes
+/// text — the sheet owns the field, so the keyboard never fights the
+/// scrolling dashboard.
+class BrainAskBar extends StatelessWidget {
+  final VoidCallback onTap;
+
+  const BrainAskBar({super.key, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: GraphiteTheme.cardSurface,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: GraphiteTheme.cardBorder),
+        ),
+        child: Row(
+          children: [
+            const Text(
+              '✦',
+              style: TextStyle(
+                color: GraphiteTheme.success,
+                fontSize: 16,
+              ),
+            ),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'Ask anything — "how was today?"',
+                style: TextStyle(color: GraphiteTheme.slate, fontSize: 14),
+              ),
+            ),
+            _aiChip(),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The plain-words summary card: the whole day in one paragraph.
+class AiSummaryCard extends StatelessWidget {
+  final String text;
+
+  const AiSummaryCard({super.key, required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: GraphiteTheme.cardDecoration,
+      padding: const EdgeInsets.all(AppTheme.spacingM),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'AI SUMMARY — IN PLAIN WORDS',
+            style: GraphiteTheme.sectionLabel,
+          ),
+          const SizedBox(height: 8),
+          buildMoneyRichText(
+            text,
+            style: const TextStyle(
+              fontSize: 15,
+              color: GraphiteTheme.ink,
+              height: 1.45,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The anomaly card: one or more flags, worst first. Amber border
+/// when every flag is amber; red border when any flag is red (money
+/// missing, or the pile cannot fund the payouts).
+class BrainFlagsCard extends StatelessWidget {
+  final List<BrainFlag> flags;
+
+  const BrainFlagsCard({super.key, required this.flags});
+
+  @override
+  Widget build(BuildContext context) {
+    final worstRed =
+        flags.any((f) => f.severity == BrainFlagSeverity.red);
+    final accent = worstRed ? GraphiteTheme.danger : _brainAmber;
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(18),
+        color: GraphiteTheme.cardSurface,
+        border: Border.all(color: accent.withValues(alpha: 0.5), width: 1.2),
+      ),
+      padding: const EdgeInsets.all(AppTheme.spacingM),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.25),
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  '!',
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w900,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                flags.length == 1
+                    ? 'One thing to check'
+                    : '${flags.length} things to check',
+                style: TextStyle(
+                  color: accent,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          for (var i = 0; i < flags.length; i++) ...[
+            if (i > 0) const SizedBox(height: 10),
+            Text(
+              flags[i].title,
+              style: const TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w800,
+                color: GraphiteTheme.ink,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              flags[i].detail,
+              style: const TextStyle(
+                fontSize: 13,
+                color: GraphiteTheme.slate,
+                height: 1.4,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A card of labeled figures, each with a "?" that opens its workings
+/// inline (the mockup's open why-row). Tapping a row toggles the same
+/// row. [defaultOpenIndex] opens one row on first paint — the sale
+/// row on the glance card, none on the split card.
+class BrainFiguresCard extends StatefulWidget {
+  final String title;
+  final List<BrainFigure> figures;
+
+  /// Optional trailing action in the header ("History").
+  final String? headerActionLabel;
+  final VoidCallback? onHeaderAction;
+
+  /// Index of the row open on first paint, or -1 for none open.
+  final int defaultOpenIndex;
+
+  /// The header "?" dialog: what the card's figures are.
+  final String cardWhyTitle;
+  final String cardWhyBody;
+
+  const BrainFiguresCard({
+    super.key,
+    required this.title,
+    required this.figures,
+    this.headerActionLabel,
+    this.onHeaderAction,
+    this.defaultOpenIndex = -1,
+    required this.cardWhyTitle,
+    required this.cardWhyBody,
+  });
+
+  @override
+  State<BrainFiguresCard> createState() => _BrainFiguresCardState();
+}
+
+class _BrainFiguresCardState extends State<BrainFiguresCard> {
+  late int _openIndex;
+
+  @override
+  void initState() {
+    super.initState();
+    _openIndex = widget.defaultOpenIndex;
+  }
+
+  void _toggle(int index) {
+    Haptics.fire(Haptics.tap());
+    setState(() {
+      _openIndex = _openIndex == index ? -1 : index;
+    });
+  }
+
+  void _showCardWhy() {
+    showCupertinoDialog(
+      context: context,
+      builder: (context) => CupertinoAlertDialog(
+        title: Text(widget.cardWhyTitle),
+        content: Text(widget.cardWhyBody),
+        actions: [
+          CupertinoDialogAction(
+            child: const Text('OK'),
+            onPressed: () => Navigator.pop(context),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      decoration: GraphiteTheme.cardDecoration,
+      padding: const EdgeInsets.all(AppTheme.spacingM),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  widget.title.toUpperCase(),
+                  style: GraphiteTheme.sectionLabel,
+                ),
+              ),
+              if (widget.headerActionLabel != null) ...[
+                GestureDetector(
+                  onTap: widget.onHeaderAction,
+                  child: Text(
+                    widget.headerActionLabel!,
+                    style: const TextStyle(
+                      color: GraphiteTheme.platinum,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+              ],
+              _QuestionCircle(onTap: _showCardWhy),
+            ],
+          ),
+          const SizedBox(height: 4),
+          for (var i = 0; i < widget.figures.length; i++) ...[
+            if (i > 0)
+              Container(height: 1, color: GraphiteTheme.cardBorder),
+            _figureRow(widget.figures[i], i),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _figureRow(BrainFigure fig, int index) {
+    final open = _openIndex == index;
+    final valueColor = fig.value == null
+        ? GraphiteTheme.slateDim
+        : fig.bad
+            ? GraphiteTheme.danger
+            : fig.highlight
+                ? GraphiteTheme.success
+                : GraphiteTheme.ink;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => _toggle(index),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        fig.label,
+                        style: TextStyle(
+                          fontSize: fig.highlight ? 16 : 15,
+                          fontWeight: fig.highlight
+                              ? FontWeight.w800
+                              : FontWeight.w600,
+                          color: GraphiteTheme.ink,
+                        ),
+                      ),
+                      if (fig.sublabel != null) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          fig.sublabel!,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: GraphiteTheme.slate,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  fig.value == null
+                      ? '—'
+                      : AppDateUtils.formatAmount(fig.value!),
+                  style: TextStyle(
+                    fontSize: fig.highlight ? 19 : 16,
+                    fontWeight: FontWeight.w800,
+                    color: valueColor,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _QuestionCircle(onTap: () => _toggle(index)),
+              ],
+            ),
+          ),
+        ),
+        if (open)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 10),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: GraphiteTheme.platinumFaint,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  fig.whyTitle,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w800,
+                    color: GraphiteTheme.ink,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  fig.whyBody,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: GraphiteTheme.slate,
+                    height: 1.4,
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+/// The cash-check strip: drawer + pile = closing, in one line. Green
+/// when the check passes; amber when a flag says otherwise.
+class BrainCashCheckStrip extends StatelessWidget {
+  final String text;
+  final bool ok;
+
+  const BrainCashCheckStrip({
+    super.key,
+    required this.text,
+    required this.ok,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final color = ok ? GraphiteTheme.success : _brainAmber;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.45)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 22,
+            height: 22,
+            decoration: BoxDecoration(
+              color: color,
+              shape: BoxShape.circle,
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              ok ? '✓' : '!',
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w900,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              text,
+              style: TextStyle(
+                color: color,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The pile row under the cash-check strip. Three states, never a
+/// false alarm: no counted pile yet → the prompt to count it; counted
+/// and matching → the green confirmation; counted and mismatching →
+/// only "tap to recount" (the flag card carries the message).
+class BrainPileRow extends StatelessWidget {
+  final double pile;
+  final double? countedPile;
+  final String? matchText;
+  final VoidCallback onCountPile;
+
+  const BrainPileRow({
+    super.key,
+    required this.pile,
+    required this.countedPile,
+    required this.matchText,
+    required this.onCountPile,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final String text;
+    final Color color;
+    if (matchText != null) {
+      text = '$matchText Tap to recount.';
+      color = GraphiteTheme.success;
+    } else if (countedPile != null) {
+      text = 'Tap to recount the pile.';
+      color = GraphiteTheme.slate;
+    } else {
+      text =
+          'Counted the saved pile? Tap here to check it against the app\'s ${AppDateUtils.formatCurrency(pile)}.';
+      color = GraphiteTheme.slate;
+    }
+    return GestureDetector(
+      onTap: onCountPile,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.only(top: 8),
+        child: Text(
+          text,
+          textAlign: TextAlign.center,
+          style: TextStyle(color: color, fontSize: 12.5),
+        ),
+      ),
+    );
+  }
+}
+
+/// The Ask sheet: a field, three suggestion chips, and the answer.
+/// Stays open for follow-up questions; the answer says whether it
+/// came on-device or from Gemini.
+Future<void> showBrainAskSheet(
+  BuildContext context, {
+  required Future<BrainAnswer> Function(String question) onAsk,
+}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: GraphiteTheme.screenBase,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    ),
+    builder: (context) => _BrainAskSheet(onAsk: onAsk),
+  );
+}
+
+class _BrainAskSheet extends StatefulWidget {
+  final Future<BrainAnswer> Function(String question) onAsk;
+
+  const _BrainAskSheet({required this.onAsk});
+
+  @override
+  State<_BrainAskSheet> createState() => _BrainAskSheetState();
+}
+
+class _BrainAskSheetState extends State<_BrainAskSheet> {
+  final _controller = TextEditingController();
+  final _focusNode = FocusNode();
+  BrainAnswer? _answer;
+  bool _thinking = false;
+
+  static const _suggestions = [
+    'How was today?',
+    'Who owes me the most?',
+    'Is the cash right?',
+  ];
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    _focusNode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit(String raw) async {
+    final question = raw.trim();
+    if (question.isEmpty || _thinking) return;
+    _focusNode.unfocus();
+    setState(() {
+      _thinking = true;
+      _answer = null;
+    });
+    final answer = await widget.onAsk(question);
+    if (!mounted) return;
+    setState(() {
+      _thinking = false;
+      _answer = answer;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: EdgeInsets.only(
+        left: AppTheme.spacingM,
+        right: AppTheme.spacingM,
+        top: 10,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
+      ),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: GraphiteTheme.cardBorder,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                const Text(
+                  'Ask the brain',
+                  style: TextStyle(
+                    color: GraphiteTheme.ink,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _aiChip(),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: _controller,
+              focusNode: _focusNode,
+              autofocus: true,
+              textInputAction: TextInputAction.send,
+              onSubmitted: _submit,
+              style: const TextStyle(
+                color: GraphiteTheme.ink,
+                fontSize: 15,
+              ),
+              decoration: InputDecoration(
+                hintText: 'Ask anything — "how was today?"',
+                hintStyle: const TextStyle(color: GraphiteTheme.slateDim),
+                filled: true,
+                fillColor: GraphiteTheme.cardSurface,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
+                border: const OutlineInputBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(12)),
+                  borderSide: BorderSide(color: GraphiteTheme.cardBorder),
+                ),
+                enabledBorder: const OutlineInputBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(12)),
+                  borderSide: BorderSide(color: GraphiteTheme.cardBorder),
+                ),
+                focusedBorder: const OutlineInputBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(12)),
+                  borderSide: BorderSide(color: GraphiteTheme.platinum),
+                ),
+                suffixIcon: IconButton(
+                  icon: const Icon(
+                    CupertinoIcons.arrow_up_circle_fill,
+                    color: GraphiteTheme.platinumLight,
+                  ),
+                  onPressed: () => _submit(_controller.text),
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: _suggestions
+                  .map(
+                    (s) => GestureDetector(
+                      onTap: () {
+                        _controller.text = s;
+                        _submit(s);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 11,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: GraphiteTheme.platinum.withValues(
+                              alpha: 0.45,
+                            ),
+                          ),
+                        ),
+                        child: Text(
+                          s,
+                          style: const TextStyle(
+                            color: GraphiteTheme.platinumLight,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  )
+                  .toList(),
+            ),
+            if (_thinking) ...[
+              const SizedBox(height: 16),
+              const Row(
+                children: [
+                  CupertinoActivityIndicator(),
+                  SizedBox(width: 10),
+                  Text(
+                    'Thinking…',
+                    style: TextStyle(
+                      color: GraphiteTheme.slate,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+            if (_answer != null) ...[
+              const SizedBox(height: 16),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: GraphiteTheme.cardSurface,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: GraphiteTheme.cardBorder),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    buildMoneyRichText(
+                      _answer!.text,
+                      style: const TextStyle(
+                        color: GraphiteTheme.ink,
+                        fontSize: 14.5,
+                        height: 1.45,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      _answer!.viaGemini
+                          ? 'Answered by Gemini'
+                          : 'Answered on-device',
+                      style: const TextStyle(
+                        color: GraphiteTheme.slateDim,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            const Text(
+              'The brain answers from today\'s figures. It never moves money — entries still need your confirm.',
+              style: TextStyle(
+                color: GraphiteTheme.slateDim,
+                fontSize: 11.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// The "count the pile" dialog: one number, the pile the shopkeeper
+/// counted by hand. Returns the amount, or null on cancel / an
+/// unreadable or negative entry.
+Future<double?> showCountPileDialog(
+  BuildContext context, {
+  required double appPile,
+  double? currentCounted,
+}) async {
+  final controller = TextEditingController(
+    text: currentCounted == null
+        ? ''
+        : AppDateUtils.formatAmount(currentCounted),
+  );
+  final result = await showDialog<double>(
+    context: context,
+    builder: (context) => AlertDialog(
+      backgroundColor: GraphiteTheme.graphiteCard,
+      title: const Text(
+        'Count the saved pile',
+        style: TextStyle(
+          color: GraphiteTheme.ink,
+          fontWeight: FontWeight.w700,
+          fontSize: 17,
+        ),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'The app says the pile is ${AppDateUtils.formatCurrency(appPile)}. How much did you count by hand?',
+            style: const TextStyle(
+              color: GraphiteTheme.slate,
+              fontSize: 13,
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: controller,
+            keyboardType:
+                const TextInputType.numberWithOptions(decimal: true),
+            autofocus: true,
+            style: const TextStyle(
+              color: GraphiteTheme.ink,
+              fontSize: 16,
+            ),
+            decoration: const InputDecoration(
+              hintText: 'Counted pile, e.g. 6000',
+              hintStyle: TextStyle(color: GraphiteTheme.slateDim),
+              filled: true,
+              fillColor: GraphiteTheme.cardSurface,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.all(Radius.circular(10)),
+                borderSide: BorderSide(color: GraphiteTheme.cardBorder),
+              ),
+            ),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text(
+            'Cancel',
+            style: TextStyle(color: GraphiteTheme.slate),
+          ),
+        ),
+        TextButton(
+          onPressed: () {
+            final v = double.tryParse(
+              controller.text.replaceAll(',', '').trim(),
+            );
+            Navigator.pop(context, (v == null || v < 0) ? null : v);
+          },
+          child: const Text(
+            'Save',
+            style: TextStyle(
+              color: GraphiteTheme.platinumLight,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+  controller.dispose();
+  return result;
+}

@@ -2915,6 +2915,22 @@ class FirebaseService {
     return model;
   }
 
+  /// Save the saved pile the shopkeeper counted by hand for one day
+  /// (v2.7.100, the AI brain's pile check). A single-field set on the
+  /// day's closing record — never a full-record rewrite, so the take
+  /// and the notes another device saved are untouched. Rides the
+  /// existing `daily_closings` node, so no new rules allowance is
+  /// needed. The dashboard inputs stream re-emits with the new
+  /// field, and the brain compares it against the app's pile.
+  Future<void> saveCountedPile({
+    required String closingId,
+    required double amount,
+  }) async {
+    await _database
+        .ref('${FirebasePaths.dailyClosings}/$closingId/counted_pile')
+        .set(amount);
+  }
+
   /// Delete a Daily Closing record from Firebase Realtime Database
   Future<void> deleteDailyClosing(String closingId) async {
     await _database.ref('${FirebasePaths.dailyClosings}/$closingId').remove();

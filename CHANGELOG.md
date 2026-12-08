@@ -4,6 +4,14 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.100] - 2026-12-08
+
+### Added
+
+- **"Implement B" (2026-12-08 06:57 PKT) — dashboard Variant B (plain words), chosen over Variant A.** The dashboard is rebuilt around plain words: an AI summary card on top ("Today you sold Rs. 28,330..."), the numbers below as simple labeled rows ("Today at a glance": sale, cash in, online in, cash out, drawer counted, closing), a "Today's cash vs saved cash" split card (paid from today's cash, paid from saved cash, wasool today / older), a green cash-check strip (drawer + pile = closing), and the drawer and pile always as two separate numbers. The old hero card and Performance grid are gone — every number they showed lives in the new rows, with its workings one tap away. History moved to a "History" action in the glance card header. Greeting, items-to-bring banner, weekly chart, Daily Closing card and the dock are unchanged. Figures come from the live v2.7.99 day model, never the mockup's fixed text (the mockup's cash-in 22,770 / cash-out 12,450 were the pre-v2.7.97 basis; the live model reads cash in 25,770, cash out 15,450, today's-cash out 13,450). No figures move: Dec 7 stays 28,330, closing 16,810, pile 4,490.
+- **"I dont just want the summary I want ai integrated wholly inside my app and ai to work as a brain in my application that does the thinking" (00:43 PKT) — the AI brain.** An Ask bar on the dashboard answers plain-words questions from the real day model and khata data — "how was today?", "who owes me the most?", "is the cash right?", plus wasool, sale, outflows, pile and closing — on-device first (English + Roman Urdu), with the existing Gemini fallback (same key/model as the command path) for anything the intents do not cover; when no Gemini key is saved the bar says so and lists what it can answer. The Ask bar answers only — it never writes or moves money. Proactive flags in plain words surface the existing checks and cite exact figures: cash/online shortage (red), a negative pile (red), and the counted-pile gap (amber, e.g. the Dec 7 pile: app says Rs. 4,490, counted Rs. 6,000, Rs. 1,510 extra in hand). Every figure has a "?" that opens its workings inline (Dec 7 sale: bills 4,550 + unbilled cash 21,650 + unbilled online 2,130 = 28,330). A "Counted the saved pile?" row on a closed day lets him enter the hand-counted pile (saved on the day's closing record); the dashboard then shows the flag or the green match — a counted pile never enters the day model, no figure moves. Desktop dashboard is NOT in this release (phone only) — follow-up.
+- **Supersedes v2.7.99 — install this version; v2.7.99 need not be installed separately.** All v2.7.99 changes are included in full.
+
 ## [2.7.99] - 2026-12-08
 
 ### Fixed

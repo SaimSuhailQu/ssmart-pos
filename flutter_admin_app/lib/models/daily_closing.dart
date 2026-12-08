@@ -9,6 +9,13 @@ class DailyClosingModel {
   final String loggedBy;
   final String timestamp;
 
+  /// The saved pile the shopkeeper counted by hand for this day, or
+  /// null when they have not counted it (v2.7.100, the AI brain's
+  /// pile check). Null is not zero — it means "not counted". The
+  /// brain compares it against the app's pile and flags a gap; it
+  /// never enters the day model, so no figure moves.
+  final double? countedPile;
+
   DailyClosingModel({
     required this.id,
     required this.date,
@@ -18,6 +25,7 @@ class DailyClosingModel {
     this.notes = '',
     this.loggedBy = 'Admin',
     required this.timestamp,
+    this.countedPile,
   });
 
   factory DailyClosingModel.fromJson(String id, Map<dynamic, dynamic> json) {
@@ -49,6 +57,9 @@ class DailyClosingModel {
       notes: json['notes']?.toString() ?? '',
       loggedBy: json['logged_by']?.toString() ?? 'Admin',
       timestamp: rawTimestamp,
+      countedPile: (json['counted_pile'] is num)
+          ? (json['counted_pile'] as num).toDouble()
+          : (double.tryParse(json['counted_pile']?.toString() ?? '')),
     );
   }
 
@@ -62,6 +73,10 @@ class DailyClosingModel {
       'notes': notes,
       'logged_by': loggedBy,
       'timestamp': timestamp,
+      // Omitted when null: a full-record set must not write a null
+      // over a counted pile another device saved, and a null here
+      // means "not counted", not a value.
+      if (countedPile != null) 'counted_pile': countedPile,
     };
   }
 
@@ -74,6 +89,7 @@ class DailyClosingModel {
     String? notes,
     String? loggedBy,
     String? timestamp,
+    double? countedPile,
   }) {
     return DailyClosingModel(
       id: id ?? this.id,
@@ -84,6 +100,7 @@ class DailyClosingModel {
       notes: notes ?? this.notes,
       loggedBy: loggedBy ?? this.loggedBy,
       timestamp: timestamp ?? this.timestamp,
+      countedPile: countedPile ?? this.countedPile,
     );
   }
 }
