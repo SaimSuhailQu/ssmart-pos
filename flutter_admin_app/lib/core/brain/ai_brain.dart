@@ -1585,9 +1585,13 @@ BrainAnswer _debtorsAnswer(BrainDayData d) {
         dueAfter: after,
       );
     case CommandAction.khataWasool:
+      // v2.7.120: the method is shown only when the words named
+      // it. No channel named means the card asks Cash or Online —
+      // the sentence must not silently claim Cash.
+      final methodSuffix = p.method == null ? '' : ' (${p.method})';
       if (dueBefore == null) {
         return (
-          sentence: '${p.entityName} paid back $amtRs (${p.method ?? 'Cash'}).',
+          sentence: '${p.entityName} paid back $amtRs$methodSuffix.',
           reasoning: null,
           dueAfter: null,
         );
@@ -1596,14 +1600,14 @@ BrainAnswer _debtorsAnswer(BrainDayData d) {
       if (after < 0) {
         return (
           sentence:
-              '${p.entityName} paid back $amtRs (${p.method ?? 'Cash'}) — that is more than they owe.',
+              '${p.entityName} paid back $amtRs$methodSuffix — that is more than they owe.',
           reasoning:
               'They owe ${_rs(dueBefore)}, so this is ${_rs(-after)} over what they owe. Check before confirming.',
           dueAfter: after,
         );
       }
       return (
-        sentence: '${p.entityName} paid back $amtRs (${p.method ?? 'Cash'}).',
+        sentence: '${p.entityName} paid back $amtRs$methodSuffix.',
         reasoning:
             'They owe ${_rs(dueBefore)}. A wasool drops what they owe — ${_n(dueBefore)} − ${_n(amt)} = ${_n(after)}.',
         dueAfter: after,

@@ -982,6 +982,14 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
   bool _entryDone = false;
   String? _entryError;
 
+  /// Wasool channel ask (v2.7.120): 'cash' or 'online', null until
+  /// picked — the card asks Cash or Online on every wasool instead
+  /// of silently writing Cash. [_wasoolOnlineMethod] is the picked
+  /// online channel, defaulting to Bank Transfer like the khata
+  /// dialog.
+  String? _wasoolChannel;
+  String _wasoolOnlineMethod = 'Bank Transfer';
+
   static const _suggestions = [
     'How was today?',
     'Yesterday\'s cash?',
@@ -990,7 +998,10 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
   ];
 
   /// Methods the Change step can pick. Wasool never offers
-  /// 'Cash (Previous Day)' — money coming in has no source split.
+  /// 'Cash (Previous Day)' — money coming in has no source split —
+  /// but does offer 'Card', a wasool channel (v2.7.120) like the
+  /// khata dialog's online picker. Other actions keep the six
+  /// Pay-dialog methods.
   static List<String> _methodsFor(CommandAction action) {
     const all = [
       'Cash',
@@ -1001,7 +1012,10 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
       'Cheque',
     ];
     if (action == CommandAction.khataWasool) {
-      return all.where((m) => m != 'Cash (Previous Day)').toList();
+      return [
+        ...all.where((m) => m != 'Cash (Previous Day)'),
+        'Card',
+      ];
     }
     return all;
   }
@@ -1037,6 +1051,8 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
       _editingEntry = false;
       _entryDone = false;
       _entryError = null;
+      _wasoolChannel = null;
+      _wasoolOnlineMethod = 'Bank Transfer';
     });
     final answer = await widget.onAsk(question);
     if (!mounted) return;
@@ -1045,7 +1061,58 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
       _answer = answer;
       if (answer.kind == BrainAnswerKind.entry && answer.entry != null) {
         _entry = answer.entry;
+        _initWasoolChannel(answer.entry!);
       }
+    });
+  }
+
+  /// The wasool channel ask starts from what the words named: a
+  /// detected channel arrives pre-picked (and Change can still fix
+  /// it); no channel named leaves it unpicked, and Confirm stays
+  /// blocked until the shopkeeper picks Cash or Online.
+  void _initWasoolChannel(ParsedCommand entry) {
+    _wasoolChannel = null;
+    _wasoolOnlineMethod = 'Bank Transfer';
+    if (entry.action != CommandAction.khataWasool) return;
+    final method = entry.method;
+    if (method == null) return;
+    const onlineChannels = {
+      'Bank Transfer',
+      'JazzCash',
+      'EasyPaisa',
+      'Card',
+      'Cheque',
+    };
+    if (onlineChannels.contains(method)) {
+      _wasoolChannel = 'online';
+      _wasoolOnlineMethod = method;
+    } else {
+      _wasoolChannel = 'cash';
+    }
+  }
+
+  /// A Cash/Online tap on the wasool ask: the entry carries the
+  /// picked channel at once, so the sentence and the Confirm write
+  /// agree. Online defaults to Bank Transfer until a channel chip
+  /// is tapped.
+  void _pickWasoolChannel(String channel) {
+    final entry = _entry;
+    if (entry == null) return;
+    setState(() {
+      _wasoolChannel = channel;
+      _entry = entry.copyWith(
+        method: channel == 'cash' ? 'Cash' : _wasoolOnlineMethod,
+      );
+    });
+  }
+
+  /// An online-channel tap on the wasool ask.
+  void _pickWasoolOnlineMethod(String method) {
+    final entry = _entry;
+    if (entry == null || _wasoolChannel != 'online') return;
+    setState(() {
+      _wasoolOnlineMethod = method;
+      _entry = entry.copyWith(method: method);
     });
   }
 
@@ -1053,6 +1120,15 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
     final entry = _entry;
     final confirm = widget.onConfirmEntry;
     if (entry == null || confirm == null || _confirming) return;
+    // v2.7.120: a wasool with no channel picked cannot confirm —
+    // never silently write Cash.
+    if (entry.action == CommandAction.khataWasool &&
+        entry.method == null) {
+      setState(() {
+        _entryError = 'Please choose Cash or Online for this wasool.';
+      });
+      return;
+    }
     setState(() {
       _confirming = true;
       _entryError = null;
@@ -1085,7 +1161,12 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
     _amountController.text = entry.amount == null
         ? ''
         : AppDateUtils.formatAmount(entry.amount!);
-    _editMethod = entry.method ?? 'Cash';
+    // v2.7.120: a wasool with no channel picked starts the edit
+    // with no method pre-selected — pre-selecting Cash here would
+    // silently set it on Update. Other actions keep their default.
+    _editMethod = entry.action == CommandAction.khataWasool
+        ? entry.method
+        : (entry.method ?? 'Cash');
     setState(() => _editingEntry = true);
   }
 
@@ -1097,6 +1178,14 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
     );
     if (amount == null || amount <= 0) {
       setState(() => _entryError = 'Enter an amount first.');
+      return;
+    }
+    // v2.7.120: a wasool still needs its channel picked in the
+    // edit — Update with nothing picked must not silently keep
+    // Cash.
+    if (entry.action == CommandAction.khataWasool &&
+        _editMethod == null) {
+      setState(() => _entryError = 'Choose Cash or Online first.');
       return;
     }
     setState(() {
@@ -1261,6 +1350,10 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
                   onConfirm: _confirmEntry,
                   onCancel: () => Navigator.pop(context),
                   onDone: () => Navigator.pop(context),
+                  wasoolChannel: _wasoolChannel,
+                  wasoolOnlineMethod: _wasoolOnlineMethod,
+                  onWasoolChannelPicked: _pickWasoolChannel,
+                  onWasoolOnlineMethodPicked: _pickWasoolOnlineMethod,
                 )
               else
                 Container(
@@ -1318,6 +1411,10 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
 /// nothing is written until Confirm. Change edits the amount and the
 /// method; Cancel throws it away. Confirm disables after the first
 /// tap, so a double-tap cannot write twice.
+/// (v2.7.120) A wasool also asks Cash or Online on the card itself,
+/// like the khata dialog: unpicked until tapped, Confirm blocked
+/// until picked, with the online-channel picker under Online. A
+/// channel the words named arrives pre-picked.
 class _EntryCard extends StatelessWidget {
   final BrainAnswer answer;
   final ParsedCommand entry;
@@ -1335,6 +1432,17 @@ class _EntryCard extends StatelessWidget {
   final VoidCallback onCancel;
   final VoidCallback onDone;
 
+  /// The wasool channel picked on the card ('cash' | 'online'),
+  /// null until picked. Only meaningful for wasool entries.
+  final String? wasoolChannel;
+
+  /// The picked online channel for a wasool (Bank Transfer /
+  /// JazzCash / EasyPaisa / Card). Defaults to Bank Transfer.
+  final String wasoolOnlineMethod;
+
+  final ValueChanged<String> onWasoolChannelPicked;
+  final ValueChanged<String> onWasoolOnlineMethodPicked;
+
   const _EntryCard({
     required this.answer,
     required this.entry,
@@ -1351,6 +1459,10 @@ class _EntryCard extends StatelessWidget {
     required this.onConfirm,
     required this.onCancel,
     required this.onDone,
+    this.wasoolChannel,
+    this.wasoolOnlineMethod = 'Bank Transfer',
+    required this.onWasoolChannelPicked,
+    required this.onWasoolOnlineMethodPicked,
   });
 
   @override
@@ -1359,6 +1471,10 @@ class _EntryCard extends StatelessWidget {
       entry,
       dueBefore: answer.entryDueBefore,
     );
+    // v2.7.120: a wasool with no channel picked cannot confirm —
+    // the ask above must be answered first.
+    final needsChannel =
+        entry.action == CommandAction.khataWasool && entry.method == null;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -1518,12 +1634,65 @@ class _EntryCard extends StatelessWidget {
               ),
             ),
           ] else ...[
+            // v2.7.120: the wasool channel ask — Cash or Online,
+            // unpicked until tapped, with the online-channel picker
+            // under Online. A channel the words named arrives
+            // pre-picked here.
+            if (entry.action == CommandAction.khataWasool) ...[
+              const SizedBox(height: 12),
+              const Text(
+                'Wasool received as',
+                style: TextStyle(
+                  color: GraphiteTheme.slate,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _WasoolAskChip(
+                    label: 'Cash',
+                    selected: wasoolChannel == 'cash',
+                    onTap: () => onWasoolChannelPicked('cash'),
+                  ),
+                  _WasoolAskChip(
+                    label: 'Online',
+                    selected: wasoolChannel == 'online',
+                    onTap: () => onWasoolChannelPicked('online'),
+                  ),
+                ],
+              ),
+              if (wasoolChannel == 'online') ...[
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final m in const [
+                      'Bank Transfer',
+                      'JazzCash',
+                      'EasyPaisa',
+                      'Card',
+                    ])
+                      _WasoolAskChip(
+                        label: m,
+                        selected: wasoolOnlineMethod == m,
+                        onTap: () => onWasoolOnlineMethodPicked(m),
+                      ),
+                  ],
+                ),
+              ],
+            ],
             const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
                   child: FilledButton(
-                    onPressed: confirming ? null : onConfirm,
+                    onPressed:
+                        (confirming || needsChannel) ? null : onConfirm,
                     style: FilledButton.styleFrom(
                       backgroundColor: GraphiteTheme.success,
                       foregroundColor: Colors.white,
@@ -1561,13 +1730,23 @@ class _EntryCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            const Text(
-              'Nothing is written until you tap Confirm.',
-              style: TextStyle(
-                color: GraphiteTheme.slateDim,
-                fontSize: 11.5,
+            if (needsChannel)
+              const Text(
+                'Choose Cash or Online above first.',
+                style: TextStyle(
+                  color: GraphiteTheme.slate,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              )
+            else
+              const Text(
+                'Nothing is written until you tap Confirm.',
+                style: TextStyle(
+                  color: GraphiteTheme.slateDim,
+                  fontSize: 11.5,
+                ),
               ),
-            ),
           ],
           if (error != null) ...[
             const SizedBox(height: 8),
@@ -1580,6 +1759,53 @@ class _EntryCard extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+/// One toggle chip of the wasool channel ask (v2.7.120): Cash /
+/// Online, and the online channels under Online. Same look as the
+/// Change step's method chips — platinum when picked, plain
+/// otherwise. Unpicked until tapped.
+class _WasoolAskChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _WasoolAskChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          color: selected
+              ? GraphiteTheme.platinum.withValues(alpha: 0.2)
+              : Colors.transparent,
+          border: Border.all(
+            color: selected
+                ? GraphiteTheme.platinum
+                : GraphiteTheme.cardBorder,
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            color: selected
+                ? GraphiteTheme.platinumLight
+                : GraphiteTheme.slate,
+            fontSize: 12,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
       ),
     );
   }

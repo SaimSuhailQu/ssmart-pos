@@ -55,7 +55,13 @@ class ParsedCommand {
   final String preview; // human sentence, e.g. "Add Rs 700 loan to Jamshad Mamu"
   final bool confident; // true only when action + entity + amount all resolved
 
-  /// Canonical vendor payment method (vendorPayment only, default 'Cash').
+  /// Canonical payment method.
+  ///
+  /// vendorPayment: always set (default 'Cash'). khataWasool: the
+  /// channel the words named (v2.7.120) — 'Cash', 'Bank Transfer',
+  /// 'JazzCash', 'EasyPaisa', 'Cheque' or 'Card'; null when the words
+  /// name no channel, and the card asks Cash or Online then instead
+  /// of silently writing Cash. Other actions carry no method.
   final String? method;
 
   /// Book date for the entry, date-only local. Null means today.
@@ -94,6 +100,24 @@ class ParsedCommand {
       entityName: entityName ?? this.entityName,
       entityId: entityId ?? this.entityId,
       method: method ?? this.method,
+      preview: preview,
+      confident: confident,
+      candidates: candidates,
+      entryDate: entryDate,
+    );
+  }
+
+  /// A copy with an explicit method, including null — clearing a
+  /// method the words never named (v2.7.120: the brain's wasool
+  /// channel ask). [copyWith] cannot clear, it keeps the old value
+  /// when passed null.
+  ParsedCommand withMethod(String? method) {
+    return ParsedCommand(
+      action: action,
+      amount: amount,
+      entityName: entityName,
+      entityId: entityId,
+      method: method,
       preview: preview,
       confident: confident,
       candidates: candidates,
@@ -287,12 +311,18 @@ class CommandParser {
           'Unknown action — use loan/udhaar, wasool, order, pay, bill, or kharcha.');
     }
 
-    // 4. payment method (vendor payments only), then strip all keywords
-    // so only the name remains. A trailing method word (step 1b) wins
-    // over one in the middle of the text.
-    var method = 'Cash';
+    // 4. payment method (vendor payments and wasool), then strip
+    // all keywords so only the name remains. A trailing method word
+    // (step 1b) wins over one in the middle of the text. Wasool
+    // (v2.7.120) detects its channel the same way, but null when the
+    // words name none — the card asks Cash or Online then, instead
+    // of silently writing Cash.
+    String? method;
     if (action == CommandAction.vendorPayment) {
-      method = tailMethod ?? _detectMethod(combinedRest);
+      method = _vendorTailMethod(tailMethod) ?? _detectMethod(combinedRest);
+    } else if (action == CommandAction.khataWasool) {
+      method = _wasoolTailMethod(tailMethod) ??
+          CommandParser.detectWasoolChannel(combinedRest);
     }
     rest = _stripKeywords(combinedRest);
 
@@ -355,7 +385,7 @@ class CommandParser {
             'No match for "$namePart" — check the spelling or add them first.');
       }
       if (action == CommandAction.vendorPayment) {
-        method = tailMethod ?? _detectMethod(combinedRest);
+        method = _vendorTailMethod(tailMethod) ?? _detectMethod(combinedRest);
       }
     }
 
@@ -410,6 +440,7 @@ class CommandParser {
           amount: amount,
           preview: 'Record Rs $amt received (wasool) from ${match!.name}',
           confident: true,
+          method: method,
           entryDate: entryDate,
         );
       case CommandAction.vendorOrder:
@@ -485,20 +516,62 @@ class CommandParser {
 
   /// Trailing method phrases, longest first. Only the rightmost one
   /// decides the method; the rest are stripped as noise.
+  /// (v2.7.120) Preposition variants ("by JazzCash", "through
+  /// EasyPaisa") so a channel named after the amount still parses,
+  /// plus 'Card' and 'in hand' — wasool channels, not vendor
+  /// methods. A preposition variant always precedes its bare form:
+  /// 'by cash' must win over 'cash', or the 'by' would be left
+  /// behind and the amount would fail to parse.
   static const _tailMethodPhrases = [
     ('cash tomorrow', 'Cash (Previous Day)'),
     ('tomorrow', 'Cash (Previous Day)'),
     ('cash previous day', 'Cash (Previous Day)'),
     ('previous day', 'Cash (Previous Day)'),
+    ('by bank transfer', 'Bank Transfer'),
+    ('through bank transfer', 'Bank Transfer'),
+    ('via bank transfer', 'Bank Transfer'),
     ('bank transfer', 'Bank Transfer'),
+    ('by jazz cash', 'JazzCash'),
+    ('through jazz cash', 'JazzCash'),
+    ('via jazz cash', 'JazzCash'),
     ('jazz cash', 'JazzCash'),
+    ('by easy paisa', 'EasyPaisa'),
+    ('through easy paisa', 'EasyPaisa'),
+    ('via easy paisa', 'EasyPaisa'),
     ('easy paisa', 'EasyPaisa'),
+    ('by bank', 'Bank Transfer'),
+    ('through bank', 'Bank Transfer'),
+    ('via bank', 'Bank Transfer'),
     ('bank', 'Bank Transfer'),
+    ('by online', 'Bank Transfer'),
+    ('through online', 'Bank Transfer'),
+    ('via online', 'Bank Transfer'),
     ('online', 'Bank Transfer'),
+    ('by jazzcash', 'JazzCash'),
+    ('through jazzcash', 'JazzCash'),
+    ('via jazzcash', 'JazzCash'),
     ('jazzcash', 'JazzCash'),
+    ('by easypaisa', 'EasyPaisa'),
+    ('through easypaisa', 'EasyPaisa'),
+    ('via easypaisa', 'EasyPaisa'),
     ('easypaisa', 'EasyPaisa'),
+    ('by cheque', 'Cheque'),
+    ('through cheque', 'Cheque'),
+    ('via cheque', 'Cheque'),
     ('cheque', 'Cheque'),
+    ('by check', 'Cheque'),
+    ('through check', 'Cheque'),
+    ('via check', 'Cheque'),
     ('check', 'Cheque'),
+    ('by card', 'Card'),
+    ('through card', 'Card'),
+    ('via card', 'Card'),
+    ('card', 'Card'),
+    ('in hand', 'Cash'),
+    ('by cash', 'Cash'),
+    ('through cash', 'Cash'),
+    ('via cash', 'Cash'),
+    ('in cash', 'Cash'),
     ('cash', 'Cash'),
   ];
 
@@ -526,6 +599,52 @@ class CommandParser {
     return 'Cash';
   }
 
+  /// The wasool channel the words name, or null when they name none
+  /// (v2.7.120). 'Cash' for cash / in-hand, an online channel for
+  /// bank / JazzCash / EasyPaisa / card / cheque. 'tomorrow' and
+  /// 'previous day' are NOT channels — wasool today/older is asked
+  /// separately. Word-boundary matched, longest phrases first, so
+  /// 'jazz cash' wins over 'cash' and 'bank transfer' over 'bank'.
+  static String? detectWasoolChannel(String text) {
+    final lower = text.toLowerCase();
+    bool has(String phrase) =>
+        RegExp(r'\b' + RegExp.escape(phrase) + r'\b').hasMatch(lower);
+    if (has('bank transfer') || has('bank') || has('online')) {
+      return 'Bank Transfer';
+    }
+    if (has('jazz cash') || has('jazzcash')) return 'JazzCash';
+    if (has('easy paisa') || has('easypaisa')) return 'EasyPaisa';
+    if (has('cheque') || has('check')) return 'Cheque';
+    if (has('card')) return 'Card';
+    if (has('in hand') || has('cash')) return 'Cash';
+    return null;
+  }
+
+  /// A trailing method word, kept only when it is one of the six
+  /// vendor Pay-dialog methods — 'Card' is a wasool channel, not a
+  /// vendor method, so it never leaks into a vendor payment.
+  String? _vendorTailMethod(String? tailMethod) =>
+      tailMethod != null && vendorPaymentMethods.contains(tailMethod)
+          ? tailMethod
+          : null;
+
+  /// A trailing method word, kept only when it is a wasool channel
+  /// (Cash or an online channel). 'Cash (Previous Day)' is a
+  /// money-out source, never a wasool channel.
+  String? _wasoolTailMethod(String? tailMethod) {
+    const channels = {
+      'Cash',
+      'Bank Transfer',
+      'JazzCash',
+      'EasyPaisa',
+      'Cheque',
+      'Card',
+    };
+    return tailMethod != null && channels.contains(tailMethod)
+        ? tailMethod
+        : null;
+  }
+
   String _stripKeywords(String rest) {
     var out = ' $rest ';
     // Longest phrases first so 'cash tomorrow' goes before 'cash'.
@@ -550,6 +669,13 @@ class CommandParser {
       'cheque',
       'check',
       'cash',
+      // v2.7.120: channel prepositions and wasool channels, so
+      // "by JazzCash" / "in hand" never pollute the name match.
+      'in hand',
+      'through',
+      'card',
+      'via',
+      'by',
       // Roman Urdu fillers: postpositions and verb tails that carry
       // no action of their own ("jamshad ko 500 dena", "wasool hua").
       // 'got' strips here too — it decides the action by who got it

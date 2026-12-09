@@ -1551,6 +1551,15 @@ class _DashboardScreenState extends State<DashboardScreen>
         // The interpreter failing never blocks a question answer.
       }
     }
+    // v2.7.120: a wasool whose words name no channel carries no
+    // method — the card asks Cash or Online instead of silently
+    // writing Cash. The cloud interpreter defaults method to Cash,
+    // so a cloud parse can carry a method the words never named.
+    if (parsed.confident &&
+        parsed.action == CommandAction.khataWasool &&
+        CommandParser.detectWasoolChannel(question) == null) {
+      parsed = parsed.withMethod(null);
+    }
     return parsed.confident ? parsed : null;
   }
 

@@ -1656,12 +1656,29 @@ void main() {
         confident: true,
       );
       final s = brainEntrySentence(parsed, dueBefore: 15880);
-      expect(s.sentence, 'Shoaib Ries paid back Rs. 5,000 (Cash).');
+      // v2.7.120: no channel named means the sentence claims no
+      // channel — the card asks Cash or Online instead of silently
+      // writing Cash.
+      expect(s.sentence, 'Shoaib Ries paid back Rs. 5,000.');
       expect(
         s.reasoning,
         'They owe Rs. 15,880. A wasool drops what they owe — '
         '15,880 − 5,000 = 10,880.',
       );
+      expect(s.dueAfter, 10880);
+    });
+
+    test('a wasool with a named channel shows it', () {
+      const parsed = ParsedCommand(
+        action: CommandAction.khataWasool,
+        entityName: 'Shoaib Ries',
+        amount: 5000,
+        preview: 'Record Rs 5000 received (wasool) from Shoaib Ries',
+        confident: true,
+        method: 'JazzCash',
+      );
+      final s = brainEntrySentence(parsed, dueBefore: 15880);
+      expect(s.sentence, 'Shoaib Ries paid back Rs. 5,000 (JazzCash).');
       expect(s.dueAfter, 10880);
     });
 

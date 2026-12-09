@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.119",
+      "version": "2.7.120",
       "versionDate": "2026-12-09",
-      "versionDescription": "SSmart POS v2.7.119 — The brain now answers 'how much cash should I have right now?' on-device (drawer + pile), and prompt-echo replies from Gemini are rejected instead of shown. The Daily Statement header no longer reads Opening Rs. 0: Dec 9 opens at Dec 8's closing 22,320. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.119/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.120 — Step 2 of the deep AI: the brain's understood-entry card now asks Cash or Online on every wasool instead of silently writing Cash, and it understands channel words like 'by JazzCash'. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.120/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.120 Released!",
+      "identifier": "release-v2.7.120",
+      "caption": "SSmart POS v2.7.120 Update — Step 2 of the deep AI: the brain now asks Cash or Online on every wasool instead of silently writing Cash, and it understands channel words like 'by JazzCash' — an online wasool lands in the online buckets only. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-09",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.119 Released!",
       "identifier": "release-v2.7.119",

@@ -395,4 +395,110 @@ void main() {
     });
   });
 
+  group('wasool channel — v2.7.120, the brain asks Cash or Online', () {
+    test('wasool with no channel words carries no method — the card asks', () {
+      final p = parser.parse('jamshad wasool 5000', customers: customers);
+      expect(p.action, CommandAction.khataWasool);
+      expect(p.entityName, 'Jamshad Mamu');
+      expect(p.amount, 5000);
+      expect(p.method, isNull);
+      expect(p.confident, true);
+    });
+
+    test('wasool by JazzCash → online channel', () {
+      final p = parser.parse(
+        'jamshad wasool 5000 by jazzcash',
+        customers: customers,
+      );
+      expect(p.action, CommandAction.khataWasool);
+      expect(p.entityName, 'Jamshad Mamu');
+      expect(p.method, 'JazzCash');
+    });
+
+    test('wasool through EasyPaisa → online channel', () {
+      final p = parser.parse(
+        'jamshad wasool 5000 through easypaisa',
+        customers: customers,
+      );
+      expect(p.method, 'EasyPaisa');
+    });
+
+    test('wasool bank transfer and online → Bank Transfer', () {
+      expect(
+        parser.parse('jamshad wasool 5000 bank transfer', customers: customers).method,
+        'Bank Transfer',
+      );
+      expect(
+        parser.parse('jamshad wasool 5000 online', customers: customers).method,
+        'Bank Transfer',
+      );
+    });
+
+    test('wasool by card → Card, in hand → Cash', () {
+      expect(
+        parser.parse('jamshad wasool 5000 by card', customers: customers).method,
+        'Card',
+      );
+      expect(
+        parser.parse('jamshad wasool 5000 in hand', customers: customers).method,
+        'Cash',
+      );
+      expect(
+        parser.parse('jamshad wasool 5000 cash', customers: customers).method,
+        'Cash',
+      );
+    });
+
+    test('wasool channel before the amount still detects', () {
+      final p = parser.parse(
+        'jamshad wasool by jazzcash 5000',
+        customers: customers,
+      );
+      expect(p.action, CommandAction.khataWasool);
+      expect(p.method, 'JazzCash');
+    });
+
+    test('previous day is not a wasool channel — method stays null', () {
+      final p = parser.parse(
+        'jamshad wasool 5000 previous day',
+        customers: customers,
+      );
+      expect(p.action, CommandAction.khataWasool);
+      expect(p.method, isNull);
+    });
+
+    test('vendor payment by card stays in the six-method canon', () {
+      final p = parser.parse(
+        'pay nestle 5000 by card',
+        customers: customers,
+        vendors: vendors,
+      );
+      expect(p.action, CommandAction.vendorPayment);
+      expect(p.method, 'Cash');
+    });
+
+    test('vendor payment channel detection is unchanged', () {
+      expect(
+        parser.parse('pay nestle 5000 jazzcash', vendors: vendors).method,
+        'JazzCash',
+      );
+      expect(
+        parser.parse('pay nestle 5000 by bank transfer', vendors: vendors).method,
+        'Bank Transfer',
+      );
+    });
+
+    test('detectWasoolChannel: null when no channel named', () {
+      expect(CommandParser.detectWasoolChannel('jamshad wasool 5000'), isNull);
+      expect(
+        CommandParser.detectWasoolChannel('jamshad wasool 5000 by jazzcash'),
+        'JazzCash',
+      );
+      expect(
+        CommandParser.detectWasoolChannel('jamshad wasool 5000 in hand'),
+        'Cash',
+      );
+    });
+  });
+
 }
