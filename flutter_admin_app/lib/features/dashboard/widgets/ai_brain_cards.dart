@@ -17,6 +17,7 @@ import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 
 /// Amber used for "look at this" flags (the same amber as the
@@ -984,11 +985,11 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
 
   /// Wasool channel ask (v2.7.120): 'cash' or 'online', null until
   /// picked — the card asks Cash or Online on every wasool instead
-  /// of silently writing Cash. [_wasoolOnlineMethod] is the picked
+  /// of silently writing Cash. [_payOnlineMethod] is the picked
   /// online channel, defaulting to Bank Transfer like the khata
   /// dialog.
-  String? _wasoolChannel;
-  String _wasoolOnlineMethod = 'Bank Transfer';
+  String? _payChannel;
+  String _payOnlineMethod = 'Bank Transfer';
 
   static const _suggestions = [
     'How was today?',
@@ -1000,8 +1001,13 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
   /// Methods the Change step can pick. Wasool never offers
   /// 'Cash (Previous Day)' — money coming in has no source split —
   /// but does offer 'Card', a wasool channel (v2.7.120) like the
-  /// khata dialog's online picker. Other actions keep the six
-  /// Pay-dialog methods.
+  /// khata dialog's online picker. A sale (v2.7.122) is the same:
+  /// Cash or an online channel, never 'Cash (Previous Day)' — a
+  /// sale is paid now, and previous-day cash is a money-out source.
+  /// 'Khata (Udhaar)' is not offered for a sale: switching to
+  /// credit needs a customer, and Change has no customer picker —
+  /// retype the words with the customer instead. Other actions keep
+  /// the six Pay-dialog methods.
   static List<String> _methodsFor(CommandAction action) {
     const all = [
       'Cash',
@@ -1012,6 +1018,12 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
       'Cheque',
     ];
     if (action == CommandAction.khataWasool) {
+      return [
+        ...all.where((m) => m != 'Cash (Previous Day)'),
+        'Card',
+      ];
+    }
+    if (action == CommandAction.sale) {
       return [
         ...all.where((m) => m != 'Cash (Previous Day)'),
         'Card',
@@ -1051,8 +1063,8 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
       _editingEntry = false;
       _entryDone = false;
       _entryError = null;
-      _wasoolChannel = null;
-      _wasoolOnlineMethod = 'Bank Transfer';
+      _payChannel = null;
+      _payOnlineMethod = 'Bank Transfer';
     });
     final answer = await widget.onAsk(question);
     if (!mounted) return;
@@ -1061,21 +1073,26 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
       _answer = answer;
       if (answer.kind == BrainAnswerKind.entry && answer.entry != null) {
         _entry = answer.entry;
-        _initWasoolChannel(answer.entry!);
+        _initPayChannel(answer.entry!);
       }
     });
   }
 
-  /// The wasool channel ask starts from what the words named: a
-  /// detected channel arrives pre-picked (and Change can still fix
-  /// it); no channel named leaves it unpicked, and Confirm stays
-  /// blocked until the shopkeeper picks Cash or Online.
-  void _initWasoolChannel(ParsedCommand entry) {
-    _wasoolChannel = null;
-    _wasoolOnlineMethod = 'Bank Transfer';
-    if (entry.action != CommandAction.khataWasool) return;
+  /// The payment ask starts from what the words named: a detected
+  /// channel arrives pre-picked (and Change can still fix it); no
+  /// channel named leaves it unpicked, and Confirm stays blocked
+  /// until the shopkeeper picks Cash or Online. Wasool (v2.7.120)
+  /// and sale (v2.7.122) share it — a khata sale never reaches it,
+  /// its method is 'Khata (Udhaar)', not a channel.
+  void _initPayChannel(ParsedCommand entry) {
+    _payChannel = null;
+    _payOnlineMethod = 'Bank Transfer';
+    if (entry.action != CommandAction.khataWasool &&
+        entry.action != CommandAction.sale) {
+      return;
+    }
     final method = entry.method;
-    if (method == null) return;
+    if (method == null || isKhataPaymentMethod(method)) return;
     const onlineChannels = {
       'Bank Transfer',
       'JazzCash',
@@ -1084,10 +1101,10 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
       'Cheque',
     };
     if (onlineChannels.contains(method)) {
-      _wasoolChannel = 'online';
-      _wasoolOnlineMethod = method;
+      _payChannel = 'online';
+      _payOnlineMethod = method;
     } else {
-      _wasoolChannel = 'cash';
+      _payChannel = 'cash';
     }
   }
 
@@ -1095,23 +1112,23 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
   /// picked channel at once, so the sentence and the Confirm write
   /// agree. Online defaults to Bank Transfer until a channel chip
   /// is tapped.
-  void _pickWasoolChannel(String channel) {
+  void _pickPayChannel(String channel) {
     final entry = _entry;
     if (entry == null) return;
     setState(() {
-      _wasoolChannel = channel;
+      _payChannel = channel;
       _entry = entry.copyWith(
-        method: channel == 'cash' ? 'Cash' : _wasoolOnlineMethod,
+        method: channel == 'cash' ? 'Cash' : _payOnlineMethod,
       );
     });
   }
 
   /// An online-channel tap on the wasool ask.
-  void _pickWasoolOnlineMethod(String method) {
+  void _pickPayOnlineMethod(String method) {
     final entry = _entry;
-    if (entry == null || _wasoolChannel != 'online') return;
+    if (entry == null || _payChannel != 'online') return;
     setState(() {
-      _wasoolOnlineMethod = method;
+      _payOnlineMethod = method;
       _entry = entry.copyWith(method: method);
     });
   }
@@ -1121,11 +1138,22 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
     final confirm = widget.onConfirmEntry;
     if (entry == null || confirm == null || _confirming) return;
     // v2.7.120: a wasool with no channel picked cannot confirm —
-    // never silently write Cash.
-    if (entry.action == CommandAction.khataWasool &&
+    // never silently write Cash. v2.7.122: the same for a sale, and
+    // an ambiguous item must be picked first — never guessed.
+    if (entry.action == CommandAction.sale &&
+        entry.saleItems.any((item) => item.ambiguous)) {
+      setState(() {
+        _entryError = 'Pick which item you mean first.';
+      });
+      return;
+    }
+    if ((entry.action == CommandAction.khataWasool ||
+            entry.action == CommandAction.sale) &&
         entry.method == null) {
       setState(() {
-        _entryError = 'Please choose Cash or Online for this wasool.';
+        _entryError = entry.action == CommandAction.sale
+            ? 'Please choose Cash or Online for this sale.'
+            : 'Please choose Cash or Online for this wasool.';
       });
       return;
     }
@@ -1164,7 +1192,10 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
     // v2.7.120: a wasool with no channel picked starts the edit
     // with no method pre-selected — pre-selecting Cash here would
     // silently set it on Update. Other actions keep their default.
-    _editMethod = entry.action == CommandAction.khataWasool
+    // v2.7.122: a sale with no channel picked is the same — the
+    // edit must not silently set Cash either.
+    _editMethod = entry.action == CommandAction.khataWasool ||
+            entry.action == CommandAction.sale
         ? entry.method
         : (entry.method ?? 'Cash');
     setState(() => _editingEntry = true);
@@ -1182,15 +1213,70 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
     }
     // v2.7.120: a wasool still needs its channel picked in the
     // edit — Update with nothing picked must not silently keep
-    // Cash.
-    if (entry.action == CommandAction.khataWasool &&
+    // Cash. v2.7.122: a sale is the same.
+    if ((entry.action == CommandAction.khataWasool ||
+            entry.action == CommandAction.sale) &&
         _editMethod == null) {
       setState(() => _entryError = 'Choose Cash or Online first.');
       return;
     }
+    // v2.7.122: a sale's amount IS its lines — the executor writes
+    // the items, not the amount, so a changed total re-prices the
+    // item (total / quantity, to the paisa) instead of being
+    // silently ignored. The new total is the shopkeeper's own
+    // figure, so the price is now from their words.
+    var updated = entry.copyWith(amount: amount, method: _editMethod);
+    if (entry.action == CommandAction.sale &&
+        entry.saleItems.isNotEmpty) {
+      final item = entry.saleItems.first;
+      final unitPrice =
+          double.parse((amount / item.quantity).toStringAsFixed(2));
+      updated = updated.copyWith(
+        saleItems: [
+          item.copyWith(unitPrice: unitPrice, priceFromWords: true),
+        ],
+      );
+    }
     setState(() {
-      _entry = entry.copyWith(amount: amount, method: _editMethod);
+      _entry = updated;
       _editingEntry = false;
+      _entryError = null;
+    });
+  }
+
+  /// A tap on a candidate item (v2.7.122): the ambiguous sale takes
+  /// the picked product. A spoken total stays spoken — the total
+  /// does not change when the product does; a catalog-priced sale
+  /// re-prices from the picked product's catalog price.
+  void _pickSaleItem(ProductEntry candidate) {
+    final entry = _entry;
+    if (entry == null ||
+        entry.action != CommandAction.sale ||
+        entry.saleItems.isEmpty) {
+      return;
+    }
+    final item = entry.saleItems.first;
+    if (item.productId == candidate.id) return;
+    final unitPrice =
+        item.priceFromWords ? item.unitPrice : candidate.price;
+    final total =
+        double.parse((unitPrice * item.quantity).toStringAsFixed(2));
+    setState(() {
+      _entry = entry.copyWith(
+        amount: total,
+        entityName: candidate.name,
+        entityId: candidate.id.toString(),
+        saleItems: [
+          item.copyWith(
+            productId: candidate.id,
+            productName: candidate.name,
+            unitPrice: unitPrice,
+            stock: candidate.stock,
+            ambiguous: false,
+            candidates: const [],
+          ),
+        ],
+      );
       _entryError = null;
     });
   }
@@ -1350,10 +1436,11 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
                   onConfirm: _confirmEntry,
                   onCancel: () => Navigator.pop(context),
                   onDone: () => Navigator.pop(context),
-                  wasoolChannel: _wasoolChannel,
-                  wasoolOnlineMethod: _wasoolOnlineMethod,
-                  onWasoolChannelPicked: _pickWasoolChannel,
-                  onWasoolOnlineMethodPicked: _pickWasoolOnlineMethod,
+                  payChannel: _payChannel,
+                  payOnlineMethod: _payOnlineMethod,
+                  onPayChannelPicked: _pickPayChannel,
+                  onPayOnlineMethodPicked: _pickPayOnlineMethod,
+                  onSaleItemPicked: _pickSaleItem,
                 )
               else
                 Container(
@@ -1432,16 +1519,20 @@ class _EntryCard extends StatelessWidget {
   final VoidCallback onCancel;
   final VoidCallback onDone;
 
-  /// The wasool channel picked on the card ('cash' | 'online'),
-  /// null until picked. Only meaningful for wasool entries.
-  final String? wasoolChannel;
+  /// The payment ask picked on the card ('cash' | 'online'),
+  /// null until picked. Only meaningful for wasool and sale entries.
+  final String? payChannel;
 
-  /// The picked online channel for a wasool (Bank Transfer /
+  /// The picked online channel for a wasool or sale (Bank Transfer /
   /// JazzCash / EasyPaisa / Card). Defaults to Bank Transfer.
-  final String wasoolOnlineMethod;
+  final String payOnlineMethod;
 
-  final ValueChanged<String> onWasoolChannelPicked;
-  final ValueChanged<String> onWasoolOnlineMethodPicked;
+  final ValueChanged<String> onPayChannelPicked;
+  final ValueChanged<String> onPayOnlineMethodPicked;
+
+  /// A tap on a candidate item for an ambiguous sale (v2.7.122):
+  /// the sale takes the picked product. Only meaningful for sales.
+  final ValueChanged<ProductEntry> onSaleItemPicked;
 
   const _EntryCard({
     required this.answer,
@@ -1459,10 +1550,11 @@ class _EntryCard extends StatelessWidget {
     required this.onConfirm,
     required this.onCancel,
     required this.onDone,
-    this.wasoolChannel,
-    this.wasoolOnlineMethod = 'Bank Transfer',
-    required this.onWasoolChannelPicked,
-    required this.onWasoolOnlineMethodPicked,
+    this.payChannel,
+    this.payOnlineMethod = 'Bank Transfer',
+    required this.onPayChannelPicked,
+    required this.onPayOnlineMethodPicked,
+    required this.onSaleItemPicked,
   });
 
   @override
@@ -1472,9 +1564,18 @@ class _EntryCard extends StatelessWidget {
       dueBefore: answer.entryDueBefore,
     );
     // v2.7.120: a wasool with no channel picked cannot confirm —
-    // the ask above must be answered first.
+    // the ask above must be answered first. v2.7.122: a sale is
+    // the same, and an ambiguous item must be picked first —
+    // never guessed into the wrong product.
     final needsChannel =
-        entry.action == CommandAction.khataWasool && entry.method == null;
+        (entry.action == CommandAction.khataWasool ||
+                entry.action == CommandAction.sale) &&
+            entry.method == null;
+    final needsItemPick = entry.action == CommandAction.sale &&
+        entry.saleItems.any((item) => item.ambiguous);
+    final isKhataSale = entry.action == CommandAction.sale &&
+        entry.method != null &&
+        isKhataPaymentMethod(entry.method!);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -1517,6 +1618,49 @@ class _EntryCard extends StatelessWidget {
                 fontSize: 12.5,
               ),
             ),
+          ],
+          // v2.7.122: the sale line — what, how many, at what price,
+          // and where the price came from. An ambiguous item shows
+          // every close match as a pick, never guessed; a stock
+          // warning names the shelf count.
+          if (entry.action == CommandAction.sale &&
+              entry.saleItems.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            _SaleItemLine(item: entry.saleItems.first),
+            if (needsItemPick) ...[
+              const SizedBox(height: 10),
+              const Text(
+                'Which one did you mean?',
+                style: TextStyle(
+                  color: GraphiteTheme.slate,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final candidate in [
+                    ProductEntry(
+                      entry.saleItems.first.productId,
+                      entry.saleItems.first.productName,
+                      entry.saleItems.first.unitPrice,
+                      entry.saleItems.first.stock,
+                    ),
+                    ...entry.saleItems.first.candidates,
+                  ])
+                    _PayAskChip(
+                      label:
+                          '${candidate.name} — ${AppDateUtils.formatCurrency(candidate.price)}',
+                      selected: candidate.id ==
+                          entry.saleItems.first.productId,
+                      onTap: () => onSaleItemPicked(candidate),
+                    ),
+                ],
+              ),
+            ],
           ],
           if (editing) ...[
             const SizedBox(height: 12),
@@ -1637,12 +1781,18 @@ class _EntryCard extends StatelessWidget {
             // v2.7.120: the wasool channel ask — Cash or Online,
             // unpicked until tapped, with the online-channel picker
             // under Online. A channel the words named arrives
-            // pre-picked here.
-            if (entry.action == CommandAction.khataWasool) ...[
+            // pre-picked here. v2.7.122: a sale asks the same, with
+            // the same chips — a khata sale never shows it, its
+            // method is the credit side, not a channel.
+            if (entry.action == CommandAction.khataWasool ||
+                (entry.action == CommandAction.sale &&
+                    !isKhataSale)) ...[
               const SizedBox(height: 12),
-              const Text(
-                'Wasool received as',
-                style: TextStyle(
+              Text(
+                entry.action == CommandAction.sale
+                    ? 'Paid as'
+                    : 'Wasool received as',
+                style: const TextStyle(
                   color: GraphiteTheme.slate,
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
@@ -1653,19 +1803,19 @@ class _EntryCard extends StatelessWidget {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  _WasoolAskChip(
+                  _PayAskChip(
                     label: 'Cash',
-                    selected: wasoolChannel == 'cash',
-                    onTap: () => onWasoolChannelPicked('cash'),
+                    selected: payChannel == 'cash',
+                    onTap: () => onPayChannelPicked('cash'),
                   ),
-                  _WasoolAskChip(
+                  _PayAskChip(
                     label: 'Online',
-                    selected: wasoolChannel == 'online',
-                    onTap: () => onWasoolChannelPicked('online'),
+                    selected: payChannel == 'online',
+                    onTap: () => onPayChannelPicked('online'),
                   ),
                 ],
               ),
-              if (wasoolChannel == 'online') ...[
+              if (payChannel == 'online') ...[
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 8,
@@ -1677,10 +1827,10 @@ class _EntryCard extends StatelessWidget {
                       'EasyPaisa',
                       'Card',
                     ])
-                      _WasoolAskChip(
+                      _PayAskChip(
                         label: m,
-                        selected: wasoolOnlineMethod == m,
-                        onTap: () => onWasoolOnlineMethodPicked(m),
+                        selected: payOnlineMethod == m,
+                        onTap: () => onPayOnlineMethodPicked(m),
                       ),
                   ],
                 ),
@@ -1691,8 +1841,9 @@ class _EntryCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: FilledButton(
-                    onPressed:
-                        (confirming || needsChannel) ? null : onConfirm,
+                    onPressed: (confirming || needsChannel || needsItemPick)
+                        ? null
+                        : onConfirm,
                     style: FilledButton.styleFrom(
                       backgroundColor: GraphiteTheme.success,
                       foregroundColor: Colors.white,
@@ -1730,7 +1881,16 @@ class _EntryCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            if (needsChannel)
+            if (needsItemPick)
+              const Text(
+                'Pick which item you mean above first.',
+                style: TextStyle(
+                  color: GraphiteTheme.slate,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              )
+            else if (needsChannel)
               const Text(
                 'Choose Cash or Online above first.',
                 style: TextStyle(
@@ -1764,16 +1924,59 @@ class _EntryCard extends StatelessWidget {
   }
 }
 
-/// One toggle chip of the wasool channel ask (v2.7.120): Cash /
-/// Online, and the online channels under Online. Same look as the
-/// Change step's method chips — platinum when picked, plain
-/// otherwise. Unpicked until tapped.
-class _WasoolAskChip extends StatelessWidget {
+/// The sale line on the understood-entry card (v2.7.122): what,
+/// how many, at what price, and where the price came from — "as
+/// you said" when the words named the total, "catalog price" when
+/// they did not. A stock warning names the shelf count; the sale
+/// still confirms — the shopkeeper may sell what is left.
+class _SaleItemLine extends StatelessWidget {
+  final ParsedSaleItem item;
+
+  const _SaleItemLine({required this.item});
+
+  @override
+  Widget build(BuildContext context) {
+    final priceSource =
+        item.priceFromWords ? 'as you said' : 'catalog price';
+    final lowStock = item.stock < item.quantity;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '${item.quantity} × ${item.productName} — '
+          '${AppDateUtils.formatCurrency(item.unitPrice)} each ($priceSource)',
+          style: const TextStyle(
+            color: GraphiteTheme.ink,
+            fontSize: 13.5,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          lowStock
+              ? 'Stock: ${item.stock} — selling ${item.quantity} takes it below zero. Check the shelf.'
+              : 'Stock: ${item.stock}',
+          style: TextStyle(
+            color: lowStock ? GraphiteTheme.danger : GraphiteTheme.slate,
+            fontSize: 12.5,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// One toggle chip of the payment ask (v2.7.120 wasool, v2.7.122
+/// sale): Cash / Online, the online channels under Online, and the
+/// candidate items of an ambiguous sale. Same look as the Change
+/// step's method chips — platinum when picked, plain otherwise.
+/// Unpicked until tapped.
+class _PayAskChip extends StatelessWidget {
   final String label;
   final bool selected;
   final VoidCallback onTap;
 
-  const _WasoolAskChip({
+  const _PayAskChip({
     required this.label,
     required this.selected,
     required this.onTap,

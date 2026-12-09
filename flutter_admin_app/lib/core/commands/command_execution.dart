@@ -16,10 +16,18 @@
 library;
 
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
+import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
+
+/// Money to the paisa (v2.7.122): a spoken total split across
+/// pieces (500 / 3) rounds the unit price, and the sale total is
+/// the sum of the rounded lines — so the card, the sale record and
+/// the stock lines all carry the same figure.
+double _round2(double v) => double.parse(v.toStringAsFixed(2));
 
 /// The PO a typed vendor payment/bill attaches to: the most recent PO
 /// with a balance due, else the most recent PO. Null when the vendor
@@ -183,6 +191,70 @@ Future<bool> executeParsedCommand({
         );
       }
       break;
+    case CommandAction.sale:
+      // Word-based sale (v2.7.122, step 4). The checks below are
+      // the last line of defence before money moves: an ambiguous
+      // item the card never resolved, a method the words never
+      // named and the card never asked, or a credit sale with no
+      // customer are refused here even if the card let them
+      // through. The write itself goes through the existing
+      // [processMobileSale] path — idempotency claim, sale record,
+      // stock transaction per item, khata ledger entry for khata
+      // methods — exactly as a manual checkout writes. The sale is
+      // recorded even when the ledger write fails; [khataError]
+      // says so plainly, so the caller tells the shopkeeper to add
+      // the entry by hand instead of assuming the debt is on the
+      // books.
+      if (p.saleItems.isEmpty) {
+        throw Exception(
+            'Nothing to sell — say which item, e.g. "sold 2 atta for 500".');
+      }
+      if (p.saleItems.any((item) => item.ambiguous)) {
+        throw Exception(
+            'Pick which item you mean first — the sale is not saved until it is clear.');
+      }
+      if (p.method == null) {
+        throw Exception(
+            'Pick Cash or Online first — the sale is not saved without a payment method.');
+      }
+      final isKhataSale = isKhataPaymentMethod(p.method!);
+      final customerId = isKhataSale ? p.saleCustomerId : null;
+      if (isKhataSale && customerId == null) {
+        throw Exception(
+            'A credit sale needs a customer — say who it is for, e.g. "sold 2 atta udhaar to Jamshad".');
+      }
+      final lines = p.saleItems
+          .map((item) => SaleItem(
+                productId: item.productId,
+                productName: item.productName,
+                quantity: item.quantity,
+                price: _round2(item.unitPrice),
+              ))
+          .toList();
+      final saleTotal = _round2(
+          lines.fold(0.0, (sum, line) => sum + line.price * line.quantity));
+      final result = await svc.processMobileSale(
+        items: lines,
+        subtotal: saleTotal,
+        discount: 0,
+        tax: 0,
+        total: saleTotal,
+        paymentMethod: p.method!,
+        amountTendered: isKhataSale ? 0 : saleTotal,
+        changeGiven: 0,
+        cashierName: 'Mobile Admin',
+        customerId: customerId,
+        customerName: p.saleCustomerName,
+        khataNotes: notes,
+        entryDate: bookDate,
+        clientTxId: p.clientTxId,
+      );
+      if (result.khataError != null) {
+        throw Exception(
+            'Sale recorded, but the Khata entry failed: ${result.khataError} Add it from the customer\'s Khata screen.');
+      }
+      break;
+
     case CommandAction.expense:
       await svc.addExpense(
         amount: p.amount!,

@@ -501,4 +501,167 @@ void main() {
     });
   });
 
+  group('word-based sales — v2.7.122, step 4', () {
+    const products = [
+      ProductEntry(1, 'Atta', 600, 20),
+      ProductEntry(2, 'Atta 5kg', 650, 15),
+      ProductEntry(3, 'Lays Classic', 50, 100),
+      ProductEntry(4, 'Lays Masala', 50, 80),
+      ProductEntry(5, 'Coca Cola 1.5L', 220, 30),
+    ];
+
+    test('sold 2 atta for 500 cash — spoken total, cash', () {
+      final p = parser.parse(
+        'sold 2 atta for 500 cash',
+        customers: customers,
+        products: products,
+      );
+      expect(p.action, CommandAction.sale);
+      expect(p.confident, true);
+      expect(p.saleItems, hasLength(1));
+      expect(p.saleItems.first.productName, 'Atta');
+      expect(p.saleItems.first.quantity, 2);
+      expect(p.saleItems.first.unitPrice, 250);
+      expect(p.saleItems.first.priceFromWords, true);
+      expect(p.saleItems.first.ambiguous, false);
+      expect(p.amount, 500);
+      expect(p.method, 'Cash');
+    });
+
+    test('sold 3 lays 150 — close rivals stay ambiguous, never guessed',
+        () {
+      final p = parser.parse(
+        'sold 3 lays 150',
+        customers: customers,
+        products: products,
+      );
+      expect(p.action, CommandAction.sale);
+      expect(p.confident, true);
+      expect(p.saleItems.first.ambiguous, true);
+      expect(p.saleItems.first.candidates.map((e) => e.name),
+          contains('Lays Masala'));
+      expect(p.candidates, contains('Lays Masala'));
+      expect(p.amount, 150);
+    });
+
+    test('sold 2 atta — no amount means the catalog price', () {
+      final p = parser.parse(
+        'sold 2 atta',
+        customers: customers,
+        products: products,
+      );
+      expect(p.action, CommandAction.sale);
+      expect(p.confident, true);
+      expect(p.saleItems.first.unitPrice, 600);
+      expect(p.saleItems.first.priceFromWords, false);
+      expect(p.amount, 1200);
+      expect(p.method, isNull);
+    });
+
+    test('sold 2 atta 250 each — the amount is per unit', () {
+      final p = parser.parse(
+        'sold 2 atta 250 each',
+        customers: customers,
+        products: products,
+      );
+      expect(p.action, CommandAction.sale);
+      expect(p.saleItems.first.unitPrice, 250);
+      expect(p.saleItems.first.priceFromWords, true);
+      expect(p.amount, 500);
+    });
+
+    test('sold 2 atta udhaar to jamshad 500 — a sale on credit', () {
+      final p = parser.parse(
+        'sold 2 atta udhaar to jamshad 500',
+        customers: customers,
+        products: products,
+      );
+      expect(p.action, CommandAction.sale);
+      expect(p.confident, true);
+      expect(p.method, 'Khata (Udhaar)');
+      expect(p.saleCustomerName, 'Jamshad Mamu');
+      expect(p.saleCustomerId, 'c1');
+      expect(p.amount, 500);
+    });
+
+    test('a credit sale with no customer is refused', () {
+      final p = parser.parse(
+        'sold 2 atta udhaar 500',
+        customers: customers,
+        products: products,
+      );
+      expect(p.action, CommandAction.unknown);
+      expect(p.confident, false);
+      expect(p.preview, contains('Who is this on credit for'));
+    });
+
+    test('sold 2 atta 500 by jazzcash — online channel', () {
+      final p = parser.parse(
+        'sold 2 atta 500 by jazzcash',
+        customers: customers,
+        products: products,
+      );
+      expect(p.action, CommandAction.sale);
+      expect(p.method, 'JazzCash');
+    });
+
+    test('sold 2 atta 500 — no channel named means the card asks', () {
+      final p = parser.parse(
+        'sold 2 atta 500',
+        customers: customers,
+        products: products,
+      );
+      expect(p.action, CommandAction.sale);
+      expect(p.method, isNull);
+      expect(p.confident, true);
+    });
+
+    test('an unmatched item is not written', () {
+      final p = parser.parse(
+        'sold 2 xyz 500',
+        customers: customers,
+        products: products,
+      );
+      expect(p.action, CommandAction.unknown);
+      expect(p.confident, false);
+      expect(p.preview, contains('No match for'));
+    });
+
+    test('atta 5kg never reads its 5 as a quantity', () {
+      final p = parser.parse(
+        'sold 2 atta 5kg 500',
+        customers: customers,
+        products: products,
+      );
+      expect(p.action, CommandAction.sale);
+      expect(p.saleItems.first.productName, 'Atta 5kg');
+      expect(p.saleItems.first.quantity, 2);
+      expect(p.amount, 500);
+      final q = parser.parse(
+        'sold atta 5kg 500',
+        customers: customers,
+        products: products,
+      );
+      expect(q.saleItems.first.productName, 'Atta 5kg');
+      expect(q.saleItems.first.quantity, 1);
+    });
+
+    test('a spoken total that does not divide evenly rounds to the paisa',
+        () {
+      final p = parser.parse(
+        'sold 3 lays classic 500',
+        customers: customers,
+        products: products,
+      );
+      expect(p.saleItems.first.unitPrice, 166.67);
+      expect(p.amount, 500.01);
+    });
+
+    test('a sale with no catalog to match against is refused', () {
+      final p = parser.parse('sold 2 atta 500', customers: customers);
+      expect(p.action, CommandAction.unknown);
+      expect(p.confident, false);
+    });
+  });
+
 }

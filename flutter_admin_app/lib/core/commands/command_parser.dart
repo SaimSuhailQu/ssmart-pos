@@ -32,6 +32,7 @@ enum CommandAction {
   vendorPayment, // payment TO a vendor (reduces what the shop owes)
   vendorBill, // bill/delivery added to a vendor's open PO (shop owes more)
   expense, // shop expense
+  sale, // word-based sale entry (v2.7.122, step 4 of the deep-AI program)
   unknown,
 }
 
@@ -46,6 +47,69 @@ const vendorPaymentMethods = [
   'Cheque',
 ];
 
+/// One catalog product the sale parser can match against
+/// (v2.7.122, step 4). The price is the catalog selling price (0
+/// when unset); the stock is the on-hand count the card warns about
+/// when the sale asks for more than is left.
+class ProductEntry {
+  final int id; // catalog product id
+  final String name;
+  final double price;
+  final int stock;
+  const ProductEntry(this.id, this.name, this.price, this.stock);
+}
+
+/// One parsed sale line: a catalog product, a quantity, and the
+/// per-unit price actually charged. [priceFromWords] is true when
+/// the shopkeeper named the total ("for 500") and the unit price is
+/// total / quantity; false when the total comes from the catalog
+/// price. [ambiguous] is true when several catalog products match
+/// the words closely — [candidates] are the other close matches and
+/// the card must ask which one before Confirm. Never guessed: an
+/// ambiguous item is refused by the executor until it is picked.
+class ParsedSaleItem {
+  final int productId;
+  final String productName;
+  final int quantity;
+  final double unitPrice;
+  final bool priceFromWords;
+  final int stock;
+  final bool ambiguous;
+  final List<ProductEntry> candidates;
+
+  const ParsedSaleItem({
+    required this.productId,
+    required this.productName,
+    required this.quantity,
+    required this.unitPrice,
+    required this.priceFromWords,
+    required this.stock,
+    this.ambiguous = false,
+    this.candidates = const [],
+  });
+
+  ParsedSaleItem copyWith({
+    int? productId,
+    String? productName,
+    double? unitPrice,
+    int? stock,
+    bool? ambiguous,
+    bool? priceFromWords,
+    List<ProductEntry>? candidates,
+  }) {
+    return ParsedSaleItem(
+      productId: productId ?? this.productId,
+      productName: productName ?? this.productName,
+      quantity: quantity,
+      unitPrice: unitPrice ?? this.unitPrice,
+      priceFromWords: priceFromWords ?? this.priceFromWords,
+      stock: stock ?? this.stock,
+      ambiguous: ambiguous ?? this.ambiguous,
+      candidates: candidates ?? this.candidates,
+    );
+  }
+}
+
 class ParsedCommand {
   final CommandAction action;
   final String? entityName; // best fuzzy match (customer or vendor name)
@@ -54,6 +118,24 @@ class ParsedCommand {
   final double? amount;
   final String preview; // human sentence, e.g. "Add Rs 700 loan to Jamshad Mamu"
   final bool confident; // true only when action + entity + amount all resolved
+
+  /// The parsed sale lines, [CommandAction.sale] only. For a sale,
+  /// [entityId]/[entityName] are the matched PRODUCT (so the
+  /// corrections memory can learn "sold 2 atta" -> that product);
+  /// [saleCustomerId]/[saleCustomerName] are the khata customer,
+  /// when the words put the sale on credit.
+  final List<ParsedSaleItem> saleItems;
+
+  /// The khata customer a credit sale is owed to, sale only.
+  final String? saleCustomerId;
+  final String? saleCustomerName;
+
+  /// The checkout-attempt id minted once per entry (v2.7.122): the
+  /// executor claims it before writing, so a Confirm retried after
+  /// a flaky save can never write the sale twice. Null when the
+  /// caller did not mint one — the executor mints one for that
+  /// single call instead.
+  final String? clientTxId;
 
   /// Canonical payment method.
   ///
@@ -77,6 +159,10 @@ class ParsedCommand {
     required this.confident,
     this.method,
     this.entryDate,
+    this.saleItems = const [],
+    this.saleCustomerId,
+    this.saleCustomerName,
+    this.clientTxId,
   });
 
   factory ParsedCommand.unknown(String why) => ParsedCommand(
@@ -93,6 +179,9 @@ class ParsedCommand {
     String? method,
     String? entityName,
     String? entityId,
+    List<ParsedSaleItem>? saleItems,
+    List<String>? candidates,
+    String? clientTxId,
   }) {
     return ParsedCommand(
       action: action,
@@ -102,8 +191,12 @@ class ParsedCommand {
       method: method ?? this.method,
       preview: preview,
       confident: confident,
-      candidates: candidates,
+      candidates: candidates ?? this.candidates,
       entryDate: entryDate,
+      saleItems: saleItems ?? this.saleItems,
+      saleCustomerId: saleCustomerId,
+      saleCustomerName: saleCustomerName,
+      clientTxId: clientTxId ?? this.clientTxId,
     );
   }
 
@@ -122,6 +215,10 @@ class ParsedCommand {
       confident: confident,
       candidates: candidates,
       entryDate: entryDate,
+      saleItems: saleItems,
+      saleCustomerId: saleCustomerId,
+      saleCustomerName: saleCustomerName,
+      clientTxId: clientTxId,
     );
   }
 }
@@ -151,6 +248,16 @@ class CommandParser {
     'expense', 'kharcha', 'kharch', 'rent', 'salary',
     'utilities', 'chaai', 'chai', 'bijli', 'gas'
   };
+  /// Sale words (v2.7.122, step 4): "sold 2 atta for 500 cash",
+  /// "sold 3 Lays 150", "2 atta bech diya 500". Checked before every
+  /// other action word — "sold 2 atta udhaar" is a sale on credit,
+  /// not a loan.
+  static const saleWords = {
+    'sold', 'sell', 'sale', 'becha', 'bech', 'bechna', 'beche', 'bechay',
+  };
+  /// Credit words for a sale on udhaar: the sale is owed to the
+  /// shop, so it needs a customer (matched in the sale branch).
+  static const khataWords = {'khata', 'udhaar', 'udhar', 'credit'};
 
   /// Fillers allowed after the amount in step 2 (the same words
   /// [_stripKeywords] strips as noise: postpositions and verb tails).
@@ -160,6 +267,10 @@ class CommandParser {
   static const _tailFillers = {
     'paisay', 'paisa', 'rupees', 'rupee', 'got', 'hua', 'hue', 'gaya', 'gayi',
     'kiya', 'kar', 'hai', 'ko', 'ka', 'ki', 'se', 'ne',
+    // v2.7.122: 'each'/'per' after the amount ("sold 2 atta 250
+    // each") means the amount is per unit — the tail must accept it
+    // or the amount fails to parse.
+    'each', 'per',
   };
 
   /// Step-2 amount pattern: the amount, then optionally a tail of
@@ -193,7 +304,8 @@ class CommandParser {
     );
   }
 
-  /// Parse [raw] against known [customers] and [vendors].
+  /// Parse [raw] against known [customers], [vendors] and catalog
+  /// [products].
   ///
   /// If [actionHint] is given (e.g. from a widget button) and the text
   /// contains no action keyword of its own, the hint wins.
@@ -201,6 +313,7 @@ class CommandParser {
     String raw, {
     List<NameEntry> customers = const [],
     List<NameEntry> vendors = const [],
+    List<ProductEntry> products = const [],
     CommandAction? actionHint,
   }) {
     final text = raw.trim();
@@ -267,29 +380,45 @@ class CommandParser {
     // every input that parsed before parses identically — the suffix
     // group is empty for plain amounts, and a missing tail is
     // exactly the old end-of-string match.
+    //
+    // A sale may name NO amount ("sold 2 atta") — the total then
+    // comes from the catalog price in the sale branch, so a missing
+    // amount is not a failure when a sale word is present. Every
+    // other action still needs its amount.
     final amountMatch = _amountPattern.firstMatch(working);
+    double? amount;
+    String rest;
+    String combinedRest;
     if (amountMatch == null) {
-      return ParsedCommand.unknown('No amount found — end with a number, e.g. "… 700"');
+      if (!_hasWord(working.toLowerCase(), saleWords)) {
+        return ParsedCommand.unknown(
+            'No amount found — end with a number, e.g. "… 700"');
+      }
+      amount = null;
+      rest = working.trim().toLowerCase();
+      combinedRest = rest;
+    } else {
+      amount =
+          double.tryParse(amountMatch.group(1)!.replaceAll(',', ''));
+      if (amount == null || amount <= 0) {
+        return ParsedCommand.unknown('Could not read the amount.');
+      }
+      if (amountMatch.group(3)?.toLowerCase() == 'k') {
+        amount *= 1000;
+      }
+      rest = working.substring(0, amountMatch.start).trim().toLowerCase();
+      if (rest.isEmpty) {
+        return ParsedCommand.unknown(
+            'Who is this for? Add a name, e.g. "jamshad mamu loan 700"');
+      }
+      // The tail (capture group 4) carries the action words when the
+      // verb follows the amount ('500 dena', '2.5k udhaar diya'):
+      // fold it back in for action/method detection and keyword
+      // stripping, so the name still strips cleanly. No tail =
+      // exactly the old behaviour.
+      final tail = amountMatch.group(4);
+      combinedRest = tail == null ? rest : '$rest ${tail.toLowerCase()}';
     }
-    var amount =
-        double.tryParse(amountMatch.group(1)!.replaceAll(',', ''));
-    if (amount == null || amount <= 0) {
-      return ParsedCommand.unknown('Could not read the amount.');
-    }
-    if (amountMatch.group(3)?.toLowerCase() == 'k') {
-      amount *= 1000;
-    }
-    var rest = working.substring(0, amountMatch.start).trim().toLowerCase();
-    if (rest.isEmpty) {
-      return ParsedCommand.unknown('Who is this for? Add a name, e.g. "jamshad mamu loan 700"');
-    }
-    // The tail (capture group 4) carries the action words when the
-    // verb follows the amount ('500 dena', '2.5k udhaar diya'):
-    // fold it back in for action/method detection and keyword
-    // stripping, so the name still strips cleanly. No tail =
-    // exactly the old behaviour.
-    final tail = amountMatch.group(4);
-    final combinedRest = tail == null ? rest : '$rest ${tail.toLowerCase()}';
 
     // 3. action keyword (may appear anywhere); fall back to hint.
     // 'bill' is resolved separately below: it means a vendor bill when
@@ -309,6 +438,27 @@ class CommandParser {
     if (action == CommandAction.unknown && !hasBill && !gotPending) {
       return ParsedCommand.unknown(
           'Unknown action — use loan/udhaar, wasool, order, pay, bill, or kharcha.');
+    }
+
+    // 3b. A sale takes its own branch: quantity + item + catalog
+    // price, the khata customer when the words put it on credit,
+    // and the method ask — the shared name/entity flow below is for
+    // people, not products.
+    if (action == CommandAction.sale) {
+      return _parseSale(
+        rest: combinedRest,
+        tailMethod: tailMethod,
+        amount: amount,
+        entryDate: entryDate,
+        customers: customers,
+        products: products,
+      );
+    }
+    // Past here the amount is always present: the only amount-less
+    // path is a sale, and sales returned above.
+    if (amount == null) {
+      return ParsedCommand.unknown(
+          'No amount found — end with a number, e.g. "… 700"');
     }
 
     // 4. payment method (vendor payments and wasool), then strip
@@ -497,12 +647,194 @@ class CommandParser {
     // 'payment received' is a wasool phrase — check it before the
     // pay words, or every wasool would read as a vendor payment.
     if (rest.contains('payment received')) return CommandAction.khataWasool;
+    // Sale first (v2.7.122): "sold 2 atta udhaar" is a sale on
+    // credit, not a loan — the sale word wins over 'udhaar'.
+    if (_hasWord(rest, saleWords)) return CommandAction.sale;
     if (_hasWord(rest, payWords)) return CommandAction.vendorPayment;
     if (_hasWord(rest, loanWords)) return CommandAction.khataLoan;
     if (_hasWord(rest, wasoolWords)) return CommandAction.khataWasool;
     if (_hasWord(rest, orderWords)) return CommandAction.vendorOrder;
     if (_hasWord(rest, expenseWords)) return CommandAction.expense;
     return CommandAction.unknown;
+  }
+
+  /// The sale branch (v2.7.122, step 4): "sold 2 atta for 500 cash",
+  /// "sold 3 Lays 150", "sold 2 atta" (catalog price), "sold 2 atta
+  /// udhaar to Jamshad 500" (on credit). One item per command — the
+  /// shopkeeper says one sale at a time, and the card confirms it
+  /// before anything is written.
+  ///
+  /// The amount rule, stated on the card: a named amount is the
+  /// TOTAL ("for 500" = Rs 500 for the lot; "250 each" = Rs 250 per
+  /// piece). No amount means the catalog price × quantity. The
+  /// method is Cash/Online when the words name a channel, 'Khata
+  /// (Udhaar)' when the words put it on credit (a customer must
+  /// match), and null when the words name none — the card asks Cash
+  /// or Online then, never silently Cash.
+  ParsedCommand _parseSale({
+    required String rest,
+    required String? tailMethod,
+    required double? amount,
+    required DateTime? entryDate,
+    required List<NameEntry> customers,
+    required List<ProductEntry> products,
+  }) {
+    final perUnit = RegExp(r'\b(each|per)\b').hasMatch(rest);
+    final isKhata = _hasWord(rest, khataWords);
+    // Strip every keyword so only names and the quantity remain.
+    var namePart = _stripKeywords(rest);
+    // A credit sale needs its customer first: match them, then
+    // take their name tokens out so the item match sees only the
+    // item ("2 atta jamshad" -> customer Jamshad, item "2 atta").
+    NameEntry? customer;
+    if (isKhata) {
+      final scored = _rankMatches(namePart, customers);
+      if (scored.isEmpty) {
+        return ParsedCommand.unknown(
+            'Who is this on credit for? Add their name, e.g. "sold 2 atta udhaar to Jamshad 500".');
+      }
+      customer = scored.first;
+      namePart = _removeNameTokens(namePart, customer.name);
+    }
+    // Quantity: a bare number leading the item ("2 atta") or
+    // trailing it ("atta 2") — but only when the name without it
+    // still matches a product, so "atta 5kg" never reads its 5 as
+    // a quantity. No number means one.
+    var qty = 1;
+    var itemPart = namePart;
+    final tokens = itemPart.split(' ');
+    if (tokens.isNotEmpty && int.tryParse(tokens.first) != null) {
+      qty = int.parse(tokens.first);
+      itemPart = tokens.skip(1).join(' ').trim();
+    } else if (tokens.length > 1 && int.tryParse(tokens.last) != null) {
+      final withoutLast = tokens.take(tokens.length - 1).join(' ').trim();
+      if (_rankProducts(withoutLast, products).isNotEmpty) {
+        qty = int.parse(tokens.last);
+        itemPart = withoutLast;
+      }
+    }
+    if (qty <= 0) qty = 1;
+    final itemName = itemPart.trim();
+    if (itemName.isEmpty) {
+      return ParsedCommand.unknown(
+          'What did you sell? Add an item, e.g. "sold 2 atta for 500".');
+    }
+    if (products.isEmpty) {
+      return ParsedCommand.unknown(
+          'No catalog loaded — open the POS once so the catalog syncs, then try again.');
+    }
+    final ranked = _rankProducts(itemName, products);
+    if (ranked.isEmpty) {
+      return ParsedCommand.unknown(
+          'No match for "$itemName" in the catalog — check the spelling or add it first.');
+    }
+    final best = ranked.first;
+    final second = ranked.length > 1 ? ranked[1] : null;
+    // Ambiguous when a rival is close (within 0.10) or the best is
+    // only a weak fuzzy hit (below 0.75) — the card asks which one,
+    // and Confirm stays blocked until it is picked. Never guessed.
+    final ambiguous =
+        (second != null && (best.$2 - second.$2) < 0.10) || best.$2 < 0.75;
+    // Price: a named amount is the total (or per-unit with 'each');
+    // no amount means the catalog price × quantity. The unit price
+    // is rounded to the paisa and the total is the sum of the
+    // rounded lines, so the card, the sale record and the stock
+    // lines all carry the same figure — a spoken total that does
+    // not divide evenly (500 / 3) shows as Rs 500.01 on the card
+    // before Confirm, never silently after.
+    double unitPrice;
+    double total;
+    var priceFromWords = false;
+    if (amount != null) {
+      priceFromWords = true;
+      if (perUnit) {
+        unitPrice = _round2(amount);
+        total = _round2(unitPrice * qty);
+      } else {
+        unitPrice = _round2(amount / qty);
+        total = _round2(unitPrice * qty);
+      }
+    } else {
+      unitPrice = _round2(best.$1.price);
+      if (unitPrice <= 0) {
+        return ParsedCommand.unknown(
+            '${best.$1.name} has no price in the catalog — add a price first.');
+      }
+      total = _round2(unitPrice * qty);
+    }
+    // Method: credit wins over any channel word; a channel the
+    // words named (cash / by JazzCash / online) is the method; none
+    // named means null and the card asks.
+    String? method;
+    if (isKhata) {
+      method = 'Khata (Udhaar)';
+    } else {
+      method = _saleTailMethod(tailMethod) ??
+          CommandParser.detectWasoolChannel(rest);
+    }
+    final item = ParsedSaleItem(
+      productId: best.$1.id,
+      productName: best.$1.name,
+      quantity: qty,
+      unitPrice: unitPrice,
+      priceFromWords: priceFromWords,
+      stock: best.$1.stock,
+      ambiguous: ambiguous,
+      candidates: ambiguous
+          ? ranked.skip(1).take(2).map((e) => e.$1).toList()
+          : const [],
+    );
+    final amt = _fmt(total);
+    final methodSuffix = method == null
+        ? ''
+        : isKhata
+            ? ' on udhaar to ${customer!.name}'
+            : ' ($method)';
+    return ParsedCommand(
+      action: CommandAction.sale,
+      entityName: best.$1.name,
+      entityId: best.$1.id.toString(),
+      candidates: ambiguous
+          ? ranked.skip(1).take(2).map((e) => e.$1.name).toList()
+          : const [],
+      amount: total,
+      saleItems: [item],
+      saleCustomerId: customer?.id,
+      saleCustomerName: customer?.name,
+      preview: 'Sell $qty × ${best.$1.name} for Rs $amt$methodSuffix',
+      confident: true,
+      method: method,
+      entryDate: entryDate,
+    );
+  }
+
+  /// A trailing method word, kept only when it is a sale method
+  /// (Cash or an online channel). 'Cash (Previous Day)' is a
+  /// money-out source, never a sale method.
+  String? _saleTailMethod(String? tailMethod) {
+    const channels = {
+      'Cash',
+      'Bank Transfer',
+      'JazzCash',
+      'EasyPaisa',
+      'Cheque',
+      'Card',
+    };
+    return tailMethod != null && channels.contains(tailMethod)
+        ? tailMethod
+        : null;
+  }
+
+  /// Remove the tokens of [name] from [text] (word boundaries), so a
+  /// matched customer's name never pollutes the item match.
+  String _removeNameTokens(String text, String name) {
+    var out = ' $text ';
+    for (final token in _norm(name).split(' ')) {
+      if (token.isEmpty) continue;
+      out = out.replaceAll(
+          RegExp(r'\b' + RegExp.escape(token) + r'\b'), ' ');
+    }
+    return out.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
   bool _hasWord(String rest, Set<String> words) {
@@ -676,6 +1008,25 @@ class CommandParser {
       'card',
       'via',
       'by',
+      // v2.7.122: sale words and their fillers ("sold 2 atta for
+      // 500", "sold 2 atta udhaar to Jamshad") — 'to'/'on'/'for'
+      // carry no name of their own, and 'khata'/'credit' mark the
+      // sale as on-credit (resolved in the sale branch, not here).
+      'sold',
+      'sell',
+      'sale',
+      'becha',
+      'bech',
+      'bechna',
+      'beche',
+      'bechay',
+      'for',
+      'to',
+      'on',
+      'credit',
+      'khata',
+      'each',
+      'per',
       // Roman Urdu fillers: postpositions and verb tails that carry
       // no action of their own ("jamshad ko 500 dena", "wasool hua").
       // 'got' strips here too — it decides the action by who got it
@@ -737,19 +1088,37 @@ class CommandParser {
     final q = _norm(query);
     final scored = <(NameEntry, double)>[];
     for (final e in pool) {
-      final n = _norm(e.name);
-      double s;
-      if (n == q) {
-        s = 1.0;
-      } else if (n.contains(q) || q.contains(n)) {
-        s = 0.85; // substring hit ("jamshad" ~ "Jamshad Mamu")
-      } else {
-        s = _similarity(q, n);
-      }
+      final s = _scoreMatch(q, _norm(e.name));
       if (s >= 0.55) scored.add((e, s));
     }
     scored.sort((a, b) => b.$2.compareTo(a.$2));
     return scored.map((e) => e.$1).toList();
+  }
+
+  /// Rank catalog products by similarity to [query]; returns
+  /// best-first (product, score) pairs above bar, scores kept so the
+  /// sale branch can tell an ambiguous match from a clear one.
+  /// Same bar and scoring as [_rankMatches] — one matcher, so a
+  /// product and a person with the same name score the same.
+  List<(ProductEntry, double)> _rankProducts(
+      String query, List<ProductEntry> pool) {
+    final q = _norm(query);
+    final scored = <(ProductEntry, double)>[];
+    for (final e in pool) {
+      final s = _scoreMatch(q, _norm(e.name));
+      if (s >= 0.55) scored.add((e, s));
+    }
+    scored.sort((a, b) => b.$2.compareTo(a.$2));
+    return scored;
+  }
+
+  /// One match score, 0..1, for a normalised query against a
+  /// normalised name: exact 1.0, substring 0.85, else a token-overlap
+  /// + edit-distance blend.
+  double _scoreMatch(String q, String n) {
+    if (n == q) return 1.0;
+    if (n.contains(q) || q.contains(n)) return 0.85;
+    return _similarity(q, n);
   }
 
   String _norm(String s) =>
@@ -782,6 +1151,10 @@ class CommandParser {
 
   String _fmt(double v) =>
       v.toStringAsFixed(v.truncateToDouble() == v ? 0 : 2);
+
+  /// Money to the paisa (v2.7.122): the same rounding the executor
+  /// applies, so a parsed sale and its written lines agree.
+  double _round2(double v) => double.parse(v.toStringAsFixed(2));
 
   String _fmtDate(DateTime d) =>
       '${d.day} ${_months[d.month - 1]} ${d.year}';

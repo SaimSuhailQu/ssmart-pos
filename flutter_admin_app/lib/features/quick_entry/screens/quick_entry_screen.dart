@@ -9,6 +9,8 @@ import '../../../core/commands/command_parser.dart';
 import '../../../core/commands/command_execution.dart';
 import '../../../core/commands/ai_interpreter.dart';
 import '../../../core/commands/duplicate_check.dart';
+import '../../../core/utils/checkout_tx.dart';
+import '../../../core/utils/khata_utils.dart';
 import '../../../models/daily_cash.dart';
 import '../../../core/theme/graphite_theme.dart';
 import '../../../core/widgets/pressable.dart';
@@ -82,6 +84,11 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
   ParsedCommand? _parsed;
   List<NameEntry> _customers = [];
   List<NameEntry> _vendors = [];
+  /// Catalog for word-based sales (v2.7.122, step 4): the item pool
+  /// the parser matches "sold 2 atta" against. Loaded with the
+  /// names; empty until the load lands, so a sale typed before the
+  /// catalog arrives is refused, never guessed.
+  List<ProductEntry> _products = [];
   /// Payment method for khata loan/wasool commands (default Cash, as
   /// before). Non-cash methods flow through khataEntryMovesCash in
   /// Daily Cash, so a bank/wallet Wasool adds no drawer cash.
@@ -93,6 +100,16 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
   /// entry. Khata loans do not use it (the method dropdown above is
   /// their picker).
   String? _wasoolChannel;
+
+  /// v2.7.122: the same ask for a word-based sale — whether it was
+  /// paid Cash or Online, and the method to write. [_saleMethod]
+  /// is null until the words name a channel or a chip is tapped;
+  /// Confirm is blocked until it is set. A khata sale never uses
+  /// it — its method is 'Khata (Udhaar)'. Reset on every new parse
+  /// and after save, like the wasool channel.
+  String? _saleChannel;
+  String? _saleMethod;
+  String _saleOnlineMethod = 'Bank Transfer';
 
   /// Vendor payment method (one of the six Pay-dialog values) and book
   /// date for vendorPayment/vendorBill commands. Both come from the
@@ -164,6 +181,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
       final svc = context.read<FirebaseService>();
       final customers = await svc.getCustomersStream().first;
       final vendors = await svc.getVendorsStream().first;
+      final products = await svc.getProductsStream().first;
       if (!mounted) return;
       setState(() {
         _customers = customers
@@ -171,6 +189,10 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
             .toList();
         _vendors = vendors
             .map((v) => NameEntry(v.key.isNotEmpty ? v.key : v.id.toString(), v.name))
+            .toList();
+        // v2.7.122: the catalog pool for word-based sales.
+        _products = products
+            .map((p) => ProductEntry(p.id, p.name, p.price, p.stock))
             .toList();
         _loadingNames = false;
       });
@@ -203,6 +225,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
       text: text,
       customers: _customers,
       vendors: _vendors,
+      products: _products,
       corrections: _brainCorrections(),
       actionHint: hint,
     );
@@ -211,25 +234,69 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
     // candidate override from disambiguation tap
     if (_chosenCandidate != null &&
         effective.candidates.contains(_chosenCandidate)) {
-      final pool = effective.action == CommandAction.vendorOrder ||
-              effective.action == CommandAction.vendorPayment ||
-              effective.action == CommandAction.vendorBill
-          ? _vendors
-          : _customers;
-      final alt = pool.firstWhere((e) => e.name == _chosenCandidate,
-          orElse: () => NameEntry('', ''));
-      if (alt.id.isNotEmpty) {
-        effective = ParsedCommand(
-          action: effective.action,
-          entityName: alt.name,
-          entityId: alt.id,
-          amount: effective.amount,
-          preview: effective.preview.replaceFirst(
-              effective.entityName ?? '', alt.name),
-          confident: true,
-          method: effective.method,
-          entryDate: effective.entryDate,
-        );
+      if (effective.action == CommandAction.sale &&
+          effective.saleItems.isNotEmpty) {
+        // v2.7.122: a picked product re-prices the sale — a spoken
+        // total stays spoken, a catalog-priced sale takes the picked
+        // product's price. The plain person-override below would
+        // drop the sale items and the write would refuse.
+        final item = effective.saleItems.first;
+        ProductEntry? alt;
+        for (final e in _products) {
+          if (e.name == _chosenCandidate) {
+            alt = e;
+            break;
+          }
+        }
+        if (alt != null) {
+          final unitPrice =
+              item.priceFromWords ? item.unitPrice : alt.price;
+          final total = double.parse(
+              (unitPrice * item.quantity).toStringAsFixed(2));
+          final methodSuffix = effective.method == null
+              ? ''
+              : isKhataPaymentMethod(effective.method!)
+                  ? ' on udhaar to ${effective.saleCustomerName ?? 'the customer'}'
+                  : ' (${effective.method})';
+          effective = effective.copyWith(
+            amount: total,
+            entityName: alt.name,
+            entityId: alt.id.toString(),
+            preview:
+                'Sell ${item.quantity} × ${alt.name} for Rs ${_fmtAmount(total)}$methodSuffix',
+            saleItems: [
+              item.copyWith(
+                productId: alt.id,
+                productName: alt.name,
+                unitPrice: unitPrice,
+                stock: alt.stock,
+                ambiguous: false,
+                candidates: const [],
+              ),
+            ],
+          );
+        }
+      } else {
+        final pool = effective.action == CommandAction.vendorOrder ||
+                effective.action == CommandAction.vendorPayment ||
+                effective.action == CommandAction.vendorBill
+            ? _vendors
+            : _customers;
+        final alt = pool.firstWhere((e) => e.name == _chosenCandidate,
+            orElse: () => NameEntry('', ''));
+        if (alt.id.isNotEmpty) {
+          effective = ParsedCommand(
+            action: effective.action,
+            entityName: alt.name,
+            entityId: alt.id,
+            amount: effective.amount,
+            preview: effective.preview.replaceFirst(
+                effective.entityName ?? '', alt.name),
+            confident: true,
+            method: effective.method,
+            entryDate: effective.entryDate,
+          );
+        }
       }
     } else if (_chosenCandidate != null) {
       _chosenCandidate = null; // text changed, reset
@@ -248,6 +315,30 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         // v2.7.115: a new command also clears the Wasool channel pick
         // — the entry changed, so Cash/Online is asked again.
         _wasoolChannel = null;
+        // v2.7.122: the same for a sale — the channel pick is
+        // cleared, then re-synced from the words when they named
+        // one, so a named channel arrives pre-picked on the chips.
+        _saleChannel = null;
+        _saleMethod = null;
+        _saleOnlineMethod = 'Bank Transfer';
+        if (effective.action == CommandAction.sale &&
+            effective.method != null &&
+            !isKhataPaymentMethod(effective.method!)) {
+          _saleMethod = effective.method;
+          const onlineChannels = {
+            'Bank Transfer',
+            'JazzCash',
+            'EasyPaisa',
+            'Card',
+            'Cheque',
+          };
+          if (onlineChannels.contains(effective.method)) {
+            _saleChannel = 'online';
+            _saleOnlineMethod = effective.method!;
+          } else {
+            _saleChannel = 'cash';
+          }
+        }
         // v2.7.96: the parser's saved-cash method becomes the Cash
         // method + the Yesterday's source on the selector.
         if (effective.method != null) {
@@ -406,15 +497,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
       // Run the AI's raw name through the SAME fuzzy matcher + safety rules.
       // The synthesised string carries the AI's action keyword, method and
       // date so the rule parser resolves them exactly as typed text.
-      final keyword = switch (ai.action) {
-        CommandAction.khataLoan => 'loan',
-        CommandAction.khataWasool => 'wasool',
-        CommandAction.vendorOrder => 'order',
-        CommandAction.vendorPayment => 'pay',
-        CommandAction.vendorBill => 'bill',
-        CommandAction.expense => 'kharcha',
-        CommandAction.unknown => '',
-      };
+      final keyword = commandKeywordForAction(ai.action);
       var synth = '${ai.rawName} $keyword';
       if (ai.method != null && ai.method!.isNotEmpty) {
         synth += ' ${ai.method!.toLowerCase().replaceAll(RegExp(r'[()]'), '')}';
@@ -429,6 +512,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         synth,
         customers: _customers,
         vendors: _vendors,
+        products: _products,
         actionHint: hint ?? ai.action,
       );
       // The AI's own method/date win over anything the re-parse found
@@ -461,6 +545,12 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
           confident: true,
           method: effMethod,
           entryDate: effDate,
+          // v2.7.122: a sale's items and credit customer survive the
+          // rebuild — dropping them would leave a sale the executor
+          // refuses.
+          saleItems: parsed.saleItems,
+          saleCustomerId: parsed.saleCustomerId,
+          saleCustomerName: parsed.saleCustomerName,
         );
       }
       if (!parsed.confident && ai.action == CommandAction.expense) {
@@ -476,8 +566,18 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
       // method — the same rule the Ask path applies (v2.7.120), so
       // the cloud's Cash default can never leak into the preview
       // or the recorded correction; the chips ask instead.
+      // v2.7.122: a sale is the same — a cloud Cash the words never
+      // named is cleared, and the chips ask. A khata sale keeps
+      // its method.
       if (parsed.confident &&
           parsed.action == CommandAction.khataWasool &&
+          CommandParser.detectWasoolChannel(_ctrl.text) == null) {
+        parsed = parsed.withMethod(null);
+      }
+      if (parsed.confident &&
+          parsed.action == CommandAction.sale &&
+          parsed.method != null &&
+          !isKhataPaymentMethod(parsed.method!) &&
           CommandParser.detectWasoolChannel(_ctrl.text) == null) {
         parsed = parsed.withMethod(null);
       }
@@ -492,6 +592,29 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         // v2.7.115: the AI result is a new entry, so the Wasool
         // channel pick is cleared and Cash/Online is asked again.
         _wasoolChannel = null;
+        // v2.7.122: the same for a sale, re-synced from the words
+        // when they named a channel.
+        _saleChannel = null;
+        _saleMethod = null;
+        _saleOnlineMethod = 'Bank Transfer';
+        if (parsed.action == CommandAction.sale &&
+            parsed.method != null &&
+            !isKhataPaymentMethod(parsed.method!)) {
+          _saleMethod = parsed.method;
+          const onlineChannels = {
+            'Bank Transfer',
+            'JazzCash',
+            'EasyPaisa',
+            'Card',
+            'Cheque',
+          };
+          if (onlineChannels.contains(parsed.method)) {
+            _saleChannel = 'online';
+            _saleOnlineMethod = parsed.method!;
+          } else {
+            _saleChannel = 'cash';
+          }
+        }
         // v2.7.96: the parser's saved-cash method becomes the Cash
         // method + the Yesterday's source on the selector.
         if (parsed.method != null) {
@@ -579,6 +702,25 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
       );
       return;
     }
+    // v2.7.122: a sale is the same — Cash or Online, never a
+    // silent Cash. A khata sale already carries its method.
+    if (p.action == CommandAction.sale && _saleMethod == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+            content: Text('Please choose Cash or Online for this sale')),
+      );
+      return;
+    }
+    // v2.7.122: the entry actually written — a sale carries the
+    // channel the chips picked (or the words named) and mints its
+    // checkout-attempt id once, here, so a Confirm retried after a
+    // flaky save writes the sale exactly once.
+    final toWrite = p.action == CommandAction.sale
+        ? p.copyWith(
+            method: _saleMethod ?? p.method,
+            clientTxId: p.clientTxId ?? newClientTxId(),
+          )
+        : p;
     setState(() => _executing = true);
     try {
       final svc = context.read<FirebaseService>();
@@ -636,7 +778,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
       // written, so the fingerprint below is never recorded for it.
       final written = await executeParsedCommand(
         svc: svc,
-        parsed: p,
+        parsed: toWrite,
         cashSource: _cashSource,
         paymentMethod: _paymentMethod,
         vendorMethod: _vendorMethod,
@@ -660,11 +802,14 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         CommandAction.khataLoan => _writtenMethod(_paymentMethod),
         CommandAction.vendorPayment => _writtenMethod(_vendorMethod),
         CommandAction.expense => _writtenMethod(_expenseMethod),
+        // v2.7.122: the sale's written method — the chip pick, or
+        // the channel the words named.
+        CommandAction.sale => _saleMethod ?? p.method,
         _ => p.method,
       };
       await _brainCorrections().recordPhrase(
         typedText: _ctrl.text,
-        finalParsed: p.copyWith(method: effMethod),
+        finalParsed: toWrite.copyWith(method: effMethod),
       );
       // The write landed: record the fingerprint so a retry of the
       // same entry within 2 minutes prompts instead of duplicating.
@@ -679,6 +824,9 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         _chosenCandidate = null;
         _paymentMethod = 'Cash';
         _wasoolChannel = null;
+        _saleChannel = null;
+        _saleMethod = null;
+        _saleOnlineMethod = 'Bank Transfer';
         _vendorMethod = 'Cash';
         _cashSource = CashSource.today;
         _expenseMethod = 'Cash';
@@ -737,7 +885,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
               focusNode: _focus,
               style: const TextStyle(color: Colors.white, fontSize: 17),
               decoration: InputDecoration(
-                hintText: 'e.g. jamshad mamu loan 700 · pay falak naz 3000 cash',
+                hintText: 'e.g. jamshad mamu loan 700 · pay falak naz 3000 cash · sold 2 atta for 500 cash',
                 hintStyle: TextStyle(color: Colors.white.withOpacity(0.35)),
                 filled: true,
                 fillColor: GraphiteTheme.graphiteCard,
@@ -774,50 +922,64 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
               _buildPreview(p),
             const Spacer(),
             if (p != null && p.confident)
-              Pressable(
-                onTap: _execute,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  decoration: BoxDecoration(
-                    color: _duplicateWarning != null && !_duplicateAck
-                        ? const Color(0xFFD4AF37).withOpacity(0.45)
-                        : const Color(0xFFD4AF37),
-                    borderRadius: BorderRadius.circular(12),
+              Builder(builder: (context) {
+                // v2.7.122: a sale with an ambiguous item or no
+                // channel picked cannot confirm — the chips above
+                // must be answered first. The button dims until
+                // then, like an unacknowledged duplicate warning.
+                final saleBlocked =
+                    p.action == CommandAction.sale &&
+                        (p.saleItems
+                                .any((item) => item.ambiguous) ||
+                            _saleMethod == null);
+                return Pressable(
+                  onTap: saleBlocked ? null : _execute,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    decoration: BoxDecoration(
+                      color: _duplicateWarning != null && !_duplicateAck
+                          ? const Color(0xFFD4AF37).withOpacity(0.45)
+                          : saleBlocked
+                              ? const Color(0xFFD4AF37).withOpacity(0.35)
+                              : const Color(0xFFD4AF37),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: _executing
+                        ? const Center(
+                            child: SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(
+                                    color: Colors.black, strokeWidth: 2)))
+                        : const Text(
+                            'Confirm & Save',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                                color: Colors.black,
+                                fontSize: 16,
+                                fontWeight: FontWeight.bold),
+                          ),
                   ),
-                  child: _executing
-                      ? const Center(
-                          child: SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(
-                                  color: Colors.black, strokeWidth: 2)))
-                      : const Text(
-                          'Confirm & Save',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                              color: Colors.black,
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold),
-                        ),
-                ),
-              ),
+                );
+              }),
           ],
         ),
       ),
     );
   }
 
-  /// One Cash/Online chip for the Wasool preview (v2.7.115). Tapping
-  /// picks the channel and sets the method: Cash needs no further
-  /// choice, Online starts at the bank transfer and the dropdown
-  /// below refines it.
-  Widget _wasoolChip(String channel, String label) {
-    final selected = _wasoolChannel == channel;
+  /// One Cash/Online chip for the preview (v2.7.115 wasool,
+  /// v2.7.122 sale). Tapping picks the channel; Cash needs no
+  /// further choice, Online starts at the bank transfer and the
+  /// dropdown below refines it.
+  Widget _channelChip({
+    required String channel,
+    required String label,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
     return GestureDetector(
-      onTap: () => setState(() {
-        _wasoolChannel = channel;
-        _paymentMethod = channel == 'cash' ? 'Cash' : 'Bank Transfer';
-      }),
+      onTap: onTap,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
@@ -837,6 +999,25 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         ),
       ),
     );
+  }
+
+  /// A Cash/Online tap for a sale (v2.7.122): the channel and the
+  /// method to write, at once. Online defaults to Bank Transfer
+  /// until the dropdown refines it.
+  void _pickSaleChannel(String channel) {
+    setState(() {
+      _saleChannel = channel;
+      _saleMethod =
+          channel == 'cash' ? 'Cash' : _saleOnlineMethod;
+    });
+  }
+
+  /// An online-channel tap for a sale.
+  void _pickSaleOnlineMethod(String method) {
+    setState(() {
+      _saleOnlineMethod = method;
+      _saleMethod = method;
+    });
   }
 
   Widget _buildPreview(ParsedCommand p) {
@@ -885,9 +1066,25 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                   const Text('Received as: ',
                       style: TextStyle(color: Colors.white54, fontSize: 13)),
                   const SizedBox(width: 6),
-                  _wasoolChip('cash', 'Cash'),
+                  _channelChip(
+                    channel: 'cash',
+                    label: 'Cash',
+                    selected: _wasoolChannel == 'cash',
+                    onTap: () => setState(() {
+                      _wasoolChannel = 'cash';
+                      _paymentMethod = 'Cash';
+                    }),
+                  ),
                   const SizedBox(width: 8),
-                  _wasoolChip('online', 'Online'),
+                  _channelChip(
+                    channel: 'online',
+                    label: 'Online',
+                    selected: _wasoolChannel == 'online',
+                    onTap: () => setState(() {
+                      _wasoolChannel = 'online';
+                      _paymentMethod = 'Bank Transfer';
+                    }),
+                  ),
                 ],
               ),
             if (p.action == CommandAction.khataLoan ||
@@ -928,6 +1125,97 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                 value: _cashSource,
                 onChanged: (source) => setState(() => _cashSource = source),
               ),
+          ],
+          // v2.7.122: a word-based sale — the item line (what, how
+          // many, at what price, and where the price came from),
+          // then Cash or Online, asked explicitly like a wasool.
+          // A khata sale never shows the chips: its method is the
+          // credit side, not a channel.
+          if (p.action == CommandAction.sale &&
+              p.saleItems.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Builder(builder: (context) {
+              final item = p.saleItems.first;
+              final lowStock = item.stock < item.quantity;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${item.quantity} × ${item.productName} — '
+                    'Rs ${_fmtAmount(item.unitPrice)} each '
+                    '(${item.priceFromWords ? 'as you said' : 'catalog price'})',
+                    style:
+                        const TextStyle(color: Colors.white, fontSize: 13),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    lowStock
+                        ? 'Stock: ${item.stock} — selling ${item.quantity} takes it below zero. Check the shelf.'
+                        : 'Stock: ${item.stock}',
+                    style: TextStyle(
+                      color: lowStock
+                          ? const Color(0xFFF87171)
+                          : Colors.white54,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                ],
+              );
+            }),
+            if (p.method == null ||
+                !isKhataPaymentMethod(p.method!)) ...[
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Text('Paid as: ',
+                      style: TextStyle(color: Colors.white54, fontSize: 13)),
+                  const SizedBox(width: 6),
+                  _channelChip(
+                    channel: 'cash',
+                    label: 'Cash',
+                    selected: _saleChannel == 'cash',
+                    onTap: () => _pickSaleChannel('cash'),
+                  ),
+                  const SizedBox(width: 8),
+                  _channelChip(
+                    channel: 'online',
+                    label: 'Online',
+                    selected: _saleChannel == 'online',
+                    onTap: () => _pickSaleChannel('online'),
+                  ),
+                ],
+              ),
+              if (_saleChannel == 'online')
+                Row(
+                  children: [
+                    const Text('Channel: ',
+                        style:
+                            TextStyle(color: Colors.white54, fontSize: 13)),
+                    const SizedBox(width: 6),
+                    DropdownButton<String>(
+                      value: _saleOnlineMethod,
+                      dropdownColor: GraphiteTheme.graphiteCard,
+                      style:
+                          const TextStyle(color: Colors.white, fontSize: 13),
+                      underline: const SizedBox.shrink(),
+                      items: const [
+                        DropdownMenuItem(
+                            value: 'Bank Transfer',
+                            child: Text('Bank Transfer')),
+                        DropdownMenuItem(
+                            value: 'JazzCash', child: Text('JazzCash')),
+                        DropdownMenuItem(
+                            value: 'EasyPaisa', child: Text('EasyPaisa')),
+                        DropdownMenuItem(
+                            value: 'Card', child: Text('Card')),
+                      ],
+                      onChanged: (val) {
+                        if (val != null) _pickSaleOnlineMethod(val);
+                      },
+                    ),
+                  ],
+                ),
+            ],
           ],
           if (p.action == CommandAction.vendorPayment) ...[
             const SizedBox(height: 10),

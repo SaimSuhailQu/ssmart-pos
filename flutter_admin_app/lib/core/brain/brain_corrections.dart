@@ -30,11 +30,20 @@ class BrainCorrection {
   final String entityName;
   final String? method;
 
+  /// The khata customer a corrected SALE was owed to (v2.7.122):
+  /// without it, a phrase correction for "sold 2 atta udhaar to
+  /// Jamshad" would re-parse as a cash sale — the credit side
+  /// would be lost. Null for every other action.
+  final String? saleCustomerId;
+  final String? saleCustomerName;
+
   const BrainCorrection({
     required this.action,
     required this.entityId,
     required this.entityName,
     this.method,
+    this.saleCustomerId,
+    this.saleCustomerName,
   });
 
   Map<String, dynamic> toJson() => {
@@ -42,6 +51,9 @@ class BrainCorrection {
         'entityId': entityId,
         'entityName': entityName,
         if (method != null) 'method': method,
+        if (saleCustomerId != null) 'saleCustomerId': saleCustomerId,
+        if (saleCustomerName != null)
+          'saleCustomerName': saleCustomerName,
       };
 
   static BrainCorrection? fromJson(Map<String, dynamic> json) {
@@ -59,6 +71,8 @@ class BrainCorrection {
       entityId: entityId,
       entityName: entityName,
       method: json['method'] as String?,
+      saleCustomerId: json['saleCustomerId'] as String?,
+      saleCustomerName: json['saleCustomerName'] as String?,
     );
   }
 }
@@ -127,6 +141,7 @@ String commandKeywordForAction(CommandAction action) {
     CommandAction.vendorPayment => 'pay',
     CommandAction.vendorBill => 'bill',
     CommandAction.expense => 'kharcha',
+    CommandAction.sale => 'sold',
     CommandAction.unknown => '',
   };
 }
@@ -214,6 +229,8 @@ class BrainCorrections {
       entityId: finalParsed.entityId!,
       entityName: finalParsed.entityName ?? '',
       method: finalParsed.method,
+      saleCustomerId: finalParsed.saleCustomerId,
+      saleCustomerName: finalParsed.saleCustomerName,
     ).toJson();
     data['phrases'] = phrases;
     await _save(data);

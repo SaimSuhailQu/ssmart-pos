@@ -17,9 +17,11 @@ import 'package:ssmart_pos_admin/core/dashboard_section_prefs.dart';
 import 'package:ssmart_pos_admin/core/printing/print_relay_host.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/header_title_geometry.dart';
 import 'package:ssmart_pos_admin/core/utils/identity_memo.dart';
+import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/header_status_cluster.dart';
 import 'package:ssmart_pos_admin/core/widgets/demo_mode_banner.dart';
@@ -1468,12 +1470,19 @@ class _DashboardScreenState extends State<DashboardScreen>
   Future<ParsedCommand?> _tryParseEntry(String question) async {
     final customers = await _loadBrainCustomers();
     final vendors = await _loadBrainVendors();
+    final products = await _loadBrainProducts();
     final customerEntries = [
       for (final c in customers)
         NameEntry(c.key.isNotEmpty ? c.key : c.id, c.name),
     ];
     final vendorEntries = [
       for (final v in vendors) NameEntry(v.key, v.name),
+    ];
+    // v2.7.122, step 4: the catalog pool for word-based sales —
+    // without it a sale has nothing to match its item against.
+    final productEntries = [
+      for (final p in products)
+        ProductEntry(p.id, p.name, p.price, p.stock),
     ];
     final corrections = _brainCorrections();
     // v2.7.121: the corrections lookup is shared with Quick Entry
@@ -1485,6 +1494,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       text: question,
       customers: customerEntries,
       vendors: vendorEntries,
+      products: productEntries,
       corrections: corrections,
     );
     if (!parsed.confident) {
@@ -1515,14 +1525,23 @@ class _DashboardScreenState extends State<DashboardScreen>
             synth,
             customers: customerEntries,
             vendors: vendorEntries,
+            products: productEntries,
             actionHint: ai.action,
           );
           if (reparsed.confident) {
             parsed = reparsed;
             // Learn the name, once confirmed: the typed name the
             // cloud resolved, against the record it picked.
+            // Never for a sale on credit: the typed name then
+            // bundles the item AND the customer ("atta jamshad"),
+            // and an alias for that phrase would strip the
+            // customer out of a later khata sale.
+            final isSaleWithCustomer =
+                reparsed.action == CommandAction.sale &&
+                    reparsed.saleCustomerId != null;
             final typedName = _namePartOf(question);
-            if (typedName.isNotEmpty &&
+            if (!isSaleWithCustomer &&
+                typedName.isNotEmpty &&
                 reparsed.entityName != null &&
                 typedName != reparsed.entityName!.toLowerCase() &&
                 reparsed.entityId != null) {
@@ -1544,6 +1563,16 @@ class _DashboardScreenState extends State<DashboardScreen>
     // so a cloud parse can carry a method the words never named.
     if (parsed.confident &&
         parsed.action == CommandAction.khataWasool &&
+        CommandParser.detectWasoolChannel(question) == null) {
+      parsed = parsed.withMethod(null);
+    }
+    // v2.7.122: the same rule for a sale — a cloud parse can carry
+    // a Cash the words never named. A khata sale keeps its method:
+    // 'Khata (Udhaar)' is the credit side, not a channel.
+    if (parsed.confident &&
+        parsed.action == CommandAction.sale &&
+        parsed.method != null &&
+        !isKhataPaymentMethod(parsed.method!) &&
         CommandParser.detectWasoolChannel(question) == null) {
       parsed = parsed.withMethod(null);
     }
@@ -1576,6 +1605,19 @@ class _DashboardScreenState extends State<DashboardScreen>
           break;
         }
       }
+    } else if (parsed.action == CommandAction.sale &&
+        parsed.saleCustomerId != null) {
+      // v2.7.122: a sale on credit shows the customer's due before
+      // and after, like a loan — the sentence builder adds the
+      // total to it. A cash/online sale has no due to show.
+      final customers = await _loadBrainCustomers();
+      for (final c in customers) {
+        if ((c.key.isNotEmpty ? c.key : c.id) ==
+            parsed.saleCustomerId) {
+          dueBefore = c.balance;
+          break;
+        }
+      }
     }
     final sentence = brainEntrySentence(parsed, dueBefore: dueBefore);
     return BrainAnswer(
@@ -1599,9 +1641,17 @@ class _DashboardScreenState extends State<DashboardScreen>
     final svc = context.read<FirebaseService>();
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
+    // v2.7.122: a sale mints its checkout-attempt id once, here,
+    // before Confirm — the executor claims it, so a Confirm
+    // retried after a flaky save writes the sale exactly once.
+    // Every other action writes idempotently already.
+    final toWrite = entry.action == CommandAction.sale &&
+            entry.clientTxId == null
+        ? entry.copyWith(clientTxId: newClientTxId())
+        : entry;
     final written = await executeParsedCommand(
       svc: svc,
-      parsed: entry,
+      parsed: toWrite,
       cashSource: CashSource.today,
       paymentMethod: entry.method ?? 'Cash',
       vendorMethod: entry.method ?? 'Cash',
@@ -1617,7 +1667,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (_lastBrainQuestion != null && _lastBrainQuestion!.isNotEmpty) {
       await corrections.recordPhrase(
         typedText: _lastBrainQuestion!,
-        finalParsed: entry,
+        finalParsed: toWrite,
       );
     }
     final alias = _pendingBrainAlias;
@@ -1655,6 +1705,17 @@ class _DashboardScreenState extends State<DashboardScreen>
       'diya',
       'dena',
       'jama',
+      // v2.7.122: "sold 2 atta for 500" is an instruction too — a
+      // sale has no digit-free form, so the digit check above
+      // already gates it.
+      'sold',
+      'sell',
+      'sale',
+      'becha',
+      'bech',
+      'bechna',
+      'beche',
+      'bechay',
     };
     return words.any((w) => RegExp('\\b$w\\b').hasMatch(lower));
   }
@@ -1685,6 +1746,23 @@ class _DashboardScreenState extends State<DashboardScreen>
       'diye',
       'dena',
       'jama',
+      // v2.7.122: sale words and their fillers, so the typed name
+      // for "sold 2 atta" is the item ("atta"), not the verb.
+      'sold',
+      'sell',
+      'sale',
+      'becha',
+      'bech',
+      'bechna',
+      'beche',
+      'bechay',
+      'for',
+      'to',
+      'on',
+      'credit',
+      'khata',
+      'each',
+      'per',
       'cash',
       'bank',
       'jazzcash',
@@ -1762,6 +1840,28 @@ class _DashboardScreenState extends State<DashboardScreen>
     try {
       return await service
           .getVendorsStream()
+          .first
+          .timeout(const Duration(seconds: 5));
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Catalog for the word-based sale parse (v2.7.122, step 4).
+  /// The dashboard's own stock list first (loaded at startup),
+  /// then the service cache, then a 5-second one-shot read. Empty
+  /// on any failure — a sale with no catalog to match against is
+  /// refused by the parser, never guessed.
+  Future<List<Product>> _loadBrainProducts() async {
+    if (_brainProducts != null && _brainProducts!.isNotEmpty) {
+      return _brainProducts!;
+    }
+    final service = context.read<FirebaseService>();
+    final cached = service.cachedProducts;
+    if (cached != null && cached.isNotEmpty) return cached;
+    try {
+      return await service
+          .getProductsStream()
           .first
           .timeout(const Duration(seconds: 5));
     } catch (_) {

@@ -41,6 +41,7 @@ library;
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
 
@@ -1643,6 +1644,45 @@ BrainAnswer _debtorsAnswer(BrainDayData d) {
       return (
         sentence: 'Record $amtRs spent on ${p.entityName} (${p.method ?? 'Cash'}).',
         reasoning: null,
+        dueAfter: null,
+      );
+    case CommandAction.sale:
+      // v2.7.122, step 4: the sentence states the price source, so
+      // the shopkeeper can check it before Confirming — "at Rs 250
+      // each, as you said" when the words named the total, "at the
+      // catalog price" when they did not. A method the words never
+      // named is not claimed; the card asks Cash or Online. A stock
+      // warning rides in the reasoning, never as a refusal — the
+      // shopkeeper may still sell what is left on the shelf.
+      final item = p.saleItems.isNotEmpty ? p.saleItems.first : null;
+      final qty = item?.quantity ?? 1;
+      final name = item?.productName ?? p.entityName ?? 'item';
+      final unit = item == null
+          ? ''
+          : ' at ${_rs(item.unitPrice)} each${item.priceFromWords ? ', as you said' : ', the catalog price'}';
+      final isKhata = p.method != null && isKhataPaymentMethod(p.method!);
+      final methodSuffix = p.method == null
+          ? ''
+          : isKhata
+              ? ' on udhaar to ${p.saleCustomerName ?? 'the customer'}'
+              : ' (${p.method})';
+      final stockNote = item != null && item.stock < item.quantity
+          ? 'Only ${item.stock} in stock — selling $qty takes it below zero. Check the shelf before confirming.'
+          : null;
+      final sentence = 'Sell $qty × $name for $amtRs$unit$methodSuffix.';
+      if (isKhata && dueBefore != null) {
+        final after = dueBefore + amt;
+        final dueReasoning =
+            'They owe ${_rs(dueBefore)}. This sale adds to it — ${_n(dueBefore)} + ${_n(amt)} = ${_n(after)}.';
+        return (
+          sentence: sentence,
+          reasoning: stockNote == null ? dueReasoning : '$stockNote $dueReasoning',
+          dueAfter: after,
+        );
+      }
+      return (
+        sentence: sentence,
+        reasoning: stockNote,
         dueAfter: null,
       );
     case CommandAction.unknown:

@@ -1710,6 +1710,87 @@ void main() {
       expect(s.reasoning, isNull);
       expect(s.dueAfter, isNull);
     });
+
+    test('a spoken sale states the price source (v2.7.122)', () {
+      const parsed = ParsedCommand(
+        action: CommandAction.sale,
+        entityName: 'Atta',
+        entityId: '1',
+        amount: 500,
+        preview: 'Sell 2 × Atta for Rs 500 (Cash)',
+        confident: true,
+        method: 'Cash',
+        saleItems: [
+          ParsedSaleItem(
+            productId: 1,
+            productName: 'Atta',
+            quantity: 2,
+            unitPrice: 250,
+            priceFromWords: true,
+            stock: 20,
+          ),
+        ],
+      );
+      final s = brainEntrySentence(parsed);
+      expect(s.sentence,
+          'Sell 2 × Atta for Rs. 500 at Rs. 250 each, as you said (Cash).');
+      expect(s.reasoning, isNull);
+      expect(s.dueAfter, isNull);
+    });
+
+    test('a catalog-priced sale says so, and a low stock warns', () {
+      const parsed = ParsedCommand(
+        action: CommandAction.sale,
+        entityName: 'Atta',
+        entityId: '1',
+        amount: 1200,
+        preview: 'Sell 2 × Atta for Rs 1200',
+        confident: true,
+        saleItems: [
+          ParsedSaleItem(
+            productId: 1,
+            productName: 'Atta',
+            quantity: 2,
+            unitPrice: 600,
+            priceFromWords: false,
+            stock: 1,
+          ),
+        ],
+      );
+      final s = brainEntrySentence(parsed);
+      expect(s.sentence,
+          'Sell 2 × Atta for Rs. 1,200 at Rs. 600 each, the catalog price.');
+      expect(s.reasoning, contains('Only 1 in stock'));
+    });
+
+    test('a khata sale adds to the customer\'s due', () {
+      const parsed = ParsedCommand(
+        action: CommandAction.sale,
+        entityName: 'Atta',
+        entityId: '1',
+        amount: 500,
+        preview: 'Sell 2 × Atta for Rs 500 on udhaar to Jamshad Mamu',
+        confident: true,
+        method: 'Khata (Udhaar)',
+        saleItems: [
+          ParsedSaleItem(
+            productId: 1,
+            productName: 'Atta',
+            quantity: 2,
+            unitPrice: 250,
+            priceFromWords: true,
+            stock: 20,
+          ),
+        ],
+        saleCustomerId: 'c1',
+        saleCustomerName: 'Jamshad Mamu',
+      );
+      final s = brainEntrySentence(parsed, dueBefore: 20100);
+      expect(s.sentence,
+          'Sell 2 × Atta for Rs. 500 at Rs. 250 each, as you said on udhaar to Jamshad Mamu.');
+      expect(s.reasoning, contains('20,100 + 500 = 20,600'));
+      expect(s.dueAfter, 20600);
+    });
   });
 
   group('brain shop snapshot — v2.7.110', () {
