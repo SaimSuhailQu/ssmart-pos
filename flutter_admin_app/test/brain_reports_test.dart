@@ -74,7 +74,7 @@ List<BrainReportDay> _recentDays() {
     row(5, sale: 17870, cashIn: 14000),
     row(4, sale: 20350, cashIn: 18000, vendorPayments: 4000),
     row(3, sale: 12000, cashIn: 10000, vendorPayments: 500),
-    const BrainReportDay(
+    BrainReportDay(
       day: DateTime(2026, 11, 28),
       totalSale: 9000,
       cashIn: 8000,
@@ -83,7 +83,7 @@ List<BrainReportDay> _recentDays() {
       vendorPayments: 0,
       expenses: 0,
     ),
-    const BrainReportDay(
+    BrainReportDay(
       day: DateTime(2026, 11, 15),
       totalSale: 11000,
       cashIn: 9000,
@@ -243,7 +243,7 @@ void main() {
 
     test('a window with no sales has no best day', () {
       final input = _input(recentDays: [
-        const BrainReportDay(
+        BrainReportDay(
           day: DateTime(2026, 12, 9),
           totalSale: 0,
           cashIn: 0,

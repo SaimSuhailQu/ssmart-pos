@@ -1653,9 +1653,10 @@ BrainAnswer? _reportsAnswer(BrainDayData d, String q) {
   // existing yesterday/today answers below.
   if (_hasAny(q, _reportSaleWords)) {
     final window = _reportWindow(q);
-    if (window == BrainReportWindow.last7 ||
-        window == BrainReportWindow.thisMonth ||
-        window == BrainReportWindow.lastMonth) {
+    if (window != null &&
+        (window == BrainReportWindow.last7 ||
+            window == BrainReportWindow.thisMonth ||
+            window == BrainReportWindow.lastMonth)) {
       final report = reportSaleWindow(input, window);
       if (report == null) return _reportsNotLoaded;
       return BrainAnswer(
