@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.127] - 2026-12-10
+
+### Fixed
+
+- **Supersedes v2.7.126 — do not install that version; install this one instead.** v2.7.126's tag Android build failed 1 test file: the new anomaly-alerts test used non-const default lists and missed the dashboard_metrics import, so brain_anomaly_alerts_test.dart failed to load (993 tests passed, 1 file failed to load). Both are fixed; the app code is unchanged from v2.7.126: anomaly alerts, step 5 of the deep-AI program. The v2.7.126 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.126] - 2026-12-10
 
 ### Added

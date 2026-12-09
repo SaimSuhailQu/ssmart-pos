@@ -3,6 +3,7 @@ import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_anomaly_alerts.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
+import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
 
@@ -11,8 +12,8 @@ final _dec9 = DateTime(2026, 12, 9);
 /// The usual week behind the day: seven days around Rs. 20,000 sale
 /// and Rs. 5,000 out — the pattern the off-pattern rules compare
 /// against.
-final _usualSales = [20000.0, 19000.0, 21000.0, 20000.0, 22000.0, 18000.0, 20000.0];
-final _usualOuts = [5000.0, 4500.0, 5500.0, 5000.0, 6000.0, 4000.0, 5000.0];
+const _usualSales = [20000.0, 19000.0, 21000.0, 20000.0, 22000.0, 18000.0, 20000.0];
+const _usualOuts = [5000.0, 4500.0, 5500.0, 5000.0, 6000.0, 4000.0, 5000.0];
 
 PurchaseOrderModel _po({
   required String vendorName,
