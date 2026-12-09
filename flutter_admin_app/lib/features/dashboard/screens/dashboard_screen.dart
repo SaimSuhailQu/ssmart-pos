@@ -9,6 +9,7 @@ import 'package:ssmart_pos_admin/core/brain/brain_anomaly_alerts.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_corrections.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_entry_parse.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
@@ -16,6 +17,7 @@ import 'package:ssmart_pos_admin/core/commands/command_execution.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/dashboard_section_prefs.dart';
+import 'package:ssmart_pos_admin/core/morning_brief_prefs.dart';
 import 'package:ssmart_pos_admin/core/printing/print_relay_host.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
@@ -185,6 +187,21 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// null; the dashboard does not retry on every build.
   List<Product>? _brainProducts;
 
+  /// The morning brief (v2.7.129): the date it was last shown,
+  /// read once at startup from secure storage; null until the read
+  /// lands. The card shows on the first dashboard load of the day
+  /// — once per day, never a push — and the date is recorded when
+  /// it first appears, so a restart the same morning never shows
+  /// it twice. Dismissal is in-memory for the day; the recorded
+  /// date already stops a second show. Both session flags reset
+  /// when the business day rolls over
+  /// ([_refreshBusinessDayIfChanged]), so a session left open
+  /// overnight still gets the next morning's brief.
+  String? _morningBriefLastShown;
+  bool _morningBriefLoaded = false;
+  bool _morningBriefDismissed = false;
+  bool _morningBriefRecorded = false;
+
   /// The corrections memory, opened lazily on first use so a secure
   /// storage read never blocks the dashboard's first paint.
   BrainCorrections? _brainCorrectionsMemo;
@@ -215,6 +232,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   void initState() {
     super.initState();
     unawaited(_loadSectionCollapse());
+    unawaited(_loadMorningBriefShown());
     _headerController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 490),
@@ -280,6 +298,19 @@ class _DashboardScreenState extends State<DashboardScreen>
     DriveBackupScheduler.unbind();
     _headerController.dispose();
     super.dispose();
+  }
+
+  /// The morning brief's last-shown date, loaded once at startup
+  /// (v2.7.129). Until the read lands the card stays hidden — a
+  /// missing date must never flash the brief twice on a slow
+  /// read. A read failure just means "never shown".
+  Future<void> _loadMorningBriefShown() async {
+    final lastShown = await MorningBriefPrefs.lastShown();
+    if (!mounted) return;
+    setState(() {
+      _morningBriefLastShown = lastShown;
+      _morningBriefLoaded = true;
+    });
   }
 
   /// Collapsed state, loaded once at startup (v2.7.103). Both
@@ -393,6 +424,10 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (fresh == null) return;
     _pktBusinessDay = pktBusinessDay(DateTime.now().toUtc());
     _salesStream = fresh;
+    // A new business day gets a new morning brief: the session's
+    // dismissal and recorded flags belong to the old day (v2.7.129).
+    _morningBriefDismissed = false;
+    _morningBriefRecorded = false;
     if (mounted) setState(() => _refreshCycle++);
   }
 
@@ -2150,6 +2185,58 @@ class _DashboardScreenState extends State<DashboardScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // The morning brief (v2.7.129): the day's first thing —
+          // yesterday's close, who owes, what's low, what's due,
+          // and any live flags, in plain words. It shows on the
+          // first dashboard load of the day, once per day, and the
+          // date is recorded when it first appears, so a restart
+          // the same morning never shows it twice. The ✕ dismisses
+          // it for the day; tapping it opens the Ask sheet on
+          // "morning brief". It sits above the watch banner: the
+          // summary first, the warnings below it.
+          Builder(
+            builder: (context) {
+              final brief = brainMorningBriefForDay(brainWithShop);
+              final showBrief = _morningBriefLoaded &&
+                  !_morningBriefDismissed &&
+                  morningBriefShouldShow(today, _morningBriefLastShown);
+              if (!showBrief) return const SizedBox.shrink();
+              if (!_morningBriefRecorded) {
+                _morningBriefRecorded = true;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  unawaited(MorningBriefPrefs.markShown(today));
+                });
+              }
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppTheme.spacingM,
+                ),
+                child: Column(
+                  children: [
+                    BrainMorningBriefCard(
+                      brief: brief,
+                      onDismiss: () {
+                        Haptics.fire(Haptics.tap());
+                        setState(() => _morningBriefDismissed = true);
+                      },
+                      onTap: () {
+                        Haptics.fire(Haptics.tap());
+                        unawaited(showBrainAskSheet(
+                          context,
+                          initialQuestion: 'morning brief',
+                          onAsk: (question) =>
+                              _askBrain(question, brainWithShop),
+                          onConfirmEntry: _executeEntry,
+                        ));
+                      },
+                    ),
+                    const SizedBox(height: AppTheme.spacingS),
+                  ],
+                ),
+              );
+            },
+          ),
+
           // The alive brain's watch banner (v2.7.110): the first
           // thing the assistant noticed, in plain words, visible
           // without opening anything. Tapping it opens the Ask sheet

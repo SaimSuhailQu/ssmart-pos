@@ -12,6 +12,7 @@ library;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
@@ -951,6 +952,120 @@ class BrainWatchBanner extends StatelessWidget {
   }
 }
 
+/// The morning brief card (v2.7.129): the day's first thing —
+/// yesterday's close, who owes, what's low, what's due, and any
+/// live flags, in plain words. Presentational only: every line
+/// arrives precomputed from [BrainMorningBrief], so the widget
+/// never computes money itself. Dismissible — the ✕ hides it for
+/// the day; tapping the card opens the Ask sheet on "morning
+/// brief". Green, not amber or red: the brief is a summary, not a
+/// warning — the warnings inside it keep their own colours on the
+/// watch banner below.
+class BrainMorningBriefCard extends StatelessWidget {
+  final BrainMorningBrief brief;
+  final VoidCallback onDismiss;
+  final VoidCallback onTap;
+
+  const BrainMorningBriefCard({
+    super.key,
+    required this.brief,
+    required this.onDismiss,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: double.infinity,
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: GraphiteTheme.success.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: GraphiteTheme.success.withValues(alpha: 0.35),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(
+                  CupertinoIcons.sun_max_fill,
+                  color: GraphiteTheme.success,
+                  size: 18,
+                ),
+                const SizedBox(width: 8),
+                const Text(
+                  'Morning brief',
+                  style: TextStyle(
+                    color: GraphiteTheme.ink,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                _aiChip(),
+                const Spacer(),
+                IconButton(
+                  onPressed: onDismiss,
+                  padding: EdgeInsets.zero,
+                  constraints: const BoxConstraints(),
+                  iconSize: 16,
+                  icon: const Icon(
+                    CupertinoIcons.xmark,
+                    color: GraphiteTheme.slate,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (final section in brief.sections) ...[
+              _MorningBriefSectionRow(section: section),
+              if (section != brief.sections.last)
+                const SizedBox(height: 6),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MorningBriefSectionRow extends StatelessWidget {
+  final BrainMorningBriefSection section;
+
+  const _MorningBriefSectionRow({required this.section});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          section.label,
+          style: const TextStyle(
+            color: GraphiteTheme.slate,
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        const SizedBox(height: 1),
+        buildMoneyRichText(
+          section.text,
+          style: const TextStyle(
+            color: GraphiteTheme.ink,
+            fontSize: 12.5,
+            height: 1.35,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class _BrainAskSheet extends StatefulWidget {
   final Future<BrainAnswer> Function(String question) onAsk;
   final String? initialQuestion;
@@ -992,6 +1107,7 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
   String _payOnlineMethod = 'Bank Transfer';
 
   static const _suggestions = [
+    'Morning brief',
     'How was today?',
     'Yesterday\'s cash?',
     'What is low on stock?',

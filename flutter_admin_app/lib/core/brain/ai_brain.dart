@@ -40,6 +40,7 @@ library;
 
 import 'package:ssmart_pos_admin/core/brain/brain_anomaly_alerts.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
@@ -332,6 +333,12 @@ enum BrainAnswerKind {
   /// the amount and the age. Answered from the due reminders, the
   /// same data the watch banner reminds from.
   due,
+
+  /// "Morning brief" / "how was yesterday?" — the morning brief
+  /// (v2.7.129): yesterday's close, who owes, what's low, what's
+  /// due, and any live flags, from the same brief the dashboard
+  /// card shows.
+  brief,
   cashCheck,
 
   /// "How much cash should I have right now" — cash on hand,
@@ -401,8 +408,8 @@ class BrainDebtor {
 /// The questions the on-device brain can answer. The Ask sheet shows
 /// these when it does not know a question.
 const String brainCapabilitiesText =
-    'I can answer these for now: how was today, how was yesterday, who '
-    'owes me the most, what is due, what do we owe vendors, what is low on stock, '
+    'I can answer these for now: how was today, how was yesterday, '
+    'morning brief, who owes me the most, what is due, what do we owe vendors, what is low on stock, '
     'what is still to arrive, is the cash right, how much cash should '
     'I have right now, how much wasool came back, what did we pay, and '
     'how big is the pile. You can also tell me what happened — "Falak '
@@ -1402,6 +1409,21 @@ const _dueWords = {
   'anything due',
 };
 
+/// "Morning brief" / "how was yesterday?" — the morning brief
+/// (v2.7.129): yesterday's close, who owes, what's low, what's
+/// due, and any live flags, from the same brief the dashboard card
+/// shows. Checked before the yesterday intent on purpose: "how was
+/// yesterday?" is the brief, not just the close — other yesterday
+/// questions ("yesterday's sale?", "yesterday cash?") keep the
+/// existing answer.
+const _morningBriefWords = {
+  'morning brief',
+  'morning briefing',
+  'how was yesterday',
+  'good morning',
+  'subah',
+};
+
 const _wasoolWords = {
   'wasool',
   'wasooli',
@@ -1652,6 +1674,36 @@ BrainAnswer _dueAnswer(BrainDayData d) {
   return BrainAnswer(text: buf.toString(), kind: BrainAnswerKind.due);
 }
 
+/// The morning brief for this day (v2.7.129): the same brief the
+/// dashboard card shows, built from this day data — yesterday's
+/// figures from the shop context, the due reminders, the stock
+/// list, the vendor dues, and the live flags. The flags are the
+/// [brainFlags] titles; the brief module drops the ones the
+/// owes/due sections already named, so no flag is repeated.
+BrainMorningBrief brainMorningBriefForDay(BrainDayData d) {
+  final shop = d.shop;
+  final ya = shop?.yesterdayTotals?.accounting;
+  return brainMorningBrief(BrainMorningBriefInput(
+    day: d.day,
+    yesterdaySale: ya?.totalSale,
+    yesterdayClosingCash: shop?.yesterdayClosingCash,
+    yesterdayDrawer: ya?.closingCash,
+    yesterdayCountedPile: shop?.yesterdayCountedPile,
+    yesterdayClosingOnline: shop?.yesterdayClosingOnline,
+    dueReminders: d.dueReminders,
+    lowStock: (shop?.lowStock ?? const [])
+        .map((s) => (name: s.name, stock: s.stock))
+        .toList(),
+    outOfStockCount: shop?.outOfStockCount ?? 0,
+    stockLoaded: shop?.stockLoaded ?? false,
+    vendorDues: (shop?.vendorDues ?? const [])
+        .map((v) => (name: v.name, due: v.due))
+        .toList(),
+    totalVendorDue: shop?.totalVendorDue ?? 0,
+    allFlagTitles: brainFlags(d).map((f) => f.title).toList(),
+  ));
+}
+
 /// Answer [question] from the live day data, on-device. Returns
 /// [BrainAnswerKind.unknown] when no intent covers it — the caller
 /// then tries Gemini (when a key is saved) and otherwise shows
@@ -1835,6 +1887,21 @@ BrainAnswer brainAnswerQuestion(String question, BrainDayData d) {
       text: brainCapabilitiesText,
       kind: BrainAnswerKind.unknown,
     );
+  }
+  // The morning brief first (v2.7.129): "morning brief" and "how
+  // was yesterday?" are the brief, not just the close — the same
+  // brief the dashboard card shows. Other yesterday questions
+  // keep the existing answer below.
+  if (_hasAny(q, _morningBriefWords)) {
+    final brief = brainMorningBriefForDay(d);
+    if (!brief.hasYesterday) {
+      return const BrainAnswer(
+        text: 'I have not loaded yesterday\'s figures yet — open the '
+            'dashboard and ask again.',
+        kind: BrainAnswerKind.brief,
+      );
+    }
+    return BrainAnswer(text: brief.text, kind: BrainAnswerKind.brief);
   }
   // Yesterday first: "yesterday's sale?" must never answer with today.
   if (_hasAny(q, _yesterdayWords)) {

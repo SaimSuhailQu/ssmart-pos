@@ -909,6 +909,110 @@ void main() {
     });
   });
 
+  group('morning brief — v2.7.129', () {
+    // Yesterday reuses the Dec 7 fixture as its numbers — the
+    // brief reads figures, not dates. The closing online is the
+    // corrected balance, 14,400 (live-data diagnostic, 2026-12-09):
+    // the 11,880 asserted on Dec 8 was never verified.
+    final names = {'7': 'Jamshad Mamu'};
+
+    BrainDayData briefBrain({List<BrainDueReminder>? reminders}) {
+      final khata = [
+        _khata(
+          customerId: '7',
+          type: 'LOAN',
+          amount: 20100,
+          key: 'd1',
+          timestamp: '2026-11-29T12:00:00',
+        ),
+      ];
+      final due = reminders ??
+          brainDueReminders(BrainDueRemindersInput(
+            day: _dec7,
+            khata: khata,
+            customerNames: names,
+          ));
+      return _dec7Brain(
+        khata: khata,
+        customerNames: names,
+        dueReminders: due,
+      ).copyWith(
+        shop: BrainShopContext(
+          yesterdayTotals: _dec7Totals(),
+          yesterdayClosingCash: 16810,
+          yesterdayClosingOnline: 14400,
+          vendorDues: const [
+            BrainVendorDue(
+                name: 'Falak Naz', key: 'v1', due: 8800, openOrders: 1),
+            BrainVendorDue(
+                name: 'Zia ur Rehman',
+                key: 'v2',
+                due: 5000,
+                openOrders: 2),
+          ],
+          lowStock: const [
+            BrainLowStock(name: 'Sugar', stock: 3),
+            BrainLowStock(name: 'Atta', stock: 8),
+          ],
+          outOfStockCount: 1,
+          stockLoaded: true,
+          stockByName: const {'sugar': 3, 'atta': 8, 'rice': 40},
+        ),
+      );
+    }
+
+    test('the adapter reads the same brief the card shows', () {
+      final brief = brainMorningBriefForDay(briefBrain());
+      expect(brief.hasYesterday, isTrue);
+      expect(brief.text, contains("Yesterday's close: Sale Rs. 28,330. "
+          'Closed with Rs. 16,810 cash and Rs. 14,400 online. '
+          'That cash is drawer Rs. 12,320 + pile Rs. 4,490.'));
+      expect(brief.text,
+          contains('Who owes: Jamshad Mamu Rs. 20,100, 8 days old.'));
+      expect(brief.text, contains("What's low: Low: Sugar (3), Atta (8). "
+          '1 item is out of stock.'));
+      expect(brief.text, contains("What's due: You owe vendors "
+          'Rs. 13,800 in total — most of it Falak Naz Rs. 8,800, '
+          'Zia ur Rehman Rs. 5,000.'));
+      // The reminder is not repeated in the flags line.
+      expect(brief.text, contains('Flags: The figures all check out.'));
+      // Dec 7 locked figures: the corrected online, never the old
+      // 11,880 and never the double-counted 22,810.
+      expect(brief.text, isNot(contains('11,880')));
+      expect(brief.text, isNot(contains('22,810')));
+    });
+
+    test('morning brief → the brief, not Gemini', () {
+      final a = brainAnswerQuestion('morning brief', briefBrain());
+      expect(a.kind, BrainAnswerKind.brief);
+      expect(a.text, startsWith("Yesterday's close: Sale Rs. 28,330."));
+      expect(a.text, contains('Who owes: Jamshad Mamu'));
+    });
+
+    test('how was yesterday? → the brief, not just the close', () {
+      final a = brainAnswerQuestion('how was yesterday?', briefBrain());
+      expect(a.kind, BrainAnswerKind.brief);
+      expect(a.text, contains("What's low:"));
+      expect(a.text, contains("What's due:"));
+    });
+
+    test('yesterday sale? keeps the old short answer', () {
+      final a = brainAnswerQuestion('yesterday sale?', briefBrain());
+      expect(a.kind, BrainAnswerKind.summary);
+      expect(a.text, startsWith("Yesterday's sale was Rs. 28,330"));
+    });
+
+    test('morning brief with no yesterday says so, never zero', () {
+      final a = brainAnswerQuestion('morning brief', _dec7Brain());
+      expect(a.kind, BrainAnswerKind.brief);
+      expect(
+        a.text,
+        'I have not loaded yesterday\'s figures yet — open the '
+        'dashboard and ask again.',
+      );
+    });
+  });
+
   group('cash on hand — "much cash should i have right now?" (v2.7.119)', () {
     test('the exact screenshot question answers from the figures, on-device',
         () {

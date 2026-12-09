@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.128",
+      "version": "2.7.129",
       "versionDate": "2026-12-10",
-      "versionDescription": "SSmart POS v2.7.128 — Step 6 of the deep AI: due reminders — the brain reminds about a khata balance or vendor order past 7 days, naming the person, the amount and the age, before it is late. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.128/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.129 — Step 7 of the deep AI: morning brief — each morning the brain gives a short plain-words brief at the top of the dashboard: yesterday's close, who owes, what's low, what's due, and any live flags. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.129/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.129 Released!",
+      "identifier": "release-v2.7.129",
+      "caption": "SSmart POS v2.7.129 Update — Step 7 of the deep AI: morning brief. Each morning the brain gives a short plain-words brief at the top of the dashboard — yesterday's close, who owes, what's low, what's due, and any live flags — and answers \"morning brief\" and \"how was yesterday?\" from the same brief. It never moves money or messages anyone. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-10",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.128 Released!",
       "identifier": "release-v2.7.128",
