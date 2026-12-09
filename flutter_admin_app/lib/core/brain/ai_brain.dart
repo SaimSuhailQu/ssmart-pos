@@ -2150,9 +2150,43 @@ BrainMorningBrief brainMorningBriefForDay(BrainDayData d) {
         dueAfter: after,
       );
     case CommandAction.vendorOrder:
+      if (p.billLines.isEmpty) {
+        return (
+          sentence: 'Order $amtRs of goods from ${p.entityName}.',
+          reasoning: null,
+          dueAfter: null,
+        );
+      }
+      // v2.7.133, step 10: a photographed bill. The sentence names
+      // the lines; the reasoning carries the checks — the lines
+      // against the bill's total, the lines the photo would not
+      // give up, and a total that came from the lines. A mismatch
+      // is a warning, never a silent adjustment: the total written
+      // is the bill's read total.
+      final linesTotal = p.billLines.fold<double>(
+          0, (sum, line) => sum + (line.amount ?? 0));
+      final mismatch =
+          p.amount != null && (p.amount! - linesTotal).abs() > 1;
+      final unread =
+          p.billLines.where((line) => line.amount == null).toList();
+      final vendor = p.entityName ?? 'the vendor';
+      final parts = <String>[];
+      if (mismatch) {
+        parts.add(
+            'The lines add to ${_rs(linesTotal)} but the bill says $amtRs — check before confirming.');
+      }
+      if (p.billTotalFromLines) {
+        parts.add(
+            'The bill total could not be read, so the total is the lines added up.');
+      }
+      if (unread.isNotEmpty) {
+        parts.add(
+            'Could not read: ${unread.map((line) => line.name).join(', ')} — those lines are not added; add them by hand.');
+      }
       return (
-        sentence: 'Order $amtRs of goods from ${p.entityName}.',
-        reasoning: null,
+        sentence:
+            'Add a bill of $amtRs from $vendor — ${p.billLines.length} lines from the photo.',
+        reasoning: parts.isEmpty ? null : parts.join(' '),
         dueAfter: null,
       );
     case CommandAction.vendorBill:

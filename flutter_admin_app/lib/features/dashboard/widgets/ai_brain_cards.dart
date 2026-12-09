@@ -9,10 +9,15 @@
 /// model, never the mockup's fixed text.
 library;
 
+import 'dart:convert';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_bill_photo.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
+import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
@@ -851,11 +856,18 @@ class BrainPileRow extends StatelessWidget {
 /// understood entry: it must execute the entry through the shared
 /// executor and return true when the write landed. The sheet never
 /// writes anything itself.
+/// [onBillPhoto] (v2.7.133, bill photo) reads a photographed bill:
+/// it takes the photo bytes, runs the vision read, matches the
+/// vendor, and returns the understood entry — or null when no AI
+/// key is saved. It throws the real failure (see
+/// [AiCommandInterpreter.readBillPhoto]) so the sheet can name it
+/// and offer a retry from the kept photo.
 Future<void> showBrainAskSheet(
   BuildContext context, {
   required Future<BrainAnswer> Function(String question) onAsk,
   String? initialQuestion,
   Future<bool> Function(ParsedCommand entry)? onConfirmEntry,
+  Future<ParsedCommand?> Function(List<int> bytes)? onBillPhoto,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -869,6 +881,7 @@ Future<void> showBrainAskSheet(
       onAsk: onAsk,
       initialQuestion: initialQuestion,
       onConfirmEntry: onConfirmEntry,
+      onBillPhoto: onBillPhoto,
     ),
   );
 }
@@ -1070,11 +1083,13 @@ class _BrainAskSheet extends StatefulWidget {
   final Future<BrainAnswer> Function(String question) onAsk;
   final String? initialQuestion;
   final Future<bool> Function(ParsedCommand entry)? onConfirmEntry;
+  final Future<ParsedCommand?> Function(List<int> bytes)? onBillPhoto;
 
   const _BrainAskSheet({
     required this.onAsk,
     this.initialQuestion,
     this.onConfirmEntry,
+    this.onBillPhoto,
   });
 
   @override
@@ -1097,6 +1112,16 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
   bool _confirming = false;
   bool _entryDone = false;
   String? _entryError;
+
+  /// Bill photo (v2.7.133, step 10): the picked photo's bytes are
+  /// kept while the sheet is open, so a failed read can be retried
+  /// without retaking the photo. [_billChecked] is the shopkeeper's
+  /// explicit review of the "?" fields — Confirm stays blocked
+  /// until it is tapped when the read was unsure.
+  List<int>? _billPhotoBytes;
+  bool _billReading = false;
+  bool _billChecked = false;
+  String? _billError;
 
   /// Wasool channel ask (v2.7.120): 'cash' or 'online', null until
   /// picked — the card asks Cash or Online on every wasool instead
@@ -1183,6 +1208,8 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
       _entryError = null;
       _payChannel = null;
       _payOnlineMethod = 'Bank Transfer';
+      _billChecked = false;
+      _billError = null;
     });
     final answer = await widget.onAsk(question);
     if (!mounted) return;
@@ -1193,6 +1220,173 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
         _entry = answer.entry;
         _initPayChannel(answer.entry!);
       }
+    });
+  }
+
+  /// Bill photo (v2.7.133, step 10): pick a photo of a vendor
+  /// bill — camera or gallery, the same source sheet the vendor PO
+  /// sheet uses — and read it. The bytes are kept while the sheet
+  /// is open, so a failed read offers a retry without retaking.
+  /// A photo is downscaled to 1200px at quality 75, the same as
+  /// the PO sheet, so the vision call stays small.
+  Future<void> _pickBillPhoto() async {
+    final read = widget.onBillPhoto;
+    if (read == null || _billReading) return;
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: GraphiteTheme.cardSurface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: GraphiteTheme.cardBorder,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Photograph a vendor bill',
+                style: TextStyle(
+                  color: GraphiteTheme.ink,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 16,
+                ),
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                leading: const Icon(
+                  CupertinoIcons.camera_fill,
+                  color: GraphiteTheme.success,
+                ),
+                title: const Text(
+                  'Take Photo with Camera',
+                  style: TextStyle(color: GraphiteTheme.ink),
+                ),
+                onTap: () => Navigator.pop(ctx, ImageSource.camera),
+              ),
+              ListTile(
+                leading: const Icon(
+                  CupertinoIcons.photo_fill,
+                  color: GraphiteTheme.platinumLight,
+                ),
+                title: const Text(
+                  'Choose from Photo Gallery',
+                  style: TextStyle(color: GraphiteTheme.ink),
+                ),
+                onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+    try {
+      final file = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 1200,
+        maxHeight: 1200,
+        imageQuality: 75,
+      );
+      if (file == null || !mounted) return;
+      final bytes = await file.readAsBytes();
+      setState(() {
+        _billPhotoBytes = bytes;
+      });
+      await _readBillPhoto();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _billError = 'Could not pick the photo — $e';
+      });
+    }
+  }
+
+  /// Run the vision read on the kept photo bytes. Null from the
+  /// callback means no AI key is saved; a throw carries the real
+  /// failure, shown with a Retry that re-reads the kept bytes.
+  Future<void> _readBillPhoto() async {
+    final bytes = _billPhotoBytes;
+    final read = widget.onBillPhoto;
+    if (bytes == null || read == null || _billReading) return;
+    _focusNode.unfocus();
+    setState(() {
+      _billReading = true;
+      _thinking = true;
+      _answer = null;
+      _entry = null;
+      _editingEntry = false;
+      _entryDone = false;
+      _entryError = null;
+      _billChecked = false;
+      _billError = null;
+    });
+    ParsedCommand? entry;
+    Object? failure;
+    try {
+      entry = await read(bytes);
+    } catch (e) {
+      failure = e;
+    }
+    if (!mounted) return;
+    setState(() {
+      _billReading = false;
+      _thinking = false;
+      if (failure != null) {
+        _billError = AiCommandInterpreter.askBarMessage(failure);
+      } else if (entry == null) {
+        _billError =
+            'Add a Gemini key in Settings → AI Settings to read bill photos.';
+      } else {
+        _entry = entry;
+        _answer = BrainAnswer(
+          text: entry.preview,
+          kind: BrainAnswerKind.entry,
+          entry: entry,
+        );
+        _initPayChannel(entry);
+      }
+    });
+  }
+
+  /// A tap on a candidate vendor for a photographed bill
+  /// (v2.7.133): the bill takes the picked vendor. The read name
+  /// stays in the sentence only until the pick — after it, the
+  /// picked vendor's name is the entry's vendor.
+  void _pickBillVendor(NameEntry vendor) {
+    final entry = _entry;
+    if (entry == null || entry.billLines.isEmpty) return;
+    setState(() {
+      _entry = entry.withBillVendor(vendor);
+      _entryError = null;
+    });
+  }
+
+  /// The "Add as new vendor" tap for a photographed bill
+  /// (v2.7.133): the shopkeeper confirms the read name is a vendor
+  /// the shop has no record for yet — the write creates the
+  /// purchase order under that name. Never a guess: it takes the
+  /// explicit tap.
+  void _addBillNewVendor() {
+    final entry = _entry;
+    if (entry == null ||
+        entry.billLines.isEmpty ||
+        entry.entityName == null ||
+        entry.entityName!.isEmpty) {
+      return;
+    }
+    setState(() {
+      _entry = entry.withBillNewVendor();
+      _entryError = null;
     });
   }
 
@@ -1262,6 +1456,18 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
         entry.saleItems.any((item) => item.ambiguous)) {
       setState(() {
         _entryError = 'Pick which item you mean first.';
+      });
+      return;
+    }
+    // v2.7.133: a photographed bill cannot confirm until its
+    // vendor is resolved and its "?" figures are checked — never
+    // guessed into the wrong vendor or an unread figure.
+    final billBlock = entry.billLines.isNotEmpty
+        ? billPhotoNeedsReview(entry, checked: _billChecked)
+        : null;
+    if (billBlock != null) {
+      setState(() {
+        _entryError = billBlock;
       });
       return;
     }
@@ -1354,6 +1560,13 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
           item.copyWith(unitPrice: unitPrice, priceFromWords: true),
         ],
       );
+    }
+    // v2.7.133: a photographed bill's corrected total is the
+    // shopkeeper's own figure — it no longer comes from the lines
+    // added up, so the "total from the lines" note is cleared. The
+    // lines stay as read; the total written is the corrected one.
+    if (entry.billLines.isNotEmpty && entry.billTotalFromLines) {
+      updated = updated.withBillTotalFromLines(false);
     }
     setState(() {
       _entry = updated;
@@ -1470,12 +1683,30 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
                   borderRadius: BorderRadius.all(Radius.circular(12)),
                   borderSide: BorderSide(color: GraphiteTheme.platinum),
                 ),
-                suffixIcon: IconButton(
-                  icon: const Icon(
-                    CupertinoIcons.arrow_up_circle_fill,
-                    color: GraphiteTheme.platinumLight,
-                  ),
-                  onPressed: () => _submit(_controller.text),
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    // v2.7.133: photograph a vendor bill — the
+                    // brain reads it and proposes the purchase
+                    // order. Hidden when the sheet opened without a
+                    // bill-photo reader (old call sites).
+                    if (widget.onBillPhoto != null)
+                      IconButton(
+                        icon: const Icon(
+                          CupertinoIcons.camera_fill,
+                          color: GraphiteTheme.platinumLight,
+                        ),
+                        tooltip: 'Photograph a bill',
+                        onPressed: _billReading ? null : _pickBillPhoto,
+                      ),
+                    IconButton(
+                      icon: const Icon(
+                        CupertinoIcons.arrow_up_circle_fill,
+                        color: GraphiteTheme.platinumLight,
+                      ),
+                      onPressed: () => _submit(_controller.text),
+                    ),
+                  ],
                 ),
               ),
             ),
@@ -1518,19 +1749,44 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
             ),
             if (_thinking) ...[
               const SizedBox(height: 16),
-              const Row(
+              Row(
                 children: [
-                  CupertinoActivityIndicator(),
-                  SizedBox(width: 10),
+                  const CupertinoActivityIndicator(),
+                  const SizedBox(width: 10),
                   Text(
-                    'Thinking…',
-                    style: TextStyle(
+                    _billReading ? 'Reading the bill…' : 'Thinking…',
+                    style: const TextStyle(
                       color: GraphiteTheme.slate,
                       fontSize: 13,
                     ),
                   ),
                 ],
               ),
+            ],
+            // v2.7.133: a failed bill read names the real failure
+            // and offers a retry from the kept photo — no retake
+            // needed while this sheet is open.
+            if (_billError != null && !_thinking) ...[
+              const SizedBox(height: 16),
+              Text(
+                _billError!,
+                style: const TextStyle(
+                  color: GraphiteTheme.danger,
+                  fontSize: 13,
+                  height: 1.4,
+                ),
+              ),
+              if (_billPhotoBytes != null) ...[
+                const SizedBox(height: 10),
+                OutlinedButton(
+                  onPressed: _readBillPhoto,
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: GraphiteTheme.platinum),
+                    foregroundColor: GraphiteTheme.platinumLight,
+                  ),
+                  child: const Text('Retry reading the photo'),
+                ),
+              ],
             ],
             if (_answer != null) ...[
               const SizedBox(height: 16),
@@ -1559,6 +1815,12 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
                   onPayChannelPicked: _pickPayChannel,
                   onPayOnlineMethodPicked: _pickPayOnlineMethod,
                   onSaleItemPicked: _pickSaleItem,
+                  billChecked: _billChecked,
+                  onBillCheckedChanged: () => setState(
+                    () => _billChecked = !_billChecked,
+                  ),
+                  onBillVendorPicked: _pickBillVendor,
+                  onBillNewVendor: _addBillNewVendor,
                 )
               else
                 Container(
@@ -1652,6 +1914,15 @@ class _EntryCard extends StatelessWidget {
   /// the sale takes the picked product. Only meaningful for sales.
   final ValueChanged<ProductEntry> onSaleItemPicked;
 
+  /// Bill photo (v2.7.133): whether the shopkeeper tapped
+  /// "Checked" on the "?" figures, and the taps for picking a
+  /// vendor from the candidates or confirming the read name as a
+  /// new vendor. Only meaningful for a photographed bill.
+  final bool billChecked;
+  final VoidCallback onBillCheckedChanged;
+  final ValueChanged<NameEntry> onBillVendorPicked;
+  final VoidCallback onBillNewVendor;
+
   const _EntryCard({
     required this.answer,
     required this.entry,
@@ -1673,6 +1944,10 @@ class _EntryCard extends StatelessWidget {
     required this.onPayChannelPicked,
     required this.onPayOnlineMethodPicked,
     required this.onSaleItemPicked,
+    this.billChecked = false,
+    required this.onBillCheckedChanged,
+    required this.onBillVendorPicked,
+    required this.onBillNewVendor,
   });
 
   @override
@@ -1694,6 +1969,16 @@ class _EntryCard extends StatelessWidget {
     final isKhataSale = entry.action == CommandAction.sale &&
         entry.method != null &&
         isKhataPaymentMethod(entry.method!);
+    // v2.7.133: a photographed bill cannot confirm until its
+    // vendor is resolved (matched, picked, or confirmed as new)
+    // and its "?" figures are checked — never guessed into the
+    // wrong vendor or an unread figure.
+    final isBillPhoto = entry.billLines.isNotEmpty;
+    final needsBillVendor = isBillPhoto &&
+        entry.entityId == null &&
+        !entry.billVendorIsNew;
+    final needsBillCheck =
+        isBillPhoto && entry.billUncertain && !billChecked;
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(12),
@@ -1777,6 +2062,223 @@ class _EntryCard extends StatelessWidget {
                       onTap: () => onSaleItemPicked(candidate),
                     ),
                 ],
+              ),
+            ],
+          ],
+          // v2.7.133: the photographed bill's lines — what the
+          // photo gave up, line by line. A line whose amount could
+          // not be read shows "amount not read" in amber and is
+          // not added; an unsure line carries a "?". The lines are
+          // added up next to the bill's own total, and a mismatch
+          // is named in red — the total written is the bill's read
+          // total, never the lines silently adjusted.
+          if (isBillPhoto) ...[
+            const SizedBox(height: 10),
+            ...entry.billLines.map((line) {
+              final amountText = line.amount == null
+                  ? 'amount not read'
+                  : AppDateUtils.formatCurrency(line.amount!);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 4),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        '${line.name} × ${line.quantity}',
+                        style: const TextStyle(
+                          color: GraphiteTheme.ink,
+                          fontSize: 13.5,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      amountText,
+                      style: TextStyle(
+                        color: line.amount == null
+                            ? _brainAmber
+                            : GraphiteTheme.ink,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (line.uncertain) ...[
+                      const SizedBox(width: 6),
+                      const Text(
+                        '?',
+                        style: TextStyle(
+                          color: _brainAmber,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              );
+            }),
+            const SizedBox(height: 4),
+            Builder(
+              builder: (context) {
+                final linesTotal = entry.billLines.fold<double>(
+                    0, (sum, line) => sum + (line.amount ?? 0));
+                final total = entry.amount;
+                final mismatch = total != null &&
+                    (total - linesTotal).abs() > 1;
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Lines add to ${AppDateUtils.formatCurrency(linesTotal)}'
+                      '${total == null ? '' : ' · Bill total ${AppDateUtils.formatCurrency(total)}'}',
+                      style: const TextStyle(
+                        color: GraphiteTheme.slate,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                    if (mismatch)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          'The lines and the bill total disagree — check before confirming. The bill total is what gets saved.',
+                          style: TextStyle(
+                            color: GraphiteTheme.danger,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    if (entry.billTotalFromLines)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Bill total not read — added from the lines.',
+                          style: TextStyle(
+                            color: _brainAmber,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                      ),
+                  ],
+                );
+              },
+            ),
+            if (entry.billVendorCandidates.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              const Text(
+                'Which vendor is this bill from?',
+                style: TextStyle(
+                  color: GraphiteTheme.slate,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final candidate in entry.billVendorCandidates)
+                    _PayAskChip(
+                      label: candidate.name,
+                      selected: false,
+                      onTap: () => onBillVendorPicked(candidate),
+                    ),
+                  if (entry.entityName != null &&
+                      entry.entityName!.isNotEmpty)
+                    _PayAskChip(
+                      label: 'New vendor: ${entry.entityName}',
+                      selected: false,
+                      onTap: onBillNewVendor,
+                    ),
+                ],
+              ),
+            ] else if (needsBillVendor &&
+                (entry.entityName == null ||
+                    entry.entityName!.isEmpty)) ...[
+              const SizedBox(height: 10),
+              const Text(
+                'The vendor could not be read from the photo — retake it or type the bill instead.',
+                style: TextStyle(
+                  color: GraphiteTheme.slate,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ] else if (needsBillVendor &&
+                entry.entityName != null &&
+                entry.entityName!.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              const Text(
+                'No vendor on the books matches this name.',
+                style: TextStyle(
+                  color: GraphiteTheme.slate,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _PayAskChip(
+                    label: 'Add as new vendor: ${entry.entityName}',
+                    selected: false,
+                    onTap: onBillNewVendor,
+                  ),
+                ],
+              ),
+            ],
+            if (entry.billUncertain) ...[
+              const SizedBox(height: 10),
+              GestureDetector(
+                onTap: onBillCheckedChanged,
+                behavior: HitTestBehavior.opaque,
+                child: Row(
+                  children: [
+                    Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(6),
+                        color: billChecked
+                            ? GraphiteTheme.success.withValues(alpha: 0.2)
+                            : Colors.transparent,
+                        border: Border.all(
+                          color: billChecked
+                              ? GraphiteTheme.success
+                              : _brainAmber,
+                        ),
+                      ),
+                      alignment: Alignment.center,
+                      child: billChecked
+                          ? const Icon(
+                              CupertinoIcons.check_mark,
+                              color: GraphiteTheme.success,
+                              size: 14,
+                            )
+                          : const Text(
+                              '?',
+                              style: TextStyle(
+                                color: _brainAmber,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Checked — the ? figures are right',
+                        style: TextStyle(
+                          color: GraphiteTheme.slate,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ],
@@ -1959,7 +2461,12 @@ class _EntryCard extends StatelessWidget {
               children: [
                 Expanded(
                   child: FilledButton(
-                    onPressed: (confirming || needsChannel || needsItemPick)
+                    onPressed: (confirming ||
+                            needsChannel ||
+                            needsItemPick ||
+                            needsBillVendor ||
+                            needsBillCheck ||
+                            (isBillPhoto && entry.amount == null))
                         ? null
                         : onConfirm,
                     style: FilledButton.styleFrom(
@@ -1999,7 +2506,36 @@ class _EntryCard extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-            if (needsItemPick)
+            if (needsBillVendor)
+              Text(
+                (entry.entityName == null || entry.entityName!.isEmpty)
+                    ? 'The vendor could not be read — retake the photo or type the bill instead.'
+                    : 'Pick which vendor this bill is from above first.',
+                style: const TextStyle(
+                  color: GraphiteTheme.slate,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              )
+            else if (needsBillCheck)
+              const Text(
+                'Check the ? figures above first, then tap "Checked".',
+                style: TextStyle(
+                  color: GraphiteTheme.slate,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              )
+            else if (isBillPhoto && entry.amount == null)
+              const Text(
+                'The bill total could not be read — retake the photo or type the bill instead.',
+                style: TextStyle(
+                  color: GraphiteTheme.slate,
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              )
+            else if (needsItemPick)
               const Text(
                 'Pick which item you mean above first.',
                 style: TextStyle(

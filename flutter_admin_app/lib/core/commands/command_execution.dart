@@ -15,6 +15,7 @@
 /// write landed. Failures throw, so the caller can show them.
 library;
 
+import 'package:ssmart_pos_admin/core/brain/brain_bill_photo.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
@@ -150,13 +151,37 @@ Future<bool> executeParsedCommand({
       );
       break;
     case CommandAction.vendorOrder:
+      // v2.7.133, step 10: a photographed bill. The last line of
+      // defence behind the card's Confirm gate: a bill whose vendor
+      // was never resolved (neither matched nor confirmed as new)
+      // is refused here even if the card let it through. The write
+      // itself is the existing [saveVendorPurchaseOrder] — the
+      // lines ride as the PO items, the photo as its bill photo,
+      // and the bill date as the book date — so the totals,
+      // transaction protection and unified-PO behaviour are
+      // identical to a typed order. Lines whose amount the photo
+      // would not give up are skipped (the card names them); the
+      // total written is the bill's read total.
+      if (p.billLines.isNotEmpty &&
+          (p.entityName == null ||
+              (p.entityId == null && !p.billVendorIsNew))) {
+        throw Exception(
+            'Pick which vendor this bill is from first — it is not saved until it is clear.');
+      }
       await svc.saveVendorPurchaseOrder(
+        vendorId:
+            p.billLines.isEmpty ? null : int.tryParse(p.entityId ?? ''),
         vendorName: p.entityName!,
         totalAmount: p.amount!,
         paidAmount: 0,
         paymentStatus: 'unpaid',
         status: 'pending',
         notes: notes,
+        items: p.billLines.isEmpty
+            ? null
+            : billLinesToPoItems(p.billLines),
+        billUrl: p.billPhotoDataUrl,
+        entryDate: bookDate,
       );
       break;
     case CommandAction.vendorPayment:

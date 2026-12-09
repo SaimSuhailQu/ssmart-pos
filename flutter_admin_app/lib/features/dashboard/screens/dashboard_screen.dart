@@ -1,4 +1,5 @@
 import 'dart:async' show Timer, unawaited;
+import 'dart:convert';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -6,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_anomaly_alerts.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_bill_photo.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_corrections.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_entry_parse.dart';
@@ -1791,6 +1793,33 @@ class _DashboardScreenState extends State<DashboardScreen>
     return parsed.confident ? parsed : null;
   }
 
+  /// Read a photographed vendor bill (v2.7.133, step 10): the
+  /// vision read over the photo bytes, then the vendor match
+  /// against the loaded vendors. Returns the understood entry for
+  /// the card — or null when no AI key is saved. Throws the real
+  /// failure so the sheet can name it and offer a retry from the
+  /// kept photo. The photo rides along as a base64 data URL (the
+  /// same shape the vendor PO sheet stores in `bill_url`), so it
+  /// stays with the purchase order. The notes carry "Bill photo:"
+  /// so the order's origin is visible; no phrase correction is
+  /// recorded for it — there are no typed words to learn from.
+  Future<ParsedCommand?> _readBillPhoto(List<int> bytes) async {
+    final read = await AiCommandInterpreter.readBillPhoto(bytes);
+    if (read == null) return null;
+    final vendors = await _loadBrainVendors();
+    final vendorEntries = [
+      for (final v in vendors) NameEntry(v.key, v.name),
+    ];
+    final dataUrl = 'data:image/jpeg;base64,${base64Encode(bytes)}';
+    _lastBrainQuestion =
+        'Bill photo: ${read.vendorName.isEmpty ? 'vendor bill' : read.vendorName}';
+    return billPhotoToParsedCommand(
+      read,
+      vendorEntries,
+      photoDataUrl: dataUrl,
+    );
+  }
+
   /// The understood-entry answer for a confident parse: the plain
   /// sentence with its reasoning, and the due before/after when the
   /// caller could read it — the vendor's open dues for a vendor
@@ -1876,7 +1905,12 @@ class _DashboardScreenState extends State<DashboardScreen>
     );
     if (!written) return false;
     final corrections = _brainCorrections();
-    if (_lastBrainQuestion != null && _lastBrainQuestion!.isNotEmpty) {
+    // v2.7.133: no phrase correction for a photographed bill —
+    // there are no typed words to learn from, and the "words" were
+    // a photo. A typed entry still records its correction.
+    if (_lastBrainQuestion != null &&
+        _lastBrainQuestion!.isNotEmpty &&
+        toWrite.billLines.isEmpty) {
       await corrections.recordPhrase(
         typedText: _lastBrainQuestion!,
         finalParsed: toWrite,
@@ -2282,6 +2316,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           onAsk: (question) =>
                               _askBrain(question, brainWithShop),
                           onConfirmEntry: _executeEntry,
+                          onBillPhoto: _readBillPhoto,
                         ));
                       },
                     ),
@@ -2319,6 +2354,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                           onAsk: (question) =>
                               _askBrain(question, brainWithShop),
                           onConfirmEntry: _executeEntry,
+                          onBillPhoto: _readBillPhoto,
                         ));
                       },
                     ),
@@ -2760,6 +2796,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     context,
                     onAsk: (question) => _askBrain(question, brainWithShop),
                     onConfirmEntry: _executeEntry,
+                    onBillPhoto: _readBillPhoto,
                   ));
                 },
               ),

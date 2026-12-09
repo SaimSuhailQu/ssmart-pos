@@ -5,6 +5,7 @@ import 'dart:io' show SocketException;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
+import 'package:ssmart_pos_admin/core/brain/brain_bill_photo.dart';
 import 'command_parser.dart';
 
 /// AI fallback for Quick Entry commands the rule parser can't handle.
@@ -161,15 +162,31 @@ class AiCommandInterpreter {
   /// One POST to Gemini's generateContent. Returns the decoded body on
   /// 200; throws [AiAuthException] for a rejected key and
   /// [GeminiFailure] carrying the real failure otherwise. Request,
-  /// model, timeout and prompt are unchanged.
+  /// model, timeout and prompt are unchanged. [imageBytes] attaches
+  /// a JPEG photo as inline data (v2.7.133, bill photo) — the model
+  /// reads the image; [timeout] stretches past the 12s text
+  /// default for the slower vision call.
   static Future<Map<String, dynamic>> _postToGemini({
     required String apiKey,
     required String prompt,
     required double temperature,
     required int maxOutputTokens,
     http.Client? client,
+    List<int>? imageBytes,
+    Duration? timeout,
   }) async {
     final http.Response res;
+    final parts = <Map<String, dynamic>>[
+      {'text': prompt},
+    ];
+    if (imageBytes != null) {
+      parts.add({
+        'inline_data': {
+          'mime_type': 'image/jpeg',
+          'data': base64Encode(imageBytes),
+        },
+      });
+    }
     try {
       res = await _post(
         client,
@@ -179,9 +196,7 @@ class AiCommandInterpreter {
         body: jsonEncode({
           'contents': [
             {
-              'parts': [
-                {'text': prompt}
-              ]
+              'parts': parts,
             }
           ],
           'generationConfig': {
@@ -189,7 +204,7 @@ class AiCommandInterpreter {
             'maxOutputTokens': maxOutputTokens,
           },
         }),
-      ).timeout(_timeout);
+      ).timeout(timeout ?? _timeout);
     } catch (e) {
       throw failureForError(e);
     }
@@ -210,8 +225,26 @@ class AiCommandInterpreter {
     required double temperature,
     required int maxOutputTokens,
     http.Client? client,
+    List<int>? imageBytes,
+    Duration? timeout,
   }) async {
     final http.Response res;
+    // A photo rides as an OpenAI-style image_url part (v2.7.133,
+    // bill photo); a text call keeps the plain string content.
+    final Object content;
+    if (imageBytes != null) {
+      content = [
+        {'type': 'text', 'text': prompt},
+        {
+          'type': 'image_url',
+          'image_url': {
+            'url': 'data:image/jpeg;base64,${base64Encode(imageBytes)}',
+          },
+        },
+      ];
+    } else {
+      content = prompt;
+    }
     try {
       res = await _post(
         client,
@@ -223,12 +256,12 @@ class AiCommandInterpreter {
         body: jsonEncode({
           'model': nvidiaModel,
           'messages': [
-            {'role': 'user', 'content': prompt}
+            {'role': 'user', 'content': content}
           ],
           'temperature': temperature,
           'max_tokens': maxOutputTokens,
         }),
-      ).timeout(_timeout);
+      ).timeout(timeout ?? _timeout);
     } catch (e) {
       throw failureForError(e, provider: 'NVIDIA');
     }
@@ -428,6 +461,93 @@ Question: "$question"''';
       throw const GeminiFailure(reason: 'empty', provider: 'NVIDIA');
     }
     return AiAnswer(text, AiAnswerSource.nvidia);
+  }
+
+  /// Read a photographed vendor bill (v2.7.133, step 10 of the
+  /// deep-AI program): the photo goes to Gemini first, then NVIDIA
+  /// NIM when Gemini fails — the same provider order as the text
+  /// fallback. Returns the parsed read, or null when no key is
+  /// saved at all (the caller then says so plainly). Throws
+  /// [AiAuthException] for a rejected key and [GeminiFailure]
+  /// carrying the real failure otherwise, so the Ask sheet can name
+  /// it and offer a retry from the kept photo bytes. A reply with
+  /// no JSON object is a bad reply from that provider, never an
+  /// empty bill. Vision calls get 30s, not the 12s text timeout —
+  /// reading a photo takes longer.
+  static const _visionTimeout = Duration(seconds: 30);
+
+  static const _billPhotoPrompt = '''
+You read a photographed vendor bill / invoice for a small shop in Pakistan.
+Return JSON ONLY, no other text, no markdown, exactly this shape:
+{"vendor":"<shop or supplier name on the bill>","vendorConfidence":"certain|unsure","date":"<YYYY-MM-DD or empty>","lines":[{"name":"<item>","quantity":1,"amount":123.45,"confidence":"certain|unsure"}],"total":123.45,"totalConfidence":"certain|unsure"}
+
+Rules:
+- amounts are numbers, no commas, no currency words; "amount" is the LINE total, not the unit price.
+- "total" is the bill's own total as printed; leave it null when the bill shows no total.
+- "date" is the bill date when printed, else empty. Never a future date.
+- Mark a field "unsure" when the photo is blurry, cut off, or the figure is hard to read — never guess a figure. A line whose amount cannot be read keeps "amount": null and "confidence": "unsure".
+- If this is not a bill at all, return {"vendor":"","vendorConfidence":"unsure","date":"","lines":[],"total":null,"totalConfidence":"unsure"}.''';
+
+  static Future<BillPhotoRead?> readBillPhoto(
+    List<int> imageBytes, {
+    http.Client? client,
+    String? geminiKeyOverride,
+    String? nvidiaKeyOverride,
+  }) async {
+    final geminiKey = geminiKeyOverride ?? await _readKey(getApiKey);
+    final nvidiaKey = nvidiaKeyOverride ?? await _readKey(getNvidiaApiKey);
+    final hasGemini = geminiKey != null && geminiKey.isNotEmpty;
+    final hasNvidia = nvidiaKey != null && nvidiaKey.isNotEmpty;
+    if (!hasGemini && !hasNvidia) return null;
+
+    BillPhotoRead readFromText(String text, {required String provider}) {
+      if (text.isEmpty || _looksLikePromptEcho(text)) {
+        throw GeminiFailure(reason: 'empty', provider: provider);
+      }
+      final read = parseBillPhotoText(text);
+      if (read == null) {
+        throw GeminiFailure(reason: 'bad_response', provider: provider);
+      }
+      return read;
+    }
+
+    Object? geminiFailure;
+    if (hasGemini) {
+      try {
+        final body = await _postToGemini(
+          apiKey: geminiKey!,
+          prompt: _billPhotoPrompt,
+          temperature: 0.1,
+          maxOutputTokens: 1024,
+          client: client,
+          imageBytes: imageBytes,
+          timeout: _visionTimeout,
+        );
+        return readFromText(_geminiText(body).trim(), provider: 'Gemini');
+      } on Object catch (e) {
+        geminiFailure = e;
+      }
+    }
+    if (!hasNvidia) {
+      if (geminiFailure != null) throw geminiFailure;
+      return null; // Unreachable: both keys missing handled above.
+    }
+    // Gemini unavailable or failed — NVIDIA NIM fallback. The
+    // reasoning model spends tokens thinking, so it gets 2048.
+    final body = await _postToNvidia(
+      apiKey: nvidiaKey!,
+      prompt: _billPhotoPrompt,
+      temperature: 0.1,
+      maxOutputTokens: 2048,
+      client: client,
+      imageBytes: imageBytes,
+      timeout: _visionTimeout,
+    );
+    final text = _nvidiaContent(body);
+    if (text == null) {
+      throw const GeminiFailure(reason: 'empty', provider: 'NVIDIA');
+    }
+    return readFromText(text.trim(), provider: 'NVIDIA');
   }
 
   static String _buildPrompt(

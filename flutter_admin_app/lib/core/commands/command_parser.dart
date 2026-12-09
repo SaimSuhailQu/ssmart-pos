@@ -110,6 +110,25 @@ class ParsedSaleItem {
   }
 }
 
+/// One line of a photographed vendor bill (v2.7.133, step 10 of
+/// the deep-AI program). [amount] is the LINE total as read from the
+/// photo; null when the figure could not be read — the line is then
+/// named on the card as not added, never guessed. [uncertain] is
+/// true when the vision read marked the line unsure.
+class BillPhotoLine {
+  final String name;
+  final int quantity;
+  final double? amount;
+  final bool uncertain;
+
+  const BillPhotoLine({
+    required this.name,
+    this.quantity = 1,
+    this.amount,
+    this.uncertain = false,
+  });
+}
+
 class ParsedCommand {
   final CommandAction action;
   final String? entityName; // best fuzzy match (customer or vendor name)
@@ -149,6 +168,38 @@ class ParsedCommand {
   /// Book date for the entry, date-only local. Null means today.
   final DateTime? entryDate;
 
+  /// The photographed bill's lines, [CommandAction.vendorOrder]
+  /// only (v2.7.133, step 10). Empty for every other entry — a
+  /// typed order carries no lines. Lines with a null amount are
+  /// named on the card as not added; the executor skips them.
+  final List<BillPhotoLine> billLines;
+
+  /// Close vendor matches for a photographed bill, when the read
+  /// vendor name matches several vendors closely — the card shows
+  /// them as picks, never guesses. Empty when the vendor matched
+  /// clearly or not at all.
+  final List<NameEntry> billVendorCandidates;
+
+  /// True when any field of the photographed bill was read unsure —
+  /// the card marks those fields with "?" and Confirm stays blocked
+  /// until the shopkeeper taps "Checked".
+  final bool billUncertain;
+
+  /// True when the bill's own total could not be read, so [amount]
+  /// is the lines added up — the card says so plainly.
+  final bool billTotalFromLines;
+
+  /// The photographed bill as a base64 data URL (the same shape the
+  /// vendor PO sheet stores in `bill_url`), so the photo stays with
+  /// the purchase order. Null for every non-photo entry.
+  final String? billPhotoDataUrl;
+
+  /// True when the shopkeeper confirmed the read vendor name as a
+  /// NEW vendor (the card's "Add as new vendor" tap) — the write
+  /// then creates a purchase order under that name. False for a
+  /// matched vendor and for every non-photo entry.
+  final bool billVendorIsNew;
+
   const ParsedCommand({
     required this.action,
     this.entityName,
@@ -163,6 +214,12 @@ class ParsedCommand {
     this.saleCustomerId,
     this.saleCustomerName,
     this.clientTxId,
+    this.billLines = const [],
+    this.billVendorCandidates = const [],
+    this.billUncertain = false,
+    this.billTotalFromLines = false,
+    this.billPhotoDataUrl,
+    this.billVendorIsNew = false,
   });
 
   factory ParsedCommand.unknown(String why) => ParsedCommand(
@@ -183,6 +240,7 @@ class ParsedCommand {
     List<ParsedSaleItem>? saleItems,
     List<String>? candidates,
     String? clientTxId,
+    bool? confident,
   }) {
     return ParsedCommand(
       action: action,
@@ -191,13 +249,19 @@ class ParsedCommand {
       entityId: entityId ?? this.entityId,
       method: method ?? this.method,
       preview: preview ?? this.preview,
-      confident: confident,
+      confident: confident ?? this.confident,
       candidates: candidates ?? this.candidates,
       entryDate: entryDate,
       saleItems: saleItems ?? this.saleItems,
       saleCustomerId: saleCustomerId,
       saleCustomerName: saleCustomerName,
       clientTxId: clientTxId ?? this.clientTxId,
+      billLines: billLines,
+      billVendorCandidates: billVendorCandidates,
+      billUncertain: billUncertain,
+      billTotalFromLines: billTotalFromLines,
+      billPhotoDataUrl: billPhotoDataUrl,
+      billVendorIsNew: billVendorIsNew,
     );
   }
 
@@ -220,6 +284,97 @@ class ParsedCommand {
       saleCustomerId: saleCustomerId,
       saleCustomerName: saleCustomerName,
       clientTxId: clientTxId,
+      billLines: billLines,
+      billVendorCandidates: billVendorCandidates,
+      billUncertain: billUncertain,
+      billTotalFromLines: billTotalFromLines,
+      billPhotoDataUrl: billPhotoDataUrl,
+      billVendorIsNew: billVendorIsNew,
+    );
+  }
+
+  /// A photographed bill whose vendor the shopkeeper just picked
+  /// from the card's candidates (v2.7.133): the vendor is resolved,
+  /// the candidates clear, and the entry is confident when it has
+  /// a total — the executor's guard then lets it write.
+  ParsedCommand withBillVendor(NameEntry vendor) {
+    return ParsedCommand(
+      action: action,
+      amount: amount,
+      entityName: vendor.name,
+      entityId: vendor.id,
+      method: method,
+      preview: preview,
+      confident: amount != null,
+      candidates: candidates,
+      entryDate: entryDate,
+      saleItems: saleItems,
+      saleCustomerId: saleCustomerId,
+      saleCustomerName: saleCustomerName,
+      clientTxId: clientTxId,
+      billLines: billLines,
+      billVendorCandidates: const [],
+      billUncertain: billUncertain,
+      billTotalFromLines: billTotalFromLines,
+      billPhotoDataUrl: billPhotoDataUrl,
+      billVendorIsNew: false,
+    );
+  }
+
+  /// A photographed bill whose read vendor name the shopkeeper
+  /// confirmed as a NEW vendor (v2.7.133): the write creates a
+  /// purchase order under that name. The name stays the read name;
+  /// there is no record id yet, so [billVendorIsNew] is what the
+  /// executor's guard checks.
+  ParsedCommand withBillNewVendor() {
+    return ParsedCommand(
+      action: action,
+      amount: amount,
+      entityName: entityName,
+      entityId: null,
+      method: method,
+      preview: preview,
+      confident: amount != null,
+      candidates: candidates,
+      entryDate: entryDate,
+      saleItems: saleItems,
+      saleCustomerId: saleCustomerId,
+      saleCustomerName: saleCustomerName,
+      clientTxId: clientTxId,
+      billLines: billLines,
+      billVendorCandidates: const [],
+      billUncertain: billUncertain,
+      billTotalFromLines: billTotalFromLines,
+      billPhotoDataUrl: billPhotoDataUrl,
+      billVendorIsNew: true,
+    );
+  }
+
+  /// A photographed bill whose total the shopkeeper just corrected
+  /// in the Change step (v2.7.133): the total is now their figure,
+  /// not the lines added up — the "total from the lines" note no
+  /// longer applies. [copyWith] cannot clear a bool, hence this.
+  ParsedCommand withBillTotalFromLines(bool value) {
+    return ParsedCommand(
+      action: action,
+      amount: amount,
+      entityName: entityName,
+      entityId: entityId,
+      method: method,
+      preview: preview,
+      confident: confident,
+      candidates: candidates,
+      entryDate: entryDate,
+      saleItems: saleItems,
+      saleCustomerId: saleCustomerId,
+      saleCustomerName: saleCustomerName,
+      clientTxId: clientTxId,
+      billLines: billLines,
+      billVendorCandidates: billVendorCandidates,
+      billUncertain: billUncertain,
+      billTotalFromLines: value,
+      billPhotoDataUrl: billPhotoDataUrl,
+      billVendorIsNew: billVendorIsNew,
     );
   }
 }
@@ -1146,18 +1301,31 @@ class CommandParser {
   /// string contains "" (v2.7.124 — a bare quantity window like "2"
   /// normalises to "" and would otherwise score 0.85 against every
   /// customer in the sale branch's window search).
-  double _scoreMatch(String q, String n) {
+  double _scoreMatch(String q, String n) => scoreNameMatch(q, n);
+
+  /// The same scorer, public and static, so the bill-photo module
+  /// (v2.7.133) matches a read vendor name with the same bar and
+  /// the same scores as the typed paths — one matcher, never two
+  /// that can drift apart. [query] and [name] are normalised here;
+  /// callers pass the raw strings.
+  static double scoreNameMatch(String query, String name) {
+    final q = normalizeName(query);
+    final n = normalizeName(name);
     if (q.isEmpty || n.isEmpty) return 0;
     if (n == q) return 1.0;
     if (n.contains(q) || q.contains(n)) return 0.85;
     return _similarity(q, n);
   }
 
-  String _norm(String s) =>
+  String _norm(String s) => normalizeName(s);
+
+  /// Lowercase, letters and spaces only, single spaces — the
+  /// normal form every fuzzy match in this file compares.
+  static String normalizeName(String s) =>
       s.toLowerCase().replaceAll(RegExp(r'[^a-z ]'), '').replaceAll(RegExp(r'\s+'), ' ').trim();
 
   /// Jaro-Winkler-ish: token overlap + edit distance blend, 0..1.
-  double _similarity(String a, String b) {
+  static double _similarity(String a, String b) {
     if (a.isEmpty || b.isEmpty) return 0;
     final at = a.split(' ').toSet(), bt = b.split(' ').toSet();
     final overlap = at.intersection(bt).length / at.union(bt).length;
@@ -1166,7 +1334,7 @@ class CommandParser {
     return overlap * 0.6 + edit * 0.4;
   }
 
-  int _lev(String a, String b) {
+  static int _lev(String a, String b) {
     final m = a.length, n = b.length;
     var prev = List.generate(n + 1, (j) => j);
     for (var i = 1; i <= m; i++) {
