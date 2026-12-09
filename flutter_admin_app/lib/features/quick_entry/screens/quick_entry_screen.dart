@@ -427,6 +427,13 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         case CommandAction.vendorOrder:
         case CommandAction.unknown:
           break;
+        case CommandAction.sale:
+          // v2.7.122: no duplicate warning for a sale yet — a
+          // same-day same-item same-total check belongs to the
+          // duplicate guard step, which follows the deep-AI program
+          // in its own build. The fingerprint + idempotency in the
+          // write path already guard a retried Confirm.
+          break;
       }
     } catch (_) {
       hit = null; // fail open

@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.124] - 2026-12-09
+
+### Fixed
+
+- **Supersedes v2.7.123 — do not install that version; install this one instead.** v2.7.123's tag Android build passed compilation but failed 4 tests, all in the new word-based sales entry: (1) a credit sale ("sold 2 atta udhaar to jamshad 500") parsed as unknown — the customer match ran on the whole text including the item words ("atta jamshad" scores 0.33 against "Jamshad Mamu", below the bar), so no customer was found. The sale branch now tries every contiguous run of words against the customers and takes the best run (highest score, then longest, then latest), removing the winning run by position so the item match sees only the item. (2) `ParsedCommand.copyWith` had no `preview` parameter, which the Quick Entry candidate override passes — added. (3) Quick Entry's duplicate-check switch was not exhaustive for the new sale action — a sale case is added (no duplicate warning for sales yet; that belongs to the duplicate-guard step). The v2.7.123 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.123] - 2026-12-09
 
 ### Fixed

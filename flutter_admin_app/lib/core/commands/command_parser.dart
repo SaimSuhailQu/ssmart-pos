@@ -179,6 +179,7 @@ class ParsedCommand {
     String? method,
     String? entityName,
     String? entityId,
+    String? preview,
     List<ParsedSaleItem>? saleItems,
     List<String>? candidates,
     String? clientTxId,
@@ -189,7 +190,7 @@ class ParsedCommand {
       entityName: entityName ?? this.entityName,
       entityId: entityId ?? this.entityId,
       method: method ?? this.method,
-      preview: preview,
+      preview: preview ?? this.preview,
       confident: confident,
       candidates: candidates ?? this.candidates,
       entryDate: entryDate,
@@ -690,17 +691,50 @@ class CommandParser {
     // Strip every keyword so only names and the quantity remain.
     var namePart = _stripKeywords(rest);
     // A credit sale needs its customer first: match them, then
-    // take their name tokens out so the item match sees only the
-    // item ("2 atta jamshad" -> customer Jamshad, item "2 atta").
+    // take their words out so the item match sees only the item
+    // ("2 atta jamshad" -> customer Jamshad, item "2 atta"). The
+    // customer's name can sit anywhere in the words and the item
+    // words pollute a whole-text fuzzy match ("atta jamshad"
+    // scores 0.33 against "Jamshad Mamu", below the bar), so every
+    // contiguous run of words is tried against the customers and
+    // the best run wins — highest score, then longest run, then
+    // latest in the text (the customer usually comes last). The
+    // winning run's words — as typed, so a typo'd name still comes
+    // out — are removed by position, so the item match sees only
+    // the item.
     NameEntry? customer;
     if (isKhata) {
-      final scored = _rankMatches(namePart, customers);
-      if (scored.isEmpty) {
+      final words = namePart.split(' ');
+      NameEntry? best;
+      var bestScore = 0.0;
+      var bestLen = 0;
+      var bestStart = -1;
+      for (var len = words.length; len >= 1; len--) {
+        for (var start = 0; start + len <= words.length; start++) {
+          final window = words.sublist(start, start + len).join(' ');
+          for (final c in customers) {
+            final s = _scoreMatch(_norm(window), _norm(c.name));
+            if (s < 0.55) continue;
+            if (s > bestScore ||
+                (s == bestScore && len > bestLen) ||
+                (s == bestScore && len == bestLen && start > bestStart)) {
+              best = c;
+              bestScore = s;
+              bestLen = len;
+              bestStart = start;
+            }
+          }
+        }
+      }
+      if (best == null) {
         return ParsedCommand.unknown(
             'Who is this on credit for? Add their name, e.g. "sold 2 atta udhaar to Jamshad 500".');
       }
-      customer = scored.first;
-      namePart = _removeNameTokens(namePart, customer.name);
+      customer = best;
+      namePart = [
+        ...words.sublist(0, bestStart),
+        ...words.sublist(bestStart + bestLen),
+      ].join(' ').replaceAll(RegExp(r'\s+'), ' ').trim();
     }
     // Quantity: a bare number leading the item ("2 atta") or
     // trailing it ("atta 2") — but only when the name without it
@@ -829,18 +863,6 @@ class CommandParser {
     return tailMethod != null && channels.contains(tailMethod)
         ? tailMethod
         : null;
-  }
-
-  /// Remove the tokens of [name] from [text] (word boundaries), so a
-  /// matched customer's name never pollutes the item match.
-  String _removeNameTokens(String text, String name) {
-    var out = ' $text ';
-    for (final token in _norm(name).split(' ')) {
-      if (token.isEmpty) continue;
-      out = out.replaceAll(
-          RegExp(r'\b' + RegExp.escape(token) + r'\b'), ' ');
-    }
-    return out.replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
   bool _hasWord(String rest, Set<String> words) {

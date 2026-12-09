@@ -595,6 +595,20 @@ void main() {
       expect(p.preview, contains('Who is this on credit for'));
     });
 
+    test('a two-word customer name is found among the item words', () {
+      final p = parser.parse(
+        'sold 2 atta udhaar to jamshad mamu 500',
+        customers: customers,
+        products: products,
+      );
+      expect(p.action, CommandAction.sale);
+      expect(p.confident, true);
+      expect(p.saleCustomerName, 'Jamshad Mamu');
+      expect(p.saleItems.first.productName, 'Atta');
+      expect(p.saleItems.first.quantity, 2);
+      expect(p.amount, 500);
+    });
+
     test('sold 2 atta 500 by jazzcash — online channel', () {
       final p = parser.parse(
         'sold 2 atta 500 by jazzcash',
