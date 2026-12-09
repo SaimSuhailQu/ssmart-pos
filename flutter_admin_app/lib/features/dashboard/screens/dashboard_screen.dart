@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_anomaly_alerts.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_corrections.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_entry_parse.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
@@ -649,6 +650,12 @@ class _DashboardScreenState extends State<DashboardScreen>
         inputs.adjustments,
         today,
         now.hour,
+        // The customers cache (v2.7.128): the due reminders resolve
+        // names from it, and the cache is reassigned on every
+        // emission — so a newly loaded name list recomputes the
+        // bundle and the reminders re-resolve instead of keeping a
+        // 'Customer <id>' fallback.
+        context.read<FirebaseService>().cachedCustomers,
       ],
       () {
         // The chart rows and the week summary line read the SAME
@@ -781,6 +788,28 @@ class _DashboardScreenState extends State<DashboardScreen>
           todayTotals: todayTotals,
           historyRows: historyRows,
         );
+        // The brain's due reminders (v2.7.128): what is owed and
+        // getting old — a khata balance past 7 days, a vendor
+        // order past 7 days. Same place as the self-check and the
+        // anomaly alerts, inside the memoized bundle, so it runs
+        // once per snapshot. Names come from the customers cache
+        // (loaded by the customers stream; the cache is
+        // reassigned on every emission, so it is in the memo key
+        // and the reminders re-resolve when the names arrive).
+        // Before the cache loads, a name falls back to the
+        // ledger's quick name, then to 'Customer <id>' — the
+        // reminder never invents a name.
+        final cachedCustomers =
+            context.read<FirebaseService>().cachedCustomers ?? const [];
+        final customerNames = <String, String>{
+          for (final c in cachedCustomers) c.id: c.name,
+          for (final c in cachedCustomers) c.key: c.name,
+        };
+        final dueReminders = _dueRemindersForDay(
+          day: today,
+          inputs: inputs,
+          customerNames: customerNames,
+        );
         return _DashboardBundle(
           todaysMetrics: DashboardMetrics.todayFromSales(allSales),
           weeklyRevenue: weeklyRevenue,
@@ -796,6 +825,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
           selfCheck: selfCheck,
           anomalies: anomalies,
+          dueReminders: dueReminders,
         );
       },
     );
@@ -923,6 +953,26 @@ class _DashboardScreenState extends State<DashboardScreen>
       countedPile: todayClosing?.countedPile,
       recentSales: recentSales,
       recentCashOuts: recentCashOuts,
+      orders: inputs.orders,
+    ));
+  }
+
+  /// The brain's due reminders for [day] (v2.7.128): what is owed
+  /// and getting old — a khata balance past 7 days, a vendor order
+  /// past 7 days. Same place as the self-check and the anomaly
+  /// alerts, inside the memoized bundle, so it runs once per
+  /// snapshot. Nothing here writes or moves a figure — the
+  /// reminders only reach the watch banner and the statement flags
+  /// footer through [brainFlags].
+  List<BrainDueReminder> _dueRemindersForDay({
+    required DateTime day,
+    required DashboardInputs inputs,
+    required Map<String, String> customerNames,
+  }) {
+    return brainDueReminders(BrainDueRemindersInput(
+      day: day,
+      khata: inputs.khata,
+      customerNames: customerNames,
       orders: inputs.orders,
     ));
   }
@@ -1106,6 +1156,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         todayUdhaarBreakdown: bundle.todayUdhaarBreakdown,
                         selfCheck: bundle.selfCheck,
                         anomalies: bundle.anomalies,
+                        dueReminders: bundle.dueReminders,
                         inputs: inputs,
                       );
                     },
@@ -2000,6 +2051,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     required DayUdhaarBreakdown todayUdhaarBreakdown,
     required BrainSelfCheckResult? selfCheck,
     required List<BrainAnomaly> anomalies,
+    required List<BrainDueReminder> dueReminders,
     required DashboardInputs inputs,
   }) {
     // Like-for-like: today's Total Sale against yesterday's Total
@@ -2042,6 +2094,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       countedPile: todayClosing?.countedPile,
       selfCheck: selfCheck,
       anomalies: anomalies,
+      dueReminders: dueReminders,
     );
     // The alive brain's shop context (v2.7.110): everything beyond
     // today, from data the dashboard already holds — yesterday's
@@ -3317,6 +3370,10 @@ class _DashboardBundle {
   /// off-pattern. Empty when nothing is off-pattern.
   final List<BrainAnomaly> anomalies;
 
+  /// The brain's due reminders for today (v2.7.128) — what is owed
+  /// and getting old. Empty when nothing is past due.
+  final List<BrainDueReminder> dueReminders;
+
   const _DashboardBundle({
     required this.todaysMetrics,
     required this.weeklyRevenue,
@@ -3328,5 +3385,6 @@ class _DashboardBundle {
     required this.todayUdhaarBreakdown,
     required this.selfCheck,
     required this.anomalies,
+    required this.dueReminders,
   });
 }

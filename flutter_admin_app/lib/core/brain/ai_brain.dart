@@ -39,6 +39,7 @@
 library;
 
 import 'package:ssmart_pos_admin/core/brain/brain_anomaly_alerts.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
@@ -96,6 +97,13 @@ class BrainDayData {
   /// [brainFlags], after the self-check flag.
   final List<BrainAnomaly> anomalies;
 
+  /// The due reminders for this day ([brainDueReminders],
+  /// v2.7.128): what is owed and getting old — a khata balance
+  /// past 7 days, a vendor order past 7 days. Empty when nothing
+  /// is past due; each entry is a flag in [brainFlags], after the
+  /// pile flags — money owed is less urgent than money missing.
+  final List<BrainDueReminder> dueReminders;
+
   const BrainDayData({
     required this.day,
     required this.totals,
@@ -106,6 +114,7 @@ class BrainDayData {
     this.shop,
     this.selfCheck,
     this.anomalies = const [],
+    this.dueReminders = const [],
   });
 
   BrainDayData copyWith({
@@ -122,6 +131,7 @@ class BrainDayData {
       shop: shop ?? this.shop,
       selfCheck: selfCheck,
       anomalies: anomalies,
+      dueReminders: dueReminders,
     );
   }
 }
@@ -316,6 +326,12 @@ class BrainFlag {
 enum BrainAnswerKind {
   summary,
   debtors,
+
+  /// "What is due?" — what is owed and getting old (v2.7.128):
+  /// a khata balance or vendor order past 7 days, with the person,
+  /// the amount and the age. Answered from the due reminders, the
+  /// same data the watch banner reminds from.
+  due,
   cashCheck,
 
   /// "How much cash should I have right now" — cash on hand,
@@ -386,7 +402,7 @@ class BrainDebtor {
 /// these when it does not know a question.
 const String brainCapabilitiesText =
     'I can answer these for now: how was today, how was yesterday, who '
-    'owes me the most, what do we owe vendors, what is low on stock, '
+    'owes me the most, what is due, what do we owe vendors, what is low on stock, '
     'what is still to arrive, is the cash right, how much cash should '
     'I have right now, how much wasool came back, what did we pay, and '
     'how big is the pile. You can also tell me what happened — "Falak '
@@ -1207,6 +1223,21 @@ List<BrainFlag> brainFlags(BrainDayData d) {
           'sale.',
     ));
   }
+  // The due reminders (v2.7.128): what is owed and getting old —
+  // a khata balance past 7 days, a vendor order past 7 days.
+  // They come last: money owed is less urgent than money missing,
+  // so the banner shows a shortage or a disagreement first. Each
+  // names the person, the amount and the age in plain words.
+  for (final reminder in d.dueReminders) {
+    flags.add(BrainFlag(
+      severity: reminder.severity == BrainDueReminderSeverity.red
+          ? BrainFlagSeverity.red
+          : BrainFlagSeverity.amber,
+      title: reminder.title,
+      question: reminder.question,
+      detail: reminder.detail,
+    ));
+  }
   return flags;
 }
 
@@ -1353,6 +1384,22 @@ const _debtorsWords = {
   'kitna udhaar',
   'kis ka udhaar',
   'udhaar',
+};
+
+/// "What is due?" — what is owed and getting old (v2.7.128).
+/// Answered from the due reminders, the same data the watch banner
+/// reminds from — never a fresh guess.
+const _dueWords = {
+  'what is due',
+  'whats due',
+  'what is overdue',
+  'overdue',
+  'kya due',
+  'kitna due',
+  'due hai',
+  'payment due',
+  'is anything due',
+  'anything due',
 };
 
 const _wasoolWords = {
@@ -1570,6 +1617,39 @@ BrainAnswer _debtorsAnswer(BrainDayData d) {
   }
   buf.write(' In total, customers owe ${_rs(brainTotalUdhaar(d))}.');
   return BrainAnswer(text: buf.toString(), kind: BrainAnswerKind.debtors);
+}
+
+/// "What is due?" (v2.7.128): what is owed and getting old, from
+/// the due reminders — the person, the amount and the age, oldest
+/// first. When nothing is past due it says so, and still states
+/// what is owed in total, so silence is never mistaken for a
+/// clear ledger.
+BrainAnswer _dueAnswer(BrainDayData d) {
+  final reminders = d.dueReminders;
+  if (reminders.isEmpty) {
+    final owed = brainTotalUdhaar(d);
+    final vendorDue = d.shop?.totalVendorDue ?? 0;
+    final buf = StringBuffer('Nothing is past due right now.');
+    if (owed > 0 || vendorDue > 0) {
+      buf.write(' Customers still owe ${_rs(owed)}');
+      if (vendorDue > 0) {
+        buf.write(' and you owe vendors ${_rs(vendorDue)}');
+      }
+      buf.write(', but none of it is old enough to chase yet.');
+    }
+    return BrainAnswer(text: buf.toString(), kind: BrainAnswerKind.due);
+  }
+  final buf = StringBuffer('Past due: ');
+  buf.write(reminders
+      .take(3)
+      .map((r) =>
+          '${r.name} ${_rs(r.balance)}, ${r.ageDays} days old')
+      .join('; '));
+  buf.write('.');
+  if (reminders.length > 3) {
+    buf.write(' And ${reminders.length - 3} more.');
+  }
+  return BrainAnswer(text: buf.toString(), kind: BrainAnswerKind.due);
 }
 
 /// Answer [question] from the live day data, on-device. Returns
@@ -1867,6 +1947,12 @@ BrainAnswer brainAnswerQuestion(String question, BrainDayData d) {
           'most of it $top.',
       kind: BrainAnswerKind.summary,
     );
+  }
+  // What is due (v2.7.128): what is owed and getting old, from the
+  // due reminders — after the vendor-due check on purpose, so "what
+  // do we owe vendors" still answers with the vendor totals.
+  if (_hasAny(q, _dueWords)) {
+    return _dueAnswer(d);
   }
   // Deliveries still to arrive.
   if (_hasAny(q, _pendingWords)) {

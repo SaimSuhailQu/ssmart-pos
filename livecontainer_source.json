@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.127",
+      "version": "2.7.128",
       "versionDate": "2026-12-10",
-      "versionDescription": "SSmart POS v2.7.127 — Step 5 of the deep AI: anomaly alerts — the brain flags a big drawer or pile gap, a sale or payout far off the usual, and a vendor overpaid, as soon as it appears. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.127/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.128 — Step 6 of the deep AI: due reminders — the brain reminds about a khata balance or vendor order past 7 days, naming the person, the amount and the age, before it is late. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.128/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.128 Released!",
+      "identifier": "release-v2.7.128",
+      "caption": "SSmart POS v2.7.128 Update — Step 6 of the deep AI: due reminders. The brain watches what is owed and reminds before it is late — a khata balance or vendor order past 7 days, naming the person, the amount and the age — and answers \"what is due?\". It never moves money or messages anyone. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-10",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.127 Released!",
       "identifier": "release-v2.7.127",

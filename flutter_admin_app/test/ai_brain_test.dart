@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
@@ -169,6 +170,7 @@ BrainDayData _dec7Brain({
   double? countedPile,
   List<KhataCashEntry>? khata,
   Map<String, String> customerNames = const {},
+  List<BrainDueReminder> dueReminders = const [],
 }) {
   final totals = _dec7Totals();
   // The brain does not move the model: pin the figures it reads.
@@ -189,6 +191,7 @@ BrainDayData _dec7Brain({
         ],
     customerNames: customerNames,
     countedPile: countedPile,
+    dueReminders: dueReminders,
   );
 }
 
@@ -800,6 +803,40 @@ void main() {
         a.text,
         'Nobody owes anything right now — every khata is clear.',
       );
+    });
+
+    test('what is due → the overdue reminders, person amount and age', () {
+      final khata = [
+        _khata(
+          customerId: '7',
+          type: 'LOAN',
+          amount: 20100,
+          key: 'd1',
+          timestamp: '2026-11-29T12:00:00',
+        ),
+      ];
+      final reminders = brainDueReminders(BrainDueRemindersInput(
+        day: _dec7,
+        khata: khata,
+        customerNames: names,
+      ));
+      final brain = _dec7Brain(
+        khata: khata,
+        customerNames: names,
+        dueReminders: reminders,
+      );
+      final a = brainAnswerQuestion('what is due?', brain);
+      expect(a.kind, BrainAnswerKind.due);
+      expect(
+        a.text,
+        'Past due: Jamshad Mamu Rs. 20,100, 8 days old.',
+      );
+    });
+
+    test('what is due with nothing past due says so', () {
+      final a = brainAnswerQuestion('what is due?', _dec7Brain());
+      expect(a.kind, BrainAnswerKind.due);
+      expect(a.text, 'Nothing is past due right now.');
     });
 
     test('is the cash right → yes, with the check', () {
