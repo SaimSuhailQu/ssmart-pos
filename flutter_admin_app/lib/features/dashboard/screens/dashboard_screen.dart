@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_anomaly_alerts.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_corrections.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_entry_parse.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
@@ -769,6 +770,17 @@ class _DashboardScreenState extends State<DashboardScreen>
           todayTotals: todayTotals,
           historyRows: historyRows,
         );
+        // The brain's anomaly alerts (v2.7.126): anything
+        // off-pattern in today's figures — a big drawer or pile
+        // gap, a sale or payout far off the recent usual, a vendor
+        // overpaid. Same place as the self-check, inside the
+        // memoized bundle, so it runs once per snapshot.
+        final anomalies = _anomalyAlertsForDay(
+          day: today,
+          inputs: inputs,
+          todayTotals: todayTotals,
+          historyRows: historyRows,
+        );
         return _DashboardBundle(
           todaysMetrics: DashboardMetrics.todayFromSales(allSales),
           weeklyRevenue: weeklyRevenue,
@@ -783,6 +795,7 @@ class _DashboardScreenState extends State<DashboardScreen>
             khata: inputs.khata,
           ),
           selfCheck: selfCheck,
+          anomalies: anomalies,
         );
       },
     );
@@ -842,6 +855,75 @@ class _DashboardScreenState extends State<DashboardScreen>
       displayedPile: closing - drawerForPile,
       yesterdayClosingCash: yesterdayRow?.closingCashBalance,
       yesterdayCashShortage: yesterdayRow?.totals.accounting.cashShortage,
+    ));
+  }
+
+  /// The brain's anomaly alerts for [day] (v2.7.126): anything
+  /// off-pattern in today's figures. The gap figures come from the
+  /// same split as the self-check's drawer/pile — the counted take
+  /// against what the recorded flows say should be in it, and the
+  /// app pile against the pile the shopkeeper counted by hand. The
+  /// pattern figures come from the history rows: the previous 7
+  /// days' sales and cash out, above zero only. Nothing here writes
+  /// or moves a figure — the alerts only reach the watch banner and
+  /// the statement flags footer through [brainFlags].
+  List<BrainAnomaly> _anomalyAlertsForDay({
+    required DateTime day,
+    required DashboardInputs inputs,
+    required DashboardDayTotals todayTotals,
+    required List<TotalSaleHistoryRow> historyRows,
+  }) {
+    TotalSaleHistoryRow? rowFor(DateTime d) {
+      for (final row in historyRows) {
+        if (row.day.year == d.year &&
+            row.day.month == d.month &&
+            row.day.day == d.day) {
+          return row;
+        }
+      }
+      return null;
+    }
+
+    final a = todayTotals.accounting;
+    final todayRow = rowFor(day);
+    // The app pile, the same split the self-check uses: the true
+    // closing balance minus the drawer (the counted take on a
+    // closed day, the expected take before the count). Null with no
+    // history row — an empty morning has no balance to split.
+    double? appPile;
+    if (todayRow != null) {
+      final drawerForPile = a.hasClosing
+          ? (a.closingCash ?? 0.0)
+          : (a.effectiveCashIn - a.todayCashOut);
+      appPile = todayRow.closingCashBalance - drawerForPile;
+    }
+    // The previous 7 days' sale and cash out, above zero only —
+    // a day with no sale (or no payout) is not a "usual" day for
+    // the pattern, and a zero in the median would make every
+    // ordinary day look off-pattern.
+    final recentSales = <double>[];
+    final recentCashOuts = <double>[];
+    for (var i = 1; i <= 7; i++) {
+      final row = rowFor(day.subtract(Duration(days: i)));
+      if (row == null) continue;
+      final sale = row.totals.accounting.totalSale;
+      if (sale > 0) recentSales.add(sale);
+      final out = row.totals.accounting.cashOut;
+      if (out > 0) recentCashOuts.add(out);
+    }
+    final todayClosing = latestClosingForDay(inputs.closings, day);
+    return brainAnomalyAlerts(BrainAnomalyAlertsInput(
+      day: day,
+      hasClosing: a.hasClosing,
+      displayedSale: a.totalSale,
+      displayedCashOut: a.cashOut,
+      expectedTillCash: a.hasClosing ? a.expectedTillCash : null,
+      countedDrawer: a.hasClosing ? a.closingCash : null,
+      appPile: appPile,
+      countedPile: todayClosing?.countedPile,
+      recentSales: recentSales,
+      recentCashOuts: recentCashOuts,
+      orders: inputs.orders,
     ));
   }
 
@@ -1023,6 +1105,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         historyRows: bundle.historyRows,
                         todayUdhaarBreakdown: bundle.todayUdhaarBreakdown,
                         selfCheck: bundle.selfCheck,
+                        anomalies: bundle.anomalies,
                         inputs: inputs,
                       );
                     },
@@ -1916,6 +1999,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     required List<TotalSaleHistoryRow> historyRows,
     required DayUdhaarBreakdown todayUdhaarBreakdown,
     required BrainSelfCheckResult? selfCheck,
+    required List<BrainAnomaly> anomalies,
     required DashboardInputs inputs,
   }) {
     // Like-for-like: today's Total Sale against yesterday's Total
@@ -1957,6 +2041,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       khata: inputs.khata,
       countedPile: todayClosing?.countedPile,
       selfCheck: selfCheck,
+      anomalies: anomalies,
     );
     // The alive brain's shop context (v2.7.110): everything beyond
     // today, from data the dashboard already holds — yesterday's
@@ -3228,6 +3313,10 @@ class _DashboardBundle {
   /// when today has no history row yet.
   final BrainSelfCheckResult? selfCheck;
 
+  /// The brain's anomaly alerts for today (v2.7.126) — anything
+  /// off-pattern. Empty when nothing is off-pattern.
+  final List<BrainAnomaly> anomalies;
+
   const _DashboardBundle({
     required this.todaysMetrics,
     required this.weeklyRevenue,
@@ -3238,5 +3327,6 @@ class _DashboardBundle {
     required this.historyRows,
     required this.todayUdhaarBreakdown,
     required this.selfCheck,
+    required this.anomalies,
   });
 }

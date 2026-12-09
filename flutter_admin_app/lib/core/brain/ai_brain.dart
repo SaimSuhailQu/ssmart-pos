@@ -38,6 +38,7 @@
 /// snapshot ([brainDaySnapshot]) Gemini may read.
 library;
 
+import 'package:ssmart_pos_admin/core/brain/brain_anomaly_alerts.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
@@ -88,6 +89,13 @@ class BrainDayData {
   /// flag, a disagreeing one is the first flag in [brainFlags].
   final BrainSelfCheckResult? selfCheck;
 
+  /// The anomaly alerts for this day ([brainAnomalyAlerts],
+  /// v2.7.126): anything off-pattern — a big drawer or pile gap, a
+  /// sale or payout far off the recent usual, a vendor overpaid.
+  /// Empty when nothing is off-pattern; each entry is a flag in
+  /// [brainFlags], after the self-check flag.
+  final List<BrainAnomaly> anomalies;
+
   const BrainDayData({
     required this.day,
     required this.totals,
@@ -97,6 +105,7 @@ class BrainDayData {
     this.countedPile,
     this.shop,
     this.selfCheck,
+    this.anomalies = const [],
   });
 
   BrainDayData copyWith({
@@ -112,6 +121,7 @@ class BrainDayData {
       countedPile: countedPile,
       shop: shop ?? this.shop,
       selfCheck: selfCheck,
+      anomalies: anomalies,
     );
   }
 }
@@ -1131,6 +1141,22 @@ List<BrainFlag> brainFlags(BrainDayData d) {
       title: 'My own adding disagrees with the screen',
       question: 'Is the cash right?',
       detail: selfCheck.detail(_rs),
+    ));
+  }
+  // The anomaly alerts (v2.7.126): anything off-pattern the brain
+  // noticed — a big drawer or pile gap, a sale or payout far off
+  // the recent usual, a vendor overpaid. They come right after the
+  // self-check flag: the screen disagreeing with its own entries
+  // still outranks them, and they outrank the small-gap flags
+  // below. Each names both figures and the reason in plain words.
+  for (final anomaly in d.anomalies) {
+    flags.add(BrainFlag(
+      severity: anomaly.severity == BrainAnomalySeverity.red
+          ? BrainFlagSeverity.red
+          : BrainFlagSeverity.amber,
+      title: anomaly.title,
+      question: anomaly.question,
+      detail: anomaly.detail,
     ));
   }
   if (a.hasClosing && a.cashShortage > 0) {
