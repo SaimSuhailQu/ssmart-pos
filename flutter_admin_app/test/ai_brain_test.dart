@@ -1153,10 +1153,18 @@ void main() {
 
       test('what do we owe vendors still answers with the vendor '
           'totals', () {
-        final brain = _dec7Brain(priceWatch: raises);
+        final brain = _dec7Brain(priceWatch: raises).copyWith(
+          shop: const BrainShopContext(
+            vendorDues: [
+              BrainVendorDue(
+                  name: 'Falak Naz', key: 'v1', due: 8800, openOrders: 1),
+            ],
+          ),
+        );
         final a = brainAnswerQuestion('what do we owe vendors?', brain);
         expect(a.kind, BrainAnswerKind.summary);
         expect(a.text, contains('You owe vendors'));
+        expect(a.text, contains('Falak Naz'));
       });
 
       test('the price-raise flags reach the watch banner after the '

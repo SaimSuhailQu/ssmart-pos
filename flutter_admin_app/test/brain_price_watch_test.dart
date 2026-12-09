@@ -240,7 +240,7 @@ void main() {
     });
 
     test('no orders means no raises, never an invented one', () {
-      const result = brainPriceWatch(BrainPriceWatchInput(orders: []));
+      final result = brainPriceWatch(const BrainPriceWatchInput(orders: []));
       expect(result.raises, isEmpty);
       expect(result.isEmpty, isTrue);
     });
