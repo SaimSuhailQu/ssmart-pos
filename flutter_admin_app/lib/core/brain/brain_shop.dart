@@ -23,6 +23,7 @@
 library;
 
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
@@ -135,6 +136,26 @@ String brainShopSnapshot(BrainDayData d) {
     );
   } else {
     buf.writeln('Vendors you owe: none on the books.');
+  }
+  // The recent window totals (v2.7.130): what the shop sold in the
+  // last 7 days and this month, from the history rows — so the cloud
+  // fallback can answer a reports question the on-device intents
+  // missed, with the same figures the on-device report would quote.
+  if (d.recentDays.isNotEmpty) {
+    final input = BrainReportsInput(
+      day: d.day,
+      recentDays: d.recentDays,
+      historyStart: d.historyStart,
+    );
+    final last7 = reportSaleWindow(input, BrainReportWindow.last7);
+    if (last7 != null) {
+      buf.writeln('Sale in the last 7 days ${_n(last7.total)}.');
+    }
+    final thisMonth =
+        reportSaleWindow(input, BrainReportWindow.thisMonth);
+    if (thisMonth != null) {
+      buf.writeln('Sale this month ${_n(thisMonth.total)}.');
+    }
   }
   if (shop.stockLoaded) {
     if (shop.lowStock.isEmpty && shop.outOfStockCount == 0) {

@@ -10,6 +10,7 @@ import 'package:ssmart_pos_admin/core/brain/brain_corrections.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_entry_parse.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
@@ -2130,6 +2131,16 @@ class _DashboardScreenState extends State<DashboardScreen>
       selfCheck: selfCheck,
       anomalies: anomalies,
       dueReminders: dueReminders,
+      // The natural-language reports (v2.7.130): the recent days
+      // from the Total Sale history rows (the same unified day
+      // model as the hero), the 30-day history's start so a
+      // last-month question can say when its window ran past the
+      // history, and all purchase orders for the vendor figures.
+      recentDays: historyRows
+          .map((r) => BrainReportDay.fromRow(r))
+          .toList(),
+      historyStart: today.subtract(const Duration(days: 29)),
+      orders: inputs.orders,
     );
     // The alive brain's shop context (v2.7.110): everything beyond
     // today, from data the dashboard already holds — yesterday's

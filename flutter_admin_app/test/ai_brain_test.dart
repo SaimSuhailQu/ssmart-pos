@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
@@ -37,11 +38,12 @@ Sale _sale({
 
 PurchaseOrderModel _po({
   required List<Map<String, dynamic>> payments,
+  String vendorName = 'Test Vendor',
 }) {
   return PurchaseOrderModel(
     id: 18,
     vendorId: 34,
-    vendorName: 'Test Vendor',
+    vendorName: vendorName,
     contactPerson: '',
     phone: '',
     email: '',
@@ -192,6 +194,106 @@ BrainDayData _dec7Brain({
     customerNames: customerNames,
     countedPile: countedPile,
     dueReminders: dueReminders,
+  );
+}
+
+/// A Dec 9 brain with a week of history rows and vendor orders —
+/// the natural-language reports fixture (v2.7.130). The recent days
+/// carry the locked Dec 7 (sale 28,330) and Dec 8 (sale 27,770)
+/// figures; the reports read them, they never move them.
+BrainDayData _reportsBrain() {
+  final day = DateTime(2026, 12, 9);
+  final todayTotals = dashboardDayTotals(
+    day: day,
+    sales: [
+      _sale(
+        total: 5000,
+        paymentMethod: 'Cash',
+        timestamp: '2026-12-09T10:00:00',
+      ),
+    ],
+    expenses: const [],
+    orders: const [],
+    khata: const [],
+    closings: const [],
+  );
+  final yesterdayTotals = dashboardDayTotals(
+    day: DateTime(2026, 12, 8),
+    sales: [
+      _sale(
+        total: 19980,
+        paymentMethod: 'Cash',
+        timestamp: '2026-12-08T10:00:00',
+      ),
+    ],
+    expenses: const [],
+    orders: const [],
+    khata: const [],
+    closings: const [],
+  );
+  BrainReportDay row(int d, {required double sale, required double cashIn}) =>
+      BrainReportDay(
+        day: DateTime(2026, 12, d),
+        totalSale: sale,
+        cashIn: cashIn,
+        onlineIn: 0,
+        cashOut: 0,
+        vendorPayments: 0,
+        expenses: 0,
+      );
+  return BrainDayData(
+    day: day,
+    totals: todayTotals,
+    closingCashBalance: null,
+    khata: [
+      _khata(customerId: '7', type: 'LOAN', amount: 20100, key: 'd1'),
+      _khata(customerId: '8', type: 'LOAN', amount: 15880, key: 'd2'),
+    ],
+    customerNames: const {'7': 'Jamshad Mamu', '8': 'Shoaib Ries'},
+    recentDays: [
+      row(9, sale: 20000, cashIn: 15000),
+      row(8, sale: 27770, cashIn: 19980),
+      row(7, sale: 28330, cashIn: 21950),
+      row(6, sale: 16990, cashIn: 15450),
+      row(5, sale: 17870, cashIn: 14000),
+      row(4, sale: 20350, cashIn: 18000),
+      row(3, sale: 12000, cashIn: 10000),
+    ],
+    historyStart: DateTime(2026, 11, 10),
+    orders: [
+      _po(vendorName: 'Falak Naz', payments: [
+        {
+          'amount': 8520,
+          'payment_method': 'Cash',
+          'timestamp': '2026-12-05T11:00:00',
+        },
+        {
+          'amount': 5000,
+          'payment_method': 'Cash',
+          'timestamp': '2026-12-08T11:00:00',
+        },
+      ]),
+      _po(vendorName: 'Lays Distribution', payments: [
+        {
+          'amount': 7060,
+          'payment_method': 'Cash',
+          'timestamp': '2026-12-06T11:00:00',
+        },
+      ]),
+      _po(vendorName: 'Laal Traders', payments: [
+        {
+          'amount': 4000,
+          'payment_method': 'Cash',
+          'timestamp': '2026-12-04T11:00:00',
+        },
+        {
+          'amount': 2000,
+          'payment_method': 'Cash',
+          'timestamp': '2026-12-09T11:00:00',
+        },
+      ]),
+    ],
+    shop: BrainShopContext(yesterdayTotals: yesterdayTotals),
   );
 }
 
@@ -1010,6 +1112,126 @@ void main() {
         'I have not loaded yesterday\'s figures yet — open the '
         'dashboard and ask again.',
       );
+    });
+  });
+
+  group('brain natural-language reports — v2.7.130', () {
+    test('how much did I sell last week → the total and the range',
+        () {
+      final a = brainAnswerQuestion(
+        'how much did I sell last week?',
+        _reportsBrain(),
+      );
+      expect(a.kind, BrainAnswerKind.report);
+      expect(a.text, contains('143,310'));
+      expect(a.text, contains('3 Dec'));
+      expect(a.text, contains('9 Dec'));
+    });
+
+    test('how much did I sell this month → the month to date', () {
+      final a = brainAnswerQuestion(
+        'how much did I sell this month?',
+        _reportsBrain(),
+      );
+      expect(a.kind, BrainAnswerKind.report);
+      expect(a.text, contains('143,310'));
+      expect(a.text, contains('this month'));
+    });
+
+    test('what was my best day this month → Dec 7 and its sale', () {
+      final a = brainAnswerQuestion(
+        'what was my best day this month?',
+        _reportsBrain(),
+      );
+      expect(a.kind, BrainAnswerKind.report);
+      expect(a.text, contains('7 Dec'));
+      expect(a.text, contains('28,330'));
+    });
+
+    test('who is my biggest debtor → the ranking, biggest first', () {
+      final a = brainAnswerQuestion(
+        'who is my biggest debtor?',
+        _reportsBrain(),
+      );
+      expect(a.kind, BrainAnswerKind.debtors);
+      expect(a.text, contains('Jamshad Mamu'));
+      expect(a.text, contains('20,100'));
+    });
+
+    test('how much did I pay to Falak → both payments this month',
+        () {
+      final a = brainAnswerQuestion(
+        'how much did I pay to Falak?',
+        _reportsBrain(),
+      );
+      expect(a.kind, BrainAnswerKind.report);
+      expect(a.text, contains('Falak Naz'));
+      expect(a.text, contains('13,520'));
+      expect(a.text, contains('this month'));
+    });
+
+    test('how much did I spend on vendors this week → the orders',
+        () {
+      final a = brainAnswerQuestion(
+        'how much did I spend on vendors this week?',
+        _reportsBrain(),
+      );
+      expect(a.kind, BrainAnswerKind.report);
+      expect(a.text, contains('26,580'));
+      expect(a.text, contains('last 7 days'));
+    });
+
+    test('how much cash did I take yesterday → the flow, with legs',
+        () {
+      final a = brainAnswerQuestion(
+        'how much cash did I take yesterday?',
+        _reportsBrain(),
+      );
+      expect(a.kind, BrainAnswerKind.report);
+      expect(a.text, contains('Yesterday'));
+      expect(a.text, contains('19,980'));
+      expect(a.text, contains('bills'));
+    });
+
+    test('how much cash did I take today → today\'s cash in', () {
+      final a = brainAnswerQuestion(
+        'how much cash did I take today?',
+        _reportsBrain(),
+      );
+      expect(a.kind, BrainAnswerKind.report);
+      expect(a.text, contains('Today'));
+      expect(a.text, contains('5,000'));
+    });
+
+    test('an unknown vendor says so, never a guessed total', () {
+      final a = brainAnswerQuestion(
+        'how much did I pay to Unknown Vendor?',
+        _reportsBrain(),
+      );
+      expect(a.kind, BrainAnswerKind.report);
+      expect(a.text, contains('don\'t have a vendor by that name'));
+    });
+
+    test('last week with no history says so, never a zero', () {
+      final a = brainAnswerQuestion(
+        'how much did I sell last week?',
+        _dec7Brain(),
+      );
+      expect(a.kind, BrainAnswerKind.report);
+      expect(
+        a.text,
+        'I haven\'t loaded the past days yet — open the dashboard '
+            'and ask again.',
+      );
+    });
+
+    test('yesterday sale? still keeps the old short answer', () {
+      final a = brainAnswerQuestion(
+        'yesterday sale?',
+        _reportsBrain(),
+      );
+      expect(a.kind, BrainAnswerKind.summary);
+      expect(a.text, startsWith("Yesterday's sale was Rs. 19,980"));
     });
   });
 

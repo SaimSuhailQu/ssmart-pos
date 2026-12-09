@@ -41,12 +41,14 @@ library;
 import 'package:ssmart_pos_admin/core/brain/brain_anomaly_alerts.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
+import 'package:ssmart_pos_admin/models/vendor.dart';
 
 /// What the brain needs for one day. [closingCashBalance] is the TRUE
 /// carried-forward balance — the Daily Cash summary's balance (the
@@ -105,6 +107,27 @@ class BrainDayData {
   /// pile flags — money owed is less urgent than money missing.
   final List<BrainDueReminder> dueReminders;
 
+  /// The recent days' figures for the natural-language reports
+  /// (v2.7.130): one [BrainReportDay] per history row, most recent
+  /// first, mapped by the dashboard from the Total Sale history
+  /// rows. Empty on the old call sites that only carry today; the
+  /// reports then say the past days are not loaded yet, instead of
+  /// quoting a zero.
+  final List<BrainReportDay> recentDays;
+
+  /// The earliest day the history covers (today − 29 days for the
+  /// dashboard's 30-day history). Null when the caller does not
+  /// know it — the reports then judge coverage from the earliest
+  /// row. Needed so a last-month question can say when its window
+  /// ran past the history.
+  final DateTime? historyStart;
+
+  /// All purchase orders, for the vendor reports ([brainReports]:
+  /// what was paid to a named vendor, what was spent on vendors).
+  /// Empty on the old call sites; the reports then find no
+  /// payments, which is what the data they have says.
+  final List<PurchaseOrderModel> orders;
+
   const BrainDayData({
     required this.day,
     required this.totals,
@@ -116,6 +139,9 @@ class BrainDayData {
     this.selfCheck,
     this.anomalies = const [],
     this.dueReminders = const [],
+    this.recentDays = const [],
+    this.historyStart,
+    this.orders = const [],
   });
 
   BrainDayData copyWith({
@@ -133,6 +159,9 @@ class BrainDayData {
       selfCheck: selfCheck,
       anomalies: anomalies,
       dueReminders: dueReminders,
+      recentDays: recentDays,
+      historyStart: historyStart,
+      orders: orders,
     );
   }
 }
@@ -339,6 +368,13 @@ enum BrainAnswerKind {
   /// due, and any live flags, from the same brief the dashboard
   /// card shows.
   brief,
+
+  /// A natural-language report (v2.7.130): any question about the
+  /// shop's numbers over a window — last week's sale, the best day
+  /// this month, what was paid to a vendor, what was spent on
+  /// vendors, how much cash came in — answered from the figures by
+  /// [brainReports], never by the language model.
+  report,
   cashCheck,
 
   /// "How much cash should I have right now" — cash on hand,
@@ -412,7 +448,10 @@ const String brainCapabilitiesText =
     'morning brief, who owes me the most, what is due, what do we owe vendors, what is low on stock, '
     'what is still to arrive, is the cash right, how much cash should '
     'I have right now, how much wasool came back, what did we pay, and '
-    'how big is the pile. You can also tell me what happened — "Falak '
+    'how big is the pile. I can also report on the numbers: how much '
+    'did I sell last week or this month, what was my best day this '
+    'month, how much did I pay to a vendor, how much did I spend on '
+    'vendors this week, and how much cash did I take yesterday. You can also tell me what happened — "Falak '
     'got 5000" — and I will write the entry for you to confirm.';
 
 String _rs(double v) => AppDateUtils.formatCurrency(v);
@@ -1391,6 +1430,14 @@ const _debtorsWords = {
   'kitna udhaar',
   'kis ka udhaar',
   'udhaar',
+  // v2.7.130, natural-language reports: "who is my biggest
+  // debtor?" is the same ranking as "who owes me the most" — the
+  // answer already names the biggest first.
+  'biggest debtor',
+  'biggest udhaar',
+  'top debtor',
+  'largest debtor',
+  'sab se bara udhaar',
 };
 
 /// "What is due?" — what is owed and getting old (v2.7.128).
@@ -1447,6 +1494,264 @@ const _saleWords = {
   'how much did we sell',
   'sold',
 };
+
+/// Natural-language reports (v2.7.130): windowed questions about
+/// the shop's numbers. Sale words for the windowed report — "how
+/// much did I sell last week?" has no "sale" in it, so "sell" must
+/// match too. Checked with a window only; a bare sale question
+/// keeps the existing today's-sale answer below. "Last week" and
+/// "this week" both mean the last 7 days, and the answer always
+/// states the range, so the shopkeeper sees exactly which days
+/// counted.
+const _reportSaleWords = {
+  'sale',
+  'sell',
+  'sold',
+  'bikri',
+  'bika',
+};
+
+/// Cash taken is a flow, not a balance: what came into the drawer.
+/// Checked before the yesterday intent and before cash-on-hand on
+/// purpose — "how much cash did I take yesterday?" is a flow
+/// question, not the yesterday summary and not the balance.
+const _cashTakenWords = {
+  'take',
+  'took',
+  'taken',
+  'came in',
+  'aaya',
+  'aai',
+  'liya',
+  'mila',
+};
+
+BrainReportWindow? _reportWindow(String q) {
+  if (q.contains('last week') ||
+      q.contains('this week') ||
+      q.contains('past week') ||
+      q.contains('pichla hafta')) {
+    return BrainReportWindow.last7;
+  }
+  if (q.contains('this month') || q.contains('is mahine')) {
+    return BrainReportWindow.thisMonth;
+  }
+  if (q.contains('last month') || q.contains('pichla mahina')) {
+    return BrainReportWindow.lastMonth;
+  }
+  if (q.contains('yesterday') || q.contains('kal')) {
+    return BrainReportWindow.yesterday;
+  }
+  if (q.contains('today') || q.contains('aaj')) {
+    return BrainReportWindow.today;
+  }
+  return null;
+}
+
+const BrainAnswer _reportsNotLoaded = BrainAnswer(
+  text: 'I haven\'t loaded the past days yet — open the dashboard '
+      'and ask again.',
+  kind: BrainAnswerKind.report,
+);
+
+/// The vendor's name, as the shopkeeper said it, from a "how much
+/// did I pay to <vendor>?" question: the question words and the
+/// window words are stripped, and what is left is the name. The
+/// reports module scores every contiguous run of those words
+/// against the vendor names, so "falak naz" still matches when the
+/// question said "falak".
+List<String> _reportVendorNameWords(String q) {
+  var rest = q;
+  for (final phrase in [
+    'how much did i pay to',
+    'how much did we pay to',
+    'how much did i pay',
+    'how much did we pay',
+    'how much paid to',
+    'last week',
+    'this week',
+    'past week',
+    'this month',
+    'last month',
+    'pichla hafta',
+    'pichla mahina',
+    'kitna diya',
+  ]) {
+    rest = rest.replaceAll(phrase, ' ');
+  }
+  const fillers = {
+    'how',
+    'much',
+    'did',
+    'i',
+    'we',
+    'pay',
+    'paid',
+    'to',
+    'ko',
+    'kitna',
+    'diya',
+    'for',
+    'the',
+    'is',
+    'ka',
+    'ki',
+    'in',
+    'on',
+    'vendor',
+    'vendors',
+    'this',
+    'last',
+    'week',
+    'month',
+    'today',
+    'yesterday',
+    'aaj',
+    'kal',
+    'amount',
+    'total',
+    'paisa',
+    'paise',
+    'rs',
+  };
+  return rest
+      .split(' ')
+      .where((w) => w.isNotEmpty && !fillers.contains(w))
+      .toList();
+}
+
+/// A natural-language report (v2.7.130), or null when the question
+/// is not a reports question — the caller then tries the existing
+/// intents. Order inside: best day, sale over a window, vendor
+/// spend, paid to a named vendor, cash taken. Every answer states
+/// the figure and the range it covers; a report with no data says
+/// the figures are not loaded yet, never a zero as a fact.
+BrainAnswer? _reportsAnswer(BrainDayData d, String q) {
+  final input = BrainReportsInput(
+    day: d.day,
+    todayTotals: d.totals,
+    yesterdayTotals: d.shop?.yesterdayTotals,
+    recentDays: d.recentDays,
+    historyStart: d.historyStart,
+    orders: d.orders,
+  );
+  // 1. Best day — "what was my best day this month?"
+  if (q.contains('best day')) {
+    final window = _reportWindow(q) ?? BrainReportWindow.thisMonth;
+    if (d.recentDays.isEmpty) return _reportsNotLoaded;
+    final best = reportBestDay(input, window);
+    if (best == null) {
+      return BrainAnswer(
+        text: 'No sales in ${brainReportWindowLabel(window)} yet.',
+        kind: BrainAnswerKind.report,
+      );
+    }
+    return BrainAnswer(text: best.text, kind: BrainAnswerKind.report);
+  }
+  // 2. Sale over a window — "how much did I sell last week?"
+  // Only the multi-day windows: "yesterday" and "today" keep the
+  // existing yesterday/today answers below.
+  if (_hasAny(q, _reportSaleWords)) {
+    final window = _reportWindow(q);
+    if (window == BrainReportWindow.last7 ||
+        window == BrainReportWindow.thisMonth ||
+        window == BrainReportWindow.lastMonth) {
+      final report = reportSaleWindow(input, window);
+      if (report == null) return _reportsNotLoaded;
+      return BrainAnswer(
+        text: report.text,
+        kind: BrainAnswerKind.report,
+      );
+    }
+  }
+  // 3. Vendor spend over a window — "how much did I spend on
+  // vendors this week?" Before the vendor-due check on purpose:
+  // this asks what was PAID, not what is OWED.
+  if ((q.contains('vendor') && _hasAny(q, {'spend', 'spent'})) ||
+      q.contains('vendor payments') ||
+      q.contains('pay vendors') ||
+      q.contains('paid vendors') ||
+      q.contains('pay to vendors') ||
+      q.contains('paid to vendors')) {
+    final window = _reportWindow(q) ?? BrainReportWindow.thisMonth;
+    final range = brainReportWindowRange(window, d.day);
+    final total = reportVendorSpend(input, window);
+    if (total <= 0.005) {
+      return BrainAnswer(
+        text: 'No vendor payments in '
+            '${brainReportWindowLabel(window)} '
+            '(${brainReportRangeLabel(range.start, range.end)}).',
+        kind: BrainAnswerKind.report,
+      );
+    }
+    return BrainAnswer(
+      text: 'In ${brainReportWindowLabel(window)} '
+          '(${brainReportRangeLabel(range.start, range.end)}) you paid '
+          'vendors ${_rs(total)}.',
+      kind: BrainAnswerKind.report,
+    );
+  }
+  // 4. Paid to a named vendor — "how much did I pay to Falak?"
+  // A question with no name words is not a vendor question: it
+  // falls through to the existing payout answer below.
+  if (_hasAny(q, {'pay', 'paid', 'diya'}) &&
+      (q.contains(' to ') || q.contains(' ko '))) {
+    final nameWords = _reportVendorNameWords(q);
+    if (nameWords.isNotEmpty) {
+      final window = _reportWindow(q) ?? BrainReportWindow.thisMonth;
+      final report = reportVendorPaid(input, nameWords, window);
+      return BrainAnswer(
+        text: report.text,
+        kind: BrainAnswerKind.report,
+      );
+    }
+  }
+  // 5. Cash taken — "how much cash did I take yesterday?" A flow,
+  // not a balance: what came into the drawer. Today and yesterday
+  // read the day totals directly, with the legs stated; a
+  // multi-day window sums the history rows.
+  if (q.contains('cash') && _hasAny(q, _cashTakenWords)) {
+    final window = _reportWindow(q) ?? BrainReportWindow.today;
+    final taken = reportCashTaken(input, window);
+    if (taken == null) {
+      return const BrainAnswer(
+        text: 'I haven\'t loaded those figures yet — open the '
+            'dashboard and ask again.',
+        kind: BrainAnswerKind.report,
+      );
+    }
+    if (window == BrainReportWindow.today ||
+        window == BrainReportWindow.yesterday) {
+      final a = window == BrainReportWindow.today
+          ? d.totals.accounting
+          : d.shop!.yesterdayTotals!.accounting;
+      final legs = <String>[];
+      if (a.cashBills > 0.005) {
+        legs.add('bills ${_rs(a.cashBills)}');
+      }
+      if (a.extraCashSales > 0.005) {
+        legs.add('unbilled ${_rs(a.extraCashSales)}');
+      }
+      if (a.khataWasoolSameDayCash > 0.005) {
+        legs.add('same-day wasool ${_rs(a.khataWasoolSameDayCash)}');
+      }
+      final when =
+          window == BrainReportWindow.today ? 'Today' : 'Yesterday';
+      final buf = StringBuffer('$when ${_rs(taken)} cash came in');
+      if (legs.isNotEmpty) buf.write(' — ${legs.join(' + ')}');
+      buf.write('.');
+      return BrainAnswer(text: buf.toString(), kind: BrainAnswerKind.report);
+    }
+    final range = brainReportWindowRange(window, d.day);
+    return BrainAnswer(
+      text: 'In ${brainReportWindowLabel(window)} '
+          '(${brainReportRangeLabel(range.start, range.end)}) '
+          '${_rs(taken)} cash came in.',
+      kind: BrainAnswerKind.report,
+    );
+  }
+  return null;
+}
 
 const _outWords = {
   'paid out',
@@ -1903,6 +2208,15 @@ BrainAnswer brainAnswerQuestion(String question, BrainDayData d) {
     }
     return BrainAnswer(text: brief.text, kind: BrainAnswerKind.brief);
   }
+  // Natural-language reports (v2.7.130): windowed questions about
+  // the shop's numbers — last week's sale, the best day, vendor
+  // payments, cash taken. Before the yesterday check on purpose:
+  // "how much cash did I take yesterday?" is a cash-taken report,
+  // not the yesterday summary — and before the vendor-due check,
+  // so "how much did I spend on vendors?" answers with what was
+  // paid, not what is owed.
+  final report = _reportsAnswer(d, q);
+  if (report != null) return report;
   // Yesterday first: "yesterday's sale?" must never answer with today.
   if (_hasAny(q, _yesterdayWords)) {
     final shop = d.shop;

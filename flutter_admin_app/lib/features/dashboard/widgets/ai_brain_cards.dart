@@ -1112,6 +1112,7 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
     'Yesterday\'s cash?',
     'What is low on stock?',
     'Falak got 5000',
+    'How much did I sell last week?',
   ];
 
   /// Methods the Change step can pick. Wasool never offers
