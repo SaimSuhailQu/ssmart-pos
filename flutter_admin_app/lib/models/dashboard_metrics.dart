@@ -360,6 +360,16 @@ DashboardDayTotals dashboardDayTotals({
   // deposit cap (see [operatingDepositOut]): a correction and its
   // paired deposit net to zero in the sale. Display only otherwise.
   List<DailyCashAdjustment> adjustments = const [],
+  // v2.7.119: the day's true opening — the Daily Cash summary's
+  // pool-chain opening (yesterday's closing balance carried
+  // forward). The dashboard passes it; other callers keep the 0.0
+  // default and their figures never move: no getter here reads the
+  // opening, and the sale/in/out figures are computed from today's
+  // flows alone. Without it the Daily Statement header read
+  // "Opening Rs. 0" on every day, including Dec 9, which opens at
+  // Dec 8's closing 22,320.
+  double openingCash = 0.0,
+  double openingOnline = 0.0,
 }) {
   final dayKey = DateTime(day.year, day.month, day.day);
   final accounting = computeDayAccounting(
@@ -371,6 +381,8 @@ DashboardDayTotals dashboardDayTotals({
     closing: latestClosingForDay(closings, dayKey),
     movements: movements,
     adjustments: adjustments,
+    openingCash: openingCash,
+    openingOnline: openingOnline,
   );
   var expensesTotal = 0.0;
   for (final e in expenses) {

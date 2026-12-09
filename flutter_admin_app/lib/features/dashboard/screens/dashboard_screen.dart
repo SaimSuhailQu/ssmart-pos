@@ -690,6 +690,46 @@ class _DashboardScreenState extends State<DashboardScreen>
         // The hero's "of which Udhaar" verification list: the same
         // computation as the hero figure, built once here so the tap
         // target and the line can never disagree.
+        // The days' true openings (v2.7.119): the Daily Cash
+        // summary's pool-chain opening — yesterday's closing balance
+        // carried forward. [dashboardDayTotals] defaulted the opening
+        // to 0.0, so the Daily Statement header read "Opening Rs. 0"
+        // on every day, including Dec 9, which opens at Dec 8's
+        // closing 22,320. Same call shape as [totalSaleHistory]'s
+        // per-day summary, so the opening can never disagree with the
+        // history row's. The events are built once here and shared by
+        // both days; the summary never moves a figure — it only reads
+        // the chain.
+        final chainCashEvents = buildCashFlowEvents(
+          sales: allSales,
+          expenses: inputs.expenses,
+          orders: inputs.orders,
+          khata: inputs.khata,
+          customerNames: const {},
+          adjustments: inputs.adjustments,
+        );
+        final chainOnlineEvents = buildOnlineFlowEvents(
+          sales: allSales,
+          expenses: inputs.expenses,
+          orders: inputs.orders,
+          khata: inputs.khata,
+          customerNames: const {},
+        );
+        final chainCountedByDay = countedClosingsByDay(inputs.closings);
+        final chainOnlineAmountsByDay =
+            onlineClosingAmountsByDay(inputs.closings);
+        final chainRecordsByDay = latestClosingsByDay(inputs.closings);
+        DailyCashSummary summaryForDay(DateTime d) => summarizeDailyCash(
+              d,
+              chainCashEvents,
+              countedClosingsByDay: chainCountedByDay,
+              onlineEvents: chainOnlineEvents,
+              onlineClosingAmountsByDay: chainOnlineAmountsByDay,
+              closingRecordsByDay: chainRecordsByDay,
+              movements: inputs.movements,
+            );
+        final todayOpening = summaryForDay(today);
+        final yesterdayOpening = summaryForDay(yesterday);
         final todayTotals = dashboardDayTotals(
           day: today,
           sales: allSales,
@@ -699,6 +739,8 @@ class _DashboardScreenState extends State<DashboardScreen>
           closings: inputs.closings,
           movements: inputs.movements,
           adjustments: inputs.adjustments,
+          openingCash: todayOpening.openingCash,
+          openingOnline: todayOpening.openingOnline,
         );
         final yesterdayTotals = dashboardDayTotals(
           day: yesterday,
@@ -709,6 +751,8 @@ class _DashboardScreenState extends State<DashboardScreen>
           closings: inputs.closings,
           movements: inputs.movements,
           adjustments: inputs.adjustments,
+          openingCash: yesterdayOpening.openingCash,
+          openingOnline: yesterdayOpening.openingOnline,
         );
         // The brain's self-check (v2.7.117): the brain re-adds
         // today's figures from the same raw nodes the totals above

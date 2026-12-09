@@ -872,6 +872,107 @@ void main() {
     });
   });
 
+  group('cash on hand — "much cash should i have right now?" (v2.7.119)', () {
+    test('the exact screenshot question answers from the figures, on-device',
+        () {
+      final a = brainAnswerQuestion(
+        'much cash should i have right now?',
+        _dec7Brain(),
+      );
+      expect(a.kind, BrainAnswerKind.cashOnHand);
+      expect(
+        a.text,
+        'You should have Rs. 16,810 cash right now — drawer Rs. 12,320 '
+        '+ pile Rs. 4,490.',
+      );
+    });
+
+    test('how much cash should i have asks the same', () {
+      final a = brainAnswerQuestion(
+        'how much cash should i have?',
+        _dec7Brain(),
+      );
+      expect(a.kind, BrainAnswerKind.cashOnHand);
+      expect(a.text, contains('Rs. 16,810'));
+    });
+
+    test('an open day splits the balance into expected drawer + pile', () {
+      final totals = dashboardDayTotals(
+        day: _dec7,
+        sales: [_sale(total: 5000, paymentMethod: 'Cash')],
+        expenses: const [],
+        orders: const [],
+        khata: const [],
+        closings: const [],
+      );
+      final brain = BrainDayData(
+        day: _dec7,
+        totals: totals,
+        closingCashBalance: 20000,
+        khata: const [],
+      );
+      final a = brainAnswerQuestion(
+        'much cash should i have right now?',
+        brain,
+      );
+      expect(a.kind, BrainAnswerKind.cashOnHand);
+      expect(
+        a.text,
+        'You should have Rs. 20,000 cash right now — about Rs. 5,000 '
+        'in the drawer and Rs. 15,000 saved in the pile.',
+      );
+    });
+
+    test('an empty morning answers from the opening, never from Gemini', () {
+      final totals = dashboardDayTotals(
+        day: DateTime(2026, 12, 9),
+        sales: const [],
+        expenses: const [],
+        orders: const [],
+        khata: const [],
+        closings: const [],
+        openingCash: 22320,
+      );
+      final brain = BrainDayData(
+        day: DateTime(2026, 12, 9),
+        totals: totals,
+        closingCashBalance: null,
+        khata: const [],
+      );
+      final a = brainAnswerQuestion(
+        'much cash should i have right now?',
+        brain,
+      );
+      expect(a.kind, BrainAnswerKind.cashOnHand);
+      expect(
+        a.text,
+        'You should have Rs. 22,320 cash right now — the day opened '
+        'at Rs. 22,320, Rs. 0 came in and Rs. 0 went out.',
+      );
+    });
+
+    test('"is the cash right?" still checks, it does not take the balance',
+        () {
+      final a = brainAnswerQuestion('is the cash right?', _dec7Brain());
+      expect(a.kind, BrainAnswerKind.cashCheck);
+    });
+
+    test('"kitna cash wasool hua?" is still a wasool question, not a balance',
+        () {
+      final a = brainAnswerQuestion(
+        'kitna cash wasool hua?',
+        _dec7Brain(),
+      );
+      expect(a.kind, BrainAnswerKind.wasool);
+      expect(
+        a.text,
+        'Rs. 9,820 of old credit came back today — Rs. 6,000 for credit '
+        'given today, which counts in the sale, and Rs. 3,820 for older '
+        'credit, which does not.',
+      );
+    });
+  });
+
   group('brain snapshot for Gemini', () {
     test('carries the day figures, nothing else', () {
       final snap = brainDaySnapshot(_dec7Brain());
@@ -1185,6 +1286,109 @@ void main() {
       expect(thrown, isA<GeminiFailure>());
       expect((thrown as GeminiFailure).reason, 'empty');
       expect(thrown.provider, 'NVIDIA');
+    });
+
+    test('a prompt-echo reply counts as an empty reply, never shown', () async {
+      // The 2026-12-09 15:09 PKT screenshot: the Ask sheet showed
+      // "Evaluate Question against Snapshot:** * Question:" instead of
+      // a figure. An echo is unusable — it throws 'empty' so the
+      // other provider is tried (or the "said nothing" line shows).
+      final client = MockClient((request) async {
+        return http.Response(
+          '{"candidates": [{"content": {"parts": [{"text": "Evaluate Question against Snapshot:** * Question: how much cash?"}]}}]}',
+          200,
+        );
+      });
+      Object? thrown;
+      try {
+        await AiCommandInterpreter.answerQuestion(
+          'much cash should i have right now?',
+          'Total sale 28,330',
+          client: client,
+          geminiKeyOverride: 'gemini-test-key',
+        );
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown, isA<GeminiFailure>());
+      expect((thrown as GeminiFailure).reason, 'empty');
+      expect(thrown.provider, 'Gemini');
+    });
+
+    test('a Gemini prompt-echo falls back to NVIDIA', () async {
+      final client = MockClient((request) async {
+        if (request.url.host.contains('generativelanguage')) {
+          return http.Response(
+            '{"candidates": [{"content": {"parts": [{"text": "Evaluate Question against Snapshot:** * Question: x"}]}}]}',
+            200,
+          );
+        }
+        return http.Response(
+          '{"choices": [{"message": {"role": "assistant", "content": "You should have Rs. 16,810 cash."}}]}',
+          200,
+        );
+      });
+      final answer = await AiCommandInterpreter.answerQuestion(
+        'much cash should i have right now?',
+        'Total sale 28,330',
+        client: client,
+        geminiKeyOverride: 'gemini-test-key',
+        nvidiaKeyOverride: 'nvapi-test-key',
+      );
+      expect(answer, isNotNull);
+      expect(answer!.text, 'You should have Rs. 16,810 cash.');
+      expect(answer.source, AiAnswerSource.nvidia);
+    });
+
+    test('an NVIDIA prompt-echo counts as an empty reply', () async {
+      final client = MockClient((request) async {
+        if (request.url.host.contains('generativelanguage')) {
+          return http.Response(
+            '{"error": {"code": 404, "message": "models not found.", "status": "NOT_FOUND"}}',
+            404,
+          );
+        }
+        return http.Response(
+          '{"choices": [{"message": {"role": "assistant", "content": "Evaluate Question against Snapshot:** * Question: x"}}]}',
+          200,
+        );
+      });
+      Object? thrown;
+      try {
+        await AiCommandInterpreter.answerQuestion(
+          'much cash should i have right now?',
+          'Total sale 28,330',
+          client: client,
+          geminiKeyOverride: 'gemini-test-key',
+          nvidiaKeyOverride: 'nvapi-test-key',
+        );
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown, isA<GeminiFailure>());
+      expect((thrown as GeminiFailure).reason, 'empty');
+      expect(thrown.provider, 'NVIDIA');
+    });
+
+    test('the question prompt tells the model to answer directly', () async {
+      var prompt = '';
+      final client = MockClient((request) async {
+        if (request.url.host.contains('generativelanguage')) {
+          prompt = (request as http.Request).body;
+        }
+        return http.Response(
+          '{"candidates": [{"content": {"parts": [{"text": "Fine."}]}}]}',
+          200,
+        );
+      });
+      await AiCommandInterpreter.answerQuestion(
+        'much cash should i have right now?',
+        'Total sale 28,330',
+        client: client,
+        geminiKeyOverride: 'gemini-test-key',
+      );
+      expect(prompt, contains('Answer directly in plain words.'));
+      expect(prompt, contains('Do not restate the question'));
     });
 
     test('interpret falls back to NVIDIA too', () async {

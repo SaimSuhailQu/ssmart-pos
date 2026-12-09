@@ -107,6 +107,8 @@ DashboardDayTotals _totals({
   List<PurchaseOrderModel> orders = const [],
   List<KhataCashEntry> khata = const [],
   List<DailyClosingModel> closings = const [],
+  double openingCash = 0.0,
+  double openingOnline = 0.0,
 }) {
   return dashboardDayTotals(
     day: _day,
@@ -115,6 +117,8 @@ DashboardDayTotals _totals({
     orders: orders,
     khata: khata,
     closings: closings,
+    openingCash: openingCash,
+    openingOnline: openingOnline,
   );
 }
 
@@ -599,6 +603,37 @@ void main() {
       expect(totals.saleLinkedUdhaar, 1200);
       expect(totals.totalSale, 1200);
       expect(totals.closingSale, 1200);
+    });
+  });
+
+  group('dashboardDayTotals opening (v2.7.119)', () {
+    test('the opening passes through to the day model', () {
+      final t = _totals(openingCash: 22320, openingOnline: 17400);
+      expect(t.accounting.openingCash, 22320);
+      expect(t.accounting.openingOnline, 17400);
+      // An empty day opens at its opening and closes at the same figure.
+      expect(t.accounting.closingCashBalance, 22320);
+      expect(t.accounting.closingOnlineBalance, 17400);
+      // Sale and in/out are computed from today's flows alone.
+      expect(t.totalSale, 0);
+      expect(t.totalOffline, 0);
+      expect(t.totalOnline, 0);
+    });
+
+    test('a closed day keeps its opening in the carried balance', () {
+      final t = _totals(
+        sales: [_sale(total: 1000, paymentMethod: 'Cash')],
+        closings: [_closing(cash: 1000, online: 0)],
+        openingCash: 22320,
+      );
+      expect(t.accounting.openingCash, 22320);
+      expect(t.accounting.closingCashBalance, 23320);
+      expect(t.totalSale, 1000);
+    });
+
+    test('no opening passed still defaults to 0', () {
+      expect(_totals().accounting.openingCash, 0);
+      expect(_totals().accounting.openingOnline, 0);
     });
   });
 }

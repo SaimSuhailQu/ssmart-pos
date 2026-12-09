@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.118",
+      "version": "2.7.119",
       "versionDate": "2026-12-09",
-      "versionDescription": "SSmart POS v2.7.118 — Supersedes v2.7.117 (do not install it: its tag Android build failed on 1 test-file compile error). The new self-check test file used const DateTime (not a const constructor in Dart) and omitted the required sales list in the empty-day inputs; both are fixed. The app code is unchanged from v2.7.117 — the brain self-check (re-adds the day's figures, warns on disagreement, never moves a figure) plus the pool-chain fix (Dec 9 now opens at Dec 8's closing 22,320). Dec 7 stays 28,330, closing 16,810, online 11,880; Dec 8 reads sale 27,770, pile 2,340, closing 22,320. Install this version instead.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.118/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.119 — The brain now answers 'how much cash should I have right now?' on-device (drawer + pile), and prompt-echo replies from Gemini are rejected instead of shown. The Daily Statement header no longer reads Opening Rs. 0: Dec 9 opens at Dec 8's closing 22,320. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.119/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.119 Released!",
+      "identifier": "release-v2.7.119",
+      "caption": "SSmart POS v2.7.119 Update — Two fixes from your 15:09 screenshot: the brain answers 'much cash should I have right now?' on-device (drawer + pile) instead of leaking Gemini's prompt text, and the Daily Statement header shows the real opening — Dec 9 opens at Dec 8's closing 22,320, not Rs. 0. Dec 7 stays 28,330.",
+      "date": "2026-12-09",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.118 Released!",
       "identifier": "release-v2.7.118",

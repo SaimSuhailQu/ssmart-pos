@@ -338,6 +338,31 @@ class AiCommandInterpreter {
     return _parseResponse(content);
   }
 
+  /// Prompt-echo markers (v2.7.119): when the cloud model answers
+  /// with meta text instead of an answer — it restates the prompt
+  /// ("Evaluate Question against Snapshot", "Question:", "Snapshot:")
+  /// or echoes the instruction ("Use ONLY the figures", "never
+  /// invent a figure") — the reply is unusable and must never reach
+  /// the Ask sheet verbatim. The screenshot of 2026-12-09 15:09 PKT
+  /// showed exactly that: the answer card read "Evaluate Question
+  /// against Snapshot:** * Question:" instead of a figure, for "much
+  /// cash should i have right now?". The caller treats an echo like
+  /// an empty reply, so the other provider is tried (or the "said
+  /// nothing" line shows) instead of the leaked prompt.
+  static bool _looksLikePromptEcho(String text) {
+    final lower = text.toLowerCase();
+    const markers = [
+      'evaluate question',
+      'against snapshot',
+      'snapshot:',
+      'you answer the shopkeeper',
+      'use only the figures',
+      'never invent a figure',
+    ];
+    if (markers.any(lower.contains)) return true;
+    return lower.trimLeft().startsWith('question:');
+  }
+
   /// Ask the cloud fallback a free-form question about today's figures
   /// (the Ask bar's fallback when the on-device brain has no intent for
   /// it). Order: Gemini, then NVIDIA NIM when a key is saved.
@@ -361,7 +386,7 @@ class AiCommandInterpreter {
     if (!hasGemini && !hasNvidia) return null;
 
     final prompt = '''
-You answer the shopkeeper's questions about today's shop figures, in plain words (English or Roman Urdu, matching the question). Use ONLY the figures in the snapshot below — never invent a figure. If the snapshot does not contain the answer, say so plainly. Never suggest moving money or making an entry. Keep the answer to 2–3 short sentences.
+You answer the shopkeeper's questions about today's shop figures, in plain words (English or Roman Urdu, matching the question). Use ONLY the figures in the snapshot below — never invent a figure. If the snapshot does not contain the answer, say so plainly. Never suggest moving money or making an entry. Keep the answer to 2–3 short sentences. Answer directly in plain words. Do not restate the question, do not evaluate it, and do not write headings.
 
 Snapshot:
 $daySnapshot
@@ -378,7 +403,9 @@ Question: "$question"''';
           client: client,
         );
         final text = _geminiText(body).trim();
-        if (text.isEmpty) throw const GeminiFailure(reason: 'empty');
+        if (text.isEmpty || _looksLikePromptEcho(text)) {
+          throw const GeminiFailure(reason: 'empty');
+        }
         return AiAnswer(text, AiAnswerSource.gemini);
       } on Object catch (e) {
         geminiFailure = e;
@@ -397,7 +424,7 @@ Question: "$question"''';
       client: client,
     );
     final text = _nvidiaContent(body);
-    if (text == null) {
+    if (text == null || _looksLikePromptEcho(text)) {
       throw const GeminiFailure(reason: 'empty', provider: 'NVIDIA');
     }
     return AiAnswer(text, AiAnswerSource.nvidia);

@@ -306,6 +306,12 @@ enum BrainAnswerKind {
   summary,
   debtors,
   cashCheck,
+
+  /// "How much cash should I have right now" — cash on hand,
+  /// drawer + pile (v2.7.119). The question the shopkeeper actually
+  /// asks; it matched no intent before, fell through to Gemini, and
+  /// Gemini answered with prompt-echo instead of a figure.
+  cashOnHand,
   wasool,
   sale,
   out,
@@ -370,10 +376,10 @@ class BrainDebtor {
 const String brainCapabilitiesText =
     'I can answer these for now: how was today, how was yesterday, who '
     'owes me the most, what do we owe vendors, what is low on stock, '
-    'what is still to arrive, is the cash right, how much wasool came '
-    'back, what did we pay, and how big is the pile. You can also tell '
-    'me what happened — "Falak got 5000" — and I will write the entry '
-    'for you to confirm.';
+    'what is still to arrive, is the cash right, how much cash should '
+    'I have right now, how much wasool came back, what did we pay, and '
+    'how big is the pile. You can also tell me what happened — "Falak '
+    'got 5000" — and I will write the entry for you to confirm.';
 
 String _rs(double v) => AppDateUtils.formatCurrency(v);
 String _n(double v) => AppDateUtils.formatAmount(v);
@@ -1296,6 +1302,21 @@ const _cashCheckWords = {
   'hisab',
 };
 
+/// "How much cash should I have right now" — cash on hand (v2.7.119).
+/// Dispatched after the wasool check: "kitna cash wasool hua?" is a
+/// wasool question, not a balance question. "Is the cash right" is a
+/// check, "how much cash should I have" is a balance.
+const _cashOnHandWords = {
+  'cash should i have',
+  'cash should have',
+  'how much cash should',
+  'cash in hand',
+  'kitna cash',
+  'cash do i have',
+  'cash do we have',
+  'how much cash have',
+};
+
 const _debtorsWords = {
   'who owes',
   'owes me',
@@ -1442,6 +1463,66 @@ BrainAnswer _cashCheckAnswer(BrainDayData d) {
         'drawer, and drawer ${_n(drawer)} + pile ${_n(pile)} = '
         'closing ${_n(closing)}.',
     kind: BrainAnswerKind.cashCheck,
+  );
+}
+
+/// Cash on hand right now (v2.7.119): the carried-forward balance,
+/// split drawer + pile. When the day has a history row the balance is
+/// the row's true balance (the Daily Cash summary's, corrections and
+/// movements folded in); on a closed day the drawer is the counted
+/// take, on an open day it is the expected take (in minus today's
+/// out), so the pile still splits the balance — the same split as
+/// [brainPile]. On an empty morning (no row yet) the balance is
+/// opening + today's flows, mirroring the day model's own balance
+/// identity (opening + cash in + older wasool − cash out, plus the
+/// today's-cash deposits with no closing); movements and corrections
+/// are not in the model, so a deposit on a row-less morning is the
+/// one gap — once the day has any sale or closing, the row's balance
+/// covers it. Never invents: with no opening and no activity it says
+/// so instead of quoting zero as cash in hand.
+BrainAnswer _cashOnHandAnswer(BrainDayData d) {
+  final a = d.totals.accounting;
+  final balance = d.closingCashBalance;
+  if (balance != null) {
+    final drawer = brainDrawer(d);
+    final pile = brainPile(d);
+    if (drawer != null && pile != null) {
+      return BrainAnswer(
+        text: 'You should have ${_rs(balance)} cash right now — '
+            'drawer ${_rs(drawer)} + pile ${_rs(pile)}.',
+        kind: BrainAnswerKind.cashOnHand,
+      );
+    }
+    // Open day: the drawer is the expected take, so the pile still
+    // splits the balance. "About" because the drawer is expected,
+    // not counted yet.
+    final expectedDrawer = a.effectiveCashIn - a.todayCashOut;
+    return BrainAnswer(
+      text: 'You should have ${_rs(balance)} cash right now — about '
+          '${_rs(expectedDrawer)} in the drawer and '
+          '${_rs(balance - expectedDrawer)} saved in the pile.',
+      kind: BrainAnswerKind.cashOnHand,
+    );
+  }
+  final onHand = a.openingCash +
+      a.effectiveCashIn +
+      a.khataWasoolOlderCash -
+      a.cashOut +
+      (a.hasClosing ? 0.0 : a.todayDepositOut);
+  if (onHand.abs() < 0.005 &&
+      a.openingCash.abs() < 0.005 &&
+      a.effectiveCashIn.abs() < 0.005) {
+    return const BrainAnswer(
+      text: 'Nothing recorded yet today, and the day opened at Rs. 0 — '
+          'no cash to count yet.',
+      kind: BrainAnswerKind.cashOnHand,
+    );
+  }
+  return BrainAnswer(
+    text: 'You should have ${_rs(onHand)} cash right now — the day '
+        'opened at ${_rs(a.openingCash)}, ${_rs(a.effectiveCashIn)} '
+        'came in and ${_rs(a.cashOut)} went out.',
+    kind: BrainAnswerKind.cashOnHand,
   );
 }
 
@@ -1756,6 +1837,13 @@ BrainAnswer brainAnswerQuestion(String question, BrainDayData d) {
           '${_rs(older)} for older credit, which does not.',
       kind: BrainAnswerKind.wasool,
     );
+  }
+  // Cash on hand (v2.7.119): "much cash should i have right now?"
+  // is a balance, not a check — answer it from the figures, never
+  // from Gemini. After the wasool check on purpose: "kitna cash
+  // wasool hua?" is a wasool question, not a balance question.
+  if (_hasAny(q, _cashOnHandWords)) {
+    return _cashOnHandAnswer(d);
   }
   if (_hasAny(q, _pileWords)) {
     final pile = brainPile(d);
