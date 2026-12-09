@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.134] - 2026-12-10
+
+### Fixed
+
+- **Supersedes v2.7.133 — do not install that version; install this one instead.** v2.7.133's tag Android build failed on one test: the ambiguous-vendor test read the exact vendor name 'Falak Naz', which is a clear 1.0 match, not an ambiguous one — the test was wrong, the code was right. The test now reads 'Falak', a substring of both vendors at 0.85, so the ambiguity is real. App code unchanged from v2.7.133: bill photo, step 10 of the deep-AI program. The v2.7.133 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.133] - 2026-12-10
 
 ### Added

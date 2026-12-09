@@ -252,8 +252,11 @@ void main() {
     });
 
     test('an ambiguous vendor reaches the card for picking', () {
+      // The read name is 'Falak' — a substring of both vendors at
+      // 0.85 — so neither wins and the card must ask. (An exact
+      // 'Falak Naz' read is a clear 1.0 match, not ambiguous.)
       final cmd = billPhotoToParsedCommand(
-        readOf(),
+        readOf(vendor: 'Falak'),
         const [NameEntry('v1', 'Falak Naz'), NameEntry('v2', 'Falak Traders')],
         photoDataUrl: 'data:image/jpeg;base64,AAA',
       );
