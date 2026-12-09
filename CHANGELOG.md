@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.125] - 2026-12-09
+
+### Fixed
+
+- **Supersedes v2.7.124 — do not install that version; install this one instead.** v2.7.124's tag Android build failed 1 test: a credit sale with no customer ("sold 2 atta udhaar 500") parsed as a sale instead of being refused. Root cause: the sale branch's window search tried the bare quantity window "2", which normalises to "" — and every string contains "", so it scored 0.85 against every customer and the first one won. The shared match scorer now returns 0 for an empty query. The v2.7.124 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.124] - 2026-12-09
 
 ### Fixed

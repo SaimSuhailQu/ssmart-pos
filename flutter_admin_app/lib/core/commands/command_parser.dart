@@ -1142,8 +1142,12 @@ class CommandParser {
 
   /// One match score, 0..1, for a normalised query against a
   /// normalised name: exact 1.0, substring 0.85, else a token-overlap
-  /// + edit-distance blend.
+  /// + edit-distance blend. An empty query never matches: every
+  /// string contains "" (v2.7.124 — a bare quantity window like "2"
+  /// normalises to "" and would otherwise score 0.85 against every
+  /// customer in the sale branch's window search).
   double _scoreMatch(String q, String n) {
+    if (q.isEmpty || n.isEmpty) return 0;
     if (n == q) return 1.0;
     if (n.contains(q) || q.contains(n)) return 0.85;
     return _similarity(q, n);
