@@ -4,6 +4,16 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.117] - 2026-12-09
+
+### Added
+
+- **"Yes do that" + "Implement it as deeply as possible" (2026-12-09 00:08/00:12 PKT) — the brain self-check, step 1 of the deep-AI program. The brain now re-adds the day's figures from the raw entries (sales, wasool legs, payouts, counts, adjustments, movements) with its own accumulation and formulas in a new pure module (`core/brain/brain_self_check.dart`), independently of the day model, and compares sale, cash in, cash out, closing cash, drawer and pile against the screen — plus the opening against yesterday's closing minus yesterday's shortage. On any mismatch it raises a red BrainFlag ("My own adding disagrees with the screen", question "Is the cash right?", detail naming both figures, e.g. "the screen says closing 16,220, my own adding says 22,320"), which reaches the watch banner and the statement flags footer, and the "Is the cash right?" intent answers from it. It runs on dashboard load (inside the memoized bundle, once per snapshot) and when asked. It NEVER moves a figure — it only flags. Agreement is silence. Tests: Dec 7 locked figures agree (sale 28,330, closing 16,810, drawer 12,320 + pile 4,490, online 11,880); Dec 8 restated figures agree (sale 27,770, pile 2,340, closing 22,320); seeded closing/sale/opening disagreements are flagged with both figures named; the opening check is skipped on the 1st of a month; a shortage lowers the next opening by exactly that much.**
+
+### Fixed
+
+- **Pool chain dropped the older wasool from the next opening (found while building the self-check): Dec 8 closed 22,320 but Dec 9 opened 16,220, 6,100 short. The v2.7.115 change took older wasool out of the counted take (it goes straight to the pile), but `summarizeDailyCash`'s closed-day chain contribution is take-based and never added it back. The chain now adds the day's older wasool cash for days from 2026-12-08 onward (before that day the take held it, so nothing is added back); the online chain needs no such term. Dec 9 now opens at Dec 8's closing 22,320. Dec 7 is locked and unchanged (its take held the older wasool). The desktop mirror has the same chain shape — desktop parity is a follow-up, not in this build. The vendor payment edit/delete paths are untouched — that chapter is closed. No dashboard redesign in this release (the Daily Closing + Daily Statement merge is a separate unpicked design); the TOTAL SALE hero, the 4 PERFORMANCE tiles and the histogram widget are untouched. The later deep-AI items (brain wasool channel ask, Quick Entry corrections memory, word-based sales entry) follow in their own builds.**
+
 ## [2.7.116] - 2026-12-09
 
 ### Fixed

@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.116",
+      "version": "2.7.117",
       "versionDate": "2026-12-09",
-      "versionDescription": "SSmart POS v2.7.116 — Supersedes v2.7.115 (do not install it: its tag Android build failed on 1 Dart compile error). The v2.7.115 date gate was declared const with a non-const DateTime constructor; it is now a final. The app code is unchanged from v2.7.115 — counted drawer pure today's cash, Dec 8 sale 27,770, unbilled 19,980, pile 2,340, closing 22,320; wasool asks Cash or Online explicitly. Dec 7 stays 28,330, closing 16,810, online 11,880. Install this version instead.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.116/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.117 — The brain checks its own maths now (step 1 of the deep-AI program, from the shopkeeper's word 2026-12-09 00:08/00:12 PKT: \"implement it as deeply as possible\"). The brain re-adds the day's figures from the raw entries and warns when its own adding disagrees with the screen — sale, cash in, cash out, closing, drawer, pile, and the opening against yesterday's closing. It never moves a figure, it only flags. Also fixed while building the check: Dec 9 used to open 6,100 short (Dec 8 closed 22,320 but Dec 9 opened 16,220) because the pool chain dropped the older wasool from the next opening — the older wasool now stays in the chain. Dec 7 locked (sale 28,330, closing 16,810, online 11,880); Dec 8 reads sale 27,770, pile 2,340, closing 22,320. Install this version.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.117/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.117 Released!",
+      "identifier": "release-v2.7.117",
+      "caption": "SSmart POS v2.7.117 Update — The brain now checks its own maths: it re-adds the day's figures from the raw entries and warns when its total differs from the screen (sale, cash in/out, closing, drawer, pile, opening). It never moves a figure, only flags. Also fixed: Dec 9 opened 6,100 short of Dec 8's closing — the older wasool now stays in the chain. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-09",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.116 Released!",
       "identifier": "release-v2.7.116",

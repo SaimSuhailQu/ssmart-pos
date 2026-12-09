@@ -2160,5 +2160,56 @@ void main() {
       expect(previous.closingCashBalance, 16820);
       expect(previous.cashTillIdentityHolds, isTrue);
     });
+
+    test('Dec 9 opens at Dec 8\'s closing 22,320 (v2.7.117): the older Wasool stays in the chain',
+        () {
+      // Live Dec 8 after the 23:33 count (same events as the
+      // restated test above): older Wasool 6,100 straight to the
+      // pile, saved-cash payouts 17,570, two saved-cash deposits
+      // 500 + 2,500. Before the fix the pool chain dropped the
+      // older Wasool from the next opening — the take no longer
+      // holds it (v2.7.115), but the chain's closed-day branch is
+      // take-based — so Dec 8 closed 22,320 and Dec 9 opened
+      // 16,220, 6,100 short. The chain now adds the day's older
+      // Wasool back for days from 2026-12-08 onward.
+      final events = [
+        wasool(500),
+        wasool(4500),
+        wasool(1060),
+        wasool(40),
+        _event(CashFlowKind.vendorPayment, dec8, 17570,
+            timestamp: DateTime(2026, 12, 8, 13), isSavedCash: true),
+      ];
+      const movements = [
+        CashMovement(
+          id: 'm-dep-500',
+          kind: CashMovementKind.deposit,
+          sourcePool: 'cash',
+          amount: 500,
+          note: 'Deposit',
+          timestamp: '2026-12-08T12:00:00',
+          cashSource: 'saved',
+        ),
+        CashMovement(
+          id: 'm-dep-2500',
+          kind: CashMovementKind.deposit,
+          sourcePool: 'cash',
+          amount: 2500,
+          note: 'Deposit',
+          timestamp: '2026-12-08T12:00:00',
+          cashSource: 'saved',
+        ),
+      ];
+      final s = summarizeDailyCash(
+        DateTime(2026, 12, 9),
+        events,
+        countedClosingsByDay: {
+          DateTime(2026, 12, 7): 16810,
+          DateTime(2026, 12, 8): 19980,
+        },
+        movements: movements,
+      );
+      expect(s.openingCash, 22320);
+    });
   });
 }

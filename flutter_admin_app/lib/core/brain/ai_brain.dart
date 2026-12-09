@@ -2,8 +2,12 @@
 ///
 /// The brain READS the single-source-of-truth day model ([DayAccounting]
 /// via [DashboardDayTotals]) and turns it into words a shopkeeper can
-/// check at a glance. It never computes its own figures and never
-/// changes the accounting model. It still never writes or moves money
+/// check at a glance. It never changes the accounting model. The one
+/// exception is the self-check (v2.7.117, [brainSelfCheck]): it
+/// re-adds the day's figures from the raw entries in its own module
+/// and only flags a disagreement — it never moves a figure, and the
+/// figures it checks against still come from the model, never from
+/// its own adding. It still never writes or moves money
 /// on its own: the Ask bar answers questions, and an understood entry
 /// ([BrainAnswerKind.entry]) is only a sentence with its reasoning —
 /// the caller writes it through the shared executor, and only after
@@ -34,6 +38,7 @@
 /// snapshot ([brainDaySnapshot]) Gemini may read.
 library;
 
+import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
@@ -75,6 +80,13 @@ class BrainDayData {
   /// then answer from today only and say so plainly.
   final BrainShopContext? shop;
 
+  /// The self-check's verdict for this day ([brainSelfCheck],
+  /// v2.7.117): the brain re-added the day's figures from the raw
+  /// entries. Null when the check did not run (no history row for
+  /// the day yet — an empty morning); an agreeing result raises no
+  /// flag, a disagreeing one is the first flag in [brainFlags].
+  final BrainSelfCheckResult? selfCheck;
+
   const BrainDayData({
     required this.day,
     required this.totals,
@@ -83,6 +95,7 @@ class BrainDayData {
     this.customerNames = const {},
     this.countedPile,
     this.shop,
+    this.selfCheck,
   });
 
   BrainDayData copyWith({
@@ -97,6 +110,7 @@ class BrainDayData {
       customerNames: customerNames ?? this.customerNames,
       countedPile: countedPile,
       shop: shop ?? this.shop,
+      selfCheck: selfCheck,
     );
   }
 }
@@ -1098,6 +1112,20 @@ List<BrainFigure> brainClosingSummaryFigures(
 List<BrainFlag> brainFlags(BrainDayData d) {
   final a = d.totals.accounting;
   final flags = <BrainFlag>[];
+  // The self-check (v2.7.117): the brain re-added the day's figures
+  // from the raw entries and disagrees with the screen. It comes
+  // first — a screen that disagrees with its own entries outranks
+  // every other warning. The detail names both figures and never
+  // claims which side is right.
+  final selfCheck = d.selfCheck;
+  if (selfCheck != null && !selfCheck.agrees) {
+    flags.add(BrainFlag(
+      severity: BrainFlagSeverity.red,
+      title: 'My own adding disagrees with the screen',
+      question: 'Is the cash right?',
+      detail: selfCheck.detail(_rs),
+    ));
+  }
   if (a.hasClosing && a.cashShortage > 0) {
     flags.add(BrainFlag(
       severity: BrainFlagSeverity.red,

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_corrections.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
 import 'package:ssmart_pos_admin/core/commands/command_execution.dart';
@@ -689,40 +690,112 @@ class _DashboardScreenState extends State<DashboardScreen>
         // The hero's "of which Udhaar" verification list: the same
         // computation as the hero figure, built once here so the tap
         // target and the line can never disagree.
+        final todayTotals = dashboardDayTotals(
+          day: today,
+          sales: allSales,
+          expenses: inputs.expenses,
+          orders: inputs.orders,
+          khata: inputs.khata,
+          closings: inputs.closings,
+          movements: inputs.movements,
+          adjustments: inputs.adjustments,
+        );
+        final yesterdayTotals = dashboardDayTotals(
+          day: yesterday,
+          sales: allSales,
+          expenses: inputs.expenses,
+          orders: inputs.orders,
+          khata: inputs.khata,
+          closings: inputs.closings,
+          movements: inputs.movements,
+          adjustments: inputs.adjustments,
+        );
+        // The brain's self-check (v2.7.117): the brain re-adds
+        // today's figures from the same raw nodes the totals above
+        // were built from. It runs here, inside the memoized bundle,
+        // so it runs once per snapshot — on dashboard load and on
+        // every new snapshot — never on a bare rebuild.
+        final selfCheck = _selfCheckForDay(
+          day: today,
+          sales: allSales,
+          inputs: inputs,
+          todayTotals: todayTotals,
+          historyRows: historyRows,
+        );
         return _DashboardBundle(
           todaysMetrics: DashboardMetrics.todayFromSales(allSales),
           weeklyRevenue: weeklyRevenue,
           weekSummary: weekSummary,
           dayStats: _dayStats(allSales),
-          todayTotals: dashboardDayTotals(
-            day: today,
-            sales: allSales,
-            expenses: inputs.expenses,
-            orders: inputs.orders,
-            khata: inputs.khata,
-            closings: inputs.closings,
-            movements: inputs.movements,
-            adjustments: inputs.adjustments,
-          ),
-          yesterdayTotals: dashboardDayTotals(
-            day: yesterday,
-            sales: allSales,
-            expenses: inputs.expenses,
-            orders: inputs.orders,
-            khata: inputs.khata,
-            closings: inputs.closings,
-            movements: inputs.movements,
-            adjustments: inputs.adjustments,
-          ),
+          todayTotals: todayTotals,
+          yesterdayTotals: yesterdayTotals,
           historyRows: historyRows,
           todayUdhaarBreakdown: dayUdhaarBreakdown(
             day: today,
             sales: allSales,
             khata: inputs.khata,
           ),
+          selfCheck: selfCheck,
         );
       },
     );
+  }
+
+  /// The brain's self-check for [day] (v2.7.117): the displayed
+  /// figures come from the dashboard's own model — the hero's
+  /// [todayTotals] for sale, cash in and cash out, the history
+  /// row's Daily Cash summary balance for the closing, drawer and
+  /// pile — and the check re-adds them from the raw nodes. Null
+  /// when today has no history row yet: an empty morning has no
+  /// closing balance to check against, so the brain shows dashes
+  /// instead of inventing one. The drawer/pile split is exactly
+  /// the brain's ([brainDrawer]/[brainPile]): the counted take on
+  /// a closed day, the expected take before the count.
+  BrainSelfCheckResult? _selfCheckForDay({
+    required DateTime day,
+    required List<Sale> sales,
+    required DashboardInputs inputs,
+    required DashboardDayTotals todayTotals,
+    required List<TotalSaleHistoryRow> historyRows,
+  }) {
+    TotalSaleHistoryRow? rowFor(DateTime d) {
+      for (final row in historyRows) {
+        if (row.day.year == d.year &&
+            row.day.month == d.month &&
+            row.day.day == d.day) {
+          return row;
+        }
+      }
+      return null;
+    }
+
+    final todayRow = rowFor(day);
+    if (todayRow == null) return null;
+    final yesterdayRow = rowFor(day.subtract(const Duration(days: 1)));
+    final a = todayTotals.accounting;
+    final drawerForPile = a.hasClosing
+        ? (a.closingCash ?? 0.0)
+        : (a.effectiveCashIn - a.todayCashOut);
+    final closing = todayRow.closingCashBalance;
+    return brainSelfCheck(BrainSelfCheckInput(
+      day: day,
+      sales: sales,
+      expenses: inputs.expenses,
+      orders: inputs.orders,
+      khata: inputs.khata,
+      movements: inputs.movements,
+      adjustments: inputs.adjustments,
+      closings: inputs.closings,
+      openingCash: todayRow.openingCashBalance,
+      displayedSale: todayTotals.totalSale,
+      displayedCashIn: a.effectiveCashIn,
+      displayedCashOut: a.cashOut,
+      displayedClosingCash: closing,
+      displayedDrawer: a.hasClosing ? a.closingCash : null,
+      displayedPile: closing - drawerForPile,
+      yesterdayClosingCash: yesterdayRow?.closingCashBalance,
+      yesterdayCashShortage: yesterdayRow?.totals.accounting.cashShortage,
+    ));
   }
 
   /// Yesterday's revenue (hero delta pill) + today's revenue bucketed by
@@ -902,6 +975,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         yesterdayTotals: bundle.yesterdayTotals,
                         historyRows: bundle.historyRows,
                         todayUdhaarBreakdown: bundle.todayUdhaarBreakdown,
+                        selfCheck: bundle.selfCheck,
                         inputs: inputs,
                       );
                     },
@@ -1701,6 +1775,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     required DashboardDayTotals yesterdayTotals,
     required List<TotalSaleHistoryRow> historyRows,
     required DayUdhaarBreakdown todayUdhaarBreakdown,
+    required BrainSelfCheckResult? selfCheck,
     required DashboardInputs inputs,
   }) {
     // Like-for-like: today's Total Sale against yesterday's Total
@@ -1741,6 +1816,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       closingCashBalance: todayBalance,
       khata: inputs.khata,
       countedPile: todayClosing?.countedPile,
+      selfCheck: selfCheck,
     );
     // The alive brain's shop context (v2.7.110): everything beyond
     // today, from data the dashboard already holds — yesterday's
@@ -3008,6 +3084,10 @@ class _DashboardBundle {
   final List<TotalSaleHistoryRow> historyRows;
   final DayUdhaarBreakdown todayUdhaarBreakdown;
 
+  /// The brain's self-check verdict for today (v2.7.117), or null
+  /// when today has no history row yet.
+  final BrainSelfCheckResult? selfCheck;
+
   const _DashboardBundle({
     required this.todaysMetrics,
     required this.weeklyRevenue,
@@ -3017,5 +3097,6 @@ class _DashboardBundle {
     required this.yesterdayTotals,
     required this.historyRows,
     required this.todayUdhaarBreakdown,
+    required this.selfCheck,
   });
 }

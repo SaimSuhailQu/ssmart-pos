@@ -1327,6 +1327,13 @@ DailyCashSummary summarizeDailyCash(
   var savedExpenseCount = 0;
   var savedKhataLoanCount = 0;
   final savedOutByDay = <DateTime, double>{};
+  // Older Wasool per earlier day (v2.7.117): from 2026-12-08 the
+  // counted take never holds it (it goes straight to the pile,
+  // v2.7.115), so the closed-day chain contribution below must add
+  // it back — otherwise the money is in the day's closing balance
+  // but vanishes from every later opening (Dec 8 closed 22,320 and
+  // Dec 9 opened 16,220, 6,100 short).
+  final olderWasoolCashByDay = <DateTime, double>{};
   // Net drawer corrections per earlier day, for the pool chain: a
   // correction is a count adjustment recorded apart from the typed
   // take, so on a CLOSED day it must ride on top of the take exactly
@@ -1357,6 +1364,10 @@ DailyCashSummary summarizeDailyCash(
       if (e.kind == CashFlowKind.adjustment) {
         adjustmentNetByDay[d] =
             (adjustmentNetByDay[d] ?? 0.0) + e.amount;
+      }
+      if (e.kind == CashFlowKind.khataReceived && !e.isSameDayWasool) {
+        olderWasoolCashByDay[d] =
+            (olderWasoolCashByDay[d] ?? 0.0) + e.amount;
       }
       if (e.isSavedCash) {
         savedOutByDay[d] = (savedOutByDay[d] ?? 0.0) + e.amount;
@@ -1606,12 +1617,23 @@ DailyCashSummary summarizeDailyCash(
       // money, never drawer money), PLUS net drawer corrections
       // (they are counted in this day's closing balance and would
       // otherwise vanish from every later opening), plus movement
-      // and refund deltas on top.
+      // and refund deltas on top. From 2026-12-08 the take never
+      // holds older Wasool (v2.7.115: it goes straight to the pile),
+      // so the day's older Wasool is added back here too — without
+      // it the money is in the closing balance but vanishes from
+      // every later opening (Dec 8 closed 22,320, Dec 9 opened
+      // 16,220). Before that day the take held it, so nothing is
+      // added back. The online chain needs no such term: the online
+      // take still holds older online Wasool on every day.
+      final olderWasoolInPile = countedDrawerHoldsOlderWasool(d)
+          ? 0.0
+          : (olderWasoolCashByDay[d] ?? 0.0);
       opening += take.cash -
           (savedOutByDay[d] ?? 0.0) +
           (adjustmentNetByDay[d] ?? 0.0) +
           moveDelta -
-          refundDelta;
+          refundDelta +
+          olderWasoolInPile;
     } else {
       opening += (netsByDay[d] ?? 0.0) + moveDelta - refundDelta;
     }

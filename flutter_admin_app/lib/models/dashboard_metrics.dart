@@ -432,6 +432,12 @@ class TotalSaleHistoryRow {
   /// for the balance when a refund posted onto the day.)
   final double closingCashBalance;
 
+  /// The cash the day opens with (v2.7.117): the pool chain's
+  /// opening from the SAME Daily Cash summary call as
+  /// [closingCashBalance] — so the brain's self-check can compare
+  /// it against yesterday's closing without a second summary call.
+  final double openingCashBalance;
+
   /// The TRUE carried-forward online balance for the day (v2.7.112):
   /// the same Daily Cash summary's online balance — opening online,
   /// online in/out and pool movements folded in — read from the SAME
@@ -450,6 +456,7 @@ class TotalSaleHistoryRow {
     required this.udhaarBreakdown,
     required this.closingCashBalance,
     required this.closingOnlineBalance,
+    this.openingCashBalance = 0.0,
   });
 }
 
@@ -537,6 +544,7 @@ List<TotalSaleHistoryRow> totalSaleHistory({
           ),
           closingCashBalance: summary.closingCashBalance,
           closingOnlineBalance: summary.closingOnlineBalance,
+          openingCashBalance: summary.openingCash,
         ),
       );
     }
