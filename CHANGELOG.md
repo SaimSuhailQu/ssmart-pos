@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.118] - 2026-12-09
+
+### Fixed
+
+- **Supersedes v2.7.117 — do not install that version; install this one instead.** v2.7.117's tag Android build failed on 1 test-file compile error: the new self-check test used `const DateTime(...)` (DateTime's constructor is not const — the same trap as v2.7.115's date gate) and omitted the required `sales` list in the empty-day inputs, so `brain_self_check_test.dart` failed to load (923 tests passed, 1 file failed to load). Both are fixed; the test file now uses `final` dates and passes `sales: const []`. The app code is unchanged from v2.7.117: the brain self-check plus the pool-chain fix (Dec 9 opens at Dec 8's closing 22,320). Dec 7 locked (sale 28,330, closing 16,810, online 11,880); Dec 8 reads sale 27,770, pile 2,340, closing 22,320. The v2.7.117 tag was not moved.**
+
 ## [2.7.117] - 2026-12-09
 
 ### Added

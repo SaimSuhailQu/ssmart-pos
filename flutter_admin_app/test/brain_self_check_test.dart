@@ -8,10 +8,10 @@ import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
 
-const _dec7 = DateTime(2026, 12, 7);
-const _dec8 = DateTime(2026, 12, 8);
-const _dec9 = DateTime(2026, 12, 9);
-const _dec1 = DateTime(2026, 12, 1);
+final _dec7 = DateTime(2026, 12, 7);
+final _dec8 = DateTime(2026, 12, 8);
+final _dec9 = DateTime(2026, 12, 9);
+final _dec1 = DateTime(2026, 12, 1);
 
 Sale _sale({
   required double total,
@@ -471,8 +471,9 @@ void main() {
         () {
       // Dec 9, nothing sold, no count yet: the day opens at Dec 8's
       // closing 22,320 and closes at the same figure.
-      final result = brainSelfCheck(const BrainSelfCheckInput(
+      final result = brainSelfCheck(BrainSelfCheckInput(
         day: _dec9,
+        sales: const [],
         openingCash: 22320,
         displayedSale: 0,
         displayedCashIn: 0,
@@ -520,8 +521,9 @@ void main() {
       // Dec 9 opens at 16,220 while Dec 8 closed at 22,320: the
       // chain dropped the older Wasool before the v2.7.117 fix.
       // The day itself is empty, so only the opening disagrees.
-      final result = brainSelfCheck(const BrainSelfCheckInput(
+      final result = brainSelfCheck(BrainSelfCheckInput(
         day: _dec9,
+        sales: const [],
         openingCash: 16220,
         displayedSale: 0,
         displayedCashIn: 0,
@@ -542,8 +544,9 @@ void main() {
     test('the opening check is skipped on the 1st of a month', () {
       // Each month opens at Rs. 0 — last month's closing is not
       // this month's opening, so no comparison is made.
-      final result = brainSelfCheck(const BrainSelfCheckInput(
+      final result = brainSelfCheck(BrainSelfCheckInput(
         day: _dec1,
+        sales: const [],
         openingCash: 0,
         displayedSale: 0,
         displayedCashIn: 0,
@@ -562,8 +565,9 @@ void main() {
       // Yesterday closed 10,000 with 400 short: today must open at
       // 9,600, not 10,000. An opening of 10,000 would be flagged;
       // 9,600 agrees.
-      const base = BrainSelfCheckInput(
+      final base = BrainSelfCheckInput(
         day: _dec9,
+        sales: const [],
         openingCash: 9600,
         displayedSale: 0,
         displayedCashIn: 0,
@@ -575,8 +579,9 @@ void main() {
         yesterdayCashShortage: 400,
       );
       expect(brainSelfCheck(base).agrees, isTrue);
-      final wrong = brainSelfCheck(const BrainSelfCheckInput(
+      final wrong = brainSelfCheck(BrainSelfCheckInput(
         day: _dec9,
+        sales: const [],
         openingCash: 10000,
         displayedSale: 0,
         displayedCashIn: 0,
