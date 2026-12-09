@@ -12,6 +12,7 @@ import 'package:ssmart_pos_admin/core/brain/brain_corrections.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_entry_parse.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_price_watch.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
@@ -863,6 +864,11 @@ class _DashboardScreenState extends State<DashboardScreen>
           sales: allSales,
           inputs: inputs,
         );
+        // The brain's vendor price watch (v2.7.135): which vendors
+        // raised which prices on their latest bills. Same place as
+        // the checks above, inside the memoized bundle, so it runs
+        // once per snapshot.
+        final priceWatch = _priceWatchForDay(inputs: inputs);
         return _DashboardBundle(
           todaysMetrics: DashboardMetrics.todayFromSales(allSales),
           weeklyRevenue: weeklyRevenue,
@@ -880,6 +886,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           anomalies: anomalies,
           dueReminders: dueReminders,
           smartOrder: smartOrder,
+          priceWatch: priceWatch,
         );
       },
     );
@@ -1052,6 +1059,17 @@ class _DashboardScreenState extends State<DashboardScreen>
       sales: sales,
       products: _brainProducts ?? const [],
       stockLoaded: _brainProducts != null,
+      orders: inputs.orders,
+    ));
+  }
+
+  /// The brain's vendor price watch for [day] (v2.7.135): which
+  /// vendors raised which prices on their latest bills — from the
+  /// purchase orders the dashboard already holds.
+  BrainPriceWatchResult _priceWatchForDay({
+    required DashboardInputs inputs,
+  }) {
+    return brainPriceWatch(BrainPriceWatchInput(
       orders: inputs.orders,
     ));
   }
@@ -1237,6 +1255,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         anomalies: bundle.anomalies,
                         dueReminders: bundle.dueReminders,
                         smartOrder: bundle.smartOrder,
+                        priceWatch: bundle.priceWatch,
                         inputs: inputs,
                       );
                     },
@@ -2165,6 +2184,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     required List<BrainAnomaly> anomalies,
     required List<BrainDueReminder> dueReminders,
     required BrainSmartOrderResult smartOrder,
+    required BrainPriceWatchResult priceWatch,
     required DashboardInputs inputs,
   }) {
     // Like-for-like: today's Total Sale against yesterday's Total
@@ -2209,6 +2229,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       anomalies: anomalies,
       dueReminders: dueReminders,
       smartOrder: smartOrder,
+      priceWatch: priceWatch,
       // The natural-language reports (v2.7.130): the recent days
       // from the Total Sale history rows (the same unified day
       // model as the hero), the 30-day history's start so a
@@ -3558,6 +3579,11 @@ class _DashboardBundle {
   /// running out.
   final BrainSmartOrderResult smartOrder;
 
+  /// The brain's vendor price watch for today (v2.7.135) — which
+  /// vendors raised which prices on their latest bills. Empty when
+  /// no vendor raised a price.
+  final BrainPriceWatchResult priceWatch;
+
   const _DashboardBundle({
     required this.todaysMetrics,
     required this.weeklyRevenue,
@@ -3571,5 +3597,6 @@ class _DashboardBundle {
     required this.anomalies,
     required this.dueReminders,
     required this.smartOrder,
+    required this.priceWatch,
   });
 }

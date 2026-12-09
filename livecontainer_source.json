@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.134",
+      "version": "2.7.135",
       "versionDate": "2026-12-10",
-      "versionDescription": "SSmart POS v2.7.134 — Step 10 of the deep AI: bill photo — photograph a vendor bill and the brain enters it as a purchase order. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.134/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.135 — Step 11 of the deep AI: vendor price watch — the brain flags when a vendor raises a price, naming the vendor, the item, the old price and the new price. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.135/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.135 Released!",
+      "identifier": "release-v2.7.135",
+      "caption": "SSmart POS v2.7.135 Update — Step 11 of the deep AI: vendor price watch. The brain flags when a vendor raises a price on a new bill — naming the vendor, the item, the old price and the new price — and answers \"did any vendor raise prices?\". It never moves money or messages anyone. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-10",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.134 Released!",
       "identifier": "release-v2.7.134",

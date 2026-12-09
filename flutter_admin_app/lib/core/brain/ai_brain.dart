@@ -41,6 +41,7 @@ library;
 import 'package:ssmart_pos_admin/core/brain/brain_anomaly_alerts.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_price_watch.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_smart_order.dart';
@@ -137,6 +138,15 @@ class BrainDayData {
   /// reminders — money owed outranks ordering.
   final BrainSmartOrderResult? smartOrder;
 
+  /// The vendor price watch for this day ([brainPriceWatch],
+  /// v2.7.135): which vendors raised which prices on their latest
+  /// bills. Null on the old call sites that only carry today; the
+  /// price-watch intent then says no vendor raised a price, which
+  /// is what the data it has says. Each entry is a flag in
+  /// [brainFlags], after the smart ordering — a price rise is the
+  /// least urgent thing the brain flags.
+  final BrainPriceWatchResult? priceWatch;
+
   const BrainDayData({
     required this.day,
     required this.totals,
@@ -152,6 +162,7 @@ class BrainDayData {
     this.historyStart,
     this.orders = const [],
     this.smartOrder,
+    this.priceWatch,
   });
 
   BrainDayData copyWith({
@@ -173,6 +184,7 @@ class BrainDayData {
       historyStart: historyStart,
       orders: orders,
       smartOrder: smartOrder,
+      priceWatch: priceWatch,
     );
   }
 }
@@ -392,6 +404,12 @@ enum BrainAnswerKind {
   /// answered from [brainSmartOrder], the same list the watch
   /// banner flags from.
   order,
+
+  /// "Did any vendor raise prices?" — vendor price watch
+  /// (v2.7.135): which vendors raised which prices on their latest
+  /// bills — answered from [brainPriceWatch], the same list the
+  /// watch banner flags from.
+  priceWatch,
   cashCheck,
 
   /// "How much cash should I have right now" — cash on hand,
@@ -470,7 +488,8 @@ const String brainCapabilitiesText =
     'month, how much did I pay to a vendor, how much did I spend on '
     'vendors this week, and how much cash did I take yesterday. I can '
     'also tell you what to order — "what should I order?" — from sales '
-    'speed. You can also tell me what happened — "Falak '
+    'speed, and whether any vendor raised a price — "did any vendor '
+    'raise prices?". You can also tell me what happened — "Falak '
     'got 5000" — and I will write the entry for you to confirm.';
 
 String _rs(double v) => AppDateUtils.formatCurrency(v);
@@ -1321,6 +1340,24 @@ List<BrainFlag> brainFlags(BrainDayData d) {
       ));
     }
   }
+  // Vendor price watch (v2.7.135): which vendors raised which
+  // prices on their latest bills. After the smart ordering — a
+  // price rise is the least urgent thing the brain flags. Red for
+  // a steep hike (25% or more), amber otherwise; each names the
+  // vendor, the item, the old price and the new price.
+  final priceWatch = d.priceWatch;
+  if (priceWatch != null) {
+    for (final raise in priceWatch.raises) {
+      flags.add(BrainFlag(
+        severity: raise.steep
+            ? BrainFlagSeverity.red
+            : BrainFlagSeverity.amber,
+        title: raise.title,
+        question: raise.question,
+        detail: raise.detail,
+      ));
+    }
+  }
   return flags;
 }
 
@@ -1850,6 +1887,25 @@ const _vendorDueWords = {
   'who do we owe',
   'we owe',
   'payable',
+};
+
+/// "Did any vendor raise prices?" — vendor price watch (v2.7.135):
+/// which vendors raised which prices on their latest bills.
+/// Checked before the vendor-due intent on purpose: "did any
+/// vendor raise prices?" is a price question, not a dues question
+/// — "what do we owe vendors" still answers with the vendor totals.
+const _priceWatchWords = {
+  'raise prices',
+  'raised prices',
+  'price increase',
+  'price hike',
+  'price raised',
+  'price up',
+  'price change',
+  'mehnga',
+  'mehanga',
+  'rate barh',
+  'rate increase',
 };
 
 /// Orders still to arrive.
@@ -2404,6 +2460,17 @@ BrainAnswer brainAnswerQuestion(String question, BrainDayData d) {
           '${shop.outOfStockCount == 1 ? ' is' : 's are'} out of stock.');
     }
     return BrainAnswer(text: buf.toString(), kind: BrainAnswerKind.summary);
+  }
+  // Vendor price watch (v2.7.135): "did any vendor raise prices?"
+  // — which vendors raised which prices on their latest bills.
+  // Before the vendor-due intent: a price question is not a dues
+  // question, and "what do we owe vendors" must still answer with
+  // the vendor totals.
+  if (_hasAny(q, _priceWatchWords)) {
+    return BrainAnswer(
+      text: brainPriceWatchAnswerText(d.priceWatch),
+      kind: BrainAnswerKind.priceWatch,
+    );
   }
   // What the shop owes its vendors.
   if (_hasAny(q, _vendorDueWords)) {

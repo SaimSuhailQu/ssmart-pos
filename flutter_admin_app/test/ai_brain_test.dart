@@ -6,6 +6,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_price_watch.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_smart_order.dart';
@@ -180,6 +181,7 @@ BrainDayData _dec7Brain({
   Map<String, String> customerNames = const {},
   List<BrainDueReminder> dueReminders = const [],
   BrainSmartOrderResult? smartOrder,
+  BrainPriceWatchResult? priceWatch,
 }) {
   final totals = _dec7Totals();
   // The brain does not move the model: pin the figures it reads.
@@ -202,6 +204,7 @@ BrainDayData _dec7Brain({
     countedPile: countedPile,
     dueReminders: dueReminders,
     smartOrder: smartOrder,
+    priceWatch: priceWatch,
   );
 }
 
@@ -1097,6 +1100,98 @@ void main() {
         expect(flags, hasLength(1));
         expect(flags.single.severity, BrainFlagSeverity.red);
         expect(flags.single.title, contains('out of stock'));
+      });
+    });
+
+    group('vendor price watch (v2.7.135)', () {
+      const raises = BrainPriceWatchResult(raises: [
+        BrainPriceRaise(
+          vendorName: 'Falak Naz',
+          itemName: 'Atta',
+          oldPrice: 100,
+          newPrice: 120,
+          billDay: null,
+        ),
+      ]);
+
+      test('did any vendor raise prices → the raises, with vendor, '
+          'item, old and new price', () {
+        final brain = _dec7Brain(priceWatch: raises);
+        final a = brainAnswerQuestion(
+          'did any vendor raise prices?',
+          brain,
+        );
+        expect(a.kind, BrainAnswerKind.priceWatch);
+        expect(a.text, contains('Falak Naz'));
+        expect(a.text, contains('Atta'));
+        expect(a.text, contains('100'));
+        expect(a.text, contains('120'));
+        expect(a.text, contains('20%'));
+      });
+
+      test('did any vendor raise prices with no raises says so', () {
+        final brain = _dec7Brain(
+          priceWatch: const BrainPriceWatchResult(),
+        );
+        final a = brainAnswerQuestion(
+          'did any vendor raise prices?',
+          brain,
+        );
+        expect(a.kind, BrainAnswerKind.priceWatch);
+        expect(a.text, contains('No vendor has raised a price'));
+      });
+
+      test('a price question is not a vendor-dues question', () {
+        final brain = _dec7Brain(priceWatch: raises);
+        final a = brainAnswerQuestion(
+          'did any vendor raise prices?',
+          brain,
+        );
+        expect(a.kind, isNot(BrainAnswerKind.summary));
+        expect(a.text, isNot(contains('You owe vendors')));
+      });
+
+      test('what do we owe vendors still answers with the vendor '
+          'totals', () {
+        final brain = _dec7Brain(priceWatch: raises);
+        final a = brainAnswerQuestion('what do we owe vendors?', brain);
+        expect(a.kind, BrainAnswerKind.summary);
+        expect(a.text, contains('You owe vendors'));
+      });
+
+      test('the price-raise flags reach the watch banner after the '
+          'smart ordering', () {
+        final brain = _dec7Brain(priceWatch: raises);
+        final flags = brainFlags(brain);
+        expect(flags, hasLength(1));
+        expect(flags.single.title, contains('Falak Naz'));
+        expect(flags.single.title, contains('Atta'));
+        expect(flags.single.title, contains('100'));
+        expect(flags.single.title, contains('120'));
+        expect(flags.single.severity, BrainFlagSeverity.amber);
+        expect(flags.single.question, 'Did any vendor raise prices?');
+      });
+
+      test('a steep hike flag is red', () {
+        const steep = BrainPriceWatchResult(raises: [
+          BrainPriceRaise(
+            vendorName: 'Falak Naz',
+            itemName: 'Atta',
+            oldPrice: 100,
+            newPrice: 130,
+            billDay: null,
+          ),
+        ]);
+        final flags = brainFlags(_dec7Brain(priceWatch: steep));
+        expect(flags, hasLength(1));
+        expect(flags.single.severity, BrainFlagSeverity.red);
+      });
+
+      test('the price watch never moves a figure: Dec 7 stays '
+          'locked', () {
+        final brain = _dec7Brain(priceWatch: raises);
+        expect(brain.totals.totalSale, 28330);
+        expect(brain.closingCashBalance, 16810);
       });
     });
 
