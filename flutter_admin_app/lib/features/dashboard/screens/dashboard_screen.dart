@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_corrections.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_entry_parse.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
@@ -1475,31 +1476,17 @@ class _DashboardScreenState extends State<DashboardScreen>
       for (final v in vendors) NameEntry(v.key, v.name),
     ];
     final corrections = _brainCorrections();
-    final aliases = await corrections.aliases();
-    final aliased = brainApplyAliases(question, aliases);
-    var parsed = _brainParser.parse(
-      aliased,
+    // v2.7.121: the corrections lookup is shared with Quick Entry
+    // (parseEntryWithCorrections) — aliases, rule parse, stored
+    // phrase override — so a correction taught on either path
+    // applies on the other.
+    var parsed = await parseEntryWithCorrections(
+      parser: _brainParser,
+      text: question,
       customers: customerEntries,
       vendors: vendorEntries,
+      corrections: corrections,
     );
-    if (!parsed.confident) {
-      // A stored correction for these words overrides: synthesise
-      // the corrected command (canonical name + action keyword +
-      // the amount as typed) and re-parse it through the same
-      // fuzzy matcher, so the correction can never mis-resolve.
-      final stored = await corrections.phraseFor(aliased);
-      final amount = brainCorrectionExtractAmount(aliased);
-      if (stored != null && amount != null) {
-        final synth =
-            '${stored.entityName} ${commandKeywordForAction(stored.action)} $amount';
-        final reparsed = _brainParser.parse(
-          synth,
-          customers: customerEntries,
-          vendors: vendorEntries,
-        );
-        if (reparsed.confident) parsed = reparsed;
-      }
-    }
     if (!parsed.confident) {
       try {
         final ai = await AiCommandInterpreter.interpret(

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../../core/brain/brain_corrections.dart';
+import '../../../core/brain/brain_entry_parse.dart';
 import '../../../core/commands/command_parser.dart';
 import '../../../core/commands/command_execution.dart';
 import '../../../core/commands/ai_interpreter.dart';
@@ -28,7 +30,12 @@ class QuickEntryScreen extends StatefulWidget {
   /// Pre-selected action from a widget button ('loan'|'wasool'|'order'|'expense').
   final String? initialAction;
 
-  const QuickEntryScreen({super.key, this.initialAction});
+  /// Corrections memory override for tests — production uses the
+  /// shared secure-storage store (brain_corrections_v1), the same
+  /// store the Ask bar reads and writes.
+  final BrainCorrections? corrections;
+
+  const QuickEntryScreen({super.key, this.initialAction, this.corrections});
 
   static CommandAction? actionFromString(String? s) {
     switch (s) {
@@ -59,6 +66,18 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
   final _parser = CommandParser();
   final _focus = FocusNode();
   Timer? _debounce;
+
+  /// The corrections memory (v2.7.121, step 3 of the deep-AI
+  /// program): the same shared store the Ask bar reads and writes,
+  /// so a correction taught on either path applies on the other.
+  BrainCorrections? _brainCorrectionsMemo;
+  BrainCorrections _brainCorrections() =>
+      widget.corrections ?? (_brainCorrectionsMemo ??= BrainCorrections());
+
+  /// Corrections generation: every keystroke starts a new parse;
+  /// only the latest one may apply its result, so a slow storage
+  /// read can never overwrite a newer parse.
+  int _reparseGen = 0;
 
   ParsedCommand? _parsed;
   List<NameEntry> _customers = [];
@@ -155,7 +174,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
             .toList();
         _loadingNames = false;
       });
-      _reparse();
+      unawaited(_reparse());
     } catch (_) {
       if (mounted) setState(() => _loadingNames = false);
     }
@@ -163,37 +182,53 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
 
   void _onTextChanged() {
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 300), _reparse);
+    _debounce = Timer(
+        const Duration(milliseconds: 300), () => unawaited(_reparse()));
   }
 
-  void _reparse() {
+  /// Parse the typed text with the brain's corrections memory
+  /// applied (v2.7.121): the shared Ask-path lookup — stored name
+  /// aliases rewrite the text first, then the rule parser, and a
+  /// stored phrase correction overrides when the parse is not
+  /// confident. Async on the storage reads; only the latest
+  /// keystroke's parse may apply (generation guard), so a slow
+  /// read can never overwrite a newer parse. Nothing is written
+  /// here — the correction is recorded on Confirm in [_execute].
+  Future<void> _reparse() async {
+    final gen = ++_reparseGen;
+    final text = _ctrl.text;
     final hint = QuickEntryScreen.actionFromString(widget.initialAction);
-    var parsed = _parser.parse(
-      _ctrl.text,
+    final parsed = await parseEntryWithCorrections(
+      parser: _parser,
+      text: text,
       customers: _customers,
       vendors: _vendors,
+      corrections: _brainCorrections(),
       actionHint: hint,
     );
+    if (!mounted || gen != _reparseGen || _ctrl.text != text) return;
+    var effective = parsed;
     // candidate override from disambiguation tap
-    if (_chosenCandidate != null && parsed.candidates.contains(_chosenCandidate)) {
-      final pool = parsed.action == CommandAction.vendorOrder ||
-              parsed.action == CommandAction.vendorPayment ||
-              parsed.action == CommandAction.vendorBill
+    if (_chosenCandidate != null &&
+        effective.candidates.contains(_chosenCandidate)) {
+      final pool = effective.action == CommandAction.vendorOrder ||
+              effective.action == CommandAction.vendorPayment ||
+              effective.action == CommandAction.vendorBill
           ? _vendors
           : _customers;
       final alt = pool.firstWhere((e) => e.name == _chosenCandidate,
           orElse: () => NameEntry('', ''));
       if (alt.id.isNotEmpty) {
-        parsed = ParsedCommand(
-          action: parsed.action,
+        effective = ParsedCommand(
+          action: effective.action,
           entityName: alt.name,
           entityId: alt.id,
-          amount: parsed.amount,
-          preview: parsed.preview.replaceFirst(
-              parsed.entityName ?? '', alt.name),
+          amount: effective.amount,
+          preview: effective.preview.replaceFirst(
+              effective.entityName ?? '', alt.name),
           confident: true,
-          method: parsed.method,
-          entryDate: parsed.entryDate,
+          method: effective.method,
+          entryDate: effective.entryDate,
         );
       }
     } else if (_chosenCandidate != null) {
@@ -201,7 +236,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
     }
     if (mounted) {
       setState(() {
-        _parsed = parsed;
+        _parsed = effective;
         // any new keystroke invalidates a previous AI result
         if (_aiUsed) {
           _aiUsed = false;
@@ -215,17 +250,17 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         _wasoolChannel = null;
         // v2.7.96: the parser's saved-cash method becomes the Cash
         // method + the Yesterday's source on the selector.
-        if (parsed.method != null) {
-          if (isPreviousDayCashMethod(parsed.method)) {
+        if (effective.method != null) {
+          if (isPreviousDayCashMethod(effective.method)) {
             _vendorMethod = 'Cash';
             _cashSource = CashSource.saved;
           } else {
-            _vendorMethod = parsed.method!;
+            _vendorMethod = effective.method!;
           }
         }
-        _entryDate = parsed.entryDate ?? _today();
+        _entryDate = effective.entryDate ?? _today();
       });
-      if (parsed.confident) _scheduleDuplicateCheck();
+      if (effective.confident) _scheduleDuplicateCheck();
     }
   }
 
@@ -437,6 +472,15 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
           confident: true,
         );
       }
+      // v2.7.121: a wasool whose words name no channel carries no
+      // method — the same rule the Ask path applies (v2.7.120), so
+      // the cloud's Cash default can never leak into the preview
+      // or the recorded correction; the chips ask instead.
+      if (parsed.confident &&
+          parsed.action == CommandAction.khataWasool &&
+          CommandParser.detectWasoolChannel(_ctrl.text) == null) {
+        parsed = parsed.withMethod(null);
+      }
       setState(() {
         _parsed = parsed;
         _aiUsed = parsed.confident;
@@ -502,6 +546,14 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
     });
     _scheduleDuplicateCheck();
   }
+
+  /// The method actually written for a money-out entry: 'Cash'
+  /// with the saved source is stored as 'Cash (Previous Day)' —
+  /// the same folding the shared executor applies — so the
+  /// correction recorded on Confirm re-derives the same entry.
+  /// Wasool never folds: its channel is the method as picked.
+  String _writtenMethod(String method) =>
+      method == 'Cash' ? cashMethodForSource(_cashSource) : method;
 
   Future<void> _execute() async {
     final p = _parsed;
@@ -595,6 +647,25 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
             confirmSavedCashPile(context, amount: amount, pile: pile),
       );
       if (!written) return;
+      // v2.7.121: learn the correction — the confirmed
+      // interpretation for these words, so the Ask bar applies it
+      // next time and Quick Entry itself does too. The method
+      // recorded is the one actually written (wasool channel chip /
+      // method dropdown, with the saved-cash source folded in the
+      // same way the executor writes it), not the raw parse, so a
+      // later lookup re-derives the same entry. Nothing is recorded
+      // when the write did not land; the store fails open.
+      final effMethod = switch (p.action) {
+        CommandAction.khataWasool => _paymentMethod,
+        CommandAction.khataLoan => _writtenMethod(_paymentMethod),
+        CommandAction.vendorPayment => _writtenMethod(_vendorMethod),
+        CommandAction.expense => _writtenMethod(_expenseMethod),
+        _ => p.method,
+      };
+      await _brainCorrections().recordPhrase(
+        typedText: _ctrl.text,
+        finalParsed: p.copyWith(method: effMethod),
+      );
       // The write landed: record the fingerprint so a retry of the
       // same entry within 2 minutes prompts instead of duplicating.
       // Failed writes throw above and are never recorded.
@@ -1093,7 +1164,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                         selected: _chosenCandidate == c,
                         onSelected: (_) {
                           setState(() => _chosenCandidate = c);
-                          _reparse();
+                          unawaited(_reparse());
                         },
                       ))
                   .toList(),

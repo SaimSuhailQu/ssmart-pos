@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.121] - 2026-12-09
+
+### Added
+
+- **"Is the ai fully integrated?" (2026-12-09 23:15 PKT) — Quick Entry consults the corrections memory, step 3 of the deep-AI program. The gap (from the v2.7.116 audit): Quick Entry never read BrainCorrections, so a correction the user taught the brain on the Ask bar — a name, an amount, an interpretation — was ignored in Quick Entry and the same mistake was repeated there. Fixed three ways. (1) Quick Entry now parses through the shared lookup (new `parseEntryWithCorrections`, used by the Ask path too, same code, no drift): stored name aliases rewrite the text first, then the rule parser, and a stored phrase correction overrides when the parse is not confident (the corrected command is synthesised and re-parsed through the same fuzzy matcher, so the correction can never mis-resolve). (2) Corrections are recorded on Quick Entry Confirm — the confirmed interpretation for the typed words, with the method actually written (wasool channel chip / method dropdown, saved-cash folded in exactly as the executor writes it) — into the same store (`brain_corrections_v1`), so the Ask bar applies it next time. (3) The cloud fallback in Quick Entry applies the same wasool rule as the Ask path (v2.7.120): a wasool whose words name no channel carries no method, so the cloud's Cash default can never leak into the preview or the recorded correction. Nothing is written before Confirm; the lookup itself never writes (a failing store still parses). Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. The vendor payment edit/delete paths are untouched — that chapter is closed. No dashboard redesign; the TOTAL SALE hero, the 4 PERFORMANCE tiles and the histogram widget are untouched. Step 4 (word-based sales entry) follows in its own build. Tests: an alias taught on the Ask path is applied in Quick Entry; a stored phrase correction resolves a parse that is not confident; a correction recorded on Confirm is visible to the next parse on either path; with no corrections the parse is exactly the rule parse; the lookup never writes.**
+
 ## [2.7.120] - 2026-12-09
 
 ### Added
