@@ -43,6 +43,7 @@ import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_smart_order.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
@@ -128,6 +129,14 @@ class BrainDayData {
   /// payments, which is what the data they have says.
   final List<PurchaseOrderModel> orders;
 
+  /// The smart-ordering result for this day ([brainSmartOrder],
+  /// v2.7.132): what to order, from whom, when items run out — from
+  /// sales speed. Null on the old call sites that only carry today;
+  /// the ordering intent then says the stock list is not loaded
+  /// yet. Each entry is a flag in [brainFlags], after the due
+  /// reminders — money owed outranks ordering.
+  final BrainSmartOrderResult? smartOrder;
+
   const BrainDayData({
     required this.day,
     required this.totals,
@@ -142,6 +151,7 @@ class BrainDayData {
     this.recentDays = const [],
     this.historyStart,
     this.orders = const [],
+    this.smartOrder,
   });
 
   BrainDayData copyWith({
@@ -162,6 +172,7 @@ class BrainDayData {
       recentDays: recentDays,
       historyStart: historyStart,
       orders: orders,
+      smartOrder: smartOrder,
     );
   }
 }
@@ -375,6 +386,12 @@ enum BrainAnswerKind {
   /// vendors, how much cash came in — answered from the figures by
   /// [brainReports], never by the language model.
   report,
+
+  /// "What should I order?" — smart ordering (v2.7.132): what to
+  /// order, from whom, when items run out, from sales speed —
+  /// answered from [brainSmartOrder], the same list the watch
+  /// banner flags from.
+  order,
   cashCheck,
 
   /// "How much cash should I have right now" — cash on hand,
@@ -451,7 +468,9 @@ const String brainCapabilitiesText =
     'how big is the pile. I can also report on the numbers: how much '
     'did I sell last week or this month, what was my best day this '
     'month, how much did I pay to a vendor, how much did I spend on '
-    'vendors this week, and how much cash did I take yesterday. You can also tell me what happened — "Falak '
+    'vendors this week, and how much cash did I take yesterday. I can '
+    'also tell you what to order — "what should I order?" — from sales '
+    'speed. You can also tell me what happened — "Falak '
     'got 5000" — and I will write the entry for you to confirm.';
 
 String _rs(double v) => AppDateUtils.formatCurrency(v);
@@ -1284,6 +1303,24 @@ List<BrainFlag> brainFlags(BrainDayData d) {
       detail: reminder.detail,
     ));
   }
+  // Smart ordering (v2.7.132): what to order, from whom, when
+  // items run out — from sales speed. Last of all: an item running
+  // out is less urgent than money missing or money owed. Red when
+  // out of stock, amber otherwise; each names the item, the time
+  // left and the vendor in plain words.
+  final smartOrder = d.smartOrder;
+  if (smartOrder != null) {
+    for (final item in smartOrder.order) {
+      flags.add(BrainFlag(
+        severity: item.outOfStock
+            ? BrainFlagSeverity.red
+            : BrainFlagSeverity.amber,
+        title: item.title,
+        question: item.question,
+        detail: item.detail,
+      ));
+    }
+  }
   return flags;
 }
 
@@ -1770,6 +1807,26 @@ const _yesterdayWords = {
   'kal ka',
   'kal ki',
   'kal',
+};
+
+/// "What should I order?" — smart ordering (v2.7.132): what to
+/// order, from whom, when items run out, from sales speed.
+/// Checked before the stock intent on purpose: "what is running
+/// out?" is an ordering question, not just a low-stock list — the
+/// answer names the vendor and the days left, and the low-stock
+/// list still answers "what is low on stock?".
+const _orderWords = {
+  'what should i order',
+  'what should we order',
+  'what to order',
+  'what do i need to order',
+  'what do we need to order',
+  'need to order',
+  'anything to order',
+  'what should i buy',
+  'kya order karna',
+  'running out',
+  'khatam ho raha',
 };
 
 /// Stock on the shelf — a named item, or what is running low.
@@ -2264,6 +2321,16 @@ BrainAnswer brainAnswerQuestion(String question, BrainDayData d) {
       }
     }
     return BrainAnswer(text: buf.toString(), kind: BrainAnswerKind.summary);
+  }
+  // Smart ordering (v2.7.132): "what should I order?" — what to
+  // order, from whom, when items run out, from sales speed. Before
+  // the stock intent: "what is running out?" is an ordering
+  // question, and the answer names the vendor and the days left.
+  if (_hasAny(q, _orderWords)) {
+    return BrainAnswer(
+      text: brainSmartOrderAnswerText(d.smartOrder),
+      kind: BrainAnswerKind.order,
+    );
   }
   // Stock: a named item, else what is running low.
   if (_hasAny(q, _stockWords)) {

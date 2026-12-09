@@ -13,6 +13,7 @@ import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_smart_order.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
 import 'package:ssmart_pos_admin/core/commands/command_execution.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
@@ -692,6 +693,11 @@ class _DashboardScreenState extends State<DashboardScreen>
         // bundle and the reminders re-resolve instead of keeping a
         // 'Customer <id>' fallback.
         context.read<FirebaseService>().cachedCustomers,
+        // The catalog (v2.7.132): smart ordering reads stock and
+        // matches sales to products, and the catalog loads once at
+        // startup — so a newly loaded catalog recomputes the bundle
+        // and the order list appears instead of staying empty.
+        _brainProducts,
       ],
       () {
         // The chart rows and the week summary line read the SAME
@@ -846,6 +852,15 @@ class _DashboardScreenState extends State<DashboardScreen>
           inputs: inputs,
           customerNames: customerNames,
         );
+        // The brain's smart ordering (v2.7.132): what to order,
+        // from whom, when items run out — from sales speed. Same
+        // place as the checks above, inside the memoized bundle,
+        // so it runs once per snapshot.
+        final smartOrder = _smartOrderForDay(
+          day: today,
+          sales: allSales,
+          inputs: inputs,
+        );
         return _DashboardBundle(
           todaysMetrics: DashboardMetrics.todayFromSales(allSales),
           weeklyRevenue: weeklyRevenue,
@@ -862,6 +877,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           selfCheck: selfCheck,
           anomalies: anomalies,
           dueReminders: dueReminders,
+          smartOrder: smartOrder,
         );
       },
     );
@@ -1009,6 +1025,31 @@ class _DashboardScreenState extends State<DashboardScreen>
       day: day,
       khata: inputs.khata,
       customerNames: customerNames,
+      orders: inputs.orders,
+    ));
+  }
+
+  /// The brain's smart ordering for [day] (v2.7.132): what to
+  /// order, from whom, when items run out — from sales speed over
+  /// the last 7 days. Same place as the self-check, the anomaly
+  /// alerts and the due reminders, inside the memoized bundle, so
+  /// it runs once per snapshot. The catalog loads once at startup
+  /// ([_loadBrainProducts]) and is in the memo key, so the order
+  /// list appears when it lands; until then the check returns
+  /// empty and the brain says the stock list is not loaded yet.
+  /// Nothing here writes, orders or messages anyone — the list
+  /// only reaches the watch banner and the statement flags footer
+  /// through [brainFlags], and the "what should I order?" answer.
+  BrainSmartOrderResult _smartOrderForDay({
+    required DateTime day,
+    required List<Sale> sales,
+    required DashboardInputs inputs,
+  }) {
+    return brainSmartOrder(BrainSmartOrderInput(
+      day: day,
+      sales: sales,
+      products: _brainProducts ?? const [],
+      stockLoaded: _brainProducts != null,
       orders: inputs.orders,
     ));
   }
@@ -1193,6 +1234,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         selfCheck: bundle.selfCheck,
                         anomalies: bundle.anomalies,
                         dueReminders: bundle.dueReminders,
+                        smartOrder: bundle.smartOrder,
                         inputs: inputs,
                       );
                     },
@@ -2088,6 +2130,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     required BrainSelfCheckResult? selfCheck,
     required List<BrainAnomaly> anomalies,
     required List<BrainDueReminder> dueReminders,
+    required BrainSmartOrderResult smartOrder,
     required DashboardInputs inputs,
   }) {
     // Like-for-like: today's Total Sale against yesterday's Total
@@ -2131,6 +2174,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       selfCheck: selfCheck,
       anomalies: anomalies,
       dueReminders: dueReminders,
+      smartOrder: smartOrder,
       // The natural-language reports (v2.7.130): the recent days
       // from the Total Sale history rows (the same unified day
       // model as the hero), the 30-day history's start so a
@@ -3472,6 +3516,11 @@ class _DashboardBundle {
   /// and getting old. Empty when nothing is past due.
   final List<BrainDueReminder> dueReminders;
 
+  /// The brain's smart ordering for today (v2.7.132) — what to
+  /// order, from whom, when items run out. Empty when nothing is
+  /// running out.
+  final BrainSmartOrderResult smartOrder;
+
   const _DashboardBundle({
     required this.todaysMetrics,
     required this.weeklyRevenue,
@@ -3484,5 +3533,6 @@ class _DashboardBundle {
     required this.selfCheck,
     required this.anomalies,
     required this.dueReminders,
+    required this.smartOrder,
   });
 }

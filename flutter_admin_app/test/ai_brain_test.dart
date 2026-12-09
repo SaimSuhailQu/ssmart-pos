@@ -8,11 +8,13 @@ import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_smart_order.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
+import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
 
@@ -22,6 +24,7 @@ Sale _sale({
   required double total,
   required String paymentMethod,
   String timestamp = '2026-12-07T10:00:00',
+  List<SaleItem>? items,
 }) {
   return Sale(
     id: '1765000000000',
@@ -33,12 +36,15 @@ Sale _sale({
     amountTendered: total,
     changeGiven: 0,
     timestamp: timestamp,
+    items: items,
   );
 }
 
 PurchaseOrderModel _po({
   required List<Map<String, dynamic>> payments,
   String vendorName = 'Test Vendor',
+  List<dynamic> items = const [],
+  String timestamp = '2026-12-07T09:00:00',
 }) {
   return PurchaseOrderModel(
     id: 18,
@@ -52,8 +58,8 @@ PurchaseOrderModel _po({
     totalCost: 10000,
     paidAmount: 0,
     paymentStatus: 'unpaid',
-    timestamp: '2026-12-07T09:00:00',
-    items: const [],
+    timestamp: timestamp,
+    items: items,
     payments: payments,
     orderEntries: const [],
   );
@@ -173,6 +179,7 @@ BrainDayData _dec7Brain({
   List<KhataCashEntry>? khata,
   Map<String, String> customerNames = const {},
   List<BrainDueReminder> dueReminders = const [],
+  BrainSmartOrderResult? smartOrder,
 }) {
   final totals = _dec7Totals();
   // The brain does not move the model: pin the figures it reads.
@@ -194,6 +201,7 @@ BrainDayData _dec7Brain({
     customerNames: customerNames,
     countedPile: countedPile,
     dueReminders: dueReminders,
+    smartOrder: smartOrder,
   );
 }
 
@@ -939,6 +947,157 @@ void main() {
       final a = brainAnswerQuestion('what is due?', _dec7Brain());
       expect(a.kind, BrainAnswerKind.due);
       expect(a.text, 'Nothing is past due right now.');
+    });
+
+    group('smart ordering', () {
+      // Atta: 7 sold Dec 6, 7 sold Dec 7 — 2 a day over the last
+      // 7 days — 6 in stock, last supplied by Falak Naz.
+      BrainSmartOrderResult _orderResult() {
+        return brainSmartOrder(BrainSmartOrderInput(
+          day: _dec7,
+          sales: [
+            _sale(
+              total: 700,
+              paymentMethod: 'Cash',
+              timestamp: '2026-12-06T10:00:00',
+              items: [
+                SaleItem(
+                  productId: 1,
+                  productName: 'Atta',
+                  quantity: 7,
+                  price: 100,
+                ),
+              ],
+            ),
+            _sale(
+              total: 700,
+              paymentMethod: 'Cash',
+              timestamp: '2026-12-07T10:00:00',
+              items: [
+                SaleItem(
+                  productId: 1,
+                  productName: 'Atta',
+                  quantity: 7,
+                  price: 100,
+                ),
+              ],
+            ),
+          ],
+          products: [
+            Product(
+              id: 1,
+              name: 'Atta',
+              barcode: '',
+              price: 100,
+              stock: 6,
+              category: 'General',
+              costPrice: 80,
+            ),
+          ],
+          stockLoaded: true,
+          orders: [
+            _po(
+              payments: const [],
+              vendorName: 'Falak Naz',
+              items: [
+                {'product_id': 1, 'product_name': 'Atta'},
+              ],
+              timestamp: '2026-12-05T09:00:00',
+            ),
+          ],
+        ));
+      }
+
+      test('what should I order → the items running out, with days left and vendor',
+          () {
+        final brain = _dec7Brain(smartOrder: _orderResult());
+        final a = brainAnswerQuestion('what should I order?', brain);
+        expect(a.kind, BrainAnswerKind.order);
+        expect(a.text, contains('Atta'));
+        expect(a.text, contains('about 3 days'));
+        expect(a.text, contains('order about 22'));
+        expect(a.text, contains('Falak Naz'));
+      });
+
+      test('what is running out is an ordering question too', () {
+        final brain = _dec7Brain(smartOrder: _orderResult());
+        final a = brainAnswerQuestion('what is running out?', brain);
+        expect(a.kind, BrainAnswerKind.order);
+        expect(a.text, contains('Atta'));
+      });
+
+      test('what should I order with nothing running out says so', () {
+        final brain = _dec7Brain(
+          smartOrder: const BrainSmartOrderResult(stockLoaded: true),
+        );
+        final a = brainAnswerQuestion('what should I order?', brain);
+        expect(a.kind, BrainAnswerKind.order);
+        expect(a.text, contains('Nothing to order right now'));
+      });
+
+      test('what should I order with no stock list says the figures are not loaded',
+          () {
+        final a = brainAnswerQuestion('what should I order?', _dec7Brain());
+        expect(a.kind, BrainAnswerKind.order);
+        expect(a.text, contains('have not read the stock list yet'));
+      });
+
+      test('what is low on stock still answers the low-stock list, not the order list',
+          () {
+        final brain = _dec7Brain(smartOrder: _orderResult());
+        final a = brainAnswerQuestion('what is low on stock?', brain);
+        expect(a.kind, BrainAnswerKind.summary);
+        expect(a.text, contains('have not read the stock list yet'));
+      });
+
+      test('the order flags reach the watch banner after the due reminders',
+          () {
+        final brain = _dec7Brain(smartOrder: _orderResult());
+        final flags = brainFlags(brain);
+        expect(flags, hasLength(1));
+        expect(flags.single.title, contains('Atta'));
+        expect(flags.single.title, contains('about 3 days'));
+        expect(flags.single.title, contains('Falak Naz'));
+        expect(flags.single.severity, BrainFlagSeverity.amber);
+        expect(flags.single.question, 'What should I order?');
+      });
+
+      test('an out-of-stock order flag is red', () {
+        final result = brainSmartOrder(BrainSmartOrderInput(
+          day: _dec7,
+          sales: [
+            _sale(
+              total: 700,
+              paymentMethod: 'Cash',
+              timestamp: '2026-12-07T10:00:00',
+              items: [
+                SaleItem(
+                  productId: 1,
+                  productName: 'Atta',
+                  quantity: 7,
+                  price: 100,
+                ),
+              ],
+            ),
+          ],
+          products: [
+            Product(
+              id: 1,
+              name: 'Atta',
+              barcode: '',
+              price: 100,
+              stock: 0,
+              category: 'General',
+              costPrice: 80,
+            ),
+          ],
+          stockLoaded: true,
+        ));
+        final flags = brainFlags(_dec7Brain(smartOrder: result));
+        expect(flags, hasLength(1));
+        expect(flags.single.severity, BrainFlagSeverity.red);
+        expect(flags.single.title, contains('out of stock'));
+      });
     });
 
     test('is the cash right → yes, with the check', () {

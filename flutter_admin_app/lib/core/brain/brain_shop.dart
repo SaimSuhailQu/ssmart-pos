@@ -24,6 +24,7 @@ library;
 
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_smart_order.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
@@ -171,6 +172,19 @@ String brainShopSnapshot(BrainDayData d) {
         );
       }
       buf.writeln('Low stock: ${parts.join('; ')}.');
+    }
+  }
+  // Smart ordering (v2.7.132): what to order, from whom, when
+  // items run out — the same list the on-device answer reads, so
+  // the cloud fallback answers an ordering question with the same
+  // figures, never a guess.
+  if (d.smartOrder != null && d.smartOrder!.stockLoaded) {
+    if (d.smartOrder!.order.isEmpty) {
+      buf.writeln('Order soon: nothing running out.');
+    } else {
+      buf.writeln(
+        'Order soon: ${d.smartOrder!.order.map((e) => e.title).join('; ')}.',
+      );
     }
   }
   if (shop.pendingDeliveries.isNotEmpty) {
