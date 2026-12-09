@@ -638,6 +638,12 @@ class CommandParser {
           confident: true,
           entryDate: entryDate,
         );
+      case CommandAction.sale:
+        // Unreachable: sales return from the sale branch (step 3b)
+        // before this switch. Present only so the switch stays
+        // exhaustive now that the enum has a sale case.
+        return ParsedCommand.unknown(
+            'A sale takes the sale path — this should not be reached.');
       case CommandAction.unknown:
         return ParsedCommand.unknown('Unknown action.');
     }

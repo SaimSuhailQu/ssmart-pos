@@ -1470,7 +1470,7 @@ class _DashboardScreenState extends State<DashboardScreen>
   Future<ParsedCommand?> _tryParseEntry(String question) async {
     final customers = await _loadBrainCustomers();
     final vendors = await _loadBrainVendors();
-    final products = await _loadBrainProducts();
+    final products = await _loadProductsForEntry();
     final customerEntries = [
       for (final c in customers)
         NameEntry(c.key.isNotEmpty ? c.key : c.id, c.name),
@@ -1848,11 +1848,11 @@ class _DashboardScreenState extends State<DashboardScreen>
   }
 
   /// Catalog for the word-based sale parse (v2.7.122, step 4).
-  /// The dashboard's own stock list first (loaded at startup),
-  /// then the service cache, then a 5-second one-shot read. Empty
-  /// on any failure — a sale with no catalog to match against is
-  /// refused by the parser, never guessed.
-  Future<List<Product>> _loadBrainProducts() async {
+  /// The dashboard's own stock list first (loaded at startup by
+  /// [_loadBrainProducts]), then the service cache, then a 5-second
+  /// one-shot read. Empty on any failure — a sale with no catalog
+  /// to match against is refused by the parser, never guessed.
+  Future<List<Product>> _loadProductsForEntry() async {
     if (_brainProducts != null && _brainProducts!.isNotEmpty) {
       return _brainProducts!;
     }

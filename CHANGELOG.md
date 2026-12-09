@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.123] - 2026-12-09
+
+### Fixed
+
+- **Supersedes v2.7.122 — do not install that version; install this one instead.** v2.7.122's tag Android build failed on 2 compile errors in the new word-based sales entry: (1) the step-7 preview switch in `command_parser.dart` was not exhaustive — the new `CommandAction.sale` had no case there (sales return from the sale branch before that switch, so the case is a defensive unreachable guard); (2) the dashboard's new catalog loader collided with the existing `_loadBrainProducts` stock loader of the same name — the entry-parse loader is renamed `_loadProductsForEntry`. The app code is unchanged from v2.7.122: word-based sales entry, step 4 of the deep-AI program. The v2.7.122 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.122] - 2026-12-09
 
 ### Added
