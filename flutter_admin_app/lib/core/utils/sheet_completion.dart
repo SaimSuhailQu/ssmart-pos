@@ -152,7 +152,8 @@ Future<void> runSaveWithFeedback<T>({
       // the save and spun for its full 30s with nothing left to
       // dismiss it (2026-12-10: MQ Rs. 60 wasool, "Saving khata
       // entry…" still spinning 13+ s after the entry saved).
-      await indicatorController?.close();
+      // close() is synchronous (void), not a Future — no await.
+      indicatorController?.close();
       if (onSaved != null) {
         await onSaved(result);
       } else {
@@ -161,7 +162,7 @@ Future<void> runSaveWithFeedback<T>({
     } catch (e) {
       indicatorTimer.cancel();
       if (!screenContext.mounted) return;
-      await indicatorController?.close();
+      indicatorController?.close();
       messenger.showSnackBar(
         SnackBar(
           content: Text('$failedMessage: $e'),

@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.150] - 2026-12-10
+
+### Fixed
+
+- **Supersedes v2.7.149 — do not install that version; install this one instead.** v2.7.149's tag Android build failed on a compile error in my own fix: `sheet_completion.dart:155` — `await indicatorController?.close()` — but `ScaffoldFeatureController.close()` returns `void`, not a `Future`, so awaiting it is a compile error ("This expression has type 'void' and can't be used"). 14 test files failed to load for the same reason; the 1,211 tests that did run passed, including all 14 new `khata_write_guard_test.dart` tests. The `await` is dropped in both the success and failure paths (`close()` is synchronous); the dismissal itself is unchanged — the "Saving…" snackbar is still closed via its own controller, never `hideCurrentSnackBar()`. App code otherwise unchanged from v2.7.149 (same server-verified khata save, same receipt balance, same tombstone-aware list cache, same two-way stored-balance repair). The v2.7.149 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.149] - 2026-12-10
 
 ### Fixed
