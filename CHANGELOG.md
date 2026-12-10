@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.153] - 2026-12-11
+
+### Fixed
+
+- **Supersedes v2.7.152 — do not install that version; install this one instead.** v2.7.152's tag Android build failed on 1 test (1,297 passed): my new khata floor rule said the floor applies ONLY when the just-written entry is missing from the ledger read, but the pinned v2.7.141 test `guardedKhataBalance (v2.7.141) floor holds the optimistic balance when the snapshot computes lower` calls the guard with a floor and NO entry named, and expects the floor to hold (80, not the snapshot's 50). The refined rule keeps that pinned case: the floor applies when no entry is named (legacy v2.7.141 behaviour) and when the named entry is missing (the stale-read case); it does NOT apply when the named entry IS present in the read, because then the ledger figure is authoritative — every production floor call names its entry, so the open caveat from v2.7.151 (a stored 31,770 clamping a true 27,020 upward) stays closed, and the two new v2.7.152 floor tests still pass. App code otherwise unchanged from v2.7.152 (same server-verified sales, same bounded checkout claim, same write guard). The v2.7.152 tag was not moved. The vendor payment edit/delete paths are untouched (closed chapter). No dashboard redesign; the TOTAL SALE hero, the 4 PERFORMANCE tiles and the histogram widget are untouched. No money moved. Firebase rules NOT deployed. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.152] - 2026-12-11
 
 ### Fixed

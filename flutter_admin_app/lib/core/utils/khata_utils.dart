@@ -100,15 +100,17 @@ bool ledgerContainsEntry(dynamic entries, String key) {
 /// contribution ([knownEntryDelta], +amount for a LOAN, −amount for a
 /// PAYMENT) is added instead of persisting a balance that pretends the
 /// entry does not exist; the result never drops below [floor] (the
-/// optimistic balance) — but ONLY when the entry is missing.
+/// optimistic balance) — except when the entry IS present.
 ///
-/// The floor applies only in the missing-entry case, the stale-read case
-/// it exists for. When the read CONTAINS the entry, the ledger figure is
+/// The floor guards the stale-read case: when the entry just written is
+/// missing from the read, the balance must not drop below the optimistic
+/// figure. But when the read CONTAINS the entry, the ledger figure is
 /// authoritative: the floor comes from the caller's balance, which may
 /// itself be drifted (2026-12-11: a stored 31,770 against a true ledger
-/// 27,020 would have clamped the true figure upward). A stale read must
-/// never overwrite a true balance with a lower one, and a drifted floor
-/// must never overwrite a true balance with a higher one.
+/// 27,020 would have clamped the true figure upward), so it must not
+/// apply. With no entry named at all the legacy floor still applies
+/// (v2.7.141 test pins it); no production caller passes a floor without
+/// naming the entry — every floor in the app rides with mustContainKey.
 double guardedKhataBalance(
   dynamic entries, {
   Set<String>? deletedKeys,
@@ -123,7 +125,11 @@ double guardedKhataBalance(
   if (entryMissing) {
     calc += knownEntryDelta!;
   }
-  if (floor != null && entryMissing && calc < floor) return floor;
+  if (floor != null &&
+      (mustContainKey == null || entryMissing) &&
+      calc < floor) {
+    return floor;
+  }
   return calc;
 }
 
