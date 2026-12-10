@@ -2037,6 +2037,49 @@ class _EntryCard extends StatelessWidget {
               ),
             ),
           ],
+          // v2.7.139: the duplicate guard — when the entry looks
+          // like one already recorded today, the card warns in
+          // amber and names the existing record (who, what,
+          // amount, when). A warning, never a block: Confirm still
+          // saves it as a second entry, Cancel throws it away.
+          if (answer.entryDuplicate != null) ...[
+            const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: _brainAmber.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(
+                  color: _brainAmber.withValues(alpha: 0.45),
+                ),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(
+                    CupertinoIcons.exclamationmark_triangle_fill,
+                    color: _brainAmber,
+                    size: 18,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'This looks like the one you already entered: '
+                      '${answer.entryDuplicate!.describe()} '
+                      'Tap Confirm to save it anyway, or Cancel to throw it away.',
+                      style: const TextStyle(
+                        color: _brainAmber,
+                        fontSize: 13,
+                        height: 1.4,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           if (answer.entryDueBefore != null &&
               sentence.dueAfter != null) ...[
             const SizedBox(height: 8),

@@ -47,6 +47,7 @@ import 'package:ssmart_pos_admin/core/brain/brain_search.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_smart_order.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
+import 'package:ssmart_pos_admin/core/commands/duplicate_check.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
@@ -499,6 +500,12 @@ class BrainAnswer {
   /// most recent first, at most 5, each opening its own screen.
   final List<BrainSearchResult> searchResults;
 
+  /// The existing record that looks like the parsed entry, when
+  /// [kind] is [BrainAnswerKind.entry] — the duplicate guard
+  /// (v2.7.139, step 13). Null when nothing matches. A warning,
+  /// never a rejection: the card shows it and Confirm still writes.
+  final DuplicateHit? entryDuplicate;
+
   const BrainAnswer({
     required this.text,
     required this.kind,
@@ -509,6 +516,7 @@ class BrainAnswer {
     this.entryDueBefore,
     this.entryDueAfter,
     this.searchResults = const [],
+    this.entryDuplicate,
   });
 }
 

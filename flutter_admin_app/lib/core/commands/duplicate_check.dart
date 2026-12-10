@@ -12,13 +12,20 @@ library;
 
 /// One existing record that looks like the same entry typed twice.
 class DuplicateHit {
-  /// 'payment' | 'bill' | 'khata' | 'expense'
+  /// 'payment' | 'bill' | 'khata' | 'expense' | 'sale'
   final String kind;
   final double amount;
   final DateTime date; // calendar date of the existing record
-  final String? method; // payment method (payments only)
+  final String? method; // payment method (payments and sales only)
   final String? poLabel; // e.g. 'PO #18' (vendor records only)
   final String? label; // khata direction ('LOAN'/'PAYMENT') or expense label
+
+  /// Sale only (v2.7.139, step 13): what was sold, e.g. '2 × Atta'.
+  final String? itemSummary;
+
+  /// Sale only: the khata customer a credit sale was owed to, when
+  /// the sale was on credit — the warning names who it was for.
+  final String? party;
 
   const DuplicateHit({
     required this.kind,
@@ -27,6 +34,8 @@ class DuplicateHit {
     this.method,
     this.poLabel,
     this.label,
+    this.itemSummary,
+    this.party,
   });
 
   /// One-line human sentence for the confirm screen. The UI prefixes
@@ -46,6 +55,10 @@ class DuplicateHit {
         return 'Rs $amt $dir already on this khata ($when).';
       case 'expense':
         return 'Rs $amt "${label ?? 'expense'}" expense already logged ($when).';
+      case 'sale':
+        return 'Rs $amt sale of ${itemSummary ?? 'items'}'
+            '${method == null ? '' : ' via $method'} already recorded'
+            '${party == null ? '' : ' for $party'} ($when).';
       default:
         return 'Rs $amt entry already recorded ($when).';
     }

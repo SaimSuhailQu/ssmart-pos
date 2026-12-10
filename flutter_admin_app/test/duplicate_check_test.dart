@@ -5,6 +5,33 @@ void main() {
   final day = DateTime(2026, 12, 2);
   final otherDay = DateTime(2026, 12, 1);
 
+  group('sale duplicates', () {
+    test('describe names the items, method and day', () {
+      final hit = DuplicateHit(
+        kind: 'sale',
+        amount: 500,
+        date: day,
+        method: 'Cash',
+        itemSummary: '2 × Atta',
+      );
+      expect(hit.describe(), contains('2 × Atta'));
+      expect(hit.describe(), contains('via Cash'));
+      expect(hit.describe(), contains('2 Dec 2026'));
+    });
+
+    test('describe names the khata customer for a credit sale', () {
+      final hit = DuplicateHit(
+        kind: 'sale',
+        amount: 500,
+        date: day,
+        method: 'Khata (Udhaar)',
+        itemSummary: '2 × Atta',
+        party: 'Jamshad Mamu',
+      );
+      expect(hit.describe(), contains('for Jamshad Mamu'));
+    });
+  });
+
   group('vendor payment duplicates', () {
     final payments = [
       {

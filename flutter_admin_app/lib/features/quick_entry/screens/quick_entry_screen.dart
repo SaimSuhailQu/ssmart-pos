@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../../core/brain/brain_corrections.dart';
+import '../../../core/brain/brain_duplicate_guard.dart';
 import '../../../core/brain/brain_entry_parse.dart';
 import '../../../core/commands/command_parser.dart';
 import '../../../core/commands/command_execution.dart';
@@ -428,11 +429,23 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         case CommandAction.unknown:
           break;
         case CommandAction.sale:
-          // v2.7.122: no duplicate warning for a sale yet — a
-          // same-day same-item same-total check belongs to the
-          // duplicate guard step, which follows the deep-AI program
-          // in its own build. The fingerprint + idempotency in the
-          // write path already guard a retried Confirm.
+          // v2.7.139: the duplicate guard — same day, same items
+          // in the same quantities, same total, same customer when
+          // on credit, same method when one is picked. The warning
+          // and the "Add anyway" tick are the same as the other
+          // actions; the sale still confirms — a genuine repeat
+          // writes exactly one more sale.
+          final sales = await svc.getSalesStream().first;
+          if (gen != _dupGen || !mounted) return;
+          hit = findSaleDuplicate(
+            sales: sales,
+            items: p.saleItems,
+            total: p.amount!,
+            date: _entryDate,
+            method: _saleMethod ?? p.method,
+            customerId: p.saleCustomerId,
+            customerName: p.saleCustomerName,
+          );
           break;
       }
     } catch (_) {

@@ -10,6 +10,7 @@ import 'package:ssmart_pos_admin/core/brain/brain_anomaly_alerts.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_bill_photo.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_corrections.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_duplicate_guard.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_entry_parse.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_price_watch.dart';
@@ -1660,7 +1661,7 @@ class _DashboardScreenState extends State<DashboardScreen>
     if (_looksLikeInstruction(question) &&
         !brainIsSearchQuestion(question)) {
       final entry = await _tryParseEntry(question);
-      if (entry != null) return _entryAnswer(entry);
+      if (entry != null) return _entryAnswer(entry, brain);
     }
 
     // 2. On-device question intents.
@@ -1873,7 +1874,17 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// caller could read it — the vendor's open dues for a vendor
   /// payment, the khata balance for wasool/loan. Null due means
   /// "not known", and the sentence claims no due.
-  Future<BrainAnswer> _entryAnswer(ParsedCommand parsed) async {
+  ///
+  /// The duplicate guard (v2.7.139, step 13) runs here too, over
+  /// the dashboard's live lists ([brain] — the same lists the
+  /// search reads, so the warning never fetches and never
+  /// disagrees with the screen): when the entry looks like a record
+  /// already entered today, the card warns and Confirm still writes
+  /// — a genuine repeat must always be saveable.
+  Future<BrainAnswer> _entryAnswer(
+    ParsedCommand parsed,
+    BrainDayData brain,
+  ) async {
     double? dueBefore;
     if (parsed.action == CommandAction.vendorPayment &&
         parsed.entityName != null) {
@@ -1909,6 +1920,19 @@ class _DashboardScreenState extends State<DashboardScreen>
       }
     }
     final sentence = brainEntrySentence(parsed, dueBefore: dueBefore);
+    // v2.7.139: the duplicate guard, over the dashboard's live
+    // lists — a warning on the card, never a block.
+    final duplicate = brainDuplicateGuard(
+      BrainDuplicateGuardInput(
+        day: brain.day,
+        sales: brain.sales,
+        khata: brain.khata,
+        customerNames: brain.customerNames,
+        orders: brain.orders,
+        expenses: brain.expenses,
+      ),
+      parsed,
+    );
     return BrainAnswer(
       text: sentence.sentence,
       kind: BrainAnswerKind.entry,
@@ -1916,6 +1940,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       entryReasoning: sentence.reasoning,
       entryDueBefore: dueBefore,
       entryDueAfter: sentence.dueAfter,
+      entryDuplicate: duplicate,
     );
   }
 

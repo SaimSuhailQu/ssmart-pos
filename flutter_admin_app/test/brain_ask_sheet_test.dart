@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
+import 'package:ssmart_pos_admin/core/commands/duplicate_check.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/ai_brain_cards.dart';
 
 void main() {
@@ -267,6 +268,82 @@ void main() {
       expect(confirmed!.saleItems.first.productName, 'Lays Masala');
       expect(confirmed!.saleItems.first.productId, 4);
       expect(confirmed!.saleItems.first.ambiguous, false);
+    },
+  );
+
+  testWidgets(
+    'a duplicate warning shows on the card and Confirm still saves it anyway',
+    (tester) async {
+      ParsedCommand? confirmed;
+      await openSheet(
+        tester,
+        onAsk: (_) async => BrainAnswer(
+          text: 'Jamshad Mamu paid back Rs. 5,000.',
+          kind: BrainAnswerKind.entry,
+          entry: ParsedCommand(
+            action: CommandAction.khataWasool,
+            entityName: 'Jamshad Mamu',
+            entityId: 'c1',
+            amount: 5000,
+            preview: 'Record Rs 5000 received (wasool) from Jamshad Mamu',
+            confident: true,
+          ),
+          entryDuplicate: DuplicateHit(
+            kind: 'khata',
+            amount: 5000,
+            date: DateTime(2026, 12, 10),
+            label: 'PAYMENT',
+          ),
+        ),
+        onConfirmEntry: (entry) async {
+          confirmed = entry;
+          return true;
+        },
+        initialQuestion: 'jamshad wasool 5000',
+      );
+
+      // The warning names the existing record; nothing is blocked.
+      expect(
+        find.textContaining('This looks like the one you already entered'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('wasool already on this khata'),
+          findsOneWidget);
+      expect(
+        find.textContaining('Tap Confirm to save it anyway'),
+        findsOneWidget,
+      );
+
+      // Pick Cash → Confirm enables and writes — the warning never blocks.
+      await tester.tap(find.text('Cash'));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FilledButton>(find.widgetWithText(FilledButton, 'Confirm'))
+            .onPressed,
+        isNotNull,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
+      await tester.pumpAndSettle();
+      expect(confirmed, isNotNull);
+      expect(confirmed!.method, 'Cash');
+    },
+  );
+
+  testWidgets(
+    'no duplicate means no warning on the card',
+    (tester) async {
+      await openSheet(
+        tester,
+        onAsk: (_) async => wasoolAnswer(method: 'Cash'),
+        onConfirmEntry: (_) async => true,
+        initialQuestion: 'jamshad wasool 5000 by cash',
+      );
+
+      expect(
+        find.textContaining('This looks like the one you already entered'),
+        findsNothing,
+      );
     },
   );
 }
