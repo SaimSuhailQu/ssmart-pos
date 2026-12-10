@@ -6,6 +6,7 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:ssmart_pos_admin/core/brain/brain_bill_photo.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_khata_photo.dart';
 import 'command_parser.dart';
 
 /// AI fallback for Quick Entry commands the rule parser can't handle.
@@ -539,6 +540,99 @@ Rules:
       prompt: _billPhotoPrompt,
       temperature: 0.1,
       maxOutputTokens: 2048,
+      client: client,
+      imageBytes: imageBytes,
+      timeout: _visionTimeout,
+    );
+    final text = _nvidiaContent(body);
+    if (text == null) {
+      throw const GeminiFailure(reason: 'empty', provider: 'NVIDIA');
+    }
+    return readFromText(text.trim(), provider: 'NVIDIA');
+  }
+
+  /// Read a photographed paper khata page (v2.7.155): the photo goes
+  /// to Gemini first, then NVIDIA NIM when Gemini fails — the same
+  /// provider order and the same failure contract as [readBillPhoto].
+  /// Returns the parsed read, or null when no key is saved at all
+  /// (the caller then says so plainly). Throws [AiAuthException] for
+  /// a rejected key and [GeminiFailure] carrying the real failure
+  /// otherwise, so the caller can name it and offer a retry from the
+  /// kept photo bytes. A reply with no JSON object is a bad reply
+  /// from that provider, never an empty page. Handwriting is harder
+  /// than print: the prompt demands "unsure" over a guess, and the
+  /// parse marks every unsure figure so the confirm card can ask
+  /// the shopkeeper to check it.
+  static String _khataPhotoPrompt() {
+    final now = DateTime.now();
+    final todayIso =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    return '''
+You read a photographed paper khata (credit ledger) page for a small shop in Pakistan. Today is $todayIso.
+Return JSON ONLY, no other text, no markdown, exactly this shape:
+{"person":"<name written on the page>","personConfidence":"certain|unsure","entries":[{"date":"<YYYY-MM-DD or empty>","amount":123.45,"type":"loan|payment","note":"<item words or empty>","confidence":"certain|unsure"}]}
+
+Rules:
+- Each line of the page is one entry. "type" is "loan" when the customer took goods or money on credit (udhaar — the amount they owe grows) and "payment" when the customer paid money back (wasool — the amount they owe shrinks). The words on the page (udhaar / wasool / jama / diya) say which; when the words do not say, use the columns: the udhaar column is a loan, the wasool/received column is a payment.
+- "date" is the entry's date as written, normalised to YYYY-MM-DD (a date like 10-12-26 is 2026-12-10; "10 Dec" is $todayIso's year, 2026-12-10). Leave it empty when the entry carries no readable date — never invent one.
+- "amount" is a number, no commas, no currency words. Leave it null when the figure cannot be read.
+- "note" is the item or words written next to the amount, else empty.
+- Mark a field "unsure" when the handwriting is hard to read, the photo is blurry or cut off — never guess a figure, a date, or a name. A line whose amount cannot be read keeps "amount": null and "confidence": "unsure".
+- If this is not a khata page at all, return {"person":"","personConfidence":"unsure","entries":[]}.''';
+  }
+
+  static Future<KhataPhotoRead?> readKhataPhoto(
+    List<int> imageBytes, {
+    http.Client? client,
+    String? geminiKeyOverride,
+    String? nvidiaKeyOverride,
+  }) async {
+    final geminiKey = geminiKeyOverride ?? await _readKey(getApiKey);
+    final nvidiaKey = nvidiaKeyOverride ?? await _readKey(getNvidiaApiKey);
+    final hasGemini = geminiKey != null && geminiKey.isNotEmpty;
+    final hasNvidia = nvidiaKey != null && nvidiaKey.isNotEmpty;
+    if (!hasGemini && !hasNvidia) return null;
+
+    KhataPhotoRead readFromText(String text, {required String provider}) {
+      if (text.isEmpty || _looksLikePromptEcho(text)) {
+        throw GeminiFailure(reason: 'empty', provider: provider);
+      }
+      final read = parseKhataPhotoText(text);
+      if (read == null) {
+        throw GeminiFailure(reason: 'bad_response', provider: provider);
+      }
+      return read;
+    }
+
+    Object? geminiFailure;
+    if (hasGemini) {
+      try {
+        final body = await _postToGemini(
+          apiKey: geminiKey,
+          prompt: _khataPhotoPrompt(),
+          temperature: 0.1,
+          maxOutputTokens: 2048,
+          client: client,
+          imageBytes: imageBytes,
+          timeout: _visionTimeout,
+        );
+        return readFromText(_geminiText(body).trim(), provider: 'Gemini');
+      } on Object catch (e) {
+        geminiFailure = e;
+      }
+    }
+    if (!hasNvidia) {
+      if (geminiFailure != null) throw geminiFailure;
+      return null; // Unreachable: both keys missing handled above.
+    }
+    // Gemini unavailable or failed — NVIDIA NIM fallback. The
+    // reasoning model spends tokens thinking, so it gets 4096: a
+    // page carries more lines than a bill.
+    final body = await _postToNvidia(
+      apiKey: nvidiaKey,
+      prompt: _khataPhotoPrompt(),
+      temperature: 0.1,
+      maxOutputTokens: 4096,
       client: client,
       imageBytes: imageBytes,
       timeout: _visionTimeout,

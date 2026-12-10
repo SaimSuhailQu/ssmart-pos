@@ -1,7 +1,10 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_khata_photo.dart';
+import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
@@ -9,6 +12,7 @@ import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
+import 'package:ssmart_pos_admin/features/customers/widgets/khata_photo_review_sheet.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
@@ -46,6 +50,16 @@ class _CustomerKhataDetailsSheetState
   /// would resubscribe — and replay every entry — on each rebuild.
   late final Stream<List<Map<String, dynamic>>> _khataStream;
 
+  /// Khata photo (v2.7.155): the vision read runs inline on this
+  /// sheet — a banner under the profile card while it reads, an
+  /// error banner with Retry when it fails. [_keptPhotoBytes] keeps
+  /// the photo so a retry re-reads it without retaking it.
+  bool _readingPhoto = false;
+  String? _photoReadError;
+  List<int>? _keptPhotoBytes;
+  List<Map<String, dynamic>>? _keptPhotoEntries;
+  double? _keptPhotoBalance;
+
   @override
   void initState() {
     super.initState();
@@ -56,6 +70,149 @@ class _CustomerKhataDetailsSheetState
     _khataStream = context
         .read<FirebaseService>()
         .getCustomerKhataStream(widget.customer.dbKey);
+  }
+
+  /// Photograph this customer's paper khata page (v2.7.155): pick
+  /// the photo, read it with the vision models (Gemini first,
+  /// NVIDIA fallback — the same as the bill photo), and open the
+  /// confirm card. The detail sheet stays open underneath: the
+  /// review sheet stacks on top of it, and on Confirm the stream
+  /// re-emits the new entries. Nothing is written until the review
+  /// card's Confirm.
+  Future<void> _photographKhataPage(
+    List<Map<String, dynamic>> entries,
+    double displayBalance,
+  ) async {
+    // Source picker, mirroring the Ask sheet's bill-photo picker.
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      backgroundColor: GraphiteTheme.graphiteDeep,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const SizedBox(height: 12),
+            Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: GraphiteTheme.slateDim.withValues(alpha: 0.4),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Photograph khata page',
+              style: TextStyle(
+                color: GraphiteTheme.ink,
+                fontWeight: FontWeight.bold,
+                fontSize: 16,
+              ),
+            ),
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(
+                CupertinoIcons.camera_fill,
+                color: AppTheme.successGreen,
+              ),
+              title: const Text(
+                'Take Photo with Camera',
+                style: TextStyle(color: GraphiteTheme.ink),
+              ),
+              onTap: () => Navigator.pop(ctx, ImageSource.camera),
+            ),
+            ListTile(
+              leading: const Icon(
+                CupertinoIcons.photo_fill,
+                color: GraphiteTheme.platinumLight,
+              ),
+              title: const Text(
+                'Choose from Photo Gallery',
+                style: TextStyle(color: GraphiteTheme.ink),
+              ),
+              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+    List<int> bytes;
+    try {
+      final file = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 1200,
+        maxHeight: 1200,
+        imageQuality: 75,
+      );
+      if (file == null || !mounted) return;
+      bytes = await file.readAsBytes();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not pick the photo — $e'),
+          backgroundColor: GraphiteTheme.errorRed,
+        ),
+      );
+      return;
+    }
+    _keptPhotoEntries = entries;
+    _keptPhotoBalance = displayBalance;
+    await _readKhataPhoto(bytes);
+  }
+
+  /// Run the vision read on [bytes] and open the confirm card.
+  /// A failure leaves an error banner with a Retry that re-reads
+  /// the kept bytes — the photo is never retaken for a read failure.
+  /// No AI key saved is a plain message, never a silent nothing.
+  Future<void> _readKhataPhoto(List<int> bytes) async {
+    setState(() {
+      _readingPhoto = true;
+      _photoReadError = null;
+      _keptPhotoBytes = bytes;
+    });
+    KhataPhotoRead? read;
+    Object? failure;
+    try {
+      read = await AiCommandInterpreter.readKhataPhoto(bytes);
+    } catch (e) {
+      failure = e;
+    }
+    if (!mounted) return;
+    setState(() => _readingPhoto = false);
+    if (read == null && failure == null) {
+      setState(() => _photoReadError =
+          'Add your Gemini or NVIDIA key in Settings → AI Settings to read photos.');
+      return;
+    }
+    if (failure != null) {
+      setState(
+          () => _photoReadError = 'Could not read the page — $failure');
+      return;
+    }
+    final entries = _keptPhotoEntries;
+    final balance = _keptPhotoBalance;
+    if (entries == null || balance == null) return;
+    // The review sheet pops itself on Confirm (completeSheetSave)
+    // and reports the save on this sheet; the stream re-emits the
+    // new entries, so there is nothing to do with the result here.
+    await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => KhataPhotoReviewSheet(
+        customer: customer,
+        currentBalance: balance,
+        ledgerEntries: entries,
+        read: read!,
+        photoBytes: bytes,
+        screenContext: context,
+      ),
+    );
   }
 
   @override
@@ -135,6 +292,66 @@ class _CustomerKhataDetailsSheetState
               ],
             ),
           ),
+
+          // Khata photo (v2.7.155): reading state / read error, inline
+          // under the profile card. Retry re-reads the kept bytes.
+          if (_readingPhoto)
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      color: GraphiteTheme.platinum,
+                      strokeWidth: 2,
+                    ),
+                  ),
+                  SizedBox(width: 8),
+                  Text(
+                    'Reading the khata page…',
+                    style:
+                        TextStyle(color: GraphiteTheme.slate, fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+          if (_photoReadError != null)
+            Padding(
+              padding:
+                  const EdgeInsets.symmetric(horizontal: 20, vertical: 4),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: GraphiteTheme.errorRed.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        _photoReadError!,
+                        style: const TextStyle(
+                            color: GraphiteTheme.errorRed, fontSize: 13),
+                      ),
+                    ),
+                    if (_keptPhotoBytes != null &&
+                        _keptPhotoEntries != null &&
+                        _keptPhotoBalance != null)
+                      TextButton(
+                        onPressed: () =>
+                            _readKhataPhoto(_keptPhotoBytes!),
+                        child: const Text('Retry',
+                            style: TextStyle(
+                                color: GraphiteTheme.platinum,
+                                fontWeight: FontWeight.bold)),
+                      ),
+                  ],
+                ),
+              ),
+            ),
 
           // Stream of ledger entries & live balance calculation
           Expanded(
@@ -288,6 +505,21 @@ class _CustomerKhataDetailsSheetState
                                       }
                                     }
                                   },
+                                ),
+                                const SizedBox(width: 6),
+                                _sheetAction(
+                                  backgroundColor: GraphiteTheme.cardSurface,
+                                  borderColor: GraphiteTheme.cardBorder,
+                                  icon: const Icon(
+                                    CupertinoIcons.camera_fill,
+                                    color: GraphiteTheme.platinum,
+                                    size: 19,
+                                  ),
+                                  tooltip: 'Photograph khata page',
+                                  onPressed: (_) => _photographKhataPage(
+                                    entries,
+                                    displayBalance,
+                                  ),
                                 ),
                                 const SizedBox(width: 6),
                                 _sheetAction(
