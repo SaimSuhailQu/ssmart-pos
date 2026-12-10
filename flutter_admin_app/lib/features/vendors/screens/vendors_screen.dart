@@ -22,7 +22,12 @@ import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 class VendorsScreen extends StatefulWidget {
-  const VendorsScreen({super.key});
+  /// When set (e.g. from the brain's search by words), the purchase
+  /// orders open pre-filtered to this order id so the found order
+  /// is the top row. The user can clear it like any typed search.
+  final String? initialPoSearch;
+
+  const VendorsScreen({super.key, this.initialPoSearch});
 
   @override
   State<VendorsScreen> createState() => _VendorsScreenState();
@@ -57,6 +62,11 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
   @override
   void initState() {
     super.initState();
+    final preset = widget.initialPoSearch?.trim() ?? '';
+    if (preset.isNotEmpty) {
+      _poSearchController.text = preset;
+      _poSearchQuery = preset;
+    }
     _tabController = TabController(length: 4, vsync: this);
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging) {

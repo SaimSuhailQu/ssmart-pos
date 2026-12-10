@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.136",
+      "version": "2.7.137",
       "versionDate": "2026-12-10",
-      "versionDescription": "SSmart POS v2.7.136 — Step 11 of the deep AI: vendor price watch — the brain flags when a vendor raises a price, naming the vendor, the item, the old price and the new price. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.136/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.137 — Step 12 of the deep AI: search by words — the brain finds any record from words: a sale, a khata entry, a vendor order or payment, an expense, a payout or a correction, most recent first, each tap opening the record. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.137/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.137 Released!",
+      "identifier": "release-v2.7.137",
+      "caption": "SSmart POS v2.7.137 Update — Step 12 of the deep AI: search by words. The brain finds any record from words — \"find the Lays bill from last week\", \"find Jamshad's payments\", \"find the 5000 sale on Tuesday\" — most recent first, at most 5, and each tap opens the record itself. No match says so plainly, never an invented record. It never moves money or messages anyone. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-10",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.136 Released!",
       "identifier": "release-v2.7.136",

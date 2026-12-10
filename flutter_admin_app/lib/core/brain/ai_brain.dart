@@ -43,6 +43,7 @@ import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_price_watch.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_search.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_smart_order.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
@@ -50,6 +51,8 @@ import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
+import 'package:ssmart_pos_admin/models/expense.dart';
+import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/models/vendor.dart';
 
 /// What the brain needs for one day. [closingCashBalance] is the TRUE
@@ -147,6 +150,27 @@ class BrainDayData {
   /// least urgent thing the brain flags.
   final BrainPriceWatchResult? priceWatch;
 
+  /// The sales, for the search by words (v2.7.137): the dashboard
+  /// sales stream — the full history until the sales-`ts` backfill
+  /// lands, the last 7 days after it. Empty on the old call sites;
+  /// a search then finds no sales, which is what the data it has
+  /// says.
+  final List<Sale> sales;
+
+  /// The expenses, for the search by words (v2.7.137): the
+  /// dashboard inputs' full list. Empty on the old call sites.
+  final List<ExpenseModel> expenses;
+
+  /// The pool transfers / owner draws, for the search by words
+  /// (v2.7.137): the dashboard inputs' full list. Empty on the
+  /// old call sites.
+  final List<CashMovement> movements;
+
+  /// The drawer corrections, for the search by words (v2.7.137):
+  /// the dashboard inputs' full list. Empty on the old call
+  /// sites.
+  final List<DailyCashAdjustment> adjustments;
+
   const BrainDayData({
     required this.day,
     required this.totals,
@@ -163,6 +187,10 @@ class BrainDayData {
     this.orders = const [],
     this.smartOrder,
     this.priceWatch,
+    this.sales = const [],
+    this.expenses = const [],
+    this.movements = const [],
+    this.adjustments = const [],
   });
 
   BrainDayData copyWith({
@@ -185,6 +213,10 @@ class BrainDayData {
       orders: orders,
       smartOrder: smartOrder,
       priceWatch: priceWatch,
+      sales: sales,
+      expenses: expenses,
+      movements: movements,
+      adjustments: adjustments,
     );
   }
 }
@@ -410,6 +442,13 @@ enum BrainAnswerKind {
   /// bills — answered from [brainPriceWatch], the same list the
   /// watch banner flags from.
   priceWatch,
+
+  /// "Find the Lays bill from last week" — search by words
+  /// (v2.7.137): the records the words asked for — sales, khata
+  /// entries, vendor orders and payments, expenses, movements,
+  /// corrections — answered from [brainSearch], most recent first,
+  /// at most 5. Each result opens its own screen.
+  search,
   cashCheck,
 
   /// "How much cash should I have right now" — cash on hand,
@@ -456,6 +495,10 @@ class BrainAnswer {
   /// What will be owed after this entry, when [entryDueBefore] is known.
   final double? entryDueAfter;
 
+  /// The found records, when [kind] is [BrainAnswerKind.search] —
+  /// most recent first, at most 5, each opening its own screen.
+  final List<BrainSearchResult> searchResults;
+
   const BrainAnswer({
     required this.text,
     required this.kind,
@@ -465,6 +508,7 @@ class BrainAnswer {
     this.entryReasoning,
     this.entryDueBefore,
     this.entryDueAfter,
+    this.searchResults = const [],
   });
 }
 
@@ -489,7 +533,9 @@ const String brainCapabilitiesText =
     'vendors this week, and how much cash did I take yesterday. I can '
     'also tell you what to order — "what should I order?" — from sales '
     'speed, and whether any vendor raised a price — "did any vendor '
-    'raise prices?". You can also tell me what happened — "Falak '
+    'raise prices?". You can also find any record by words — "find the '
+    'Lays bill from last week", "find Jamshad\'s payments" — and tap a '
+    'result to open it. You can also tell me what happened — "Falak '
     'got 5000" — and I will write the entry for you to confirm.';
 
 String _rs(double v) => AppDateUtils.formatCurrency(v);
@@ -1694,6 +1740,36 @@ List<String> _reportVendorNameWords(String q) {
       .toList();
 }
 
+/// Search by words (v2.7.137): "find the Lays bill from last
+/// week", "find Jamshad's payments", "find the 5000 sale on
+/// Tuesday". Null when the question is not a search — the caller
+/// falls through to the other intents. The results ride on the
+/// answer, most recent first, at most 5, each opening its own
+/// screen; a question with no match says so plainly, never an
+/// invented record.
+BrainAnswer? _searchAnswer(BrainDayData d, String q) {
+  final parsed = brainSearchParse(q, d.day);
+  if (parsed == null) return null;
+  final results = brainSearch(
+    BrainSearchInput(
+      day: d.day,
+      sales: d.sales,
+      khata: d.khata,
+      customerNames: d.customerNames,
+      orders: d.orders,
+      expenses: d.expenses,
+      movements: d.movements,
+      adjustments: d.adjustments,
+    ),
+    parsed,
+  );
+  return BrainAnswer(
+    text: brainSearchAnswerText(results, parsed),
+    kind: BrainAnswerKind.search,
+    searchResults: results,
+  );
+}
+
 /// A natural-language report (v2.7.130), or null when the question
 /// is not a reports question — the caller then tries the existing
 /// intents. Order inside: best day, sale over a window, vendor
@@ -2356,6 +2432,17 @@ BrainAnswer brainAnswerQuestion(String question, BrainDayData d) {
     }
     return BrainAnswer(text: brief.text, kind: BrainAnswerKind.brief);
   }
+  // Search by words (v2.7.137): "find the Lays bill from last
+  // week", "find Jamshad's payments", "find the 5000 sale on
+  // Tuesday". Before the reports on purpose: a "find" verb means
+  // find the record, not a total — and before the sale/out intents,
+  // whose word sets would catch 'sale' and 'payments' and answer
+  // with today's figures instead of the record. The raw question
+  // goes in, not the normalised one: normalising strips commas,
+  // so "5,000" would read as an amount of 5 — the parser owns its
+  // own normalising.
+  final search = _searchAnswer(d, question);
+  if (search != null) return search;
   // Natural-language reports (v2.7.130): windowed questions about
   // the shop's numbers — last week's sale, the best day, vendor
   // payments, cash taken. Before the yesterday check on purpose:

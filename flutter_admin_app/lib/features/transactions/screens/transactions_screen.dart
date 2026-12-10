@@ -25,7 +25,12 @@ import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
 
 /// Screen displaying all transactions with filtering and search
 class TransactionsScreen extends StatefulWidget {
-  const TransactionsScreen({super.key});
+  /// When set (e.g. from the brain's search by words), the list
+  /// opens pre-filtered to this search text so the found sale is
+  /// the top row. The user can clear it like any typed search.
+  final String? initialSearch;
+
+  const TransactionsScreen({super.key, this.initialSearch});
 
   @override
   State<TransactionsScreen> createState() => _TransactionsScreenState();
@@ -45,6 +50,16 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
   /// filter or search changes, so a new query never starts mid-list.
   static const int _pageSize = 50;
   int _visibleCount = _pageSize;
+
+  @override
+  void initState() {
+    super.initState();
+    final preset = widget.initialSearch?.trim() ?? '';
+    if (preset.isNotEmpty) {
+      _searchController.text = preset;
+      _searchQuery = preset;
+    }
+  }
 
   /// Cached scoped stream for the current date filter (see
   /// _salesStreamForFilter). Cached per (filter, day): creating a new

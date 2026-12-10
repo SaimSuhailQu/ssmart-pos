@@ -22,7 +22,11 @@ import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
 /// restarts at Rs. 0 on the 1st of every month: the opening for any day
 /// counts only events from the 1st of that month onward.
 class DailyCashScreen extends StatefulWidget {
-  const DailyCashScreen({super.key});
+  /// When set (e.g. from the brain's search by words), Daily Cash
+  /// opens on this day instead of today.
+  final DateTime? initialDate;
+
+  const DailyCashScreen({super.key, this.initialDate});
 
   @override
   State<DailyCashScreen> createState() => _DailyCashScreenState();
@@ -67,6 +71,10 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
   @override
   void initState() {
     super.initState();
+    final initial = widget.initialDate;
+    if (initial != null) {
+      _selectedDate = DateTime(initial.year, initial.month, initial.day);
+    }
     _stream = _cashStream();
     _startLoadTimer();
     _prevMonthStream = context

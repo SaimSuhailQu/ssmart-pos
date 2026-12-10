@@ -14,6 +14,7 @@ import 'package:ssmart_pos_admin/core/brain/brain_entry_parse.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_price_watch.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_search.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_self_check.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_smart_order.dart';
@@ -63,6 +64,7 @@ import 'package:ssmart_pos_admin/models/item_to_bring.dart';
 import 'package:ssmart_pos_admin/features/customers/screens/customers_khata_screen.dart';
 import 'package:ssmart_pos_admin/features/expenses/screens/expenses_screen.dart';
 import 'package:ssmart_pos_admin/features/vendors/screens/vendors_screen.dart';
+import 'package:ssmart_pos_admin/features/transactions/screens/transactions_screen.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
@@ -1622,14 +1624,40 @@ class _DashboardScreenState extends State<DashboardScreen>
   ///    not a generic line.
   /// The brain never writes or moves money here — an entry answer is
   /// words only; [_executeEntry] writes, after Confirm.
+  /// Search by words (v2.7.137): a tap on a found record opens the
+  /// record's own screen, filtered to the record itself — the
+  /// Transactions screen for a sale, the khata screen for a khata
+  /// entry, the Vendors screen for a vendor order or payment, Daily
+  /// Cash on the record's day for an expense, a movement or a
+  /// correction. The sheet closes itself before this runs.
+  void _openSearchResult(BrainSearchResult result) {
+    final target = result.target;
+    switch (target.kind) {
+      case BrainSearchTargetKind.sale:
+        _go(TransactionsScreen(initialSearch: target.searchText));
+      case BrainSearchTargetKind.khata:
+        _go(CustomersKhataScreen(initialSearch: target.searchText));
+      case BrainSearchTargetKind.vendorOrder:
+        _go(VendorsScreen(initialPoSearch: target.searchText));
+      case BrainSearchTargetKind.dailyCash:
+        _go(DailyCashScreen(
+          initialDate: target.day ?? DateTime.now(),
+        ));
+    }
+  }
+
   Future<BrainAnswer> _askBrain(String question, BrainDayData brain) async {
     _lastBrainQuestion = question;
     _pendingBrainAlias = null;
     // 1. Entry attempt — only when the text looks like an instruction
     // (a number plus an action word). A bare question never pays the
     // name-list loads or the cloud call, so "yesterday cash?" answers
-    // as fast as it did before the Ask bar learned entries.
-    if (_looksLikeInstruction(question)) {
+    // as fast as it did before the Ask bar learned entries. A search
+    // question is never an entry: "find the 5000 sale" has a digit
+    // and the word 'sale', so without this the parser would offer
+    // to WRITE a sale (v2.7.137).
+    if (_looksLikeInstruction(question) &&
+        !brainIsSearchQuestion(question)) {
       final entry = await _tryParseEntry(question);
       if (entry != null) return _entryAnswer(entry);
     }
@@ -2240,6 +2268,13 @@ class _DashboardScreenState extends State<DashboardScreen>
           .toList(),
       historyStart: today.subtract(const Duration(days: 29)),
       orders: inputs.orders,
+      // The search by words (v2.7.137): the sales from the
+      // dashboard sales stream and the rest from the dashboard
+      // inputs — the records the brain can find. No new stream.
+      sales: allSales,
+      expenses: inputs.expenses,
+      movements: inputs.movements,
+      adjustments: inputs.adjustments,
     );
     // The alive brain's shop context (v2.7.110): everything beyond
     // today, from data the dashboard already holds — yesterday's
@@ -2338,6 +2373,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                               _askBrain(question, brainWithShop),
                           onConfirmEntry: _executeEntry,
                           onBillPhoto: _readBillPhoto,
+                          onOpenSearchResult: _openSearchResult,
                         ));
                       },
                     ),
@@ -2376,6 +2412,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                               _askBrain(question, brainWithShop),
                           onConfirmEntry: _executeEntry,
                           onBillPhoto: _readBillPhoto,
+                          onOpenSearchResult: _openSearchResult,
                         ));
                       },
                     ),
@@ -2818,6 +2855,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                     onAsk: (question) => _askBrain(question, brainWithShop),
                     onConfirmEntry: _executeEntry,
                     onBillPhoto: _readBillPhoto,
+                    onOpenSearchResult: _openSearchResult,
                   ));
                 },
               ),

@@ -8,6 +8,7 @@ import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_due_reminders.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_price_watch.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_reports.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_search.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_smart_order.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
@@ -2521,6 +2522,139 @@ void main() {
 
     test('a clean day with no shop context has nothing to warn about', () {
       expect(brainWatchItems(_dec7Brain()), isEmpty);
+    });
+  });
+
+  group('search by words — dispatch (v2.7.136, step 12)', () {
+    /// A Dec 9 brain carrying the records a search can find: the
+    /// Lays sale from last week, the 5000 atta sale on Tuesday
+    /// (Dec 8), Jamshad's wasool, and Falak's order. The Dec 7
+    /// figures stay locked — a search only reads.
+    BrainDayData searchBrain() {
+      return BrainDayData(
+        day: DateTime(2026, 12, 9),
+        totals: _dec7Totals(),
+        closingCashBalance: 16810,
+        khata: [
+          _khata(
+            customerId: '1',
+            type: 'PAYMENT',
+            amount: 5000,
+            key: 'w1',
+            timestamp: '2026-12-08T12:00:00',
+          ),
+          _khata(
+            customerId: '1',
+            type: 'PAYMENT',
+            amount: 3000,
+            key: 'w2',
+            timestamp: '2026-12-06T12:00:00',
+          ),
+        ],
+        customerNames: const {'1': 'Jamshad Mamu'},
+        orders: [
+          _po(
+            vendorName: 'Falak Naz',
+            payments: const [],
+          ),
+        ],
+        sales: [
+          _sale(
+            total: 500,
+            paymentMethod: 'Cash',
+            timestamp: '2026-12-07T10:00:00',
+            items: [
+              SaleItem(
+                productId: 1,
+                productName: 'Lays Classic',
+                quantity: 2,
+                price: 250,
+              ),
+            ],
+          ),
+          _sale(
+            total: 5000,
+            paymentMethod: 'Cash',
+            timestamp: '2026-12-08T10:00:00',
+            items: [
+              SaleItem(
+                productId: 2,
+                productName: 'Atta 5kg',
+                quantity: 1,
+                price: 5000,
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    test('find the Lays bill from last week finds that sale', () {
+      final answer = brainAnswerQuestion(
+        'find the Lays bill from last week',
+        searchBrain(),
+      );
+      expect(answer.kind, BrainAnswerKind.search);
+      expect(answer.searchResults.length, 1);
+      expect(answer.searchResults.first.kind, BrainSearchKind.sale);
+      expect(answer.searchResults.first.title, 'Lays Classic');
+      expect(answer.text, contains('Found 1 record'));
+    });
+
+    test("find Jamshad's payments finds his wasool, not the sale", () {
+      final answer = brainAnswerQuestion(
+        "find Jamshad's payments",
+        searchBrain(),
+      );
+      expect(answer.kind, BrainAnswerKind.search);
+      expect(answer.searchResults.length, 2);
+      expect(
+        answer.searchResults.map((r) => r.kind).toSet(),
+        {BrainSearchKind.khataPayment},
+      );
+    });
+
+    test('find the 5000 sale on Tuesday beats the sale intent', () {
+      // 'sale' is in the sale intent's word set — a search verb
+      // must win, or the answer would be today's sale total.
+      final answer = brainAnswerQuestion(
+        'find the 5000 sale on Tuesday',
+        searchBrain(),
+      );
+      expect(answer.kind, BrainAnswerKind.search);
+      expect(answer.searchResults.length, 1);
+      expect(answer.searchResults.first.title, 'Atta 5kg');
+    });
+
+    test('where is the Falak order finds that vendor bill', () {
+      final answer = brainAnswerQuestion(
+        'where is the Falak order?',
+        searchBrain(),
+      );
+      expect(answer.kind, BrainAnswerKind.search);
+      expect(answer.searchResults.length, 1);
+      expect(
+        answer.searchResults.first.kind,
+        BrainSearchKind.vendorOrder,
+      );
+    });
+
+    test('no match says so plainly, with no results', () {
+      final answer = brainAnswerQuestion(
+        'find the Pepsi bill',
+        searchBrain(),
+      );
+      expect(answer.kind, BrainAnswerKind.search);
+      expect(answer.searchResults, isEmpty);
+      expect(answer.text, contains("couldn't find"));
+    });
+
+    test('a report question is still a report, not a search', () {
+      final answer = brainAnswerQuestion(
+        'how much did I sell last week?',
+        _reportsBrain(),
+      );
+      expect(answer.kind, BrainAnswerKind.report);
     });
   });
 

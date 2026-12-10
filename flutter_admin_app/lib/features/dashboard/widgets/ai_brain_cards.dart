@@ -17,6 +17,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:ssmart_pos_admin/core/brain/ai_brain.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_bill_photo.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_morning_brief.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_search.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_shop.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
@@ -868,6 +869,10 @@ Future<void> showBrainAskSheet(
   String? initialQuestion,
   Future<bool> Function(ParsedCommand entry)? onConfirmEntry,
   Future<ParsedCommand?> Function(List<int> bytes)? onBillPhoto,
+
+  /// Search by words (v2.7.137): a tap on a found record opens the
+  /// record's own screen. The sheet closes itself before this runs.
+  void Function(BrainSearchResult result)? onOpenSearchResult,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -882,6 +887,7 @@ Future<void> showBrainAskSheet(
       initialQuestion: initialQuestion,
       onConfirmEntry: onConfirmEntry,
       onBillPhoto: onBillPhoto,
+      onOpenSearchResult: onOpenSearchResult,
     ),
   );
 }
@@ -1084,12 +1090,14 @@ class _BrainAskSheet extends StatefulWidget {
   final String? initialQuestion;
   final Future<bool> Function(ParsedCommand entry)? onConfirmEntry;
   final Future<ParsedCommand?> Function(List<int> bytes)? onBillPhoto;
+  final void Function(BrainSearchResult result)? onOpenSearchResult;
 
   const _BrainAskSheet({
     required this.onAsk,
     this.initialQuestion,
     this.onConfirmEntry,
     this.onBillPhoto,
+    this.onOpenSearchResult,
   });
 
   @override
@@ -1842,6 +1850,25 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
                           height: 1.45,
                         ),
                       ),
+                      // Search by words (v2.7.137): the found
+                      // records, most recent first — a tap closes
+                      // this sheet and opens the record's own
+                      // screen. The list is never a dead end: every
+                      // row carries where it opens.
+                      if (_answer!.searchResults.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        ..._answer!.searchResults.map(
+                          (r) => _SearchResultRow(
+                            result: r,
+                            onTap: widget.onOpenSearchResult == null
+                                ? null
+                                : () {
+                                    Navigator.pop(context);
+                                    widget.onOpenSearchResult!(r);
+                                  },
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 6),
                       Text(
                         _answer!.viaNvidia
@@ -2757,4 +2784,80 @@ Future<double?> showCountPileDialog(
   );
   controller.dispose();
   return result;
+}
+
+/// One found record (v2.7.137, search by words): the kind, the
+/// title, the date and the amount — a tap opens the record's own
+/// screen. The sheet closes itself before the opener runs, so the
+/// new screen replaces it instead of stacking on top of it.
+class _SearchResultRow extends StatelessWidget {
+  final BrainSearchResult result;
+  final VoidCallback? onTap;
+
+  const _SearchResultRow({required this.result, this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Container(
+            padding:
+                const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: GraphiteTheme.cardSurface,
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: GraphiteTheme.cardBorder),
+            ),
+            child: Text(
+              result.kindLabel,
+              style: const TextStyle(
+                color: GraphiteTheme.platinumLight,
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  result.title,
+                  style: const TextStyle(
+                    color: GraphiteTheme.ink,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                buildMoneyRichText(
+                  result.detail,
+                  style: const TextStyle(
+                    color: GraphiteTheme.slate,
+                    fontSize: 12.5,
+                    height: 1.35,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const Icon(
+            CupertinoIcons.chevron_right,
+            size: 16,
+            color: GraphiteTheme.slateDim,
+          ),
+        ],
+      ),
+    );
+    if (onTap == null) return row;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(8),
+      child: row,
+    );
+  }
 }
