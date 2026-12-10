@@ -996,6 +996,11 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
       // when the totals actually change.
       bool passwordGated = false}) {
     final isEditing = po != null;
+    // v2.7.157: one entry id per dialog, minted here (not per save
+    // attempt) — the merge path skips an append when an entry with
+    // this id is already recorded, so a retried save with the same id
+    // can never double-add the bill. An edit reuses the PO's rows.
+    final int poEntryId = DateTime.now().millisecondsSinceEpoch;
     final nameCtrl = TextEditingController(text: po?.vendorName ?? prefillVendor?.name ?? '');
     final contactCtrl = TextEditingController(text: po?.contactPerson ?? prefillVendor?.name ?? '');
     final phoneCtrl = TextEditingController(text: po?.phone ?? prefillVendor?.contact ?? '');
@@ -1389,6 +1394,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                             payments: po?.payments,
                             orderEntries: po?.orderEntries,
                             entryDate: entryDate,
+                            entryId: poEntryId,
                           ),
                           onSaved: (_) async {},
                         );
@@ -1417,6 +1423,12 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
   // ============================================================================
   void _showAddEditVendorDialog(BuildContext context, {VendorModel? vendor}) {
     final isEditing = vendor != null;
+    // v2.7.157: one key per dialog for a new vendor, minted here (not
+    // per save attempt) — the service verifies the write and a retry
+    // with the same key writes the same node, so a retried save can
+    // never duplicate the vendor. An edit reuses its key.
+    final String vendorKey = vendor?.key ??
+        DateTime.now().millisecondsSinceEpoch.toString();
     final nameCtrl = TextEditingController(text: vendor?.name ?? '');
     final phoneCtrl = TextEditingController(text: vendor?.contact ?? '');
     String selectedCat = vendor?.category ?? 'General';
@@ -1533,7 +1545,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           failedMessage: 'Failed to save vendor',
                           save: () => context.read<FirebaseService>().saveVendor(
                             id: vendor?.id.toString(),
-                            key: vendor?.key,
+                            key: vendorKey,
                             name: name,
                             contact: phone,
                             category: selectedCat,

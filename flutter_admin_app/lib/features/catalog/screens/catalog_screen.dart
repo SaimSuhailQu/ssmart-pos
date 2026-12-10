@@ -528,6 +528,12 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   void _showProductDialog(BuildContext context, Product? product) {
     final isEditing = product != null;
+    // v2.7.157: one id per dialog for a new product, minted here (not
+    // per save attempt) — the service verifies the write and a retry
+    // with the same id writes the same node, so a retried save can
+    // never duplicate the product. An edit reuses its syncKey.
+    final String productId = product?.syncKey ??
+        DateTime.now().millisecondsSinceEpoch.toString();
     final nameCtrl = TextEditingController(text: product?.name ?? '');
     final barcodeCtrl = TextEditingController(text: product?.barcode ?? '');
     final priceCtrl = TextEditingController(text: product?.price != null ? product!.price.toString() : '');
@@ -741,7 +747,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       savedMessage: isEditing ? '"$name" updated' : '"$name" saved',
                       failedMessage: 'Failed to save product',
                       save: () => context.read<FirebaseService>().saveProduct(
-                        id: product?.syncKey,
+                        id: productId,
                         name: name,
                         barcode: barcode,
                         price: price,

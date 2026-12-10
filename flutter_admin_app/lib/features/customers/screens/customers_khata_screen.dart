@@ -825,6 +825,12 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
 
   void _showCustomerDialog(BuildContext context, CustomerModel? customer) {
     final isEditing = customer != null;
+    // v2.7.157: one key per dialog for a new customer, minted here
+    // (not per save attempt) — the service verifies the write and a
+    // retry with the same key writes the same node, so a retried save
+    // can never duplicate the customer. An edit reuses its key.
+    final String customerKey = customer?.key ??
+        DateTime.now().millisecondsSinceEpoch.toString();
     final nameCtrl = TextEditingController(text: customer?.name ?? '');
     final phoneCtrl = TextEditingController(text: customer?.phone ?? '');
     final emailCtrl = TextEditingController(text: customer?.email ?? '');
@@ -975,7 +981,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                   await _runCrud(
                     () => context.read<FirebaseService>().saveCustomer(
                       id: customer?.id.toString(),
-                      key: customer?.key,
+                      key: customerKey,
                       name: name,
                       phone: phone,
                       email: email,

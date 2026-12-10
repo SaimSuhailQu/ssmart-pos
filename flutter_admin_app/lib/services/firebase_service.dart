@@ -1570,7 +1570,11 @@ class FirebaseService {
   // MOBILE CRUD OPERATIONS (Products, Customers, Khata Loans, Expenses, Vendors)
   // ============================================================================
 
-  /// Product CRUD
+  /// Product CRUD. v2.7.157 (production batch 3): server-verified —
+  /// the row must be on the server before success is reported. The
+  /// caller mints one id per dialog for a new product (the add/edit
+  /// dialog passes its own id); a retry with the same id writes the
+  /// same node and can never duplicate the product.
   Future<void> saveProduct({
     String? id,
     required String name,
@@ -1586,19 +1590,41 @@ class FirebaseService {
     );
     final String prodId = id ?? DateTime.now().millisecondsSinceEpoch.toString();
     final productRef = _database.ref('${FirebasePaths.products}/$prodId');
-    await productRef.set({
-      'id': int.tryParse(prodId) ?? prodId,
-      'name': formattedName,
-      'barcode': barcode,
-      'price': price,
-      'cost_price': costPrice,
-      'stock': stock,
-      'category': category,
-    });
+    await runWriteWithVerify(
+      attempt: () => productRef.set({
+        'id': int.tryParse(prodId) ?? prodId,
+        'name': formattedName,
+        'barcode': barcode,
+        'price': price,
+        'cost_price': costPrice,
+        'stock': stock,
+        'category': category,
+      }).timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeMatches(
+        productRef,
+        (value) => productRowMatches(
+          value,
+          name: formattedName,
+          barcode: barcode,
+          price: price,
+          costPrice: costPrice,
+          stock: stock,
+          category: category,
+        ),
+      ),
+      what: 'product',
+    );
   }
 
+  /// v2.7.157: server-verified — the row must be gone on a fresh
+  /// server read before success is reported.
   Future<void> deleteProduct(String id) async {
-    await _database.ref('${FirebasePaths.products}/$id').remove();
+    final ref = _database.ref('${FirebasePaths.products}/$id');
+    await runWriteWithVerify(
+      attempt: () => ref.remove().timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeGoneOnServer(ref),
+      what: 'product',
+    );
   }
 
   /// Phase 5 cost guard: update ONLY a product's cost_price, in place.
@@ -3726,7 +3752,14 @@ class FirebaseService {
     return sale;
   }
 
-  /// Customer & Khata CRUD
+  /// Customer & Khata CRUD. v2.7.157 (production batch 3):
+  /// server-verified — the row must hold the new fields on a fresh
+  /// server read before success is reported (existence alone would
+  /// prove nothing for an edit: the pre-edit row would satisfy it
+  /// too). The caller mints one key per dialog for a new customer;
+  /// a retry with the same key writes the same node and can never
+  /// duplicate the customer. `updated_at` is a server timestamp and
+  /// is never compared by the verify.
   Future<void> saveCustomer({
     String? id,
     String? key,
@@ -3747,19 +3780,38 @@ class FirebaseService {
             DateTime.now().millisecondsSinceEpoch.toString();
     final String custId = id ?? custKey;
     final custRef = _database.ref('${FirebasePaths.customers}/$custKey');
-    await custRef.set({
-      'id': int.tryParse(custId) ?? custId,
-      'name': name,
-      'phone': phone,
-      'email': email,
-      'balance': balance,
-      'points': points,
-      // Last-edit stamp: the desktop's cloud-first sync compares this so
-      // a stale device can never overwrite a newer edit from the phone.
-      'updated_at': ServerValue.timestamp,
-    });
+    await runWriteWithVerify(
+      attempt: () => custRef.set({
+        'id': int.tryParse(custId) ?? custId,
+        'name': name,
+        'phone': phone,
+        'email': email,
+        'balance': balance,
+        'points': points,
+        // Last-edit stamp: the desktop's cloud-first sync compares this so
+        // a stale device can never overwrite a newer edit from the phone.
+        'updated_at': ServerValue.timestamp,
+      }).timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeMatches(
+        custRef,
+        (value) => customerRowMatches(
+          value,
+          name: name,
+          phone: phone,
+          email: email,
+          balance: balance,
+          points: points,
+        ),
+      ),
+      what: 'customer',
+    );
   }
 
+  /// v2.7.157: server-verified — every addressed node must be gone on
+  /// a fresh server read before success is reported. The tombstones
+  /// stay best-effort (they are written first so a stale desktop copy
+  /// can never resurrect the delete), but each tombstone write is
+  /// bounded so a stall there cannot hang the delete either.
   Future<void> deleteCustomer(String id, {String? key}) async {
     // Try both the RTDB node key and the legacy id: desktop-created customers
     // use numeric ids, mobile-created ones use millisecond ids (and legacy
@@ -3775,16 +3827,35 @@ class FirebaseService {
     // below still run if it fails.
     for (final p in paths) {
       try {
-        await _database.ref('${FirebasePaths.deletedCustomers}/$p').set(
-            {'deleted_at': DateTime.now().millisecondsSinceEpoch});
+        await _database
+            .ref('${FirebasePaths.deletedCustomers}/$p')
+            .set({'deleted_at': DateTime.now().millisecondsSinceEpoch}).timeout(
+                const Duration(seconds: 12));
       } catch (e) {
         print('Delete customer tombstone warning: $e');
       }
     }
-    for (final p in paths) {
-      await _database.ref('${FirebasePaths.customers}/$p').remove();
-      await _database.ref(FirebasePaths.khataByCustomer(p)).remove();
-    }
+    final refs = [
+      for (final p in paths) _database.ref('${FirebasePaths.customers}/$p'),
+      for (final p in paths)
+        _database.ref(FirebasePaths.khataByCustomer(p)),
+    ];
+    await runWriteWithVerify(
+      attempt: () async {
+        for (final ref in refs) {
+          await ref.remove().timeout(const Duration(seconds: 12));
+        }
+      },
+      verify: () async {
+        if (!await _isConnectedNow()) return WriteVerifyOutcome.unknown;
+        for (final ref in refs) {
+          final outcome = await _verifyNodeGoneOnServer(ref);
+          if (outcome != WriteVerifyOutcome.landed) return outcome;
+        }
+        return WriteVerifyOutcome.landed;
+      },
+      what: 'customer',
+    );
   }
 
   /// Record Loan / Payment in Customer Khata (Money mode) and return
@@ -3965,6 +4036,13 @@ class FirebaseService {
   }
 
   /// Update an existing Customer Khata entry (allowed within 30 minutes of creation)
+  /// v2.7.157 (production batch 3): server-verified — the pre-read is
+  /// bounded (5s), the edit itself is a bounded update (12s) and the
+  /// entry row must hold the new amount on a fresh server read before
+  /// success is reported. The sale sync and the balance recompute stay
+  /// best-effort (already try/catch-wrapped), but their reads are
+  /// bounded too, so a stall there cannot hold the edit past the
+  /// bound after the entry itself has landed.
   Future<void> updateKhataTransaction({
     required String customerId,
     required String entryKey,
@@ -3973,7 +4051,7 @@ class FirebaseService {
     String? paymentMethod,
   }) async {
     final entryRef = _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
-    final snap = await entryRef.get();
+    final snap = await entryRef.get().timeout(const Duration(seconds: 5));
     if (!snap.exists || snap.value == null) {
       throw Exception('Khata transaction record not found.');
     }
@@ -3999,7 +4077,19 @@ class FirebaseService {
     if (notes != null) updates['notes'] = notes;
     if (paymentMethod != null) updates['payment_method'] = paymentMethod;
 
-    await entryRef.update(updates);
+    await runWriteWithVerify(
+      attempt: () => entryRef.update(updates).timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeMatches(
+        entryRef,
+        (value) => khataEntryRowMatches(
+          value,
+          amount: newAmount,
+          notes: notes,
+          paymentMethod: paymentMethod,
+        ),
+      ),
+      what: 'khata entry',
+    );
 
     // Sale-linked entries (khata_sale_<saleId>_…) MUST stay in step
     // with their sale: a 2026-12-10 entry read Rs. 35 while its sale
@@ -4027,9 +4117,12 @@ class FirebaseService {
 
     // Recalculate customer balance from all entries (shared helper,
     // tombstoned entries excluded). Skipped for unpromoted quick
-    // ledgers: no customers/<key> row exists to update.
+    // ledgers: no customers/<key> row exists to update. The reads are
+    // bounded (5s) so a stall here cannot hold the verified edit
+    // past the bound — a timeout just warns, and the stream converges
+    // on the next child event anyway.
     try {
-      final khataSnap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
+      final khataSnap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get().timeout(const Duration(seconds: 5));
       if (khataSnap.exists && khataSnap.value != null) {
         final double calcBal = khataBalanceFromEntries(
           khataSnap.value,
@@ -4083,32 +4176,56 @@ class FirebaseService {
     }
   }
 
-  /// Delete a Customer Khata entry and recalculate live balance in real time
+  /// Delete a Customer Khata entry and recalculate live balance in real time.
+  /// v2.7.157 (production batch 3): server-verified — the entry node
+  /// must be gone on a fresh server read before success is reported.
+  /// The tombstone stays best-effort (bounded, so a stall there cannot
+  /// hang the delete), and the balance recompute reads are bounded too.
   Future<void> deleteKhataTransaction({
     required String customerId,
     required String entryKey,
     String? rawKey,
   }) async {
     // 1. Remove from customer_khata
-    await _database.ref(FirebasePaths.khataEntry(customerId, entryKey)).remove();
-    if (rawKey != null && rawKey != entryKey) {
-      await _database.ref(FirebasePaths.khataEntry(customerId, rawKey)).remove();
-    }
+    final entryRef =
+        _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
+    final rawRef = rawKey != null && rawKey != entryKey
+        ? _database.ref(FirebasePaths.khataEntry(customerId, rawKey))
+        : null;
+    await runWriteWithVerify(
+      attempt: () async {
+        await entryRef.remove().timeout(const Duration(seconds: 12));
+        if (rawRef != null) {
+          await rawRef.remove().timeout(const Duration(seconds: 12));
+        }
+      },
+      verify: () async {
+        if (!await _isConnectedNow()) return WriteVerifyOutcome.unknown;
+        final outcome = await _verifyNodeGoneOnServer(entryRef);
+        if (outcome != WriteVerifyOutcome.landed) return outcome;
+        if (rawRef == null) return WriteVerifyOutcome.landed;
+        return _verifyNodeGoneOnServer(rawRef);
+      },
+      what: 'khata entry',
+    );
 
     // 2. Mark immutable tombstone so Desktop Sync Engine never re-uploads it
     try {
-      await _database.ref(FirebasePaths.deletedKhataEntry(customerId, entryKey)).set(true);
+      await _database.ref(FirebasePaths.deletedKhataEntry(customerId, entryKey)).set(true).timeout(const Duration(seconds: 12));
       if (rawKey != null && rawKey != entryKey) {
-        await _database.ref(FirebasePaths.deletedKhataEntry(customerId, rawKey)).set(true);
+        await _database.ref(FirebasePaths.deletedKhataEntry(customerId, rawKey)).set(true).timeout(const Duration(seconds: 12));
       }
     } catch (e) {
       print('Warning writing deleted_khata_entries tombstone: $e');
     }
 
-    // Recalculate customer balance from all remaining entries
+    // Recalculate customer balance from all remaining entries. The
+    // reads are bounded (5s) so a stall here cannot hold the verified
+    // delete past the bound — a timeout just warns, and the stream
+    // converges on the next child event anyway.
     try {
-      final khataSnap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
-      final delSnap = await _database.ref(FirebasePaths.deletedKhataEntriesByCustomer(customerId)).get();
+      final khataSnap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get().timeout(const Duration(seconds: 5));
+      final delSnap = await _database.ref(FirebasePaths.deletedKhataEntriesByCustomer(customerId)).get().timeout(const Duration(seconds: 5));
       final Set<String> deletedKeys = {};
       if (delSnap.exists && delSnap.value is Map) {
         (delSnap.value as Map).forEach((k, v) {
@@ -4237,7 +4354,12 @@ class FirebaseService {
     );
   }
 
-  /// Vendor CRUD
+  /// Vendor CRUD. v2.7.157 (production batch 3): server-verified —
+  /// the row must hold the new fields on a fresh server read before
+  /// success is reported (existence alone would prove nothing for an
+  /// edit: the pre-edit row would satisfy it too). The caller mints
+  /// one key per dialog for a new vendor; a retry with the same key
+  /// writes the same node and can never duplicate the vendor.
   Future<void> saveVendor({
     String? id,
     String? key,
@@ -4254,14 +4376,32 @@ class FirebaseService {
             DateTime.now().millisecondsSinceEpoch.toString();
     final String vendorId = id ?? vendorKey;
     final vendorRef = _database.ref('${FirebasePaths.vendors}/$vendorKey');
-    await vendorRef.set({
-      'id': int.tryParse(vendorId) ?? vendorId,
-      'name': name.trim(),
-      'contact': contact.trim(),
-      'category': category.trim().isNotEmpty ? category.trim() : 'General',
-    });
+    final String trimmedName = name.trim();
+    final String trimmedContact = contact.trim();
+    final String trimmedCategory =
+        category.trim().isNotEmpty ? category.trim() : 'General';
+    await runWriteWithVerify(
+      attempt: () => vendorRef.set({
+        'id': int.tryParse(vendorId) ?? vendorId,
+        'name': trimmedName,
+        'contact': trimmedContact,
+        'category': trimmedCategory,
+      }).timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeMatches(
+        vendorRef,
+        (value) => vendorRowMatches(
+          value,
+          name: trimmedName,
+          contact: trimmedContact,
+          category: trimmedCategory,
+        ),
+      ),
+      what: 'vendor',
+    );
   }
 
+  /// v2.7.157: server-verified — every addressed node must be gone on
+  /// a fresh server read before success is reported.
   Future<void> deleteVendor(String id, {String? key}) async {
     // Remove under both the node key and legacy id so desktop push-key vendors
     // are actually deleted instead of silently surviving.
@@ -4269,12 +4409,35 @@ class FirebaseService {
       if (key != null && key.isNotEmpty) key,
       id,
     };
-    for (final p in paths) {
-      await _database.ref('${FirebasePaths.vendors}/$p').remove();
-    }
+    final refs = [
+      for (final p in paths) _database.ref('${FirebasePaths.vendors}/$p'),
+    ];
+    await runWriteWithVerify(
+      attempt: () async {
+        for (final ref in refs) {
+          await ref.remove().timeout(const Duration(seconds: 12));
+        }
+      },
+      verify: () async {
+        if (!await _isConnectedNow()) return WriteVerifyOutcome.unknown;
+        for (final ref in refs) {
+          final outcome = await _verifyNodeGoneOnServer(ref);
+          if (outcome != WriteVerifyOutcome.landed) return outcome;
+        }
+        return WriteVerifyOutcome.landed;
+      },
+      what: 'vendor',
+    );
   }
 
-  /// Vendor & Restock Purchase Orders CRUD
+  /// Vendor & Restock Purchase Orders CRUD.
+  ///
+  /// [entryId] is the idempotency key for the order entry this call
+  /// appends (v2.7.157): the caller mints one id per dialog and reuses
+  /// it on retry. The merge path skips the append when an entry with
+  /// that id is already recorded, so a retried save can never
+  /// double-add the bill. Null = legacy callers: a fresh id is minted
+  /// once per call, as before.
   Future<void> saveVendorPurchaseOrder({
     String? id,
     int? vendorId,
@@ -4295,6 +4458,7 @@ class FirebaseService {
     // Null = today, stamped now. Only used when creating/accumulating;
     // edits keep their existing rows untouched.
     DateTime? entryDate,
+    int? entryId,
   }) async {
     // If no explicit ID is provided, check if a unified PO already exists for this vendor
     String? targetPoId = id;
@@ -4335,34 +4499,53 @@ class FirebaseService {
         };
       } else {
         try {
-          final snap = await _database.ref(FirebasePaths.purchaseOrders).get();
-          if (snap.exists && snap.value != null) {
-            final val = snap.value;
-            if (val is Map) {
-              for (final entry in val.entries) {
-                if (entry.value is Map) {
-                  final m = Map<String, dynamic>.from(entry.value as Map);
-                  final vName = m['vendor_name']?.toString().trim().toLowerCase() ?? '';
-                  final vId = m['vendor_id'] is int ? m['vendor_id'] : int.tryParse(m['vendor_id']?.toString() ?? '');
-                  if ((vendorId != null && vendorId != 0 && vId == vendorId) ||
-                      (vName.isNotEmpty && vName == vendorName.trim().toLowerCase())) {
-                    targetPoId = entry.key.toString();
-                    existingData = m;
-                    break;
+          // v2.7.157: with a known vendor id, ask the server for that
+          // vendor's PO first (targeted orderByChild query, the
+          // _queryPoKeyById shape — no .indexOn rule exists yet, so the
+          // server scans, but the client only receives the matching
+          // node). Only when that finds nothing does the
+          // name-matching scan run, and it is bounded (10s): a
+          // case-insensitive name match has no exact-query equivalent.
+          if (vendorId != null && vendorId != 0) {
+            final found = await _queryPoByVendorId(vendorId);
+            if (found != null) {
+              targetPoId = found.$1;
+              existingData = found.$2;
+            }
+          }
+          if (targetPoId == null) {
+            final snap = await _database
+                .ref(FirebasePaths.purchaseOrders)
+                .get()
+                .timeout(const Duration(seconds: 10));
+            if (snap.exists && snap.value != null) {
+              final val = snap.value;
+              if (val is Map) {
+                for (final entry in val.entries) {
+                  if (entry.value is Map) {
+                    final m = Map<String, dynamic>.from(entry.value as Map);
+                    final vName = m['vendor_name']?.toString().trim().toLowerCase() ?? '';
+                    final vId = m['vendor_id'] is int ? m['vendor_id'] : int.tryParse(m['vendor_id']?.toString() ?? '');
+                    if ((vendorId != null && vendorId != 0 && vId == vendorId) ||
+                        (vName.isNotEmpty && vName == vendorName.trim().toLowerCase())) {
+                      targetPoId = entry.key.toString();
+                      existingData = m;
+                      break;
+                    }
                   }
                 }
-              }
-            } else if (val is List) {
-              for (int i = 0; i < val.length; i++) {
-                if (val[i] is Map) {
-                  final m = Map<String, dynamic>.from(val[i] as Map);
-                  final vName = m['vendor_name']?.toString().trim().toLowerCase() ?? '';
-                  final vId = m['vendor_id'] is int ? m['vendor_id'] : int.tryParse(m['vendor_id']?.toString() ?? '');
-                  if ((vendorId != null && vendorId != 0 && vId == vendorId) ||
-                      (vName.isNotEmpty && vName == vendorName.trim().toLowerCase())) {
-                    targetPoId = m['id']?.toString() ?? i.toString();
-                    existingData = m;
-                    break;
+              } else if (val is List) {
+                for (int i = 0; i < val.length; i++) {
+                  if (val[i] is Map) {
+                    final m = Map<String, dynamic>.from(val[i] as Map);
+                    final vName = m['vendor_name']?.toString().trim().toLowerCase() ?? '';
+                    final vId = m['vendor_id'] is int ? m['vendor_id'] : int.tryParse(m['vendor_id']?.toString() ?? '');
+                    if ((vendorId != null && vendorId != 0 && vId == vendorId) ||
+                        (vName.isNotEmpty && vName == vendorName.trim().toLowerCase())) {
+                      targetPoId = m['id']?.toString() ?? i.toString();
+                      existingData = m;
+                      break;
+                    }
                   }
                 }
               }
@@ -4386,9 +4569,12 @@ class FirebaseService {
         : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
             .toIso8601String();
 
-    // Fetch existing node data if targetPoId already existed and existingData not already loaded
+    // Fetch existing node data if targetPoId already existed and existingData not already loaded.
+    // Bounded (5s): a stall here fails the call rather than hanging
+    // it — proceeding with no existing data would overwrite the PO's
+    // history with only the new bill.
     if (targetPoId != null && (existingData == null || existingData['payments'] == null)) {
-      final snap = await poRef.get();
+      final snap = await poRef.get().timeout(const Duration(seconds: 5));
       if (snap.exists && snap.value != null) {
         existingData = _safeExtractPO(snap.value, poId: targetPoId, vendorId: vendorId);
       }
@@ -4401,8 +4587,18 @@ class FirebaseService {
 
     // If merging into an existing PO without explicit edit, do it as an atomic
     // transaction so a stale read can never wipe the PO's history.
+    // v2.7.157 (production batch 3): bounded end to end (16s) and
+    // verified against the server when it stalls, the .148 pattern —
+    // a landed-but-unconfirmed merge reports saved instead of failed,
+    // and the displayed PO is reconciled to server truth either way.
+    // The entry id is minted once per call (or taken from the caller's
+    // [entryId]); when an entry with that id is already recorded the
+    // merge is a no-op — neither the entry, its payment, nor its
+    // amount is added twice — so a retried save with the same id can
+    // never double-add the bill.
     if (id == null && existingData != null) {
-      final int entryId = DateTime.now().millisecondsSinceEpoch;
+      final int mergeEntryId =
+          entryId ?? DateTime.now().millisecondsSinceEpoch;
       final String nowIso = entryStampIso;
       final String entryNotes =
           notes?.isNotEmpty == true ? notes! : 'New order delivery / bill';
@@ -4410,63 +4606,93 @@ class FirebaseService {
           ? 'Payment for $notes'
           : 'Payment against order bill';
 
-      await _transactPurchaseOrder(poId, (poData) {
-        final double prevCost =
-            _poNum(poData['total_cost'] ?? poData['total_amount']);
-        final double prevPaid = _poNum(poData['paid_amount']);
+      final deadline = DateTime.now().add(_vendorWriteDeadline);
+      await runVendorWriteWithVerify(
+        attempt: () => _transactPurchaseOrder(
+          poId,
+          (poData) {
+            final double prevCost =
+                _poNum(poData['total_cost'] ?? poData['total_amount']);
+            final double prevPaid = _poNum(poData['paid_amount']);
 
-        final double newTotalCost = prevCost + totalAmount;
-        final double newPaidAmount = prevPaid + paidAmount;
+            final List<dynamic> currentEntries =
+                _poList(poData['order_entries']);
+            // Retry guard (same shape as applyVendorBillToPo): an
+            // entry with this id is already recorded, so neither the
+            // entry, its payment, nor its amount is added twice.
+            final alreadyRecorded = currentEntries.any((e) =>
+                e is Map && e['id']?.toString() == mergeEntryId.toString());
+            final double newTotalCost =
+                alreadyRecorded ? prevCost : prevCost + totalAmount;
+            final double newPaidAmount =
+                alreadyRecorded ? prevPaid : prevPaid + paidAmount;
 
-        final List<dynamic> currentEntries = _poList(poData['order_entries']);
-        currentEntries.add({
-          'id': entryId,
-          'po_id': int.tryParse(poId) ?? poId,
-          'vendor_id': poData['vendor_id'] ?? finalVendorId,
-          'amount': totalAmount,
-          'notes': entryNotes,
-          if (billUrl != null && billUrl.isNotEmpty) 'bill_url': billUrl,
-          'timestamp': nowIso,
-        });
+            if (!alreadyRecorded) {
+              currentEntries.add({
+                'id': mergeEntryId,
+                'po_id': int.tryParse(poId) ?? poId,
+                'vendor_id': poData['vendor_id'] ?? finalVendorId,
+                'amount': totalAmount,
+                'notes': entryNotes,
+                if (billUrl != null && billUrl.isNotEmpty)
+                  'bill_url': billUrl,
+                'timestamp': nowIso,
+              });
+            }
 
-        final List<dynamic> currentPayments = _poList(poData['payments']);
-        if (paidAmount > 0) {
-          currentPayments.add({
-            'id': entryId,
-            'amount': paidAmount,
-            'payment_method': 'Cash',
-            'notes': payNotes,
-            'timestamp': nowIso,
-          });
-        }
+            final List<dynamic> currentPayments =
+                _poList(poData['payments']);
+            if (!alreadyRecorded && paidAmount > 0) {
+              currentPayments.add({
+                'id': mergeEntryId,
+                'amount': paidAmount,
+                'payment_method': 'Cash',
+                'notes': payNotes,
+                'timestamp': nowIso,
+              });
+            }
 
-        final String prevNotes = poData['notes']?.toString() ?? '';
-        final updated = Map<String, dynamic>.from(poData);
-        updated['total_cost'] = newTotalCost;
-        updated['total_amount'] = newTotalCost;
-        updated['paid_amount'] = newPaidAmount;
-        updated['payment_status'] =
-            _poPaymentStatus(newTotalCost, newPaidAmount);
-        updated['notes'] = notes?.isNotEmpty == true
-            ? (prevNotes.isNotEmpty ? '$prevNotes | $notes' : notes!)
-            : prevNotes;
-        updated['order_entries'] = currentEntries;
-        updated['payments'] = currentPayments;
-        if (billUrl != null && billUrl.isNotEmpty) {
-          updated['bill_url'] = billUrl;
-        }
-        if (phone != null && phone.isNotEmpty) updated['phone'] = phone;
-        if (email != null && email.isNotEmpty) updated['email'] = email;
-        if (contactPerson != null && contactPerson.isNotEmpty) {
-          updated['contact_person'] = contactPerson;
-        }
-        return updated;
-      });
+            final String prevNotes = poData['notes']?.toString() ?? '';
+            final updated = Map<String, dynamic>.from(poData);
+            updated['total_cost'] = newTotalCost;
+            updated['total_amount'] = newTotalCost;
+            updated['paid_amount'] = newPaidAmount;
+            updated['payment_status'] =
+                _poPaymentStatus(newTotalCost, newPaidAmount);
+            updated['notes'] = !alreadyRecorded && notes?.isNotEmpty == true
+                ? (prevNotes.isNotEmpty ? '$prevNotes | $notes' : notes!)
+                : prevNotes;
+            updated['order_entries'] = currentEntries;
+            updated['payments'] = currentPayments;
+            if (billUrl != null && billUrl.isNotEmpty) {
+              updated['bill_url'] = billUrl;
+            }
+            if (phone != null && phone.isNotEmpty) updated['phone'] = phone;
+            if (email != null && email.isNotEmpty) updated['email'] = email;
+            if (contactPerson != null && contactPerson.isNotEmpty) {
+              updated['contact_person'] = contactPerson;
+            }
+            return updated;
+          },
+          deadline: deadline,
+        ),
+        readPo: () => _readPoFromServer(poId),
+        reconcile: (key, data) => _reconcilePurchaseOrderFromServer(key, data),
+        listField: 'order_entries',
+        recordId: mergeEntryId,
+      );
 
       return;
     }
 
-    // Creating fresh PO or editing explicit PO by ID
+    // Creating fresh PO or editing explicit PO by ID. The initial
+    // rows carry the same [entryId] the merge path uses (v2.7.157):
+    // a fresh create whose set lands but whose verify stalls is
+    // retried through the merge path, which finds the PO by vendor
+    // and skips the already-recorded entry — the bill is never added
+    // twice.
+    final int freshEntryId =
+        entryId ?? DateTime.now().millisecondsSinceEpoch;
     List<dynamic> poPayments = payments ?? [];
     if (poPayments.isEmpty && existingData != null && existingData['payments'] != null) {
       if (existingData['payments'] is List) {
@@ -4480,7 +4706,7 @@ class FirebaseService {
     if (poPayments.isEmpty && paidAmount > 0) {
       poPayments = [
         {
-          'id': DateTime.now().millisecondsSinceEpoch,
+          'id': freshEntryId,
           'amount': paidAmount,
           'payment_method': 'Cash',
           'notes': 'Initial deposit / payment',
@@ -4493,7 +4719,7 @@ class FirebaseService {
     if (poEntries.isEmpty && totalAmount > 0) {
       poEntries = [
         {
-          'id': DateTime.now().millisecondsSinceEpoch,
+          'id': freshEntryId,
           'po_id': int.tryParse(poId) ?? poId,
           'vendor_id': finalVendorId,
           'amount': totalAmount,
@@ -4536,19 +4762,42 @@ class FirebaseService {
       'timestamp': entryStampIso,
     };
 
-    await poRef.set(payload);
+    // v2.7.157 (production batch 3): server-verified — the row must
+    // hold the written totals and vendor name on a fresh server read
+    // before success is reported. An edit writes the same row, so its
+    // retry is safe; a fresh create retried after a stall finds the
+    // PO by vendor and merges with the same entry id (see above).
+    await runWriteWithVerify(
+      attempt: () => poRef.set(payload).timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeMatches(
+        poRef,
+        (value) => poRowMatches(
+          value,
+          totalCost: totalAmount,
+          paidAmount: paidAmount,
+          vendorName: vendorName,
+        ),
+      ),
+      what: 'purchase order',
+    );
 
-    // Also auto-sync vendor into vendors collection if not present
+    // Also auto-sync vendor into vendors collection if not present.
+    // Best-effort and bounded (5s read, 12s write): a stall here
+    // must never hold the verified PO save past the bound.
     if (vendorName.trim().isNotEmpty) {
-      final vendorSearchRef = _database.ref('${FirebasePaths.vendors}/$finalVendorId');
-      final snap = await vendorSearchRef.get();
-      if (!snap.exists) {
-        await vendorSearchRef.set({
-          'id': finalVendorId,
-          'name': vendorName.trim(),
-          'contact': phone ?? '',
-          'category': 'General',
-        });
+      try {
+        final vendorSearchRef = _database.ref('${FirebasePaths.vendors}/$finalVendorId');
+        final snap = await vendorSearchRef.get().timeout(const Duration(seconds: 5));
+        if (!snap.exists) {
+          await vendorSearchRef.set({
+            'id': finalVendorId,
+            'name': vendorName.trim(),
+            'contact': phone ?? '',
+            'category': 'General',
+          }).timeout(const Duration(seconds: 12));
+        }
+      } catch (e) {
+        print('Vendor auto-sync warning: $e');
       }
     }
   }
@@ -4610,6 +4859,59 @@ class FirebaseService {
   /// surfaces a clear not-found error) — never a guess, and never a
   /// full-collection download. A failed or slow query degrades to
   /// "not found" the same way.
+  /// Targeted lookup of a vendor's PO by `vendor_id` (v2.7.157):
+  /// the no-id save path asks the server for the vendor's PO instead
+  /// of downloading the whole collection. Same shape as
+  /// [_queryPoKeyById] — no `.indexOn` rule exists yet, so the server
+  /// scans, but the client only receives the matching node. Returns
+  /// the child key and the PO map, or null when nothing matches.
+  /// The match is re-checked here (string-compared, so an int
+  /// `vendor_id` and a string form still match).
+  Future<(String, Map<String, dynamic>)?> _queryPoByVendorId(
+    int vendorId,
+  ) async {
+    final base = _database.ref(FirebasePaths.purchaseOrders);
+    try {
+      final snap = await base
+          .orderByChild('vendor_id')
+          .equalTo(vendorId)
+          .limitToFirst(1)
+          .get()
+          .timeout(const Duration(seconds: 5));
+      final value = snap.value;
+      if (value is Map) {
+        for (final entry in value.entries) {
+          if (entry.value is Map) {
+            final m = Map<String, dynamic>.from(entry.value as Map);
+            final vId = m['vendor_id'] is int
+                ? m['vendor_id'] as int
+                : int.tryParse(m['vendor_id']?.toString() ?? '');
+            if (vId == vendorId) {
+              return (entry.key.toString(), m);
+            }
+          }
+        }
+      }
+      if (value is List) {
+        for (var i = 0; i < value.length; i++) {
+          if (value[i] is Map) {
+            final m = Map<String, dynamic>.from(value[i] as Map);
+            final vId = m['vendor_id'] is int
+                ? m['vendor_id'] as int
+                : int.tryParse(m['vendor_id']?.toString() ?? '');
+            if (vId == vendorId) {
+              return (i.toString(), m);
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // A failed targeted query falls through to the bounded scan
+      // in the caller, exactly as a cache miss does.
+    }
+    return null;
+  }
+
   Future<String?> _queryPoKeyById(String poId, DateTime deadline) async {
     final base = _database.ref(FirebasePaths.purchaseOrders);
     for (final value in poIdQueryValues(poId)) {
@@ -4699,15 +5001,22 @@ class FirebaseService {
   /// the same errors the callers threw before when the PO or the record
   /// genuinely isn't found, so no caller can write to a node that
   /// wasn't verified to hold the record.
+  ///
+  /// [deadline] bounds the reads (v2.7.157): with a deadline the
+  /// resolve uses the targeted `id` query and the scan is bounded, so
+  /// the locate can never hang the caller past the bound. Without one
+  /// (the vendor payment edit/delete path — closed chapter) the
+  /// original unbounded reads run, exactly as before.
   Future<({String poKey, List<dynamic> rows, int index})>
       _locateVendorRecord({
     required String poId,
     required String listField,
     required dynamic recordId,
     required String notFoundKind,
+    DateTime? deadline,
   }) async {
-    final preRef = await _resolvePoRef(poId);
-    final preSnap = await preRef.get();
+    final preRef = await _resolvePoRef(poId, deadline: deadline);
+    final preSnap = await _boundedGet(preRef, deadline);
     final preData = _safeExtractPO(preSnap.value, poId: poId);
     if (preData == null) {
       throw Exception('Purchase Order #$poId not found');
@@ -4722,6 +5031,7 @@ class FirebaseService {
       poId: poId,
       vendorId: preData['vendor_id']?.toString(),
       vendorName: preData['vendor_name']?.toString(),
+      deadline: deadline,
     );
     if (scannedKey == null || scannedKey == poId) {
       throw Exception('$notFoundKind not found on PO #$poId '
@@ -4732,7 +5042,7 @@ class FirebaseService {
     // write — the transaction below re-validates once more.
     final reRef =
         _database.ref('${FirebasePaths.purchaseOrders}/$scannedKey');
-    final reSnap = await reRef.get();
+    final reSnap = await _boundedGet(reRef, deadline);
     final reData = _safeExtractPO(reSnap.value, poId: scannedKey);
     if (reData == null) {
       throw Exception('$notFoundKind not found on PO #$poId '
@@ -4749,15 +5059,21 @@ class FirebaseService {
 
   /// Scan the whole purchase_orders collection for the entry key of the
   /// node holding [recordId]. One extra collection read, only on the
-  /// record-not-found path.
+  /// record-not-found path. With [deadline] the read is bounded
+  /// (v2.7.157); without one (the vendor payment edit/delete path —
+  /// closed chapter) it runs unbounded, exactly as before.
   Future<String?> _scanPoKeyHoldingRecord({
     required String listField,
     required dynamic recordId,
     required String poId,
     String? vendorId,
     String? vendorName,
+    DateTime? deadline,
   }) async {
-    final allSnap = await _database.ref(FirebasePaths.purchaseOrders).get();
+    final allSnap = await _boundedGet(
+      _database.ref(FirebasePaths.purchaseOrders),
+      deadline,
+    );
     if (!allSnap.exists || allSnap.value == null) return null;
     return vendor_utils.findPoKeyHoldingRecord(
       allSnap.value,
@@ -5133,11 +5449,21 @@ class FirebaseService {
   }
 
   /// Delete a recorded order entry / invoice delivery (Enforces 30-minute grace period)
+  /// Delete one order entry from a PO. v2.7.157 (production batch 3):
+  /// bounded end to end (16s) and server-verified — the locate uses
+  /// the targeted `id` query with a bounded scan fallback, the
+  /// transaction carries the same deadline, and after a stall the PO
+  /// is re-read from the server: the entry must be absent before
+  /// success is reported, and the displayed PO is reconciled to
+  /// server truth either way. The vendor payment edit/delete path is
+  /// untouched (closed chapter) — it keeps calling the locate without
+  /// a deadline, exactly as before.
   Future<void> deleteVendorOrderEntry({
     required String poId,
     required dynamic entryId,
     bool bypassTimeCheck = false,
   }) async {
+    final deadline = DateTime.now().add(_vendorWriteDeadline);
     // Pre-read for friendly validation errors; the transaction re-validates.
     // The lookup scans for the node that actually holds the record when
     // key addressing lands on an empty duplicate copy.
@@ -5146,6 +5472,7 @@ class FirebaseService {
       listField: 'order_entries',
       recordId: entryId,
       notFoundKind: 'Order entry record',
+      deadline: deadline,
     );
     final preEntries = located.rows;
     final preIdx = located.index;
@@ -5162,39 +5489,61 @@ class FirebaseService {
       }
     }
 
-    await _transactPurchaseOrder(located.poKey, (poData) {
-      final List<dynamic> currentEntries = _poList(poData['order_entries']);
-      final entryIndex =
-          _resolveVendorRecordIndex(currentEntries, entryId);
-      if (entryIndex == -1) return null;
+    await runWriteWithVerify(
+      attempt: () => _transactPurchaseOrder(
+        located.poKey,
+        (poData) {
+          final List<dynamic> currentEntries = _poList(poData['order_entries']);
+          final entryIndex =
+              _resolveVendorRecordIndex(currentEntries, entryId);
+          if (entryIndex == -1) return null;
 
-      final Map<String, dynamic> targetEntry = currentEntries[entryIndex] is Map
-          ? Map<String, dynamic>.from(currentEntries[entryIndex] as Map)
-          : <String, dynamic>{};
-      if (!bypassTimeCheck) {
-        final String timeStr = targetEntry['timestamp']?.toString() ?? '';
-        final parsedTime = DateTime.tryParse(timeStr) ?? DateTime.now();
-        if (DateTime.now().difference(parsedTime).inMinutes > 30) return null;
-      }
+          final Map<String, dynamic> targetEntry = currentEntries[entryIndex] is Map
+              ? Map<String, dynamic>.from(currentEntries[entryIndex] as Map)
+              : <String, dynamic>{};
+          if (!bypassTimeCheck) {
+            final String timeStr = targetEntry['timestamp']?.toString() ?? '';
+            final parsedTime = DateTime.tryParse(timeStr) ?? DateTime.now();
+            if (DateTime.now().difference(parsedTime).inMinutes > 30) return null;
+          }
 
-      currentEntries.removeAt(entryIndex);
+          currentEntries.removeAt(entryIndex);
 
-      // Re-sum billed from the surviving entries so the total can never be
-      // corrupted by a stale read; floor at zero.
-      double newTotalCost = 0.0;
-      for (final e in currentEntries) {
-        if (e is Map) newTotalCost += _poNum(e['amount']);
-      }
+          // Re-sum billed from the surviving entries so the total can never be
+          // corrupted by a stale read; floor at zero.
+          double newTotalCost = 0.0;
+          for (final e in currentEntries) {
+            if (e is Map) newTotalCost += _poNum(e['amount']);
+          }
 
-      final double currentPaid = _poNum(poData['paid_amount']);
+          final double currentPaid = _poNum(poData['paid_amount']);
 
-      final updated = Map<String, dynamic>.from(poData);
-      updated['total_cost'] = newTotalCost;
-      updated['total_amount'] = newTotalCost;
-      updated['payment_status'] = _poPaymentStatus(newTotalCost, currentPaid);
-      updated['order_entries'] = currentEntries;
-      return updated;
-    });
+          final updated = Map<String, dynamic>.from(poData);
+          updated['total_cost'] = newTotalCost;
+          updated['total_amount'] = newTotalCost;
+          updated['payment_status'] = _poPaymentStatus(newTotalCost, currentPaid);
+          updated['order_entries'] = currentEntries;
+          return updated;
+        },
+        deadline: deadline,
+      ),
+      verify: () async {
+        // The entry must be ABSENT from the PO's order_entries on a
+        // fresh server read. An unreadable read is unknown, never
+        // success. The displayed PO is reconciled to server truth
+        // whenever it can be read.
+        final serverPo = await _readPoFromServer(located.poKey);
+        if (serverPo == null) return WriteVerifyOutcome.unknown;
+        try {
+          _reconcilePurchaseOrderFromServer(serverPo.key, serverPo.data);
+        } catch (_) {}
+        final rows = _poList(serverPo.data['order_entries']);
+        return _resolveVendorRecordIndex(rows, entryId) == -1
+            ? WriteVerifyOutcome.landed
+            : WriteVerifyOutcome.notLanded;
+      },
+      what: 'order entry',
+    );
   }
 
   /// Update Purchase Order Status (e.g. 'Pending' -> 'Received')
@@ -5205,10 +5554,14 @@ class FirebaseService {
     });
   }
 
+  /// Delete a whole Purchase Order. v2.7.157 (production batch 3):
+  /// server-verified — the pre-read is bounded (5s), the remove is
+  /// bounded (12s), and the node must be gone on a fresh server read
+  /// before success is reported.
   Future<void> deleteVendorPurchaseOrder(String id, {bool bypassTimeCheck = false}) async {
     final poRef = _database.ref('${FirebasePaths.purchaseOrders}/$id');
     if (!bypassTimeCheck) {
-      final snap = await poRef.get();
+      final snap = await poRef.get().timeout(const Duration(seconds: 5));
       if (snap.exists && snap.value != null) {
         final poData = _safeExtractPO(snap.value, poId: id);
         if (poData != null) {
@@ -5221,7 +5574,11 @@ class FirebaseService {
         }
       }
     }
-    await poRef.remove();
+    await runWriteWithVerify(
+      attempt: () => poRef.remove().timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeGoneOnServer(poRef),
+      what: 'purchase order',
+    );
   }
 
   /// Request printing a receipt from the computer printer connected via USB
