@@ -21,8 +21,14 @@ import 'package:ssmart_pos_admin/core/widgets/success_overlay.dart';
 ///      symptom on its own).
 ///   2. Pop at once — never hold the sheet open for the save.
 ///   3. Start the work only AFTER the dismiss animation has finished
-///      (`Route.popped`), so no Firebase write or stream rebuild can
-///      steal frames from it.
+///      (the route's transition animation reaching `dismissed`), so no
+///      Firebase write or stream rebuild can steal frames from it.
+///      NOTE: `Route.popped` does NOT wait for this — it completes
+///      when `didPop` is called, i.e. on the pop frame itself, before
+///      the reverse animation has run. Waiting on it (as v2.7.141
+///      first did) starts the save on the same frame as the pop and
+///      reproduces the exact jank this fix exists to kill; the
+///      transition-animation listener below is what actually waits.
 ///   4. Deliver the result on the UNDERLYING screen, from a context
 ///      captured before the sheet opened — a brief "Saving…" indicator
 ///      only when the save is slow, the saved confirmation when it
@@ -45,10 +51,33 @@ Future<void> dismissSheetPromptly(BuildContext sheetContext) async {
   FocusScope.of(sheetContext).unfocus();
   final route = ModalRoute.of(sheetContext);
   Navigator.of(sheetContext).pop();
-  // `popped` completes when the route is fully removed — after the
-  // reverse animation — not when the pop merely starts. A null route
-  // (already gone) completes at once.
-  await route?.popped;
+  if (route == null) {
+    // No route (already gone): still yield a beat so the save does
+    // not start on the pop frame.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    return;
+  }
+  final animation = route.animation;
+  if (animation.status == AnimationStatus.dismissed) return;
+  // `Route.popped` completes on the pop frame itself, before the
+  // reverse animation runs — it cannot be the wait. Listen for the
+  // transition animation actually reaching dismissed instead, with a
+  // bounded fallback so a vetoed pop can never hang the caller.
+  final done = Completer<void>();
+  void onStatus(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed && !done.isCompleted) {
+      animation.removeStatusListener(onStatus);
+      done.complete();
+    }
+  }
+
+  animation.addStatusListener(onStatus);
+  await done.future.timeout(
+    const Duration(seconds: 2),
+    onTimeout: () {
+      animation.removeStatusListener(onStatus);
+    },
+  );
 }
 
 /// Runs [save] with the result reported on the live [screenContext]:

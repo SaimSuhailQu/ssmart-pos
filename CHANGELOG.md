@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.142] - 2026-12-10
+
+### Fixed
+
+- **Supersedes v2.7.141 — do not install that version; install this one instead.** v2.7.141's tag Android build failed on 4 tests, all in my new sheet-close tests — and the first failure exposed a real bug in the shared helper, not just a test bug: the helper waited on `Route.popped` to know the dismiss had finished, but `popped` completes when `didPop` is called, on the pop frame itself, before the reverse animation has run — so the save still started on the same frame as the pop, reproducing the exact jank the fix exists to kill. `dismissSheetPromptly` now waits on the route's transition animation actually reaching `dismissed` (status listener, 2s bounded fallback), and falls back to a 300ms beat when there is no route. The tests are fixed the same way the code was: the close test now pumps in 50ms steps and asserts the save never starts while the sheet is still up (one frame of removal-timing slack); the error assertions use `textContaining`, because the error snackbar reads "$failedMessage: $e"; and the tests use explicit pumps instead of `pumpAndSettle` after a save, because the 30s "Saving…" snackbar timer trips `pumpAndSettle`'s `!timersPending` assertion and the fake clock races past the 10s error snackbar before it is asserted. Everything else is unchanged from v2.7.141: the khata balance fix, the 24-site close-pattern fix, the sale-linked edit carry, the idempotent retries, and the guarded-balance and refresh tests. The v2.7.141 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.141] - 2026-12-10
 
 ### Fixed

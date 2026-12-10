@@ -10,6 +10,48 @@ import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 /// Confirm dismisses the keyboard, the sheet snaps shut at once, the
 /// save starts only AFTER the dismiss finishes, and the result lands on
 /// the underlying screen — never silently, never on the dead sheet.
+///
+/// Timing notes (the test clock is fake, so pumps are explicit):
+/// - `pumpAndSettle` is NOT used after a save: the "Saving…" snackbar
+///   lives 30s and the error snackbar 10s, and settling would race
+///   the fake clock past them (and trip the `!timersPending`
+///   assertion on the 30s one). Explicit pumps keep the feedback
+///   on screen while it is asserted.
+/// - The error snackbar's text is "$failedMessage: $e", so the
+///   assertions use `textContaining`, not an exact match.
+
+/// Pumps in 50ms steps until the sheet (identified by [sheetKey]) is
+/// gone, and asserts the save never started while the sheet was still
+/// up: the pump index where the save first started must not be
+/// earlier than the pump where the sheet disappeared, allowing one
+/// frame of removal-timing slack (the route leaves the tree on the
+/// same frame its animation finishes). The old, broken helper started
+/// the save on the pop frame itself — five pumps before the sheet was
+/// gone — so this still catches it.
+Future<void> _pumpUntilSheetGone(
+  WidgetTester tester,
+  Key sheetKey,
+  List<String> events,
+) async {
+  int? saveStartedAt;
+  int? sheetGoneAt;
+  for (var i = 0; i < 12; i++) {
+    await tester.pump(const Duration(milliseconds: 50));
+    if (events.isNotEmpty && saveStartedAt == null) saveStartedAt = i;
+    if (!tester.any(find.byKey(sheetKey)) && sheetGoneAt == null) {
+      sheetGoneAt = i;
+    }
+    if (sheetGoneAt != null) break;
+  }
+  expect(sheetGoneAt, isNotNull, reason: 'sheet did not close');
+  if (saveStartedAt != null) {
+    expect(
+      saveStartedAt,
+      greaterThanOrEqualTo(sheetGoneAt! - 1),
+      reason: 'save started while the sheet was still up',
+    );
+  }
+}
 
 void main() {
   group('completeSheetSave', () {
@@ -84,18 +126,14 @@ void main() {
       // One frame: the dismiss has begun (keyboard unfocused at once).
       await tester.pump();
       expect(fieldFocus.hasFocus, isFalse);
-      // The sheet is still animating out and the save has NOT started:
-      // no heavy work steals frames from the close.
-      expect(find.byKey(const Key('confirm')), findsOneWidget);
-      expect(events, isEmpty);
 
-      // Drive the dismiss animation to completion, then let the save run.
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(find.byKey(const Key('confirm')), findsNothing);
+      // The sheet closes over ~250ms; the save must not start while
+      // any of it is still on screen.
+      await _pumpUntilSheetGone(tester, const Key('confirm'), events);
       expect(events, ['save-started']);
 
       saveGate.complete();
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
       expect(events, ['save-started', 'save-done']);
       // Success lands on the underlying screen, not the dead sheet.
       expect(find.text('Entry saved'), findsOneWidget);
@@ -153,17 +191,19 @@ void main() {
       await tester.tap(find.byKey(const Key('open-sheet')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('confirm')));
-      await tester.pumpAndSettle();
+      await _pumpUntilSheetGone(tester, const Key('confirm'), <String>[]);
+      // Let the failed save surface (the error snackbar animates in).
+      await tester.pump(const Duration(milliseconds: 500));
 
       // The sheet is gone; the error is on the underlying screen with
       // a Retry action (the old code showed nothing at all).
       expect(find.byKey(const Key('confirm')), findsNothing);
-      expect(find.text('Entry failed'), findsOneWidget);
+      expect(find.textContaining('Entry failed'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
       expect(attempts, 1);
 
       await tester.tap(find.text('Retry'));
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
       expect(attempts, 2);
       expect(find.text('Entry saved'), findsOneWidget);
     });
@@ -213,10 +253,11 @@ void main() {
       await tester.tap(find.byKey(const Key('open-sheet')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('confirm')));
-      // Dismiss (~300ms) + timeout (100ms) + feedback.
-      await tester.pumpAndSettle(const Duration(seconds: 2));
+      await _pumpUntilSheetGone(tester, const Key('confirm'), <String>[]);
+      // Dismiss (~250ms) is done; the 100ms timeout fires next.
+      await tester.pump(const Duration(milliseconds: 500));
       expect(find.byKey(const Key('confirm')), findsNothing);
-      expect(find.text('Entry failed'), findsOneWidget);
+      expect(find.textContaining('Entry failed'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
     });
 
@@ -267,14 +308,14 @@ void main() {
       await tester.tap(find.byKey(const Key('open-sheet')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('confirm')));
-      // Dismiss, then 700ms of a still-running save: the Saving…
-      // snackbar must be up (it appears after 600ms of slowness).
-      await tester.pump(const Duration(milliseconds: 300));
+      await _pumpUntilSheetGone(tester, const Key('confirm'), <String>[]);
+      // 700ms of a still-running save: the Saving… snackbar must be
+      // up (it appears after 600ms of slowness).
       await tester.pump(const Duration(milliseconds: 700));
       expect(find.text('Saving entry…'), findsOneWidget);
 
       saveGate.complete();
-      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Entry saved'), findsOneWidget);
     });
   });
