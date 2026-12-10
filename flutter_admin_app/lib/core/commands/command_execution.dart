@@ -286,6 +286,10 @@ Future<bool> executeParsedCommand({
         description: p.entityName ?? rawText.trim(),
         category: 'Quick entry',
         paymentMethod: effectiveMethod(expenseMethod),
+        // v2.7.154: the parsed command's clientTxId is minted once per
+        // entry (v2.7.122), so a Confirm retried after a flaky save
+        // reuses the same expense id and can never record it twice.
+        expenseId: p.clientTxId,
       );
       break;
     case CommandAction.unknown:

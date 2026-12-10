@@ -12,6 +12,7 @@ import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_utils.dart' as vendor_utils;
 import 'package:ssmart_pos_admin/core/utils/vendor_write_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/write_guard.dart';
+import 'package:ssmart_pos_admin/core/utils/write_verify.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/sales_ts_range.dart';
 import 'package:ssmart_pos_admin/core/utils/incremental_collection.dart';
@@ -635,6 +636,66 @@ class FirebaseService {
           online: true,
           present: snap.exists && snap.value != null,
         );
+      } catch (_) {
+        // Stalled read: one retry, then unknown.
+      }
+    }
+    return WriteVerifyOutcome.unknown;
+  }
+
+  /// Verify a DELETE landed: the node must be GONE on a fresh server
+  /// read. Mirror of [_verifyNodeOnServer] with the sense inverted —
+  /// a read that still finds the node is notLanded, a read that cannot
+  /// complete (or an offline phone) is unknown, never success.
+  Future<WriteVerifyOutcome> _verifyNodeGoneOnServer(
+    DatabaseReference ref,
+  ) async {
+    if (!await _isConnectedNow()) return WriteVerifyOutcome.unknown;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (!await _isConnectedNow()) {
+          return WriteVerifyOutcome.unknown;
+        }
+      }
+      try {
+        final snap = await ref.get().timeout(const Duration(seconds: 2));
+        if (!snap.exists || snap.value == null) {
+          return WriteVerifyOutcome.landed;
+        }
+        return WriteVerifyOutcome.notLanded;
+      } catch (_) {
+        // Stalled read: one retry, then unknown.
+      }
+    }
+    return WriteVerifyOutcome.unknown;
+  }
+
+  /// Verify an EDIT landed: a fresh server read of the node must hold
+  /// what was written, decided by [matches] (a pure row-match check —
+  /// see write_verify.dart). Existence alone would prove nothing here:
+  /// the pre-edit row would satisfy it too. A read that cannot complete
+  /// (or an offline phone) is unknown, never success.
+  Future<WriteVerifyOutcome> _verifyNodeMatches(
+    DatabaseReference ref,
+    bool Function(dynamic value) matches,
+  ) async {
+    if (!await _isConnectedNow()) return WriteVerifyOutcome.unknown;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (!await _isConnectedNow()) {
+          return WriteVerifyOutcome.unknown;
+        }
+      }
+      try {
+        final snap = await ref.get().timeout(const Duration(seconds: 2));
+        if (!snap.exists || snap.value == null) {
+          return WriteVerifyOutcome.notLanded;
+        }
+        return matches(snap.value)
+            ? WriteVerifyOutcome.landed
+            : WriteVerifyOutcome.notLanded;
       } catch (_) {
         // Stalled read: one retry, then unknown.
       }
@@ -2291,6 +2352,12 @@ class FirebaseService {
   /// meaningful for owner draws. Throws when the write is refused
   /// (e.g. the database rules for the new node have not been
   /// deployed yet) — the caller surfaces it.
+  /// v2.7.154: the write is server-verified before success is reported
+  /// (the MQ lesson — a `set()` resolving is not proof the server has
+  /// it). [movementId] is the idempotency key, minted once per dialog by
+  /// the caller: a retry after a stalled write reuses it, so it can
+  /// never record the movement twice. Null keeps the old push-key
+  /// behaviour for legacy callers.
   Future<void> addCashMovement({
     required DateTime day,
     required CashMovementKind kind,
@@ -2301,9 +2368,13 @@ class FirebaseService {
     // 'saved'), recorded at entry time. Display only — the pool
     // booking is unchanged — so null for legacy callers.
     String? cashSource,
+    String? movementId,
   }) async {
     final at = DateTime(day.year, day.month, day.day, 12);
-    await _database.ref(FirebasePaths.cashMovements).push().set({
+    final ref = movementId != null
+        ? _database.ref('${FirebasePaths.cashMovements}/$movementId')
+        : _database.ref(FirebasePaths.cashMovements).push();
+    final payload = {
       'kind': kind.name,
       'source_pool': sourcePool,
       'amount': amount,
@@ -2311,7 +2382,13 @@ class FirebaseService {
       'timestamp': at.toIso8601String(),
       'logged_by': 'Mobile Admin',
       if (cashSource != null) 'cash_source': cashSource,
-    });
+    };
+    await runWriteWithVerify(
+      attempt: () =>
+          ref.set(payload).timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeOnServer(ref),
+      what: 'cash movement',
+    );
   }
 
   /// One-shot snapshot of the business collections for a full-data
@@ -3486,6 +3563,13 @@ class FirebaseService {
   }
 
   /// Save or update a dedicated Daily Closing record
+  /// v2.7.154: the write is server-verified before success is reported
+  /// (the MQ lesson — a `set()` resolving is not proof the server has
+  /// it). [id] is the idempotency key, minted once per dialog by the
+  /// caller for a new closing: a retry after a stalled write reuses it,
+  /// so it can never record the closing twice. The backup announcement
+  /// fires only after the verify passes — a closing the server does not
+  /// hold is not a day's work worth snapshotting.
   Future<DailyClosingModel> saveDailyClosing({
     String? id,
     required DateTime date,
@@ -3510,7 +3594,16 @@ class FirebaseService {
       timestamp: timestamp,
     );
 
-    await _database.ref('${FirebasePaths.dailyClosings}/$closingId').set(model.toJson());
+    final ref = _database.ref('${FirebasePaths.dailyClosings}/$closingId');
+    await runWriteWithVerify(
+      attempt: () =>
+          ref.set(model.toJson()).timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeMatches(
+        ref,
+        (value) => closingRowMatches(value, total: total),
+      ),
+      what: 'daily closing',
+    );
     // The closing is saved: announce it to the debounced auto-backup
     // scheduler (Phase 4). Never throws into the closing flow, and
     // the scheduler runs the backup fire-and-forget, so saving can
@@ -3530,18 +3623,35 @@ class FirebaseService {
   /// existing `daily_closings` node, so no new rules allowance is
   /// needed. The dashboard inputs stream re-emits with the new
   /// field, and the brain compares it against the app's pile.
+  /// v2.7.154: server-verified before success is reported — the field
+  /// is re-read and must hold the count just written. The same closing
+  /// id and the same value on a retry make it idempotent by nature.
   Future<void> saveCountedPile({
     required String closingId,
     required double amount,
   }) async {
-    await _database
-        .ref('${FirebasePaths.dailyClosings}/$closingId/counted_pile')
-        .set(amount);
+    final ref = _database
+        .ref('${FirebasePaths.dailyClosings}/$closingId/counted_pile');
+    await runWriteWithVerify(
+      attempt: () => ref.set(amount).timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeMatches(
+        ref,
+        (value) => countedPileMatches(value, amount),
+      ),
+      what: 'counted pile',
+    );
   }
 
-  /// Delete a Daily Closing record from Firebase Realtime Database
+  /// Delete a Daily Closing record from Firebase Realtime Database.
+  /// v2.7.154: server-verified — the node must be gone on a fresh
+  /// server read before success is reported.
   Future<void> deleteDailyClosing(String closingId) async {
-    await _database.ref('${FirebasePaths.dailyClosings}/$closingId').remove();
+    final ref = _database.ref('${FirebasePaths.dailyClosings}/$closingId');
+    await runWriteWithVerify(
+      attempt: () => ref.remove().timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeGoneOnServer(ref),
+      what: 'daily closing',
+    );
   }
 
   /// Manually log a Daily Closing Sale transaction
@@ -4044,6 +4154,13 @@ class FirebaseService {
   /// first attempt that landed but never confirmed cannot double-add
   /// the expense (`set` at a fixed key is a re-write, not a new row).
   /// Null = legacy callers: a fresh id is minted, as before.
+  /// v2.7.154: the write is server-verified before success is reported
+  /// (the MQ lesson — a `set()` resolving is not proof the server has
+  /// it). [expenseId] is the idempotency key, minted once per attempt
+  /// by the caller (the expenses dialog mints it once per Confirm; the
+  /// brain passes the parsed command's clientTxId, minted once per
+  /// entry): a retry after a stalled write reuses it, so it can never
+  /// record the expense twice.
   Future<void> addExpense({
     required double amount,
     required String description,
@@ -4055,26 +4172,41 @@ class FirebaseService {
     final String expId =
         expenseId ?? DateTime.now().millisecondsSinceEpoch.toString();
     final expenseRef = _database.ref('${FirebasePaths.expenses}/$expId');
-    await expenseRef.set({
-      'id': int.tryParse(expId) ?? expId,
-      'amount': amount,
-      'description': description,
-      'category': category,
-      'logged_by': loggedBy,
-      'timestamp': DateTime.now().toIso8601String(),
-      'payment_method': paymentMethod,
-    });
+    await runWriteWithVerify(
+      attempt: () => expenseRef.set({
+        'id': int.tryParse(expId) ?? expId,
+        'amount': amount,
+        'description': description,
+        'category': category,
+        'logged_by': loggedBy,
+        'timestamp': DateTime.now().toIso8601String(),
+        'payment_method': paymentMethod,
+      }).timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeOnServer(expenseRef),
+      what: 'expense',
+    );
   }
 
+  /// v2.7.154: server-verified — the row must be gone on a fresh
+  /// server read before success is reported.
   Future<void> deleteExpense(String id) async {
-    await _database.ref('${FirebasePaths.expenses}/$id').remove();
+    final ref = _database.ref('${FirebasePaths.expenses}/$id');
+    await runWriteWithVerify(
+      attempt: () => ref.remove().timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeGoneOnServer(ref),
+      what: 'expense',
+    );
   }
 
   /// Edit an expense in place: amount, description, category and
   /// payment method. The id, timestamp and logged-by stay untouched, so
   /// an edit never rewrites the expense's history. [paymentMethod] is
   /// only written when passed, so older callers leave legacy rows
-  /// method-less (read as 'Cash').
+  /// method-less (read as 'Cash'). v2.7.154: server-verified — the row
+  /// must hold the new fields on a fresh server read before success is
+  /// reported (existence alone would prove nothing: the pre-edit row
+  /// would satisfy it too). An edit writes the same row, so its retry
+  /// is safe.
   Future<void> updateExpense({
     required String id,
     required double amount,
@@ -4088,7 +4220,21 @@ class FirebaseService {
       'category': category,
     };
     if (paymentMethod != null) update['payment_method'] = paymentMethod;
-    await _database.ref('${FirebasePaths.expenses}/$id').update(update);
+    final ref = _database.ref('${FirebasePaths.expenses}/$id');
+    await runWriteWithVerify(
+      attempt: () => ref.update(update).timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeMatches(
+        ref,
+        (value) => expenseRowMatches(
+          value,
+          amount: amount,
+          description: description,
+          category: category,
+          paymentMethod: paymentMethod,
+        ),
+      ),
+      what: 'expense',
+    );
   }
 
   /// Vendor CRUD

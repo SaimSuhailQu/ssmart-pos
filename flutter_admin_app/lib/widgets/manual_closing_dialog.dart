@@ -78,6 +78,13 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
   late final TextEditingController _notesController;
   bool _isLoading = false;
 
+  /// v2.7.154: the closing id for a NEW closing, minted once on the
+  /// first save tap and reused by every later tap in this dialog. An
+  /// edit reuses widget.closingId. Without this, each save attempt
+  /// minted a fresh time-based id, so a retry after a stalled write
+  /// would record the closing twice under two ids.
+  String? _closingIdForSave;
+
   /// Warnings for the picked date, loaded from the live streams when
   /// the caller passed no [ClosingAnomalyInputs]. Empty until the
   /// load lands (or fails — warnings are advisory and fail open).
@@ -456,8 +463,10 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
 
     try {
       final firebaseService = context.read<FirebaseService>();
+      _closingIdForSave ??= widget.closingId ??
+          DateTime.now().millisecondsSinceEpoch.toString();
       await firebaseService.saveDailyClosing(
-        id: widget.closingId,
+        id: _closingIdForSave,
         date: _selectedDate,
         total: total,
         cashAmount: cash,

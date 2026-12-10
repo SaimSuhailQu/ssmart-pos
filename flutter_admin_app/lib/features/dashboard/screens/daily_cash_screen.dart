@@ -1212,6 +1212,12 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
     // the drawer — deposits and cash owner draws. A withdrawal brings
     // cash IN and an online draw touches no cash, so neither asks.
     var cashSource = CashSource.today;
+    // v2.7.154: the movement id, minted once per sheet on the first
+    // save tap and reused by every later tap. This method's frame lives
+    // until the sheet closes, so the id survives any rebuild (keyboard
+    // open/close, cash-source picks) — a retry after a stalled write
+    // reuses it and can never record the movement twice.
+    String? movementId;
     bool asksCashSource() =>
         kind == CashMovementKind.deposit ||
         (kind == CashMovementKind.ownerDraw && sourcePool == 'cash');
@@ -1411,6 +1417,9 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                         ),
                       );
                       if (confirmed != true) return;
+                      movementId ??= DateTime.now()
+                          .millisecondsSinceEpoch
+                          .toString();
                       try {
                         await context
                             .read<FirebaseService>()
@@ -1425,6 +1434,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                               cashSource: asksCashSource()
                                   ? cashSource.name
                                   : null,
+                              movementId: movementId,
                             );
                         if (ctx.mounted) Navigator.pop(ctx, true);
                       } catch (e) {

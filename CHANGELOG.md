@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.154] - 2026-12-11
+
+### Fixed
+
+- **Production-readiness program, batch 2 (user: "Make the app fast remove hanging and make it production ready") — expenses, cash movements and daily closings are now verified on the server before success is shown, the same guarantee sales got in v2.7.153 and khata in v2.7.151.** `addExpense` / `updateExpense` / `deleteExpense`, `addCashMovement`, `saveDailyClosing` / `deleteDailyClosing` / `saveCountedPile` all run through the shared `runWriteWithVerify` guard (bounded 12s attempt + fresh server read, inside the 25s UI bound): an add verifies the node exists, an edit verifies the row holds the new fields (existence alone would prove nothing — the pre-edit row would satisfy it too), a delete verifies the node is gone, the counted pile verifies the field holds the count. Landed reports success, not landed throws a plain failure with a safe retry, unreadable throws `WriteUnconfirmedException` in plain words instead of claiming success. Idempotency: the expenses dialog already minted one id per Confirm (v2.7.141) and the brain now passes the parsed command's `clientTxId` (minted once per entry, v2.7.122) as the expense id, so a retried brain expense can never record twice; the cash-movement sheet mints one movement id per sheet (method-frame variable, survives rebuilds) instead of a fresh push key per tap; the manual closing dialog mints one closing id per dialog for a new closing instead of a fresh time-based id per save tap (an edit reuses its id). The closing backup announcement now fires only after the verify passes. The vendor payment edit/delete paths are untouched (closed chapter). No dashboard redesign; the TOTAL SALE hero, the 4 PERFORMANCE tiles and the histogram widget are untouched. No money moved. Firebase rules NOT deployed. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. Tests: new `write_verify_batch2_test.dart` (expense/closing/pile row-match predicates, incl. integer-vs-double amounts and the method-not-touched case).**
+
 ## [2.7.153] - 2026-12-11
 
 ### Fixed
