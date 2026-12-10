@@ -15,7 +15,7 @@ void main() {
         'total_cost': 11640.0,
         'total_amount': 11640.0,
         'paid_amount': 6640.0,
-        'payment_status': 'partial',
+        'payment_status': 'Partially Paid',
         'notes': '',
         'order_entries': [
           {'id': 1, 'amount': 11640.0},
@@ -38,7 +38,7 @@ void main() {
       );
       expect(after['total_cost'], 16620.0);
       expect(after['total_amount'], 16620.0);
-      expect(after['payment_status'], 'partial');
+      expect(after['payment_status'], 'Partially Paid');
       expect((after['order_entries'] as List).length, 2);
       expect((after['order_entries'] as List).last['id'], 42);
       expect((after['order_entries'] as List).last['amount'], 4980.0);
@@ -100,7 +100,7 @@ void main() {
         stampIso: '2026-12-10T21:19:55.000',
       );
       expect(after['paid_amount'], 9640.0);
-      expect(after['payment_status'], 'partial');
+      expect(after['payment_status'], 'Partially Paid');
       expect((after['payments'] as List).length, 2);
       expect((after['payments'] as List).last['id'], 43);
       expect((after['payments'] as List).last['payment_method'], 'Cash');

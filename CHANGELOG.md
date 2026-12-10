@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.148] - 2026-12-10
+
+### Fixed
+
+- **Supersedes v2.7.147 — do not install that version; install this one instead.** v2.7.147's tag Android build failed on 2 tests (1,267 passed), both in my new `vendor_write_guard_test.dart` — and both were test bugs, not app bugs: my "adds the bill once" and "adds the payment once" tests expected the recomputed status to be `'partial'`, but `poPaymentStatus` returns `'Partially Paid'` (as the existing `vendor_utils_test` already proves). The expectations now say `'Partially Paid'`; the app code is unchanged from v2.7.147 (same bounded vendor write path, same server verify + reconcile, same targeted `id` query). The v2.7.147 tag iOS run also failed, but on infrastructure, not code — the macOS arm64 job was never acquired by a runner ("capacity constraints"); the v2.7.148 tag run re-exercises iOS on the same code. The v2.7.147 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.147] - 2026-12-10
 
 ### Fixed
