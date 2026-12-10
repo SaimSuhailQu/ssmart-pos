@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.139",
+      "version": "2.7.140",
       "versionDate": "2026-12-10",
-      "versionDescription": "SSmart POS v2.7.139 — Step 13 of the deep AI: duplicate guard — the brain spots a sale or payment that looks like a duplicate before it saves and warns on the understood-entry card, with the existing record named; Confirm still saves it anyway. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.139/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.140 — Step 13 of the deep AI: duplicate guard — the brain spots a sale or payment that looks like a duplicate before it saves and warns on the understood-entry card, with the existing record named; Confirm still saves it anyway. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.140/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.140 Released!",
+      "identifier": "release-v2.7.140",
+      "caption": "SSmart POS v2.7.140 Update — Step 13 of the deep AI: duplicate guard. The brain spots a sale or payment that looks like a duplicate before it saves and warns on the understood-entry card, with the existing record named — Confirm still saves it anyway, Cancel throws it away. It never blocks a genuine repeat. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-10",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.139 Released!",
       "identifier": "release-v2.7.139",

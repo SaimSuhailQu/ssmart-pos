@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.140] - 2026-12-10
+
+### Fixed
+
+- **Supersedes v2.7.139 — do not install that version; install this one instead.** v2.7.139's tag Android build failed on 1 test: my new Ask-sheet duplicate-warning test tapped Confirm while it sat below the fold of the 800x600 test viewport — the warning row makes the card taller, and the tap missed (Offset 603 outside the 600-high root). The test now scrolls Confirm into view first, as a shopkeeper would on a small phone (the sheet scrolls). App code unchanged from v2.7.139: duplicate guard, step 13 of the deep-AI program. The v2.7.139 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.139] - 2026-12-10
 
 ### Added

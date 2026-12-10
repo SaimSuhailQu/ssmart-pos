@@ -315,6 +315,10 @@ void main() {
       );
 
       // Pick Cash → Confirm enables and writes — the warning never blocks.
+      // The warning row makes the card taller, so Confirm sits below
+      // the fold of the 800x600 test viewport — scroll it into view
+      // first, as a shopkeeper would on a small phone (the sheet
+      // scrolls). The app code is unchanged.
       await tester.tap(find.text('Cash'));
       await tester.pumpAndSettle();
       expect(
@@ -323,6 +327,10 @@ void main() {
             .onPressed,
         isNotNull,
       );
+      await tester.ensureVisible(
+        find.widgetWithText(FilledButton, 'Confirm'),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Confirm'));
       await tester.pumpAndSettle();
       expect(confirmed, isNotNull);
