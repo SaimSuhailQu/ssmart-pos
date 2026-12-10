@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.151] - 2026-12-10
+
+### Fixed
+
+- **Supersedes v2.7.150 — do not install that version; install this one instead.** v2.7.150's tag Android build failed on 1 test (1,283 passed): my new snackbar-queue widget test asserted the stale "Please choose Cash or Online" error was gone 50ms after the sheet closed — but `clearSnackBars()` removes a snackbar with its 250ms exit animation, and the text stays in the tree while animating out, so the finder still saw it. The test now pumps 300ms past the dismiss before asserting (still under the 600ms "Saving…" timer). App code unchanged from v2.7.150 — the `clearSnackBars()` + controller-close fix itself was correct and the other 1,283 tests passed. The v2.7.150 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.150] - 2026-12-10
 
 ### Fixed

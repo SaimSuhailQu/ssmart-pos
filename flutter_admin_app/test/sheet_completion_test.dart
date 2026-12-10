@@ -393,9 +393,12 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('confirm')));
       await _pumpUntilSheetGone(tester, const Key('confirm'), <String>[]);
-      // One frame past the dismiss: the save attempt has started and
-      // cleared stale snackbars before its own indicator appears.
-      await tester.pump(const Duration(milliseconds: 50));
+      // 300ms past the dismiss: the save attempt has started and
+      // cleared the stale snackbar, and its 250ms exit animation has
+      // finished — the text stays in the tree while animating out, so
+      // a shorter pump still finds it. Still under the 600ms Saving…
+      // timer, so the indicator has not appeared yet.
+      await tester.pump(const Duration(milliseconds: 300));
       // The stale error must be gone before the save even shows its
       // own indicator: the attempt starts clean.
       expect(

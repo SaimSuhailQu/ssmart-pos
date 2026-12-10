@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.150",
+      "version": "2.7.151",
       "versionDate": "2026-12-10",
-      "versionDescription": "SSmart POS v2.7.150 — fix-forward of v2.7.149 (do not install v2.7.149). v2.7.149 failed to compile: awaited ScaffoldFeatureController.close(), which returns void, not a Future. App code otherwise unchanged from v2.7.149. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.150/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.151 — fix-forward of v2.7.150 (do not install v2.7.150). v2.7.150 failed on 1 test, a timing bug in my new snackbar-queue test: it asserted 50ms after the dismiss, but a cleared snackbar takes 250ms to animate out. Test-only fix; app code unchanged. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.151/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.151 Released!",
+      "identifier": "release-v2.7.151",
+      "caption": "SSmart POS v2.7.151 Update — fix-forward of v2.7.150 (do not install v2.7.150). v2.7.150 failed on 1 test, a timing bug in my new snackbar-queue test: it asserted 50ms after the dismiss, but a cleared snackbar takes 250ms to animate out. Test-only fix; app code unchanged from v2.7.150 — khata saves are verified on the server before success is shown, the Saving indicator dismisses at once, the receipt shows the true new balance, and list and detail agree. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-10",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.150 Released!",
       "identifier": "release-v2.7.150",
