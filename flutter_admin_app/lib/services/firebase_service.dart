@@ -9,6 +9,7 @@ import 'package:ssmart_pos_admin/core/utils/khata_stream_builders.dart';
 import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_utils.dart' as vendor_utils;
+import 'package:ssmart_pos_admin/core/utils/vendor_write_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/sales_ts_range.dart';
 import 'package:ssmart_pos_admin/core/utils/incremental_collection.dart';
@@ -4100,22 +4101,102 @@ class FirebaseService {
   String _poPaymentStatus(double totalCost, double paidAmount) =>
       vendor_utils.poPaymentStatus(totalCost, paidAmount);
 
+  /// Whole-call budget for one vendor add-bill / record-payment write
+  /// (resolve + transaction), 2026-12-10, v2.7.147. The verify re-read
+  /// after a stall gets its own 4s, so a call settles within 20s — inside
+  /// the 25s UI bound of `runSaveWithFeedback` — instead of hanging
+  /// past it and reporting a landed write as failed.
+  static const Duration _vendorWriteDeadline = Duration(seconds: 16);
+
+  /// One bounded server read. With [deadline] null (legacy callers) the
+  /// read is unbounded, exactly as before. With a deadline, the step is
+  /// capped at 5s so one slow read cannot eat the whole write budget —
+  /// the transaction still needs its share.
+  Future<DataSnapshot> _boundedGet(
+    DatabaseReference ref,
+    DateTime? deadline,
+  ) {
+    final future = ref.get();
+    if (deadline == null) return future;
+    final left = deadline.difference(DateTime.now());
+    if (left <= Duration.zero) {
+      throw TimeoutException('Timed out waiting for the vendor record', left);
+    }
+    final step = left < const Duration(seconds: 5)
+        ? left
+        : const Duration(seconds: 5);
+    return future.timeout(step);
+  }
+
+  /// Targeted server-side lookup of a PO's child key by its `id` field.
+  /// Tries the int form first, then the string form — RTDB `equalTo`
+  /// is type-sensitive and the stored `id` is an int on desktop-pushed
+  /// POs and a string on some mobile-merged ones. Returns null when
+  /// nothing matches (the caller falls back to the direct ref, which
+  /// surfaces a clear not-found error) — never a guess, and never a
+  /// full-collection download. A failed or slow query degrades to
+  /// "not found" the same way.
+  Future<String?> _queryPoKeyById(String poId, DateTime deadline) async {
+    final base = _database.ref(FirebasePaths.purchaseOrders);
+    for (final value in poIdQueryValues(poId)) {
+      final left = deadline.difference(DateTime.now());
+      if (left <= Duration.zero) return null;
+      final step = left < const Duration(seconds: 5)
+          ? left
+          : const Duration(seconds: 5);
+      try {
+        final snap = await base
+            .orderByChild('id')
+            .equalTo(value)
+            .limitToFirst(1)
+            .get()
+            .timeout(step);
+        final key = poKeyFromIdQueryResult(snap.value, poId);
+        if (key != null) return key;
+      } catch (_) {
+        continue;
+      }
+    }
+    return null;
+  }
+
   /// Resolve the real Firebase node for a PO. The UI addresses nodes by
   /// child KEY (`po.key`), the ledger flow by the `id` field (`po.id`),
   /// and the two can differ (desktop pushes keyed by its SQLite id;
   /// mobile merges can leave key and `id` field out of line). So: the
   /// direct child (key addressing) wins when it holds a PO map; otherwise
-  /// the collection is scanned for a key or `id`-field match and the ref
-  /// is built from the matched ENTRY KEY — never from the `id` field,
-  /// which addresses the wrong node whenever key != id. No vendor
+  /// the ref is built from the matched ENTRY KEY — never from the `id`
+  /// field, which addresses the wrong node whenever key != id. No vendor
   /// fallback: writing to a PO matched only by vendor could hit a
   /// different PO of the same vendor. Unresolvable here means the
   /// caller's direct ref, which surfaces a clear not-found error
   /// instead of silently touching the wrong node.
-  Future<DatabaseReference> _resolvePoRef(String poId, {int? vendorId}) async {
+  ///
+  /// [deadline] bounds the reads for the vendor add-bill /
+  /// record-payment path (2026-12-10, v2.7.147): with a deadline the
+  /// key-miss fallback is a targeted server-side `id` query, never the
+  /// old full-collection download — that download (33 POs with full
+  /// history, on a slow connection, on EVERY key-miss write) is what
+  /// stalled the Shani/Falak/Laal writes past the 25s UI bound. No
+  /// `.indexOn` rule for `id` exists yet, so the server scans, but the
+  /// client only receives the matching node. Without a deadline (the
+  /// vendor edit/delete locate path — closed chapter) the original
+  /// unbounded full-collection scan runs, exactly as before.
+  Future<DatabaseReference> _resolvePoRef(
+    String poId, {
+    int? vendorId,
+    DateTime? deadline,
+  }) async {
     final poRef = _database.ref('${FirebasePaths.purchaseOrders}/$poId');
-    final snapshot = await poRef.get();
+    final snapshot = await _boundedGet(poRef, deadline);
     if (snapshot.exists && snapshot.value != null && snapshot.value is Map) {
+      return poRef;
+    }
+    if (deadline != null) {
+      final key = await _queryPoKeyById(poId, deadline);
+      if (key != null) {
+        return _database.ref('${FirebasePaths.purchaseOrders}/$key');
+      }
       return poRef;
     }
     final allSnap = await _database.ref(FirebasePaths.purchaseOrders).get();
@@ -4225,22 +4306,109 @@ class FirebaseService {
     String poId,
     Map<String, dynamic>? Function(Map<String, dynamic> poData) mutate, {
     int? vendorId,
+    DateTime? deadline,
   }) async {
-    final targetRef = await _resolvePoRef(poId, vendorId: vendorId);
-    final result = await targetRef.runTransaction((Object? current) {
-      // Only transact on a well-formed PO map node; anything else aborts
-      // rather than risk reshaping the node.
-      if (current == null || current is! Map) return Transaction.abort();
-      final poData = _safeExtractPO(current, poId: poId);
-      if (poData == null) return Transaction.abort();
-      final mutated = mutate(Map<String, dynamic>.from(poData));
-      if (mutated == null) return Transaction.abort();
-      return Transaction.success(mutated);
-    });
-    if (!result.committed) {
-      throw Exception(
-        'Purchase Order #$poId could not be updated (it changed during the write). Please retry.',
-      );
+    final targetRef =
+        await _resolvePoRef(poId, vendorId: vendorId, deadline: deadline);
+    Object? lastError;
+    for (var attempt = 1; ; attempt++) {
+      try {
+        var tx = targetRef.runTransaction((Object? current) {
+          // Only transact on a well-formed PO map node; anything else aborts
+          // rather than risk reshaping the node.
+          if (current == null || current is! Map) return Transaction.abort();
+          final poData = _safeExtractPO(current, poId: poId);
+          if (poData == null) return Transaction.abort();
+          final mutated = mutate(Map<String, dynamic>.from(poData));
+          if (mutated == null) return Transaction.abort();
+          return Transaction.success(mutated);
+        });
+        if (deadline != null) {
+          final left = deadline.difference(DateTime.now());
+          if (left <= Duration.zero) {
+            throw TimeoutException('Vendor write timed out', left);
+          }
+          tx = tx.timeout(left);
+        }
+        final result = await tx;
+        if (!result.committed) {
+          throw Exception(
+            'Purchase Order #$poId could not be updated (it changed during the write). Please retry.',
+          );
+        }
+        return;
+      } catch (e) {
+        lastError = e;
+        // A timeout means the server may still be applying this
+        // transaction: never stack a second transaction on top of one
+        // that may land. The caller's verify decides the truth.
+        if (e is TimeoutException) break;
+        // Legacy callers (no deadline): single attempt, exactly as before.
+        if (deadline == null) break;
+        // Bounded retry budget: at most 2 attempts, and only when the
+        // deadline still allows a meaningful one — a fast failure
+        // (e.g. aborted on a concurrent change) is worth one retry.
+        if (attempt >= 2) break;
+        if (deadline.difference(DateTime.now()) <
+            const Duration(seconds: 2)) {
+          break;
+        }
+      }
+    }
+    throw lastError!;
+  }
+
+  /// Fresh server read of one PO after a stalled write, for the
+  /// landed-or-not verify. One shared deadline covers the resolve AND
+  /// the read, so the verify can never eat past its 4s budget (the
+  /// whole call still settles inside the 25s UI bound). Returns null
+  /// when the PO cannot be read at all — the write's outcome stays
+  /// unknown — and never throws.
+  Future<({String key, Map<String, dynamic> data})?> _readPoFromServer(
+    String poId, {
+    Duration timeout = const Duration(seconds: 4),
+  }) async {
+    try {
+      final deadline = DateTime.now().add(timeout);
+      final ref = await _resolvePoRef(poId, deadline: deadline);
+      final left = deadline.difference(DateTime.now());
+      if (left <= Duration.zero) return null;
+      final snap = await ref.get().timeout(left);
+      if (!snap.exists || snap.value == null) return null;
+      final data = _safeExtractPO(snap.value, poId: poId);
+      if (data == null) return null;
+      return (key: ref.key ?? poId, data: data);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Push a server-read PO into the displayed list state, so the card
+  /// and the header totals show server truth after a stall — not a
+  /// pending local write the server lacks (2026-12-10: the Laal card
+  /// showed a Rs. 500 payment the server did not have). Best-effort:
+  /// never throws into the write flow (the stream converges on the
+  /// next child event anyway).
+  void _reconcilePurchaseOrderFromServer(
+    String key,
+    Map<String, dynamic> data,
+  ) {
+    try {
+      final cached = _cachedPurchaseOrders;
+      if (cached != null) {
+        final model = PurchaseOrderModel.fromJson(key, data);
+        final idx = cached.indexWhere(
+          (p) => p.key == key || p.id.toString() == data['id']?.toString(),
+        );
+        if (idx != -1) {
+          cached[idx] = model;
+        } else {
+          cached.add(model);
+        }
+      }
+      _purchaseOrdersCollectionInstance?.applyServerValue(key, data);
+    } catch (_) {
+      // Best-effort only.
     }
   }
 
@@ -4269,44 +4437,31 @@ class FirebaseService {
         ? nowIso
         : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
             .toIso8601String();
-    final String noteText =
-        notes?.isNotEmpty == true ? notes! : 'Purchase order delivery / bill';
 
-    await _transactPurchaseOrder(poId, (poData) {
-      final double totalCost =
-          _poNum(poData['total_cost'] ?? poData['total_amount']);
-      final double currentPaid = _poNum(poData['paid_amount']);
-
-      final List<dynamic> currentEntries = _poList(poData['order_entries']);
-      // Retry guard: an entry with this id is already recorded, so
-      // neither the entry nor its amount is added twice.
-      final alreadyRecorded = currentEntries.any((e) =>
-          e is Map && (e['id']?.toString() == id.toString()));
-      final double newTotalCost =
-          alreadyRecorded ? totalCost : totalCost + amount;
-      if (!alreadyRecorded) {
-        currentEntries.add({
-          'id': id,
-          'po_id': int.tryParse(poId) ?? poId,
-          'vendor_id': poData['vendor_id'] ?? (int.tryParse(poId) ?? 0),
-          'amount': amount,
-          'notes': noteText,
-          if (billUrl != null && billUrl.isNotEmpty) 'bill_url': billUrl,
-          'timestamp': stampIso,
-        });
-      }
-
-      final String prevNotes = poData['notes']?.toString() ?? '';
-      final updated = Map<String, dynamic>.from(poData);
-      updated['total_cost'] = newTotalCost;
-      updated['total_amount'] = newTotalCost;
-      updated['payment_status'] = _poPaymentStatus(newTotalCost, currentPaid);
-      updated['order_entries'] = currentEntries;
-      updated['notes'] = !alreadyRecorded && notes?.isNotEmpty == true
-          ? (prevNotes.isNotEmpty ? '$prevNotes | $noteText' : noteText)
-          : prevNotes;
-      return updated;
-    });
+    // Bounded end to end (16s) and verified against the server when it
+    // stalls: a landed-but-unconfirmed bill reports saved instead of
+    // failed, and the displayed PO is reconciled to server truth either
+    // way. The whole call settles inside the 25s UI bound.
+    final deadline = DateTime.now().add(_vendorWriteDeadline);
+    await runVendorWriteWithVerify(
+      attempt: () => _transactPurchaseOrder(
+        poId,
+        (poData) => applyVendorBillToPo(
+          poData,
+          poId: poId,
+          entryId: id,
+          amount: amount,
+          notes: notes,
+          billUrl: billUrl,
+          stampIso: stampIso,
+        ),
+        deadline: deadline,
+      ),
+      readPo: () => _readPoFromServer(poId),
+      reconcile: (key, data) => _reconcilePurchaseOrderFromServer(key, data),
+      listField: 'order_entries',
+      recordId: id,
+    );
   }
 
   /// Record Partial or Full Payment on a Purchase Order.
@@ -4333,50 +4488,31 @@ class FirebaseService {
         ? nowIso
         : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
             .toIso8601String();
-    final String noteText =
-        notes ?? 'Payment recorded from mobile app';
 
-    await _transactPurchaseOrder(
-      poId,
-      (poData) {
-        final double totalCost =
-            _poNum(poData['total_cost'] ?? poData['total_amount']);
-
-        final List<dynamic> currentPayments = _poList(poData['payments']);
-        // Retry guard: a payment with this id is already recorded.
-        final alreadyRecorded = currentPayments.any((p) =>
-            p is Map &&
-            (p['id']?.toString() == id.toString()));
-        if (!alreadyRecorded) {
-          currentPayments.add({
-            'id': id,
-            'amount': amount,
-            'payment_method': paymentMethod,
-            'notes': noteText,
-            if (receiptUrl != null && receiptUrl.isNotEmpty)
-              'receipt_url': receiptUrl,
-            'timestamp': stampIso,
-          });
-        }
-
-      // Re-sum total paid from all payments to ensure consistency
-      double verifiedPaid = 0.0;
-      for (final p in currentPayments) {
-        if (p is Map) {
-          verifiedPaid += _poNum(p['amount']);
-        }
-      }
-      if (verifiedPaid <= 0) {
-        verifiedPaid = _poNum(poData['paid_amount']) + amount;
-      }
-
-      final updated = Map<String, dynamic>.from(poData);
-      updated['paid_amount'] = verifiedPaid;
-      updated['payment_status'] = _poPaymentStatus(totalCost, verifiedPaid);
-      updated['payments'] = currentPayments;
-      return updated;
-      },
-      vendorId: vendorId,
+    // Bounded end to end (16s) and verified against the server when it
+    // stalls: a landed-but-unconfirmed payment reports saved instead of
+    // failed, and the displayed PO is reconciled to server truth either
+    // way. The whole call settles inside the 25s UI bound.
+    final deadline = DateTime.now().add(_vendorWriteDeadline);
+    await runVendorWriteWithVerify(
+      attempt: () => _transactPurchaseOrder(
+        poId,
+        (poData) => applyVendorPaymentToPo(
+          poData,
+          paymentId: id,
+          amount: amount,
+          paymentMethod: paymentMethod,
+          notes: notes,
+          receiptUrl: receiptUrl,
+          stampIso: stampIso,
+        ),
+        vendorId: vendorId,
+        deadline: deadline,
+      ),
+      readPo: () => _readPoFromServer(poId),
+      reconcile: (key, data) => _reconcilePurchaseOrderFromServer(key, data),
+      listField: 'payments',
+      recordId: id,
     );
   }
 

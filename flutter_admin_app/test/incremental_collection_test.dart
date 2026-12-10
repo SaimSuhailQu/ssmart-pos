@@ -283,4 +283,45 @@ void main() {
       });
     });
   });
+
+  group('applyServerValue (v2.7.147)', () {
+    test('a server value overwrites the pending local value and re-emits',
+        () {
+      fakeAsync((async) {
+        final source = _FakeSource();
+        final col = _collection(source);
+        final seen = <List<int>>[];
+        final sub = col.stream.listen(
+            (list) => seen.add(list.map((i) => i.value).toList()));
+        source.emitAdded('a', {'v': 1});
+        async.elapse(const Duration(milliseconds: 30));
+        expect(seen.last, [1]);
+        // Server re-read says the value is 2: the pending local write
+        // never landed, so the displayed value must move to server truth.
+        col.applyServerValue('a', {'v': 2});
+        async.elapse(const Duration(milliseconds: 30));
+        expect(col.current.map((i) => i.value).toList(), [2]);
+        expect(seen.last, [2]);
+        // A later child event still applies on top of the server value.
+        source.emitChanged('a', {'v': 3});
+        async.elapse(const Duration(milliseconds: 30));
+        expect(col.current.map((i) => i.value).toList(), [3]);
+        sub.cancel();
+      });
+    });
+
+    test('applyServerValue before ready is a no-op', () {
+      fakeAsync((async) {
+        final source = _FakeSource();
+        final col = _collection(source);
+        final seen = <List<String>>[];
+        final sub = col.stream.listen((list) => seen.add(_keys(list)));
+        col.applyServerValue('a', {'v': 9});
+        async.elapse(const Duration(milliseconds: 30));
+        expect(seen, isEmpty);
+        expect(col.current, isEmpty);
+        sub.cancel();
+      });
+    });
+  });
 }

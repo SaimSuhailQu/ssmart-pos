@@ -233,6 +233,21 @@ class IncrementalCollection<T> {
     _scheduleEmit();
   }
 
+  /// Overwrite one child with a value read fresh from the server, then
+  /// re-emit. Used after a stalled write (2026-12-10, v2.7.147): the
+  /// child-event stream carries locally-applied (pending) writes, so
+  /// after a stall the card can show a bill/payment the server never
+  /// got — the Laal card showed a Rs. 500 payment the server lacked.
+  /// A server re-read is the truth; this pushes it into the displayed
+  /// list so the card and the header totals match the server. No-op
+  /// before the collection is ready (the initial load delivers the
+  /// server value then). A later server ack or revert event for the
+  /// same child still applies on top, so this never fights the stream.
+  void applyServerValue(String key, dynamic value) {
+    if (!_ready) return;
+    if (_state.applyAddedOrChanged(key, value)) _scheduleEmit();
+  }
+
   void _ensureAttached() {
     if (_attached) {
       _detachTimer?.cancel();
