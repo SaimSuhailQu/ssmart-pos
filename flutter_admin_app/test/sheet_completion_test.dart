@@ -138,6 +138,10 @@ void main() {
       // Success lands on the underlying screen, not the dead sheet.
       expect(find.text('Entry saved'), findsOneWidget);
       expect(find.text('Open sheet'), findsOneWidget);
+      // Drain the overlay's 1100ms auto-dismiss timer: a raw
+      // Future.delayed outlives the widget tree, and the test
+      // harness fails teardown on a pending timer.
+      await tester.pump(const Duration(milliseconds: 1500));
     });
 
     testWidgets('failed save shows an error with retry on the screen; retry succeeds',
@@ -206,6 +210,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
       expect(attempts, 2);
       expect(find.text('Entry saved'), findsOneWidget);
+      // Drain the overlay's 1100ms auto-dismiss timer (see above).
+      await tester.pump(const Duration(milliseconds: 1500));
     });
 
     testWidgets('a stalled save times out and surfaces with retry, never hangs',
@@ -317,6 +323,8 @@ void main() {
       saveGate.complete();
       await tester.pump(const Duration(milliseconds: 500));
       expect(find.text('Entry saved'), findsOneWidget);
+      // Drain the overlay's 1100ms auto-dismiss timer (see above).
+      await tester.pump(const Duration(milliseconds: 1500));
     });
   });
 

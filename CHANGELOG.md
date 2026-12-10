@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.144] - 2026-12-10
+
+### Fixed
+
+- **Supersedes v2.7.143 — do not install that version; install this one instead.** v2.7.143's tag Android build failed on 3 tests, all the same teardown failure: "A Timer is still pending even after the widget tree was disposed." The assertions inside the tests passed; what was left pending was the success overlay's own 1100ms auto-dismiss `Future.delayed` — a raw Dart timer that outlives the widget tree, so the test harness fails teardown on it. The three tests that end with the overlay up now pump 1500ms past it before ending. App code unchanged from v2.7.143. The v2.7.143 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.143] - 2026-12-10
 
 ### Fixed
