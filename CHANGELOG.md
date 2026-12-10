@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.156] - 2026-12-11
+
+### Fixed
+
+- **Supersedes v2.7.155 — do not install that version; install this one instead.** v2.7.155's tag Android build failed on 4 test files (1,316 passed) and its tag iOS build failed on the same error: `khata_photo_review_sheet.dart:534` passed the photo bytes as `List<int>` to `Image.memory`, which takes `Uint8List` — a one-line compile error in the new confirm card's photo thumbnail (the `Analyze` step passed; the test compilation caught it). The fix wraps the bytes with `Uint8List.fromList`. App code otherwise unchanged from v2.7.155 (same khata photo feature). The v2.7.155 tag was not moved. The vendor payment edit/delete paths are untouched (closed chapter). No dashboard redesign; the TOTAL SALE hero, the 4 PERFORMANCE tiles and the histogram widget are untouched. No money moved without Confirm. Firebase rules NOT deployed. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.155] - 2026-12-11
 
 ### Added

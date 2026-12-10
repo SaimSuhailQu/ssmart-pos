@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -531,7 +533,7 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
                   ClipRRect(
                     borderRadius: BorderRadius.circular(12),
                     child: Image.memory(
-                      widget.photoBytes,
+                      Uint8List.fromList(widget.photoBytes),
                       height: 140,
                       width: double.infinity,
                       fit: BoxFit.cover,
