@@ -355,7 +355,7 @@ void main() {
       final corrections = _find('find correction', input);
       expect(corrections.length, 1);
       expect(corrections.first.kind, BrainSearchKind.correction);
-      expect(corrections.first.detail, contains('Rs. -3,000'));
+      expect(corrections.first.detail, contains('-Rs. 3,000'));
     });
 
     test('a cash sale is found only among cash sales', () {

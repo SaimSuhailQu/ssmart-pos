@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.138] - 2026-12-10
+
+### Fixed
+
+- **Supersedes v2.7.137 — do not install that version; install this one instead.** v2.7.137's tag Android build failed on 2 tests: (1) the dashboard did not compile — the BrainDayData I built inside `_buildDashboardContent` read `allSales`, but that list lives in the StreamBuilder's builder in the caller, not in `_buildDashboardContent` or `DashboardInputs`; the method now takes the sales list as a parameter and the caller passes it; (2) my correction-search test expected the amount as `Rs. -3,000`, but the app formats a negative amount as `-Rs. 3,000` — the test expectation was wrong, the search itself had found the correction. The search-by-words behavior is unchanged from v2.7.137: search by words, step 12 of the deep-AI program. The v2.7.137 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.137] - 2026-12-10
 
 ### Added

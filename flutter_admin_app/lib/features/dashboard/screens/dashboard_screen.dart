@@ -1259,6 +1259,7 @@ class _DashboardScreenState extends State<DashboardScreen>
                         smartOrder: bundle.smartOrder,
                         priceWatch: bundle.priceWatch,
                         inputs: inputs,
+                        allSales: allSales,
                       );
                     },
                   );
@@ -2214,6 +2215,10 @@ class _DashboardScreenState extends State<DashboardScreen>
     required BrainSmartOrderResult smartOrder,
     required BrainPriceWatchResult priceWatch,
     required DashboardInputs inputs,
+    // The search by words (v2.7.137): the sales from the dashboard
+    // sales stream — the BrainDayData is built in here, and the
+    // stream's list lives in the caller, not in DashboardInputs.
+    required List<Sale> allSales,
   }) {
     // Like-for-like: today's Total Sale against yesterday's Total
     // Sale, same formula both days. A quiet yesterday (0) shows a
