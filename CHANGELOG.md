@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.143] - 2026-12-10
+
+### Fixed
+
+- **Supersedes v2.7.142 — do not install that version; install this one instead.** v2.7.142's tag Android build and tag/main iOS builds all failed to compile: `ModalRoute.animation` is nullable (`Animation<double>?`) in this Flutter version, and my dismiss-wait read `.status` and called `addStatusListener`/`removeStatusListener` on it without a null check. One-line fix: a null animation now falls back to the 300ms beat instead of touching it. App code otherwise unchanged from v2.7.142 (the dismiss-animation wait itself, the khata balance fix, the 24-site close fix). The v2.7.142 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.142] - 2026-12-10
 
 ### Fixed

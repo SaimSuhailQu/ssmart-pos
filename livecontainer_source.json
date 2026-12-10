@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.142",
+      "version": "2.7.143",
       "versionDate": "2026-12-10",
-      "versionDescription": "SSmart POS v2.7.142 — fix-forward of v2.7.141 (do not install v2.7.141). The shared close helper waited on Route.popped, which completes on the pop frame itself — the save still started mid-dismiss; it now waits for the dismiss animation to actually finish. Same khata balance fix and the same 24-site close fix as v2.7.141. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.142/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.143 — fix-forward of v2.7.142 (do not install v2.7.142). v2.7.142 did not compile: ModalRoute.animation is nullable and my dismiss-wait touched it without a null check. Same khata balance fix and the same 24-site close fix as v2.7.141. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.143/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.143 Released!",
+      "identifier": "release-v2.7.143",
+      "caption": "SSmart POS v2.7.143 Update — fix-forward of v2.7.142 (do not install v2.7.142). v2.7.142 did not compile: ModalRoute.animation is nullable and the dismiss-wait touched it without a null check. Same khata balance fix and the same 24-site close fix as v2.7.141. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-10",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.142 Released!",
       "identifier": "release-v2.7.142",

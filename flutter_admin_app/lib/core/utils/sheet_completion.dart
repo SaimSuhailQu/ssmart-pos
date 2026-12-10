@@ -58,6 +58,12 @@ Future<void> dismissSheetPromptly(BuildContext sheetContext) async {
     return;
   }
   final animation = route.animation;
+  if (animation == null) {
+    // No transition animation to wait on: yield a beat so the save
+    // does not start on the pop frame.
+    await Future<void>.delayed(const Duration(milliseconds: 300));
+    return;
+  }
   if (animation.status == AnimationStatus.dismissed) return;
   // `Route.popped` completes on the pop frame itself, before the
   // reverse animation runs — it cannot be the wait. Listen for the
