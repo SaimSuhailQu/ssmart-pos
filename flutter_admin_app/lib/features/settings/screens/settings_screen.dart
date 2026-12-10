@@ -36,6 +36,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _autoAfterSale = true;
   bool _autoNightly = true;
   bool _passwordSet = false;
+  bool _isOwner = false;
   DriveBackupStatus _backupStatus = const DriveBackupStatus();
   bool _exporting = false;
 
@@ -51,12 +52,26 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final status = await DriveBackupStatus.load();
     final passwordSet =
         await context.read<AdminPasswordService>().hasPassword();
+    // Owner-only "Allowed accounts" entry: read once here, not in
+    // build — the screen is also pumped standalone (tests) with no
+    // AuthService above it, and a build-time read would throw
+    // ProviderNotFoundException there. No auth context means not
+    // provably the owner, so the entry stays hidden (fail closed).
+    bool isOwner = false;
+    try {
+      isOwner = OwnerConfig.isMasterEmail(
+        context.read<AuthService>().currentUser?.email,
+      );
+    } on ProviderNotFoundException {
+      isOwner = false;
+    }
     if (!mounted) return;
     setState(() {
       _autoAfterSale = afterSale;
       _autoNightly = nightly;
       _backupStatus = status;
       _passwordSet = passwordSet;
+      _isOwner = isOwner;
     });
   }
 
@@ -212,9 +227,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
             onTap: () => _open(const LicenseManagerScreen()),
           ),
           // Owner only: who else may sign in is the owner's call.
-          if (OwnerConfig.isMasterEmail(
-            context.read<AuthService>().currentUser?.email,
-          ))
+          // (_isOwner is read once in _load, not in build.)
+          if (_isOwner)
             ListTile(
               leading: const Icon(Icons.group_outlined),
               title: const Text('Allowed accounts'),

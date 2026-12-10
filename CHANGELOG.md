@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.146] - 2026-12-10
+
+### Fixed
+
+- **Supersedes v2.7.145 — do not install that version; install this one instead.** v2.7.145's tag Android build failed on 2 tests (1,245 passed). (1) My own `allowed_admins_test.dart` caught a real bug: `OwnerConfig.encodeAdminEmailKey` took a supposedly-normalized email and only replaced `.` with `,` — it never lowercased, so `Test.User@GMail.com` encoded to `Test,User@GMail,com` instead of `test,user@gmail,com`. The service always normalized first, so the app worked, but any caller passing a raw email built a case-sensitive key that the rules' `auth.token.email.replace('.', ',')` would not match — an allowed admin could pass the app check and still be denied at the rules layer. `encodeAdminEmailKey` now normalizes internally (trim + lowercase, then `.` → `,`), the same as the desktop helper, so every caller builds the same key. (2) The new Settings "Allowed accounts" entry read `AuthService` in `build`, which throws `ProviderNotFoundException` wherever the screen is pumped without an `AuthService` above it (the Settings → All Transactions test does exactly that). The owner check now runs once in `_load()` behind a `ProviderNotFoundException` guard and the tile reads a state bool — no auth context means not provably the owner, so the entry stays hidden (fail closed). App code otherwise unchanged from v2.7.145: same multi-account allowlist, same rules-file update (NOT deployed). The v2.7.145 tag was not moved. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.**
+
 ## [2.7.145] - 2026-12-10
 
 ### Added

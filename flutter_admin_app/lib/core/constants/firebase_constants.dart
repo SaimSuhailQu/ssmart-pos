@@ -143,14 +143,17 @@ class OwnerConfig {
   static String normalizeAdminEmail(String email) =>
       email.trim().toLowerCase();
 
-  /// Encode a normalized email as an RTDB key. Periods are illegal in
-  /// keys, so `.` becomes `,` — the Firebase-documented email
-  /// allowlist convention (the rules file reverses it with
-  /// `replace('.', ',')`). Injective over valid emails: `,` never
-  /// appears in a valid addr-spec, so two different emails can never
-  /// collide on one key.
-  static String encodeAdminEmailKey(String normalizedEmail) =>
-      normalizedEmail.replaceAll('.', ',');
+  /// Encode an email as an RTDB key: normalize first (trim + lowercase),
+  /// then `.` becomes `,` — the Firebase-documented email allowlist
+  /// convention (the rules file reverses it with
+  /// `replace('.', ',')`). Normalizing here, not at the call site,
+  /// keeps the key identical wherever it is built — including the
+  /// rules' own `auth.token.email.replace('.', ',')`, which must match
+  /// the stored key or an allowed admin is denied at the rules layer.
+  /// Injective over valid emails: `,` never appears in a valid
+  /// addr-spec, so two different emails can never collide on one key.
+  static String encodeAdminEmailKey(String email) =>
+      normalizeAdminEmail(email).replaceAll('.', ',');
 
   /// True when [email] looks like a deliverable address (local@domain.tld).
   /// Used only by the add-account form; the sign-in check never rejects
