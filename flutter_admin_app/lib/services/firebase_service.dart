@@ -5,6 +5,7 @@ import 'package:ssmart_pos_admin/core/backup_trigger_bus.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/khata_write_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_stream_builders.dart';
 import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
@@ -293,6 +294,18 @@ class FirebaseService {
   StreamSubscription<DatabaseEvent>? _khataChildAdded;
   StreamSubscription<DatabaseEvent>? _khataChildChanged;
   StreamSubscription<DatabaseEvent>? _khataChildRemoved;
+  // Per-customer deleted-entry keys (`deleted_khata_entries`), kept
+  // live so the list cache excludes tombstones exactly like the
+  // detail stream does (2026-12-10: Jamshed's card read 26,770
+  // counting a tombstoned Rs. 250 PAYMENT; his detail read 27,020,
+  // correctly excluding it). A deleted entry resurrected by a stale
+  // device push must stop counting on the card the moment its
+  // tombstone arrives — never only after a restart.
+  final Map<String, Set<String>> _khataTombstoneCache =
+      <String, Set<String>>{};
+  StreamSubscription<DatabaseEvent>? _khataTombstonesAdded;
+  StreamSubscription<DatabaseEvent>? _khataTombstonesChanged;
+  StreamSubscription<DatabaseEvent>? _khataTombstonesRemoved;
 
   List<Sale>? get cachedSales => _cachedSales;
   List<Product>? get cachedProducts => _cachedProducts;
@@ -333,38 +346,127 @@ class FirebaseService {
         final key = event.snapshot.key;
         if (key != null) _khataBalanceCache.remove(key);
       });
-      khataRef.get().then((snap) {
-        final data = snap.value;
-        if (data is Map) {
-          data.forEach((cId, entries) {
-            _khataBalanceCache[cId.toString()] =
-                _clampedKhataBalance(entries);
-          });
-        } else if (data is List) {
-          for (int i = 0; i < data.length; i++) {
-            _khataBalanceCache[i.toString()] =
-                _clampedKhataBalance(data[i]);
-          }
+      // Tombstone listeners: keep the per-customer deleted-key map
+      // fresh, and recompute that customer's cached balance whenever
+      // it changes (a delete lands, or a stale push resurrects one).
+      final deletedRef = _database.ref(FirebasePaths.deletedKhataEntries);
+      _khataTombstonesAdded = deletedRef.onChildAdded.listen((event) {
+        _onKhataTombstonesChanged(event.snapshot.key, event.snapshot.value);
+      });
+      _khataTombstonesChanged =
+          deletedRef.onChildChanged.listen((event) {
+        _onKhataTombstonesChanged(event.snapshot.key, event.snapshot.value);
+      });
+      _khataTombstonesRemoved =
+          deletedRef.onChildRemoved.listen((event) {
+        final key = event.snapshot.key;
+        if (key != null) {
+          _khataTombstoneCache.remove(key);
+          unawaited(_refreshKhataCacheForCustomer(key));
         }
-        // The customers list decorates from this cache at emit time:
-        // refresh it once the bulk load lands, so cards that emitted
-        // before the cache was ready pick up their ledger balances.
-        _customersCollectionInstance?.refresh();
-        // Self-heal stored balances that drifted from their ledgers
-        // (2026-12-10: 18 customers stored 0 vs positive ledgers).
-        _maybeRepairStoredKhataBalances();
-      }).catchError((e) {
-        print('Khata balance cache initial load error: $e');
+      });
+      // Load tombstones BEFORE the bulk khata read, so the first
+      // consistent cache pass already excludes them. (The khata
+      // child listeners above are the first pass; the bulk load
+      // below is the second, consistent one.)
+      _loadKhataTombstones().then((_) {
+        khataRef.get().then((snap) {
+          final data = snap.value;
+          if (data is Map) {
+            data.forEach((cId, entries) {
+              _khataBalanceCache[cId.toString()] = _clampedKhataBalance(
+                entries,
+                deletedKeys: _khataTombstoneCache[cId.toString()],
+              );
+            });
+          } else if (data is List) {
+            for (int i = 0; i < data.length; i++) {
+              _khataBalanceCache[i.toString()] = _clampedKhataBalance(
+                data[i],
+                deletedKeys: _khataTombstoneCache[i.toString()],
+              );
+            }
+          }
+          // The customers list decorates from this cache at emit time:
+          // refresh it once the bulk load lands, so cards that emitted
+          // before the cache was ready pick up their ledger balances.
+          _customersCollectionInstance?.refresh();
+          // Self-heal stored balances that drifted from their ledgers
+          // (2026-12-10: 18 customers stored 0 vs positive ledgers).
+          _maybeRepairStoredKhataBalances();
+        }).catchError((e) {
+          print('Khata balance cache initial load error: $e');
+        });
       });
     } catch (e) {
       print('Khata balance cache error: $e');
     }
   }
 
+  /// One bounded read of the whole tombstone node into
+  /// [_khataTombstoneCache]. Never throws: on failure the cache stays
+  /// empty (balances compute without tombstones, as before) and the
+  /// live listeners above still repair it as events arrive.
+  Future<void> _loadKhataTombstones() async {
+    try {
+      final snap = await _database
+          .ref(FirebasePaths.deletedKhataEntries)
+          .get()
+          .timeout(const Duration(seconds: 10));
+      if (!snap.exists || snap.value is! Map) return;
+      (snap.value as Map).forEach((cId, entries) {
+        final keys = <String>{};
+        if (entries is Map) {
+          entries.forEach((k, v) {
+            if (v == true || v != null) keys.add(k.toString());
+          });
+        }
+        _khataTombstoneCache[cId.toString()] = keys;
+      });
+    } catch (_) {
+      // Best-effort: the live listeners repair the map as events arrive.
+    }
+  }
+
+  /// A customer's tombstone set changed: record it, then recompute
+  /// that customer's cached balance from a fresh ledger read so the
+  /// card moves at once (a delete, or a resurrected entry, must not
+  /// wait for a restart to show on the list).
+  void _onKhataTombstonesChanged(String? customerId, Object? value) {
+    if (customerId == null) return;
+    final keys = <String>{};
+    if (value is Map) {
+      value.forEach((k, v) {
+        if (v == true || v != null) keys.add(k.toString());
+      });
+    }
+    _khataTombstoneCache[customerId] = keys;
+    unawaited(_refreshKhataCacheForCustomer(customerId));
+  }
+
+  /// Recompute one customer's cached balance from a fresh ledger read
+  /// (bounded; best-effort — a failed read leaves the cached figure,
+  /// the next khata child event repairs it).
+  Future<void> _refreshKhataCacheForCustomer(String customerId) async {
+    try {
+      final snap = await _database
+          .ref(FirebasePaths.khataByCustomer(customerId))
+          .get()
+          .timeout(const Duration(seconds: 5));
+      if (snap.exists) {
+        _updateKhataCacheForCustomer(customerId, snap.value);
+      }
+    } catch (_) {
+      // Best-effort: the cached figure stands until the next event.
+    }
+  }
+
   /// Cancel the khata child listeners (if any) without touching the
   /// cached balances. The cache itself is cleared by the caller when
   /// the namespace changes; plain dispose keeps it simple and drops
-  /// everything with the service.
+  /// everything with the service. The tombstone map is cleared here
+  /// too: it is namespace-bound like the balance cache, and a stale
+  /// set would wrongly exclude entries in the new namespace.
   void _cancelKhataCacheListeners() {
     _khataChildAdded?.cancel();
     _khataChildAdded = null;
@@ -372,6 +474,13 @@ class FirebaseService {
     _khataChildChanged = null;
     _khataChildRemoved?.cancel();
     _khataChildRemoved = null;
+    _khataTombstonesAdded?.cancel();
+    _khataTombstonesAdded = null;
+    _khataTombstonesChanged?.cancel();
+    _khataTombstonesChanged = null;
+    _khataTombstonesRemoved?.cancel();
+    _khataTombstonesRemoved = null;
+    _khataTombstoneCache.clear();
   }
 
   /// Recompute one customer's cached balance from that customer's entries.
@@ -379,9 +488,16 @@ class FirebaseService {
   /// decorates from this cache, but no customers child event fires for a
   /// khata write, so without the refresh a fresh ledger entry never moves
   /// the displayed card balance until the customers node itself changes.
+  /// The customer's tombstones are applied here, exactly as the detail
+  /// stream applies them — list and detail now read the same balance
+  /// (2026-12-10: Jamshed's card counted a tombstoned Rs. 250 PAYMENT
+  /// the detail excluded, 26,770 vs 27,020).
   void _updateKhataCacheForCustomer(String? key, Object? entries) {
     if (key == null) return;
-    final next = _clampedKhataBalance(entries);
+    final next = _clampedKhataBalance(
+      entries,
+      deletedKeys: _khataTombstoneCache[key],
+    );
     if (_khataBalanceCache[key] != next) {
       _khataBalanceCache[key] = next;
       _customersCollectionInstance?.refresh();
@@ -391,8 +507,11 @@ class FirebaseService {
   /// Ledger semantics: udhaar is what the customer owes. A customer who
   /// overpaid has a negative ledger value — it must never drag the
   /// shop-wide "total udhaar" figure below zero.
-  double _clampedKhataBalance(Object? entries) {
-    final bal = khataBalanceFromEntries(entries);
+  double _clampedKhataBalance(
+    Object? entries, {
+    Set<String>? deletedKeys,
+  }) {
+    final bal = khataBalanceFromEntries(entries, deletedKeys: deletedKeys);
     return bal > 0 ? bal : 0.0;
   }
 
@@ -474,6 +593,63 @@ class FirebaseService {
     }
   }
 
+  /// Live connectivity check for write verification: `.info/connected`
+  /// is maintained by the RTDB client itself, so a bounded `get()` on
+  /// it returns the current state without a server round-trip. Falls
+  /// back to the listener-tracked status when the read itself fails.
+  Future<bool> _isConnectedNow() async {
+    try {
+      final snap = await _database
+          .ref(FirebasePaths.connectionInfo)
+          .get()
+          .timeout(const Duration(seconds: 2));
+      return snap.value as bool? ?? false;
+    } catch (_) {
+      return _currentStatus == ConnectionStatus.online;
+    }
+  }
+
+  /// Verify one khata entry against the server by key, after the
+  /// write. 2026-12-10 (MQ Rs. 60 wasool): the entry `set()` resolved
+  /// and the app reported success, but the entry never reached the
+  /// server — on reopen MQ was back at 6,903 with no wasool row. A
+  /// write future resolving is NOT proof the server has the entry, so
+  /// no khata save reports success until this says landed. Two bounded
+  /// reads (~2s each, 1s apart): a read that finds the entry confirms
+  /// the landing; two reads that both miss it confirm it did not land
+  /// (the caller's idempotent retry then settles it — the
+  /// already-written guard finds a late landing instead of
+  /// double-writing). A read that cannot complete, or a phone known
+  /// to be offline (whose read could only return the locally-queued
+  /// copy), is unknown: the outcome is genuinely unknown, never
+  /// success. See [khataVerifyOutcome] for the pure decision.
+  Future<KhataVerifyOutcome> _verifyKhataEntryOnServer(
+    String customerId,
+    String entryKey,
+  ) async {
+    if (!await _isConnectedNow()) return KhataVerifyOutcome.unknown;
+    final ref =
+        _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
+    for (var attempt = 0; attempt < 2; attempt++) {
+      if (attempt > 0) {
+        await Future<void>.delayed(const Duration(seconds: 1));
+        if (!await _isConnectedNow()) {
+          return KhataVerifyOutcome.unknown;
+        }
+      }
+      try {
+        final snap = await ref.get().timeout(const Duration(seconds: 2));
+        return khataVerifyOutcome(
+          online: true,
+          entryPresent: snap.exists && snap.value != null,
+        );
+      } catch (_) {
+        // Stalled read: one retry, then unknown.
+      }
+    }
+    return KhataVerifyOutcome.unknown;
+  }
+
   /// Optimistic balance write shared by the khata write paths: the
   /// in-memory cache (which the customers list decorates from) AND the
   /// stored customers-node balance move NOW, from the known new balance,
@@ -536,13 +712,17 @@ class FirebaseService {
   /// One-shot self-heal for stored customer balances that drifted from
   /// their ledgers (2026-12-10: 18 customers stored 0 while their
   /// ledgers said they owed real money, after stale-read recomputes
-  /// persisted 0). Reads every customers row + every ledger once,
-  /// computes each ledger balance (tombstones excluded), and writes the
-  /// computed balance ONLY where the stored field is LOWER than the
-  /// ledger says — never lowering a stored balance, so a stale repair
-  /// read can never strand debt again. Ledger entries are never
-  /// touched. Returns the number of rows repaired; idempotent (a
-  /// second run finds nothing to do). Best-effort: never throws.
+  /// persisted 0 — and Jamshed stored 31,770 against a 27,020 ledger,
+  /// +5,000 of old incremental drift). Reads every customers row +
+  /// every ledger once, computes each ledger balance (tombstones
+  /// excluded), and writes the computed balance wherever it differs —
+  /// in BOTH directions. A lowering is only written from a fresh,
+  /// online re-read of that customer's ledger that agrees with the
+  /// bulk figure, so a stale bulk snapshot can never write a balance
+  /// down; offline, lowerings are skipped and repaired on the next
+  /// online session. Ledger entries are never touched. Returns the
+  /// number of rows repaired; idempotent (a second run finds nothing
+  /// to do). Best-effort: never throws.
   Future<int> repairStoredKhataBalances() async {
     int repaired = 0;
     try {
@@ -585,24 +765,30 @@ class FirebaseService {
           khata[key],
           deletedKeys: tombstones,
         );
-        // Raise-only: the observed drift is stored-0 vs a positive
-        // ledger. Lowering belongs to the guarded recompute after a
-        // delete/edit, which knows the exact entry involved.
-        if (computed > stored) {
-          try {
-            await _database
-                .ref('${FirebasePaths.customers}/$key')
-                .update({
-                  'balance': computed,
-                  'updated_at': ServerValue.timestamp,
-                })
-                .timeout(const Duration(seconds: 10));
-            _khataBalanceCache[key] =
-                computed > 0 ? computed : 0.0;
-            repaired++;
-          } catch (_) {
-            // One failed row must not block the rest.
-          }
+        if ((computed - stored).abs() < 0.01) continue;
+        if (computed < stored) {
+          // Lowering (2026-12-10: Jamshed stored 31,770 vs ledger
+          // 27,020): only from a fresh, online re-read that agrees
+          // with the bulk figure — a stale bulk snapshot must never
+          // write a balance DOWN. Offline, the lowering waits for
+          // the next online session; the raise path below still runs.
+          if (!await _isConnectedNow()) continue;
+          final fresh = await _freshKhataBalance(key);
+          if (fresh == null || (fresh - computed).abs() > 0.01) continue;
+        }
+        try {
+          await _database
+              .ref('${FirebasePaths.customers}/$key')
+              .update({
+                'balance': computed,
+                'updated_at': ServerValue.timestamp,
+              })
+              .timeout(const Duration(seconds: 10));
+          _khataBalanceCache[key] =
+              computed > 0 ? computed : 0.0;
+          repaired++;
+        } catch (_) {
+          // One failed row must not block the rest.
         }
       }
       if (repaired > 0) _customersCollectionInstance?.refresh();
@@ -610,6 +796,25 @@ class FirebaseService {
       // Best-effort: the cache already shows ledger balances.
     }
     return repaired;
+  }
+
+  /// Fresh tombstone-aware ledger balance for one customer, from
+  /// targeted reads (not the bulk snapshot): the lowering guard for
+  /// [repairStoredKhataBalances]. A missing ledger is a 0 balance;
+  /// null when either read fails, so a failed guard never authorises
+  /// a lowering.
+  Future<double?> _freshKhataBalance(String customerId) async {
+    try {
+      final snap = await _database
+          .ref(FirebasePaths.khataByCustomer(customerId))
+          .get()
+          .timeout(const Duration(seconds: 10));
+      if (!snap.exists || snap.value == null) return 0.0;
+      final deletedKeys = await _deletedKhataKeys(customerId);
+      return khataBalanceFromEntries(snap.value, deletedKeys: deletedKeys);
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Fire-and-forget repair trigger: once per session, after the khata
@@ -1487,7 +1692,18 @@ class FirebaseService {
       if (ledgerSnap.exists &&
           hasLinkedKhataEntry(ledgerSnap.value, sale.id)) {
         // Already there (a retry, or another path wrote it): just
-        // make sure the balance reflects it.
+        // make sure the balance reflects it. The guard read is only
+        // proof when the phone is online: offline it can return the
+        // locally-queued copy of an entry the server never got
+        // (2026-12-10 MQ case), so an offline "already there" is
+        // unconfirmed, never success — and a fresh write here would
+        // risk a second row for the same sale.
+        if (!await _isConnectedNow()) {
+          return KhataWriteUnconfirmedException(
+            'retry guard read for sale ${sale.id} could not confirm '
+            'the entry on the server',
+          ).toString();
+        }
         final calc = await _authoritativeKhataBalance(customerId);
         await _persistKhataBalance(customerId, calc,
             skipCustomerWrite: skipCustomerWrite);
@@ -1521,6 +1737,24 @@ class FirebaseService {
     } catch (e) {
       print('Khata credit sale update warning: $e');
       return 'Khata ledger write failed: $e';
+    }
+
+    // Verify on the server before any optimistic write or persist,
+    // and before reporting success — the same discipline as Money
+    // mode (2026-12-10 MQ case: a set() resolved while the entry
+    // never landed). A verify failure returns the error string so
+    // the sheet reports failure with retry: the sale itself is
+    // already recorded, and the retry (same clientTxId) finishes the
+    // missing ledger leg instead of double-writing it.
+    final verified = await _verifyKhataEntryOnServer(customerId, entryKey);
+    if (verified != KhataVerifyOutcome.landed) {
+      if (verified == KhataVerifyOutcome.unknown) {
+        return KhataWriteUnconfirmedException(
+          'server verify read failed for $entryKey',
+        ).toString();
+      }
+      return 'Khata ledger write did not land on the server. Please '
+          'retry — the retry cannot add it twice.';
     }
 
     // Optimistic balance, same as Money mode (recordKhataTransaction
@@ -3393,8 +3627,22 @@ class FirebaseService {
     }
   }
 
-  /// Record Loan / Payment in Customer Khata
-  Future<void> recordKhataTransaction({
+  /// Record Loan / Payment in Customer Khata (Money mode) and return
+  /// the true post-save balance.
+  ///
+  /// Verified-save discipline (2026-12-10, MQ Rs. 60 wasool): the
+  /// entry is only reported saved once it is verified on the server by
+  /// key ([_verifyKhataEntryOnServer]), and nothing optimistic is
+  /// written or persisted before that — the list showed 6,843 for a
+  /// wasool the server never got, then snapped back to 6,903 on
+  /// reopen. On verify failure the call throws (not landed: plain
+  /// failure, retry is safe because the idempotency key is reused;
+  /// unreadable: [KhataWriteUnconfirmedException]) and the receipt
+  /// dialog is never shown. Returns the post-save balance computed
+  /// from the verified ledger, so the receipt can never show a stale
+  /// stream `.first` figure (the old receipt said Rs. 6,903, the
+  /// pre-save balance, instead of 6,843).
+  Future<double> recordKhataTransaction({
     required String customerId,
     required String customerName,
     required double currentBalance,
@@ -3435,12 +3683,21 @@ class FirebaseService {
     // Retry guard: an entry with this key already exists when the
     // first attempt landed but never confirmed. Skip the write (the
     // balance recompute below still runs) instead of double-writing.
+    // The guard read is only proof when the phone is online: offline
+    // it can return the locally-queued copy of an entry the server
+    // never got (2026-12-10 MQ case), so an offline "already there"
+    // is unconfirmed, never success.
     final alreadyWritten = entryKey != null &&
         await entryRef
             .get()
             .timeout(const Duration(seconds: 5))
             .then((s) => s.exists)
             .catchError((_) => false);
+    if (alreadyWritten && !await _isConnectedNow()) {
+      throw KhataWriteUnconfirmedException(
+        'retry guard read for $key could not confirm the entry on the server',
+      );
+    }
     if (!alreadyWritten) {
       await entryRef.set({
       'id': key,
@@ -3469,6 +3726,23 @@ class FirebaseService {
       if (isQuickLedger && QuickKhata.isUsableQuickName(customerName))
         'quick_name': customerName,
       }).timeout(const Duration(seconds: 15));
+
+      // Verify on the server BEFORE any optimistic write or persist,
+      // and before reporting success. A set() that resolves is not
+      // proof the entry landed (2026-12-10 MQ case: the wasool
+      // resolved, the receipt showed, and the server never got it).
+      final verified = await _verifyKhataEntryOnServer(customerId, key);
+      if (verified != KhataVerifyOutcome.landed) {
+        if (verified == KhataVerifyOutcome.unknown) {
+          throw KhataWriteUnconfirmedException(
+            'server verify read failed for $key',
+          );
+        }
+        throw Exception(
+          'Khata entry did not land on the server. Please retry — the '
+          'retry cannot add it twice.',
+        );
+      }
     }
 
     // Unpromoted quick ledgers have no customers/<key> row: every
@@ -3524,6 +3798,10 @@ class FirebaseService {
         }
       } catch (_) {}
     }
+    // The verified post-save balance (ledger recompute, or the
+    // optimistic figure when the ledger could not be re-read): the
+    // receipt dialog shows this, never a stale stream `.first`.
+    return calc ?? optimisticBalance;
   }
 
   /// Update an existing Customer Khata entry (allowed within 30 minutes of creation)

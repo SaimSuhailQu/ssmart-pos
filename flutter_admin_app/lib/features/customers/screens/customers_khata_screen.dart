@@ -2005,7 +2005,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                       // save, so a retry after a stalled write reuses
                       // the key instead of double-writing the entry.
                       final entryKey = newKhataEntryKey();
-                      await completeSheetSave<void>(
+                      await completeSheetSave<double>(
                         sheetContext: ctx,
                         screenContext: screenContext,
                         savingMessage: 'Saving khata entry…',
@@ -2025,27 +2025,18 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           wasoolFor: type == 'PAYMENT' ? wasoolFor : null,
                           entryKey: entryKey,
                         ),
-                        onSaved: (_) async {
-                          // Recalculated balance from the ledger itself
-                          // (the same computation the details sheet
-                          // shows), not the stale snapshot arithmetic:
-                          // concurrent entries from another device
-                          // would make the snapshot wrong.
-                          double updatedBalance = type == 'LOAN'
-                              ? customer.balance + amount
-                              : customer.balance - amount;
-                          try {
-                            final entries = await firebaseService
-                                .getCustomerKhataStream(customer.dbKey)
-                                .first
-                                .timeout(const Duration(seconds: 5));
-                            updatedBalance =
-                                khataBalanceFromEntries(entries);
-                          } catch (_) {
-                            // Keep the snapshot arithmetic fallback:
-                            // the entry is saved either way, only the
-                            // receipt figure falls back.
-                          }
+                        onSaved: (savedBalance) async {
+                          // The verified post-save balance returned by
+                          // the save itself — computed from the ledger
+                          // after the entry was confirmed on the
+                          // server. Never re-read it from a stream
+                          // `.first`: the first emission is the
+                          // pre-save cached snapshot, which is how the
+                          // MQ receipt said Rs. 6,903 instead of the
+                          // true Rs. 6,843 (2026-12-10). The save
+                          // only reports success once the server has
+                          // the entry, so this figure is the truth.
+                          final double updatedBalance = savedBalance;
 
                           // Never auto-send to a placeholder phone ("0",
                           // all-zero, too short): WhatsApp would open

@@ -110,11 +110,18 @@ Future<void> runSaveWithFeedback<T>({
   Future<void> attempt() async {
     if (!screenContext.mounted) return;
     final messenger = ScaffoldMessenger.of(screenContext);
-    var indicatorShown = false;
+    // Clear stale transient messages first: a validation error from a
+    // previous Confirm tap ("Please choose Cash or Online", 2026-12-10)
+    // otherwise survives the sheet pop, sits ahead of the "Saving…"
+    // snackbar in the queue, and is still on screen after a successful
+    // save. The save starts clean; its own feedback owns the queue
+    // from here on.
+    messenger.clearSnackBars();
+    ScaffoldFeatureController<SnackBar, SnackBarClosedReason>?
+        indicatorController;
     final indicatorTimer = Timer(const Duration(milliseconds: 600), () {
       if (!screenContext.mounted) return;
-      indicatorShown = true;
-      messenger.showSnackBar(
+      indicatorController = messenger.showSnackBar(
         SnackBar(
           content: Row(
             children: [
@@ -138,7 +145,14 @@ Future<void> runSaveWithFeedback<T>({
       final result = await save().timeout(timeout);
       indicatorTimer.cancel();
       if (!screenContext.mounted) return;
-      if (indicatorShown) messenger.hideCurrentSnackBar();
+      // Dismiss THIS snackbar via its own controller: the old
+      // hideCurrentSnackBar() hid whatever snackbar was current, and
+      // when a stale message was queued ahead of "Saving…" it hid the
+      // stale one instead — the queued "Saving…" then surfaced after
+      // the save and spun for its full 30s with nothing left to
+      // dismiss it (2026-12-10: MQ Rs. 60 wasool, "Saving khata
+      // entry…" still spinning 13+ s after the entry saved).
+      await indicatorController?.close();
       if (onSaved != null) {
         await onSaved(result);
       } else {
@@ -147,7 +161,7 @@ Future<void> runSaveWithFeedback<T>({
     } catch (e) {
       indicatorTimer.cancel();
       if (!screenContext.mounted) return;
-      if (indicatorShown) messenger.hideCurrentSnackBar();
+      await indicatorController?.close();
       messenger.showSnackBar(
         SnackBar(
           content: Text('$failedMessage: $e'),

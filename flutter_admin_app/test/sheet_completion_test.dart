@@ -326,6 +326,100 @@ void main() {
       // Drain the overlay's 1100ms auto-dismiss timer (see above).
       await tester.pump(const Duration(milliseconds: 1500));
     });
+
+    testWidgets(
+        'stale validation error shown before the save does not strand the Saving indicator',
+        (tester) async {
+      // 2026-12-10 (MQ Rs. 60 wasool): a "Please choose Cash or
+      // Online" error from an earlier Confirm tap (before Cash was
+      // picked) was still in the snackbar queue when the save
+      // completed. The old hideCurrentSnackBar() hid the ERROR
+      // snackbar instead of "Saving…", so the queued "Saving khata
+      // entry…" surfaced afterwards and spun for its full 30s — and
+      // the red error stayed on screen after a successful save.
+      // The fix clears stale snackbars at attempt start and closes
+      // the "Saving…" snackbar via its own controller.
+      final saveGate = Completer<void>();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (screenContext) {
+                return Center(
+                  child: ElevatedButton(
+                    key: const Key('open-sheet'),
+                    onPressed: () {
+                      showModalBottomSheet<void>(
+                        context: screenContext,
+                        builder: (sheetCtx) {
+                          return ElevatedButton(
+                            key: const Key('confirm'),
+                            onPressed: () {
+                              // The stale error, shown on the shared
+                              // messenger just before the save starts.
+                              ScaffoldMessenger.of(sheetCtx).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                      'Please choose Cash or Online for this wasool'),
+                                ),
+                              );
+                              unawaited(
+                                completeSheetSave<void>(
+                                  sheetContext: sheetCtx,
+                                  screenContext: screenContext,
+                                  savingMessage: 'Saving entry…',
+                                  savedMessage: 'Entry saved',
+                                  failedMessage: 'Entry failed',
+                                  save: () => saveGate.future,
+                                ),
+                              );
+                            },
+                            child: const Text('Confirm'),
+                          );
+                        },
+                      );
+                    },
+                    child: const Text('Open sheet'),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.byKey(const Key('open-sheet')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('confirm')));
+      await _pumpUntilSheetGone(tester, const Key('confirm'), <String>[]);
+      // One frame past the dismiss: the save attempt has started and
+      // cleared stale snackbars before its own indicator appears.
+      await tester.pump(const Duration(milliseconds: 50));
+      // The stale error must be gone before the save even shows its
+      // own indicator: the attempt starts clean.
+      expect(
+        find.text('Please choose Cash or Online for this wasool'),
+        findsNothing,
+      );
+      // 700ms of a still-running save: the Saving… snackbar is up.
+      await tester.pump(const Duration(milliseconds: 700));
+      expect(find.text('Saving entry…'), findsOneWidget);
+
+      saveGate.complete();
+      await tester.pump(const Duration(milliseconds: 500));
+      // The Saving… indicator is dismissed the moment the save
+      // resolves — it must not linger, and the stale error must not
+      // resurface after a successful save.
+      expect(find.text('Saving entry…'), findsNothing);
+      expect(
+        find.text('Please choose Cash or Online for this wasool'),
+        findsNothing,
+      );
+      expect(find.text('Entry saved'), findsOneWidget);
+      // Drain the overlay's 1100ms auto-dismiss timer (see above).
+      await tester.pump(const Duration(milliseconds: 1500));
+    });
   });
 
   group('dismissSheetPromptly', () {
