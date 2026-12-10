@@ -1,7 +1,9 @@
 {
   "rules": {
     // ------------------------------------------------------------------
-    // SSmart POS security rules — owner-UID edition (v2.7.0).
+    // SSmart POS security rules — owner-UID edition (v2.7.145:
+    // admits the owner-managed allowed-admin list alongside the
+    // master uid; the deploy still waits on the sign-in/sync gate).
     //
     // Deploy: Firebase Console → Realtime Database → Rules → paste → Publish.
     // Or: firebase deploy --only database  (with firebase.json pointing here)
@@ -17,6 +19,10 @@
     //       this file claimed otherwise; it was wrong.)
     //   tenants/<tenantId>/...   per-Google-account shop data (each Gmail =
     //       its own isolated database for sold copies).
+    //   allowed_admins/<key>   owner-managed list of Google accounts
+    //       allowed into the shop (key = email with '.' → ',').
+    //       Master uid OR a listed email may read/write the master
+    //       business nodes; only the master uid may write this list.
     //   tenantOwners/<tenant>    uid that owns a tenant path; `master` is
     //       claimed by the owner's phone app on sign-in (first write wins;
     //       the rule below only lets the recorded uid overwrite it).
@@ -45,32 +51,49 @@
     // Google sign-in). Anonymous identities are denied here; the
     // laptop falls back to anonymous only so the shop keeps running
     // locally until the Google sign-in happens.
-    "sales":           { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".indexOn": ["ts"] },
-    "products":        { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "customers":       { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "customer_khata":  { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "deleted_khata_entries": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "deleted_customers": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "expenses":        { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "vendors":         { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "purchase_orders": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "daily_closings":  { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "daily_cash_adjustments": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "cash_movements": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "sale_tx": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "cashier_sessions": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "items_to_bring":  { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
-    "users":           { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "sales":           { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".indexOn": ["ts"] },
+    "products":        { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "customers":       { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "customer_khata":  { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "deleted_khata_entries": { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "deleted_customers": { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "expenses":        { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "vendors":         { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "purchase_orders": { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "daily_closings":  { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "daily_cash_adjustments": { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "cash_movements": { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "sale_tx": { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "cashier_sessions": { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "items_to_bring":  { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+    "users":           { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
 
     // Ephemeral command queue: mobile POS asks the desktop printer to print.
     // Lives at the ROOT regardless of tenant (see startSyncWorker()).
     // Same owner-UID lock: the phone writes it, the laptop reads it.
-    "print_requests":  { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "print_requests":  { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
 
     // Test-mode sandbox (v2.6.12): the phone app's test mode reads/writes
     // ONLY under demo/ (demo/sales, demo/customers, demo/customer_khata,
     // ...). Same owner-UID lock; the desktop never syncs this subtree.
-    "demo": { ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid", ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid" },
+    "demo": { ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))", ".write": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && root.child('allowed_admins').child(auth.token.email.replace('.', ',')).exists()))" },
+
+
+    // Allowed-admin list (v2.7.145): Google accounts the owner let
+    // into this shop, managed from Settings > Allowed accounts.
+    // Key = normalized email with '.' replaced by ',' (periods are
+    // illegal in RTDB keys). Node-level read/write is master-only, so
+    // only the owner can list the whole node or change it; an allowed
+    // account may read ONLY its own entry (its sign-in check reads
+    // exactly that one key) and may never write the list.
+    "allowed_admins": {
+      ".read": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid",
+      ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid",
+      "$entry": {
+        ".read": "auth != null && (root.child('tenantOwners').child('master').val() === auth.uid || (auth.token.email != null && auth.token.email.replace('.', ',') === $entry))",
+        ".write": "auth != null && root.child('tenantOwners').child('master').val() === auth.uid"
+      }
+    },
 
     "bindings": {
       "$keyId": {

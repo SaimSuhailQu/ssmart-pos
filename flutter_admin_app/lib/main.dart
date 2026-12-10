@@ -13,8 +13,10 @@ import 'package:ssmart_pos_admin/core/deep_link/deep_link_handler.dart';
 import 'package:ssmart_pos_admin/features/auth/screens/login_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/dashboard_screen.dart';
 import 'package:ssmart_pos_admin/services/admin_password_service.dart';
+import 'package:ssmart_pos_admin/services/allowed_admins_service.dart';
 import 'package:ssmart_pos_admin/services/auth_service.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
+import 'package:ssmart_pos_admin/widgets/allowed_session_gate.dart';
 import 'package:ssmart_pos_admin/widgets/logo_loading_screen.dart';
 
 void main() async {
@@ -212,9 +214,26 @@ class SSMartPOSAdminApp extends StatelessWidget {
           create: (_) => FirebaseDatabase.instance,
         ),
 
+        // Allowed-admin list (owner-managed Google accounts; the
+        // sign-in check in AuthService and the startup gate below
+        // read it). Registered before AuthService, which takes it.
+        Provider<AllowedAdminsService>(
+          create: (context) => AllowedAdminsService(
+            store: FirebaseAllowedAdminsStore(
+              context.read<FirebaseDatabase>(),
+            ),
+            cache: SecureAllowedAdminsCache(),
+            currentUserEmail: () =>
+                FirebaseAuth.instance.currentUser?.email,
+          ),
+        ),
+
         // Auth service (created once)
         Provider<AuthService>(
-          create: (context) => AuthService(context.read<FirebaseAuth>()),
+          create: (context) => AuthService(
+            context.read<FirebaseAuth>(),
+            allowedAdmins: context.read<AllowedAdminsService>(),
+          ),
         ),
 
         // Firebase service (created once, maintains persistent connection & stream listeners)
@@ -251,32 +270,36 @@ class SSMartPOSAdminApp extends StatelessWidget {
                   return const LogoLoadingScreen();
                 }
 
+                // NOTE (v2.7.69): the license gate is bypassed for the
+                // owner phone build — a session goes straight to the
+                // dashboard and no license UI appears. The gate itself
+                // (MobileLicenseGate, LicenseService,
+                // lib/core/licensing/) is kept intact; to re-enable it,
+                // wrap the DeepLinkHandler below in MobileLicenseGate
+                // again. Desktop licensing is untouched.
+                // DeepLinkHandler sits INSIDE the (bypassed) gate
+                // position: it mounts only once auth has resolved, and
+                // buffers any cold-start widget link until the shell
+                // mounts (see core/deep_link/deep_link_handler.dart).
                 // Navigate based on auth state
                 final user = snapshot.data ?? authService.currentUser;
                 if (user != null) {
-                  // The admin app is the OWNER app: a session that is not the
-                  // owner account (e.g. restored from a previous install, or a
-                  // stray non-owner login) must never reach the dashboard.
-                  if (!OwnerConfig.isMasterEmail(user.email)) {
-                    // Sign the non-owner out asynchronously; keep the splash
-                    // up until authStateChanges re-emits the signed-out state.
-                    authService.signOut();
-                    return const LogoLoadingScreen();
+                  // The hardcoded owner goes straight through (and
+                  // always gets in, even offline). Any other session
+                  // passes through the allowlist gate: an account the
+                  // owner removed is signed out on next app start and
+                  // never reaches the dashboard.
+                  if (OwnerConfig.isMasterEmail(user.email)) {
+                    return const DeepLinkHandler(
+                      child: DashboardScreen(),
+                    );
                   }
-
-                  // NOTE (v2.7.69): the license gate is bypassed for the
-                  // owner phone build — an owner session goes straight
-                  // to the dashboard and no license UI appears. The gate
-                  // itself (MobileLicenseGate, LicenseService,
-                  // lib/core/licensing/) is kept intact; to re-enable it,
-                  // wrap the DeepLinkHandler below in MobileLicenseGate
-                  // again. Desktop licensing is untouched.
-                  // DeepLinkHandler sits INSIDE the (bypassed) gate
-                  // position: it mounts only once auth has resolved, and
-                  // buffers any cold-start widget link until the shell
-                  // mounts (see core/deep_link/deep_link_handler.dart).
-                  return const DeepLinkHandler(
-                    child: DashboardScreen(),
+                  return AllowedSessionGate(
+                    key: ValueKey(user.uid),
+                    user: user,
+                    child: const DeepLinkHandler(
+                      child: DashboardScreen(),
+                    ),
                   );
                 } else {
                   return const LoginScreen();

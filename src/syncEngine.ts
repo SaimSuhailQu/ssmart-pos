@@ -1,7 +1,13 @@
 import { initializeApp, getApps } from 'firebase/app';
-import { getAuth, signInAnonymously, signInWithCredential, GoogleAuthProvider } from 'firebase/auth';
+import { getAuth, signInAnonymously, signInWithCredential, signOut, GoogleAuthProvider } from 'firebase/auth';
 import { getDatabase, ref, set, update, get, remove, onValue, onChildAdded, onChildChanged, onChildRemoved, serverTimestamp, increment, Database } from 'firebase/database';
-import { getUsableSession } from './main/licensing/googleAuth';
+import { getUsableSession, googleSignOut } from './main/licensing/googleAuth';
+import {
+  fetchAllowedAdminEntry,
+  isOwnerAdminEmail,
+  resolveAdminAccess,
+  resolveDatabaseUrl,
+} from './core/allowedAdmins';
 import {
   getUnsyncedSales,
   markSaleAsSynced,
@@ -141,12 +147,55 @@ function reportSyncBlocked(): void {
   if (syncStatusReporter) syncStatusReporter('AUTH_BLOCKED');
 }
 
+/**
+ * Re-check the current non-owner Google identity against the
+ * owner-managed allowlist. Returns true when the account was removed
+ * from the list and must be signed out. A failed read returns false
+ * (fail open for a transient failure; the next launch re-checks).
+ */
+async function recheckAllowlist(): Promise<boolean> {
+  try {
+    const session = await getUsableSession();
+    if (!session) return false;
+    if (isOwnerAdminEmail(session.email)) return false;
+    const read = await fetchAllowedAdminEntry({
+      databaseUrl: resolveDatabaseUrl(),
+      idToken: session.idToken,
+      email: session.email,
+      timeoutMs: 8000,
+    });
+    return read === 'not-allowed';
+  } catch {
+    return false;
+  }
+}
+
 async function ensureSyncAuth(attempt = 1): Promise<void> {
   if (!dbInstance) return;
   try {
     const auth = getAuth(dbInstance.app);
-    const current = auth.currentUser;
-    if (current && !current.isAnonymous) return; // Owner identity already established.
+    let current = auth.currentUser;
+    if (current && !current.isAnonymous) {
+      // A Google identity is already established. The owner skips the
+      // re-check (always allowed, even offline); any other account is
+      // re-checked against the owner-managed allowlist on every launch,
+      // so removing an account signs it out on next app start instead
+      // of letting a stale Firebase session keep syncing.
+      if (isOwnerAdminEmail(current.email)) return;
+      const removed = await recheckAllowlist();
+      if (!removed) return;
+      // Removed: sign out of Firebase and drop the Google session,
+      // then fall through to the anonymous fallback below (clearing
+      // the stale local reference so it is not mistaken for a live
+      // anonymous identity).
+      try {
+        await signOut(auth);
+      } catch {
+        /* already out */
+      }
+      googleSignOut();
+      current = null;
+    }
 
     // Owner identity first: trade the main-process Google session's
     // id_token for a Firebase session. Silent only — no prompt ever
@@ -155,13 +204,31 @@ async function ensureSyncAuth(attempt = 1): Promise<void> {
     try {
       const session = await getUsableSession();
       if (session) {
-        const cred = GoogleAuthProvider.credential(session.idToken);
-        const res = await signInWithCredential(auth, cred);
-        authBlocked = false;
-        console.log(
-          `[Sync] Owner Google identity established (uid ${res.user.uid}, ${res.user.email}).`,
-        );
-        return;
+        const email = session.email;
+        // Allowlist re-check at sign-in: a removed account must not
+        // establish a Firebase session. A failed read ('unknown')
+        // fails open here (transient; the next launch re-checks) —
+        // only a positive 'not-allowed' signs the account out.
+        const read = await fetchAllowedAdminEntry({
+          databaseUrl: resolveDatabaseUrl(),
+          idToken: session.idToken,
+          email,
+          timeoutMs: 8000,
+        });
+        if (!resolveAdminAccess(email, read) && read === 'not-allowed') {
+          console.warn(
+            `[Sync] Google account ${email} is no longer allowed; signing out.`,
+          );
+          googleSignOut();
+        } else {
+          const cred = GoogleAuthProvider.credential(session.idToken);
+          const res = await signInWithCredential(auth, cred);
+          authBlocked = false;
+          console.log(
+            `[Sync] Google identity established (uid ${res.user.uid}, ${res.user.email}).`,
+          );
+          return;
+        }
       }
     } catch (ownerErr) {
       console.warn(

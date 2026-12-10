@@ -131,6 +131,34 @@ class OwnerConfig {
     final e = email.trim().toLowerCase();
     return masterEmails.contains(e);
   }
+
+  /// RTDB node holding the owner-managed allowed-admin list. This is
+  /// an identity node, not shop data, so it is NEVER demo-prefixed
+  /// (see [FirebasePaths._p]): the same accounts may sign in whether
+  /// the app is in real or test mode.
+  static const String allowedAdminsNode = 'allowed_admins';
+
+  /// Normalize an email for allowlist comparison and storage: trim +
+  /// lowercase. The owner email is stored normalized too.
+  static String normalizeAdminEmail(String email) =>
+      email.trim().toLowerCase();
+
+  /// Encode a normalized email as an RTDB key. Periods are illegal in
+  /// keys, so `.` becomes `,` — the Firebase-documented email
+  /// allowlist convention (the rules file reverses it with
+  /// `replace('.', ',')`). Injective over valid emails: `,` never
+  /// appears in a valid addr-spec, so two different emails can never
+  /// collide on one key.
+  static String encodeAdminEmailKey(String normalizedEmail) =>
+      normalizedEmail.replaceAll('.', ',');
+
+  /// True when [email] looks like a deliverable address (local@domain.tld).
+  /// Used only by the add-account form; the sign-in check never rejects
+  /// on shape — it rejects on absence from the list.
+  static bool looksLikeEmail(String email) {
+    final e = email.trim();
+    return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(e);
+  }
 }
 
 /// Gate for every `ts`-based sales query in the app (scoped date views

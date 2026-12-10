@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import 'package:ssmart_pos_admin/core/app_settings.dart';
+import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/drive_backup.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
@@ -9,6 +10,7 @@ import 'package:ssmart_pos_admin/core/utils/full_data_export.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/features/backup/screens/drive_backup_screen.dart';
 import 'package:ssmart_pos_admin/features/licensing/screens/license_manager_screen.dart';
+import 'package:ssmart_pos_admin/features/settings/screens/allowed_accounts_screen.dart';
 import 'package:ssmart_pos_admin/features/printing/screens/printer_settings_screen.dart';
 import 'package:ssmart_pos_admin/features/quick_entry/screens/quick_entry_settings_screen.dart';
 import 'package:ssmart_pos_admin/features/settings/widgets/admin_password_dialogs.dart';
@@ -209,6 +211,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
             trailing: const Icon(Icons.chevron_right),
             onTap: () => _open(const LicenseManagerScreen()),
           ),
+          // Owner only: who else may sign in is the owner's call.
+          if (OwnerConfig.isMasterEmail(
+            context.read<AuthService>().currentUser?.email,
+          ))
+            ListTile(
+              leading: const Icon(Icons.group_outlined),
+              title: const Text('Allowed accounts'),
+              subtitle: const Text(
+                'Google accounts that can sign in to this shop.',
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => _open(const AllowedAccountsScreen()),
+            ),
           _section('Security'),
           ListTile(
             leading: const Icon(Icons.lock_outline),

@@ -42,6 +42,13 @@ import {
   StoredSession,
 } from '../../core/googleSessionStore';
 import {
+  fetchAllowedAdminEntry,
+  isOwnerAdminEmail,
+  OWNER_EMAIL,
+  resolveAdminAccess,
+  resolveDatabaseUrl,
+} from '../../core/allowedAdmins';
+import {
   buildTokenExchangeBody,
   buildTokenRefreshBody,
   resolveGoogleClientSecret,
@@ -284,6 +291,25 @@ export async function googleSignIn(): Promise<Result<GoogleSession>> {
     const email = decodeIdTokenEmail(idToken);
     if (!email) throw new Error('Google did not return an email address.');
 
+    // Allowlist (Settings > Allowed accounts on the phone): only the
+    // owner and accounts the owner added may sign in. The check runs
+    // BEFORE the session is persisted, so a rejected account leaves
+    // nothing behind on this laptop. The owner always passes, even if
+    // the list cannot be read; anyone else fails closed on a bad read.
+    const read = await fetchAllowedAdminEntry({
+      databaseUrl: resolveDatabaseUrl(),
+      idToken,
+      email,
+      timeoutMs: 8000,
+    });
+    if (!resolveAdminAccess(email, read)) {
+      throw new Error(
+        read === 'unknown'
+          ? 'Could not verify this Google account against the allowed list. Check the connection and sign in again.'
+          : `This Google account (${email}) is not allowed into this shop. Ask the owner (${OWNER_EMAIL}) to add it in Settings > Allowed accounts.`,
+      );
+    }
+
     const fingerprint = computeFingerprint();
     // v2.7.90: never report success when the session did not stick.
     // A failed or unverified save used to be swallowed here, so the
@@ -414,6 +440,11 @@ function isAccessTokenFresh(session: GoogleSession): boolean {
  */
 export async function getDriveAccessToken(): Promise<string | null> {
   try {
+    // Drive backups land in the OWNER's Drive appDataFolder, not
+    // whichever account happens to be signed in — an allowed admin's
+    // own Drive is not the shop's backup location. Same rule as the
+    // phone's silent Drive token.
+    if (!isOwnerAdminEmail(cachedGoogleEmail())) return null;
     if (!resolveGoogleClientId()) return null;
     if (activeSession && isAccessTokenFresh(activeSession)) {
       return activeSession.accessToken ?? null;

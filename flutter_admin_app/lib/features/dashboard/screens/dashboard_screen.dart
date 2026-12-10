@@ -290,13 +290,19 @@ class _DashboardScreenState extends State<DashboardScreen>
     _scheduleMidnightTimer();
 
     // Claim master ownership for the UID-locked database rules
-    // (first write wins; a no-op when already claimed). The phone is
-    // the only claimer: its sign-in already enforces the owner account.
-    unawaited(
-      context.read<FirebaseService>().ensureMasterOwnership(
-            context.read<AuthService>().currentUser?.uid,
-          ),
-    );
+    // (first write wins; a no-op when already claimed). Only the
+    // OWNER claims master: an allowed admin must never claim it — if
+    // the node were ever unclaimed, their claim would lock the owner
+    // out of his own rules. The phone is the only claimer, and its
+    // sign-in enforces the allowlist before this runs.
+    final currentUser = context.read<AuthService>().currentUser;
+    if (OwnerConfig.isMasterEmail(currentUser?.email)) {
+      unawaited(
+        context.read<FirebaseService>().ensureMasterOwnership(
+              currentUser?.uid,
+            ),
+      );
+    }
   }
 
   @override
