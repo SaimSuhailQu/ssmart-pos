@@ -7,6 +7,7 @@ import '../drive_backup.dart';
 import '../theme/app_theme.dart';
 import '../theme/graphite_theme.dart';
 import '../utils/backup_status.dart';
+import '../utils/sheet_completion.dart';
 import 'graphite_page_route.dart';
 import 'haptics.dart';
 import '../../features/backup/screens/drive_backup_screen.dart';
@@ -395,7 +396,9 @@ class HeaderStatusCluster extends StatelessWidget {
                   onTap: () async {
                     Haptics.fire(Haptics.medium());
                     if (!sheetContext.mounted) return;
-                    Navigator.of(sheetContext).pop();
+                    // v2.7.141: the sheet snaps shut first; the backup
+                    // screen pushes only after the dismiss finishes.
+                    await dismissSheetPromptly(sheetContext);
                     if (!context.mounted) return;
                     await graphitePush(context, const DriveBackupScreen());
                   },

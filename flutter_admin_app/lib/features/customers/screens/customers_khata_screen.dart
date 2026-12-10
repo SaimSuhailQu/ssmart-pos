@@ -3,10 +3,12 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
+import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/widgets/demo_mode_banner.dart';
@@ -966,7 +968,10 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                     if (!context.mounted) return;
                   }
 
-                  Navigator.pop(ctx);
+                  // v2.7.141: the sheet snaps shut first (keyboard
+                  // dismissed, dismiss awaited); the save runs after
+                  // it, so its stream rebuilds cannot jank the close.
+                  await dismissSheetPromptly(ctx);
                   await _runCrud(
                     () => context.read<FirebaseService>().saveCustomer(
                       id: customer?.id.toString(),
@@ -1219,6 +1224,14 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
   }
 
   void _showKhataTransactionDialog(BuildContext context, CustomerModel customer) {
+    // v2.7.141: the screen's context, captured BEFORE the sheet opens.
+    // Inside the sheet the StatefulBuilder's builder parameter is also
+    // named `context` and shadows this one — every post-save result
+    // must use [screenContext], never the sheet's own context (it is
+    // unmounted by the pop, which made the old success/error feedback
+    // dead code).
+    final screenContext = context;
+    final firebaseService = context.read<FirebaseService>();
     final amountCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
     final shakeCtrl = ShakeController();
@@ -1853,65 +1866,76 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           );
                           return;
                         }
-                        Navigator.pop(ctx);
-                        try {
-                          final result = await context.read<FirebaseService>().processMobileSale(
-                            items: itemLines
-                                .map((l) => l.isGeneral
-                                    // General line: productId 0 skips
-                                    // the stock decrement in
-                                    // processMobileSale and creates no
-                                    // catalog record; the line survives
-                                    // on the sale as name + qty + rate.
-                                    ? SaleItem(
-                                        productId: 0,
-                                        productName: l.name,
-                                        productBarcode: null,
-                                        productCategory: 'General',
-                                        quantity: l.quantity,
-                                        price: l.unitPrice,
-                                      )
-                                    : SaleItem(
-                                        productId: l.product!.id,
-                                        productName: l.product!.name,
-                                        productBarcode: l.product!.barcode,
-                                        productCategory: l.product!.category,
-                                        quantity: l.quantity,
-                                        price: l.product!.price,
-                                      ))
-                                .toList(),
-                            subtotal: itemsTotal,
-                            discount: 0,
-                            tax: 0,
-                            total: itemsTotal,
-                            paymentMethod: 'Khata (Udhaar)',
-                            amountTendered: 0,
-                            changeGiven: 0,
-                            cashierName: 'Mobile Admin',
-                            customerId: customer.dbKey,
-                            customerName: customer.name,
-                            customerPhone: customer.phone,
-                            khataNotes: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
-                            entryDate: bookDate(),
-                          );
-                          if (!context.mounted) return;
-                          if (result.khataError != null) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text('Sale recorded, but the Khata entry failed: ${result.khataError} Add it from the Khata screen.'),
-                                backgroundColor: AppTheme.errorRed,
-                                duration: const Duration(seconds: 6),
-                              ),
+                        // v2.7.141: the sheet snaps shut FIRST (keyboard
+                        // dismissed, dismiss awaited), the save runs
+                        // after it, and the result lands on the live
+                        // khata screen — never on this sheet's context,
+                        // which is unmounted by the pop. One attempt id
+                        // for the whole save, so a retry after a stalled
+                        // write is idempotent instead of double-writing
+                        // the sale (and finishes a missing ledger leg
+                        // instead of reporting success without one).
+                        final attemptId = newClientTxId();
+                        await completeSheetSave(
+                          sheetContext: ctx,
+                          screenContext: screenContext,
+                          savingMessage: 'Saving khata entry…',
+                          savedMessage: 'Khata entry saved',
+                          failedMessage: 'Khata entry failed',
+                          save: () async {
+                            final result =
+                                await firebaseService.processMobileSale(
+                              items: itemLines
+                                  .map((l) => l.isGeneral
+                                      // General line: productId 0 skips
+                                      // the stock decrement in
+                                      // processMobileSale and creates no
+                                      // catalog record; the line survives
+                                      // on the sale as name + qty + rate.
+                                      ? SaleItem(
+                                          productId: 0,
+                                          productName: l.name,
+                                          productBarcode: null,
+                                          productCategory: 'General',
+                                          quantity: l.quantity,
+                                          price: l.unitPrice,
+                                        )
+                                      : SaleItem(
+                                          productId: l.product!.id,
+                                          productName: l.product!.name,
+                                          productBarcode: l.product!.barcode,
+                                          productCategory: l.product!.category,
+                                          quantity: l.quantity,
+                                          price: l.product!.price,
+                                        ))
+                                  .toList(),
+                              subtotal: itemsTotal,
+                              discount: 0,
+                              tax: 0,
+                              total: itemsTotal,
+                              paymentMethod: 'Khata (Udhaar)',
+                              amountTendered: 0,
+                              changeGiven: 0,
+                              cashierName: 'Mobile Admin',
+                              customerId: customer.dbKey,
+                              customerName: customer.name,
+                              customerPhone: customer.phone,
+                              khataNotes: noteCtrl.text.trim().isEmpty
+                                  ? null
+                                  : noteCtrl.text.trim(),
+                              entryDate: bookDate(),
+                              clientTxId: attemptId,
                             );
-                          } else {
-                            showSuccessOverlay(context, message: 'Khata entry saved');
-                          }
-                        } catch (e) {
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Error saving sale: $e'), backgroundColor: AppTheme.errorRed),
-                          );
-                        }
+                            // The sale is recorded; a failed ledger leg
+                            // must surface as a failure with retry, not
+                            // as a silent success.
+                            if (result.khataError != null) {
+                              throw Exception(
+                                  'Sale recorded, but the Khata entry failed: ${result.khataError}');
+                            }
+                            return result;
+                          },
+                        );
                         return;
                       }
                       final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
@@ -1973,117 +1997,123 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                         }
                       }
 
-                      Navigator.pop(ctx);
-                      try {
-                        await context.read<FirebaseService>().recordKhataTransaction(
+                      // v2.7.141: same close discipline as Items mode
+                      // — the sheet snaps shut first, the save runs
+                      // after it, and the result (including the
+                      // WhatsApp receipt prompt) lands on the live
+                      // khata screen. One entry key for the whole
+                      // save, so a retry after a stalled write reuses
+                      // the key instead of double-writing the entry.
+                      final entryKey = newKhataEntryKey();
+                      await completeSheetSave<void>(
+                        sheetContext: ctx,
+                        screenContext: screenContext,
+                        savingMessage: 'Saving khata entry…',
+                        failedMessage: 'Khata entry failed',
+                        save: () => firebaseService.recordKhataTransaction(
                           customerId: customer.dbKey,
                           customerName: customer.name,
                           currentBalance: customer.balance,
                           amount: amount,
                           type: type,
                           paymentMethod: effectiveMethod,
-                          notes: noteCtrl.text.trim().isEmpty ? null : noteCtrl.text.trim(),
+                          notes: noteCtrl.text.trim().isEmpty
+                              ? null
+                              : noteCtrl.text.trim(),
                           entryDate: bookDate(),
                           // v2.7.97: which credit this Wasool repays.
                           wasoolFor: type == 'PAYMENT' ? wasoolFor : null,
-                        );
-                      } catch (e) {
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text('Action failed: $e'),
-                            backgroundColor: AppTheme.errorRed,
-                          ),
-                        );
-                        return;
-                      }
-
-                      if (!context.mounted) return;
-
-                      // Recalculated balance from the ledger itself (the
-                      // same computation the details sheet shows), not the
-                      // stale snapshot arithmetic: concurrent entries from
-                      // another device would make the snapshot wrong.
-                      double updatedBalance = type == 'LOAN'
-                          ? customer.balance + amount
-                          : customer.balance - amount;
-                      try {
-                        final entries = await context
-                            .read<FirebaseService>()
-                            .getCustomerKhataStream(customer.dbKey)
-                            .first
-                            .timeout(const Duration(seconds: 5));
-                        updatedBalance = khataBalanceFromEntries(entries);
-                      } catch (_) {
-                        // Keep the snapshot arithmetic fallback: the entry
-                        // is saved either way, only the receipt figure
-                        // falls back.
-                      }
-
-                      // Never auto-send to a placeholder phone ("0",
-                      // all-zero, too short): WhatsApp would open with a
-                      // nonsense number. The entry itself is still saved.
-                      final canWhatsApp =
-                          isRealCustomerPhone(customer.phone);
-
-                      if (type == 'PAYMENT') {
-                        // Wasool: ask before auto-sending. Awaiting the
-                        // overlay first matters: it auto-pops after ~1s
-                        // and would otherwise pop the confirm dialog
-                        // stacked on top of it.
-                        await showSuccessOverlay(
-                            context, message: 'Khata entry saved');
-                        if (!context.mounted) return;
-                        if (canWhatsApp) {
-                          final send = await showDialog<bool>(
-                            context: context,
-                            builder: (dialogCtx) => AlertDialog(
-                              backgroundColor: AppTheme.surfaceDark,
-                              title: const Text('Send WhatsApp receipt?'),
-                              content: Text(
-                                'Send ${customer.name} a WhatsApp receipt for this Wasool of ${AppDateUtils.formatCurrency(amount)}? New balance: ${AppDateUtils.formatCurrency(updatedBalance)}.',
-                              ),
-                              actions: [
-                                TextButton(
-                                  onPressed: () =>
-                                      Navigator.pop(dialogCtx, false),
-                                  child: const Text('Don\'t send'),
-                                ),
-                                ElevatedButton(
-                                  style: ElevatedButton.styleFrom(
-                                      backgroundColor:
-                                          AppTheme.successGreen),
-                                  onPressed: () =>
-                                      Navigator.pop(dialogCtx, true),
-                                  child: const Text('Send receipt'),
-                                ),
-                              ],
-                            ),
-                          );
-                          if (send == true && context.mounted) {
-                            WhatsAppHelper.sendKhataReceipt(
-                              customerName: customer.name,
-                              phone: customer.phone,
-                              amount: amount,
-                              type: type,
-                              newBalance: updatedBalance,
-                            );
+                          entryKey: entryKey,
+                        ),
+                        onSaved: (_) async {
+                          // Recalculated balance from the ledger itself
+                          // (the same computation the details sheet
+                          // shows), not the stale snapshot arithmetic:
+                          // concurrent entries from another device
+                          // would make the snapshot wrong.
+                          double updatedBalance = type == 'LOAN'
+                              ? customer.balance + amount
+                              : customer.balance - amount;
+                          try {
+                            final entries = await firebaseService
+                                .getCustomerKhataStream(customer.dbKey)
+                                .first
+                                .timeout(const Duration(seconds: 5));
+                            updatedBalance =
+                                khataBalanceFromEntries(entries);
+                          } catch (_) {
+                            // Keep the snapshot arithmetic fallback:
+                            // the entry is saved either way, only the
+                            // receipt figure falls back.
                           }
-                        }
-                      } else {
-                        showSuccessOverlay(
-                            context, message: 'Khata entry saved');
-                        if (!context.mounted) return;
-                        if (canWhatsApp) {
-                          WhatsAppHelper.sendKhataReceipt(
-                            customerName: customer.name,
-                            phone: customer.phone,
-                            amount: amount,
-                            type: type,
-                            newBalance: updatedBalance,
-                          );
-                        }
-                      }
+
+                          // Never auto-send to a placeholder phone ("0",
+                          // all-zero, too short): WhatsApp would open
+                          // with a nonsense number. The entry itself is
+                          // still saved.
+                          final canWhatsApp =
+                              isRealCustomerPhone(customer.phone);
+
+                          if (type == 'PAYMENT') {
+                            // Wasool: ask before auto-sending. Awaiting
+                            // the overlay first matters: it auto-pops
+                            // after ~1s and would otherwise pop the
+                            // confirm dialog stacked on top of it.
+                            await showSuccessOverlay(screenContext,
+                                message: 'Khata entry saved');
+                            if (!screenContext.mounted) return;
+                            if (canWhatsApp) {
+                              final send = await showDialog<bool>(
+                                context: screenContext,
+                                builder: (dialogCtx) => AlertDialog(
+                                  backgroundColor: AppTheme.surfaceDark,
+                                  title: const Text('Send WhatsApp receipt?'),
+                                  content: Text(
+                                    'Send ${customer.name} a WhatsApp receipt for this Wasool of ${AppDateUtils.formatCurrency(amount)}? New balance: ${AppDateUtils.formatCurrency(updatedBalance)}.',
+                                  ),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () => Navigator.pop(
+                                          dialogCtx, false),
+                                      child: const Text('Don\'t send'),
+                                    ),
+                                    ElevatedButton(
+                                      style: ElevatedButton.styleFrom(
+                                          backgroundColor:
+                                              AppTheme.successGreen),
+                                      onPressed: () => Navigator.pop(
+                                          dialogCtx, true),
+                                      child: const Text('Send receipt'),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (send == true && screenContext.mounted) {
+                                WhatsAppHelper.sendKhataReceipt(
+                                  customerName: customer.name,
+                                  phone: customer.phone,
+                                  amount: amount,
+                                  type: type,
+                                  newBalance: updatedBalance,
+                                );
+                              }
+                            }
+                          } else {
+                            await showSuccessOverlay(screenContext,
+                                message: 'Khata entry saved');
+                            if (!screenContext.mounted) return;
+                            if (canWhatsApp) {
+                              WhatsAppHelper.sendKhataReceipt(
+                                customerName: customer.name,
+                                phone: customer.phone,
+                                amount: amount,
+                                type: type,
+                                newBalance: updatedBalance,
+                              );
+                            }
+                          }
+                        },
+                      );
                     },
                   ),
                 ),
@@ -2167,7 +2197,11 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                       return;
                     }
                     final key = QuickKhata.keyForName(displayName);
-                    Navigator.pop(ctx);
+                    // v2.7.141: snap the sheet shut first (keyboard
+                    // dismissed, dismiss awaited), then read the
+                    // balance and open the entry dialog — the old
+                    // pop-then-read opened the next sheet mid-dismiss.
+                    await dismissSheetPromptly(ctx);
                     double balance = 0;
                     try {
                       final entries = await context
@@ -2273,7 +2307,8 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                     return;
                   }
                   final phone = phoneCtrl.text.trim();
-                  Navigator.pop(ctx);
+                  // v2.7.141: snap the sheet shut first, then save.
+                  await dismissSheetPromptly(ctx);
                   await _runCrud(
                     () => context.read<FirebaseService>().promoteQuickKhata(
                           quickKey: ledger.key,
@@ -2308,7 +2343,8 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed),
             onPressed: () async {
-              Navigator.pop(ctx);
+              // v2.7.141: snap the dialog shut first, then delete.
+              await dismissSheetPromptly(ctx);
               await _runCrud(
                 () => context
                     .read<FirebaseService>()
@@ -2338,7 +2374,8 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed),
             onPressed: () async {
-              Navigator.pop(ctx);
+              // v2.7.141: snap the dialog shut first, then delete.
+              await dismissSheetPromptly(ctx);
               await _runCrud(
                 () => context.read<FirebaseService>().deleteCustomer(
                   customer.id.toString(),
@@ -2372,7 +2409,8 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed, foregroundColor: Colors.white),
             onPressed: () async {
-              Navigator.pop(ctx);
+              // v2.7.141: snap the dialog shut first, then reset.
+              await dismissSheetPromptly(ctx);
               await _runCrud(
                 () => context.read<FirebaseService>().clearAllKhataRecords(),
                 'All Khata records cleared & balances reset to Rs. 0.00!',

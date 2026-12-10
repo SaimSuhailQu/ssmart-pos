@@ -8,6 +8,7 @@ import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/admin_password_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/cost_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_bulk_import_parser.dart';
@@ -106,6 +107,11 @@ class VendorPODetailsSheet extends StatelessWidget {
   }
 
   void _showRecordPaymentDialog(BuildContext context) {
+    // v2.7.141: the vendors screen's context, via the Navigator — the
+    // details sheet's own context is unmounted by the second pop below,
+    // which made the old success/error feedback dead code.
+    final screenContext = Navigator.of(context).context;
+    final firebaseService = context.read<FirebaseService>();
     final amountCtrl = TextEditingController(
       text: po.balanceDue > 0 ? po.balanceDue.toStringAsFixed(0) : '',
     );
@@ -511,11 +517,22 @@ class VendorPODetailsSheet extends StatelessWidget {
                           }
                         }
 
-                        Navigator.pop(ctx);
-                        Navigator.pop(context); // Close details sheet
-
-                        try {
-                          await context.read<FirebaseService>().recordVendorPayment(
+                        // v2.7.141: both sheets snap shut first (the
+                        // dialog, then the details sheet — keyboard
+                        // dismissed, each dismiss awaited), the save runs
+                        // after them, and the result lands on the live
+                        // vendors screen. One payment id for the whole
+                        // save, so a retry after a stalled write cannot
+                        // double-record the payment.
+                        final paymentId =
+                            DateTime.now().millisecondsSinceEpoch;
+                        await dismissSheetPromptly(ctx);
+                        await dismissSheetPromptly(context);
+                        await runSaveWithFeedback<void>(
+                          screenContext: screenContext,
+                          savingMessage: 'Recording payment…',
+                          failedMessage: 'Payment failed',
+                          save: () => firebaseService.recordVendorPayment(
                             poId: po.key.isNotEmpty ? po.key : po.id.toString(),
                             vendorId: po.vendorId,
                             amount: amount,
@@ -523,21 +540,18 @@ class VendorPODetailsSheet extends StatelessWidget {
                             notes: noteCtrl.text.trim().isNotEmpty ? noteCtrl.text.trim() : null,
                             receiptUrl: attachedReceiptUrl,
                             entryDate: entryDate,
-                          );
-
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Payment of ${AppDateUtils.formatCurrency(amount)} recorded!'),
-                              backgroundColor: AppTheme.successGreen,
-                            ),
-                          );
-                        } catch (e) {
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Payment failed: $e'), backgroundColor: AppTheme.errorRed),
-                          );
-                        }
+                            paymentId: paymentId,
+                          ),
+                          onSaved: (_) async {
+                            if (!screenContext.mounted) return;
+                            ScaffoldMessenger.of(screenContext).showSnackBar(
+                              SnackBar(
+                                content: Text('Payment of ${AppDateUtils.formatCurrency(amount)} recorded!'),
+                                backgroundColor: AppTheme.successGreen,
+                              ),
+                            );
+                          },
+                        );
                       },
                     ),
                   ),
@@ -569,6 +583,12 @@ class VendorPODetailsSheet extends StatelessWidget {
     bool passwordGated = false,
     DateTime? paymentDate,
   }) {
+    // v2.7.141: the vendors screen's context, via the Navigator — the
+    // details sheet's own context is unmounted by the second pop below,
+    // which made the old success/error feedback dead code. (The edit
+    // logic itself is untouched: the vendor-edit chapter stays closed.)
+    final screenContext = Navigator.of(context).context;
+    final firebaseService = context.read<FirebaseService>();
     final amountCtrl = TextEditingController(
       text: currentAmount > 0 ? currentAmount.toStringAsFixed(0) : '',
     );
@@ -749,36 +769,41 @@ class VendorPODetailsSheet extends StatelessWidget {
                           ),
                         );
                         if (confirm != true) return;
-                        Navigator.pop(ctx);
-                        Navigator.pop(context); // Close details sheet
-                        try {
-                          await context.read<FirebaseService>().updateVendorPayment(
-                                poId: po.key.isNotEmpty ? po.key : po.id.toString(),
-                                paymentId: paymentId,
-                                newAmount: amount,
-                                newMethod: selectedMethod,
-                                newNotes: noteCtrl.text.trim(),
-                                bypassTimeCheck: passwordGated,
-                                auditNote: passwordGated
-                                    ? correctionAuditSuffix(
-                                        oldAmount: currentAmount,
-                                        newAmount: amount,
-                                      )
-                                    : null,
-                              );
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Payment updated to ${AppDateUtils.formatCurrency(amount)}!'),
-                              backgroundColor: AppTheme.successGreen,
-                            ),
-                          );
-                        } catch (e) {
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Payment update failed: $e'), backgroundColor: AppTheme.errorRed),
-                          );
-                        }
+                        // v2.7.141: both sheets snap shut first, the
+                        // update runs after them, and the result lands
+                        // on the live vendors screen. The update is
+                        // idempotent (same values by payment id), so a
+                        // retry is safe.
+                        await dismissSheetPromptly(ctx);
+                        await dismissSheetPromptly(context);
+                        await runSaveWithFeedback<void>(
+                          screenContext: screenContext,
+                          savingMessage: 'Updating payment…',
+                          failedMessage: 'Payment update failed',
+                          save: () => firebaseService.updateVendorPayment(
+                            poId: po.key.isNotEmpty ? po.key : po.id.toString(),
+                            paymentId: paymentId,
+                            newAmount: amount,
+                            newMethod: selectedMethod,
+                            newNotes: noteCtrl.text.trim(),
+                            bypassTimeCheck: passwordGated,
+                            auditNote: passwordGated
+                                ? correctionAuditSuffix(
+                                    oldAmount: currentAmount,
+                                    newAmount: amount,
+                                  )
+                                : null,
+                          ),
+                          onSaved: (_) async {
+                            if (!screenContext.mounted) return;
+                            ScaffoldMessenger.of(screenContext).showSnackBar(
+                              SnackBar(
+                                content: Text('Payment updated to ${AppDateUtils.formatCurrency(amount)}!'),
+                                backgroundColor: AppTheme.successGreen,
+                              ),
+                            );
+                          },
+                        );
                       },
                     ),
                   ),
@@ -792,6 +817,11 @@ class VendorPODetailsSheet extends StatelessWidget {
   }
 
   void _showAddBillDialog(BuildContext context) {
+    // v2.7.141: the vendors screen's context, via the Navigator — the
+    // details sheet's own context is unmounted by the second pop below,
+    // which made the old success/error feedback dead code.
+    final screenContext = Navigator.of(context).context;
+    final firebaseService = context.read<FirebaseService>();
     final amountCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
     String? attachedBillUrl;
@@ -1062,31 +1092,37 @@ class VendorPODetailsSheet extends StatelessWidget {
                                 ? null
                                 : selectedDate;
 
-                        Navigator.pop(ctx); // Close dialog
-                        Navigator.pop(context); // Close details sheet
-
-                        try {
-                          await context.read<FirebaseService>().addVendorOrderEntry(
+                        // v2.7.141: both sheets snap shut first, the
+                        // save runs after them, and the result lands on
+                        // the live vendors screen. One entry id for the
+                        // whole save, so a retry after a stalled write
+                        // cannot double-add the bill.
+                        final entryId =
+                            DateTime.now().millisecondsSinceEpoch;
+                        await dismissSheetPromptly(ctx);
+                        await dismissSheetPromptly(context);
+                        await runSaveWithFeedback<void>(
+                          screenContext: screenContext,
+                          savingMessage: 'Adding bill…',
+                          failedMessage: 'Adding bill failed',
+                          save: () => firebaseService.addVendorOrderEntry(
                             poId: po.key.isNotEmpty ? po.key : po.id.toString(),
                             amount: amount,
                             notes: noteCtrl.text.trim().isNotEmpty ? noteCtrl.text.trim() : null,
                             billUrl: attachedBillUrl,
                             entryDate: entryDate,
-                          );
-
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text('Bill of ${AppDateUtils.formatCurrency(amount)} added to ${po.vendorName}!'),
-                              backgroundColor: AppTheme.successGreen,
-                            ),
-                          );
-                        } catch (e) {
-                          if (!context.mounted) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('Adding bill failed: $e'), backgroundColor: AppTheme.errorRed),
-                          );
-                        }
+                            entryId: entryId,
+                          ),
+                          onSaved: (_) async {
+                            if (!screenContext.mounted) return;
+                            ScaffoldMessenger.of(screenContext).showSnackBar(
+                              SnackBar(
+                                content: Text('Bill of ${AppDateUtils.formatCurrency(amount)} added to ${po.vendorName}!'),
+                                backgroundColor: AppTheme.successGreen,
+                              ),
+                            );
+                          },
+                        );
                       },
                     ),
                   ),

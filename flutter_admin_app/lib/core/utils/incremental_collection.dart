@@ -219,6 +219,20 @@ class IncrementalCollection<T> {
   /// Current snapshot (sorted, decorated). Cheap to call; used for replay.
   List<T> get current => _state.snapshot();
 
+  /// Re-emit the current snapshot, even though no child event fired.
+  /// Needed when the emitted items depend on something OUTSIDE this
+  /// collection's node: the customers collection decorates each model
+  /// from the in-memory khata balance cache, so a khata write changes
+  /// what the snapshot shows without any customers child event. Without
+  /// this, a fresh ledger entry never moves the displayed card balance
+  /// until the customers node itself changes. Debounced like any other
+  /// emission, so bursts coalesce; a no-op when nobody listens yet
+  /// (the next listener replays from current state anyway).
+  void refresh() {
+    if (!_ready) return;
+    _scheduleEmit();
+  }
+
   void _ensureAttached() {
     if (_attached) {
       _detachTimer?.cancel();

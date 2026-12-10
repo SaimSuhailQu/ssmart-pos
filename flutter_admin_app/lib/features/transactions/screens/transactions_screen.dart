@@ -5,6 +5,7 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/receipt_printer_helper.dart';
@@ -1044,7 +1045,9 @@ class _TransactionDetailsSheet extends StatelessWidget {
             onPressed: () async {
               final phone = phoneCtrl.text.trim();
               if (phone.isEmpty) return;
-              Navigator.pop(ctx);
+              // v2.7.141: the dialog snaps shut first; WhatsApp opens
+              // only after the dismiss finishes.
+              await dismissSheetPromptly(ctx);
               final success = await WhatsAppHelper.sendSaleReceipt(sale: sale, phone: phone);
               if (!context.mounted) return;
               if (!success) {

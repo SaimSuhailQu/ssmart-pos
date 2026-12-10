@@ -24,6 +24,7 @@ import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 
@@ -1862,8 +1863,11 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
                             result: r,
                             onTap: widget.onOpenSearchResult == null
                                 ? null
-                                : () {
-                                    Navigator.pop(context);
+                                : () async {
+                                    // v2.7.141: the sheet snaps shut first;
+                                    // the record opens only after the
+                                    // dismiss finishes.
+                                    await dismissSheetPromptly(context);
                                     widget.onOpenSearchResult!(r);
                                   },
                           ),

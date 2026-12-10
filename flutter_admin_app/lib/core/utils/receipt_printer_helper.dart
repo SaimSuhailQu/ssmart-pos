@@ -9,6 +9,7 @@ import 'package:ssmart_pos_admin/core/printing/printer_settings_store.dart';
 import 'package:ssmart_pos_admin/core/printing/usb_printer_service.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/features/printing/screens/printer_settings_screen.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
@@ -550,7 +551,9 @@ class ReceiptPrinterHelper {
               final phone = phoneCtrl.text.trim();
               if (phone.isEmpty) return;
 
-              Navigator.pop(ctx);
+              // v2.7.141: the dialog snaps shut first; WhatsApp opens
+              // only after the dismiss finishes.
+              await dismissSheetPromptly(ctx);
               final success = await WhatsAppHelper.sendSaleReceipt(sale: sale, phone: phone);
               if (!context.mounted) return;
               if (!success) {

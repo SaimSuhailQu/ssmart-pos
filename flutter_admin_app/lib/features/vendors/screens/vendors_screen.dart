@@ -8,6 +8,7 @@ import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/admin_password_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
+import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_delete_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
@@ -1358,27 +1359,38 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                   )
                                 : '';
 
-                        Navigator.pop(ctx);
-                        await context.read<FirebaseService>().saveVendorPurchaseOrder(
-                          // The PO node key, not the legacy numeric id:
-                          // push-key POs parse to id 0, so saving under
-                          // "0" created a duplicate instead of editing.
-                          id: po?.key,
-                          vendorId: po?.vendorId ?? prefillVendor?.id,
-                          vendorName: name,
-                          contactPerson: contactCtrl.text.trim().isNotEmpty ? contactCtrl.text.trim() : name,
-                          phone: phone,
-                          email: emailCtrl.text.trim(),
-                          totalAmount: billed,
-                          paidAmount: paid,
-                          status: selectedStatus,
-                          paymentStatus: paymentStatus,
-                          notes: noteCtrl.text.trim() + auditSuffix,
-                          billUrl: attachedBillUrl,
-                          items: po?.items,
-                          payments: po?.payments,
-                          orderEntries: po?.orderEntries,
-                          entryDate: entryDate,
+                        // v2.7.141: the sheet snaps shut first (keyboard
+                        // dismissed, dismiss awaited); the save runs after
+                        // it, so its stream rebuilds cannot jank the
+                        // close. The upsert is idempotent (same PO id),
+                        // so a retry is safe.
+                        await dismissSheetPromptly(ctx);
+                        await runSaveWithFeedback<void>(
+                          screenContext: context,
+                          savingMessage: 'Saving purchase order…',
+                          failedMessage: 'Failed to save purchase order',
+                          save: () => context.read<FirebaseService>().saveVendorPurchaseOrder(
+                            // The PO node key, not the legacy numeric id:
+                            // push-key POs parse to id 0, so saving under
+                            // "0" created a duplicate instead of editing.
+                            id: po?.key,
+                            vendorId: po?.vendorId ?? prefillVendor?.id,
+                            vendorName: name,
+                            contactPerson: contactCtrl.text.trim().isNotEmpty ? contactCtrl.text.trim() : name,
+                            phone: phone,
+                            email: emailCtrl.text.trim(),
+                            totalAmount: billed,
+                            paidAmount: paid,
+                            status: selectedStatus,
+                            paymentStatus: paymentStatus,
+                            notes: noteCtrl.text.trim() + auditSuffix,
+                            billUrl: attachedBillUrl,
+                            items: po?.items,
+                            payments: po?.payments,
+                            orderEntries: po?.orderEntries,
+                            entryDate: entryDate,
+                          ),
+                          onSaved: (_) async {},
                         );
 
                         if (!context.mounted) return;
@@ -1511,21 +1523,30 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           return;
                         }
 
-                        Navigator.pop(ctx);
-                        await context.read<FirebaseService>().saveVendor(
-                          id: vendor?.id.toString(),
-                          key: vendor?.key,
-                          name: name,
-                          contact: phone,
-                          category: selectedCat,
-                        );
-
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(isEditing ? 'Vendor updated!' : 'Vendor profile saved!'),
-                            backgroundColor: AppTheme.primaryTeal,
+                        // v2.7.141: the sheet snaps shut first; the save
+                        // runs after it. The upsert is idempotent (same
+                        // vendor id), so a retry is safe.
+                        await dismissSheetPromptly(ctx);
+                        await runSaveWithFeedback<void>(
+                          screenContext: context,
+                          savingMessage: 'Saving vendor…',
+                          failedMessage: 'Failed to save vendor',
+                          save: () => context.read<FirebaseService>().saveVendor(
+                            id: vendor?.id.toString(),
+                            key: vendor?.key,
+                            name: name,
+                            contact: phone,
+                            category: selectedCat,
                           ),
+                          onSaved: (_) async {
+                            if (!context.mounted) return;
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text(isEditing ? 'Vendor updated!' : 'Vendor profile saved!'),
+                                backgroundColor: AppTheme.primaryTeal,
+                              ),
+                            );
+                          },
                         );
                       },
                     ),
@@ -2229,22 +2250,25 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: AppTheme.errorRed),
             onPressed: () async {
-              Navigator.pop(ctx);
-              try {
-                await context.read<FirebaseService>().deleteVendor(
+              // v2.7.141: the dialog snaps shut first; the delete runs
+              // after it. Removing a row twice is a no-op, so a retry
+              // is safe.
+              await dismissSheetPromptly(ctx);
+              await runSaveWithFeedback<void>(
+                screenContext: context,
+                savingMessage: 'Deleting vendor…',
+                failedMessage: 'Failed to delete vendor',
+                save: () => context.read<FirebaseService>().deleteVendor(
                   vendor.id.toString(),
                   key: vendor.key,
-                );
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Deleted vendor profile for ${vendor.name}'), backgroundColor: AppTheme.errorRed),
-                );
-              } catch (e) {
-                if (!context.mounted) return;
-                ScaffoldMessenger.of(context).showSnackBar(
-                  SnackBar(content: Text('Failed to delete vendor: $e'), backgroundColor: AppTheme.errorRed),
-                );
-              }
+                ),
+                onSaved: (_) async {
+                  if (!context.mounted) return;
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Deleted vendor profile for ${vendor.name}'), backgroundColor: AppTheme.errorRed),
+                  );
+                },
+              );
             },
             child: const Text('Delete'),
           ),

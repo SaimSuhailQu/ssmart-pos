@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_loading_indicator.dart';
 import 'package:ssmart_pos_admin/core/widgets/graphite_empty_state.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
@@ -161,21 +162,30 @@ class _ItemsToBringScreenState extends State<ItemsToBringScreen> {
                       );
                       return;
                     }
-                    Navigator.pop(ctx);
+                    // v2.7.141: the sheet snaps shut first; the save
+                    // runs after it. The upsert is idempotent (same
+                    // item id), so a retry is safe.
                     Haptics.fire(Haptics.success());
-                    if (!context.mounted) return;
-                    await context.read<FirebaseService>().saveItemToBring(
-                      id: existing?.id,
-                      name: name,
-                      quantity: qtyCtrl.text.trim(),
-                      note: noteCtrl.text.trim(),
-                    );
-                    if (!context.mounted) return;
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text('"$name" added to bring list!'),
-                        backgroundColor: GraphiteTheme.graphiteCard,
+                    await completeSheetSave<void>(
+                      sheetContext: ctx,
+                      screenContext: context,
+                      savingMessage: 'Saving item…',
+                      failedMessage: 'Failed to save item',
+                      save: () => context.read<FirebaseService>().saveItemToBring(
+                        id: existing?.id,
+                        name: name,
+                        quantity: qtyCtrl.text.trim(),
+                        note: noteCtrl.text.trim(),
                       ),
+                      onSaved: (_) async {
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('"$name" added to bring list!'),
+                            backgroundColor: GraphiteTheme.graphiteCard,
+                          ),
+                        );
+                      },
                     );
                   },
                 ),
@@ -202,10 +212,20 @@ class _ItemsToBringScreenState extends State<ItemsToBringScreen> {
           ElevatedButton(
             style: ElevatedButton.styleFrom(backgroundColor: GraphiteTheme.errorRed),
             onPressed: () async {
-              Navigator.pop(ctx);
+              // v2.7.141: the dialog snaps shut first; the delete runs
+              // after it. Removing a row twice is a no-op, so a retry
+              // is safe.
               Haptics.fire(Haptics.heavy());
-              if (!context.mounted) return;
-              await context.read<FirebaseService>().deleteItemToBring(item.id);
+              await dismissSheetPromptly(ctx);
+              await runSaveWithFeedback<void>(
+                screenContext: context,
+                savingMessage: 'Deleting item…',
+                failedMessage: 'Failed to delete item',
+                save: () => context
+                    .read<FirebaseService>()
+                    .deleteItemToBring(item.id),
+                onSaved: (_) async {},
+              );
             },
             child: const Text('Delete', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
           ),

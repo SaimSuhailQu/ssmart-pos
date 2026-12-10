@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
 import 'package:ssmart_pos_admin/core/widgets/graphite_empty_state.dart';
@@ -651,47 +652,48 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                         }
                       }
 
-                      Navigator.pop(ctx);
-                      final fb = context.read<FirebaseService>();
-                      try {
-                        if (isEdit) {
-                          // Node key, not the numeric id: desktop-written
-                          // rows live under a different key than their
-                          // stored id, and updating under the id missed.
-                          await fb.updateExpense(
-                            id: expense.dbKey,
-                            amount: amount,
-                            description: desc,
-                            category: cat,
-                            paymentMethod: effectiveMethod,
-                          );
-                        } else {
-                          await fb.addExpense(
-                            amount: amount,
-                            description: desc,
-                            category: cat,
-                            loggedBy: 'Mobile Admin',
-                            paymentMethod: effectiveMethod,
-                          );
-                        }
-                      } catch (e) {
-                        // Never show a false success: a failed write used
-                        // to fall through to the success overlay below.
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                                'Could not save the expense: $e'),
-                            backgroundColor: AppTheme.errorRed,
-                          ),
-                        );
-                        return;
-                      }
-
-                      if (!context.mounted) return;
-                      showSuccessOverlay(context,
-                          message:
-                              isEdit ? 'Expense updated' : 'Expense recorded');
+                      // v2.7.141: the sheet snaps shut first; the save
+                      // runs after it. One expense id for the whole save,
+                      // so a retry after a stalled write cannot
+                      // double-add the expense; an edit writes the same
+                      // row, so its retry is safe too.
+                      final expenseId = isEdit
+                          ? null
+                          : DateTime.now().millisecondsSinceEpoch.toString();
+                      await completeSheetSave<void>(
+                        sheetContext: ctx,
+                        screenContext: context,
+                        savingMessage:
+                            isEdit ? 'Saving expense…' : 'Recording expense…',
+                        savedMessage: isEdit
+                            ? 'Expense updated'
+                            : 'Expense recorded',
+                        failedMessage: 'Could not save the expense',
+                        save: () async {
+                          final fb = context.read<FirebaseService>();
+                          if (isEdit) {
+                            // Node key, not the numeric id: desktop-written
+                            // rows live under a different key than their
+                            // stored id, and updating under the id missed.
+                            await fb.updateExpense(
+                              id: expense.dbKey,
+                              amount: amount,
+                              description: desc,
+                              category: cat,
+                              paymentMethod: effectiveMethod,
+                            );
+                          } else {
+                            await fb.addExpense(
+                              amount: amount,
+                              description: desc,
+                              category: cat,
+                              loggedBy: 'Mobile Admin',
+                              paymentMethod: effectiveMethod,
+                              expenseId: expenseId,
+                            );
+                          }
+                        },
+                      );
                     },
                     child: Center(
                       child: Text(isEdit ? 'Save Changes' : 'Record Expense',

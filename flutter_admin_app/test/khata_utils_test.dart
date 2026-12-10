@@ -90,4 +90,139 @@ void main() {
       expect(isRealCustomerPhone('0300000001'), isFalse);
     });
   });
+
+  group('guardedKhataBalance (v2.7.141)', () {
+    test('2026-12-10 case: stale snapshot missing the just-written Rs. 1 udhaar never persists 0', () {
+      // Saim: ledger read missed khata_sale_1796879565677_1796879568308,
+      // so the plain recompute was 0 and the recompute persisted it.
+      final stale = <String, dynamic>{};
+      expect(
+        guardedKhataBalance(
+          stale,
+          mustContainKey: 'khata_sale_1796879565677_1796879568308',
+          knownEntryDelta: 1,
+          floor: 1,
+        ),
+        1.0,
+      );
+    });
+
+    test('snapshot missing the entry adds the known delta on top of the other entries', () {
+      final entries = {
+        'k1': {'type': 'LOAN', 'amount': 100},
+        'k2': {'type': 'PAYMENT', 'amount': 40},
+      };
+      expect(
+        guardedKhataBalance(
+          entries,
+          mustContainKey: 'khata_sale_1_2',
+          knownEntryDelta: 25,
+        ),
+        85.0,
+      );
+    });
+
+    test('snapshot containing the entry is used as-is (no double count)', () {
+      final entries = {
+        'khata_sale_1_2': {'type': 'LOAN', 'amount': 25},
+        'k1': {'type': 'LOAN', 'amount': 100},
+      };
+      expect(
+        guardedKhataBalance(
+          entries,
+          mustContainKey: 'khata_sale_1_2',
+          knownEntryDelta: 25,
+        ),
+        125.0,
+      );
+    });
+
+    test('a PAYMENT entry missing from the snapshot subtracts its delta', () {
+      final entries = {
+        'k1': {'type': 'LOAN', 'amount': 100},
+      };
+      expect(
+        guardedKhataBalance(
+          entries,
+          mustContainKey: 'khata_9',
+          knownEntryDelta: -30,
+        ),
+        70.0,
+      );
+    });
+
+    test('floor holds the optimistic balance when the snapshot computes lower', () {
+      final entries = {
+        'k1': {'type': 'LOAN', 'amount': 50},
+      };
+      // Optimistic balance was 80 (entry +50 already counted elsewhere).
+      expect(
+        guardedKhataBalance(entries, floor: 80),
+        80.0,
+      );
+    });
+
+    test('tombstoned entries stay excluded under the guard', () {
+      final entries = {
+        'k1': {'type': 'LOAN', 'amount': 100},
+        'k2': {'type': 'LOAN', 'amount': 60},
+      };
+      expect(
+        guardedKhataBalance(entries, deletedKeys: {'k2'}),
+        100.0,
+      );
+    });
+  });
+
+  group('ledgerContainsEntry (v2.7.141)', () {
+    test('matches by raw node key', () {
+      expect(
+        ledgerContainsEntry({'khata_sale_1_2': {'amount': 5}}, 'khata_sale_1_2'),
+        isTrue,
+      );
+    });
+
+    test('matches by sync_id / id inside a row', () {
+      final entries = {
+        'k9': {'sync_id': 'khata_sale_1_2', 'amount': 5},
+        'k10': {'id': 'khata_7', 'amount': 3},
+      };
+      expect(ledgerContainsEntry(entries, 'khata_sale_1_2'), isTrue);
+      expect(ledgerContainsEntry(entries, 'khata_7'), isTrue);
+      expect(ledgerContainsEntry(entries, 'khata_nope'), isFalse);
+    });
+  });
+
+  group('saleIdFromKhataSaleKey (v2.7.141)', () {
+    test('sale id comes from the khata_sale_ key', () {
+      expect(
+        saleIdFromKhataSaleKey(
+          'khata_sale_1796879258183_1796879259561',
+          'Khata Bill #1796879258183',
+        ),
+        '1796879258183',
+      );
+    });
+
+    test('falls back to the Khata Bill # marker', () {
+      expect(
+        saleIdFromKhataSaleKey('khata_abc', 'Khata Bill #1796879258183'),
+        '1796879258183',
+      );
+    });
+
+    test('Money entries return null', () {
+      expect(saleIdFromKhataSaleKey('khata_abc', 'Cash'), isNull);
+      expect(saleIdFromKhataSaleKey('khata_abc', null), isNull);
+    });
+  });
+
+  group('newKhataEntryKey (v2.7.141)', () {
+    test('keys are unique and carry the khata_ prefix', () {
+      final a = newKhataEntryKey();
+      final b = newKhataEntryKey();
+      expect(a, startsWith('khata_'));
+      expect(a, isNot(b));
+    });
+  });
 }

@@ -2,6 +2,15 @@
 /// balance from entries. There used to be three copies of this loop (the
 /// balance cache, the post-write recompute, and ad-hoc callers); they drifted
 /// once already, so this is now the single implementation.
+
+import 'dart:math';
+
+/// Fresh Money-mode entry key: `khata_<epochMs>_<random>`. The recording
+/// moment rides in the key (see [khataEntryRecordedAt]), and the key is
+/// the idempotency token for a retried save: a retry reuses the same key,
+/// so a first attempt that landed but never confirmed cannot double-write.
+String newKhataEntryKey() =>
+    'khata_${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(9999)}';
 ///
 /// Ledger semantics: a literal LOAN entry adds to what the customer owes;
 /// any other type value (PAYMENT or anything else present) subtracts.
@@ -49,6 +58,66 @@ double khataBalanceFromEntries(dynamic entries, {Set<String>? deletedKeys}) {
     }
   }
   return balance;
+}
+
+/// Sale id behind a sale-linked khata entry: the `khata_sale_` key
+/// embeds it (`khata_sale_<saleId>_<epochMs>`), falling back to the
+/// 'Khata Bill #<saleId>' method marker. Null for Money entries.
+String? saleIdFromKhataSaleKey(String entryKey, String? method) {
+  const prefix = 'khata_sale_';
+  if (entryKey.toLowerCase().startsWith(prefix)) {
+    final rest = entryKey.substring(prefix.length);
+    final sep = rest.lastIndexOf('_');
+    if (sep > 0) return rest.substring(0, sep);
+  }
+  final m = method ?? '';
+  const marker = 'Khata Bill #';
+  final at = m.indexOf(marker);
+  if (at >= 0) {
+    final id = m.substring(at + marker.length).trim();
+    if (id.isNotEmpty) return id;
+  }
+  return null;
+}
+
+/// True when a ledger snapshot holds the entry named by [key] — by raw
+/// node key, or by the `sync_id`/`id` field inside an entry row.
+bool ledgerContainsEntry(dynamic entries, String key) {
+  if (entries is! Map) return false;
+  for (final entry in entries.entries) {
+    if (entry.key?.toString() == key) return true;
+    final value = entry.value;
+    if (value is Map) {
+      if (value['sync_id']?.toString() == key) return true;
+      if (value['id']?.toString() == key) return true;
+    }
+  }
+  return false;
+}
+
+/// Balance from a ledger snapshot that may be missing the entry just
+/// written ([mustContainKey]). When the entry is absent, its known
+/// contribution ([knownEntryDelta], +amount for a LOAN, −amount for a
+/// PAYMENT) is added instead of persisting a balance that pretends the
+/// entry does not exist; the result never drops below [floor] (the
+/// optimistic balance). A stale read must never overwrite a true
+/// balance with a lower one (2026-12-10: a Rs. 1 udhaar landed, then
+/// the recompute's `get()` missed it and persisted 0).
+double guardedKhataBalance(
+  dynamic entries, {
+  Set<String>? deletedKeys,
+  String? mustContainKey,
+  double? knownEntryDelta,
+  double? floor,
+}) {
+  var calc = khataBalanceFromEntries(entries, deletedKeys: deletedKeys);
+  if (mustContainKey != null &&
+      knownEntryDelta != null &&
+      !ledgerContainsEntry(entries, mustContainKey)) {
+    calc += knownEntryDelta;
+  }
+  if (floor != null && calc < floor) return floor;
+  return calc;
 }
 
 /// True when [phone] looks like a real dialable number, not a placeholder.

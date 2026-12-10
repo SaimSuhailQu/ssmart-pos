@@ -345,6 +345,13 @@ class FirebaseService {
                 _clampedKhataBalance(data[i]);
           }
         }
+        // The customers list decorates from this cache at emit time:
+        // refresh it once the bulk load lands, so cards that emitted
+        // before the cache was ready pick up their ledger balances.
+        _customersCollectionInstance?.refresh();
+        // Self-heal stored balances that drifted from their ledgers
+        // (2026-12-10: 18 customers stored 0 vs positive ledgers).
+        _maybeRepairStoredKhataBalances();
       }).catchError((e) {
         print('Khata balance cache initial load error: $e');
       });
@@ -367,9 +374,17 @@ class FirebaseService {
   }
 
   /// Recompute one customer's cached balance from that customer's entries.
+  /// When the value actually moves, the customers list is re-emitted: it
+  /// decorates from this cache, but no customers child event fires for a
+  /// khata write, so without the refresh a fresh ledger entry never moves
+  /// the displayed card balance until the customers node itself changes.
   void _updateKhataCacheForCustomer(String? key, Object? entries) {
     if (key == null) return;
-    _khataBalanceCache[key] = _clampedKhataBalance(entries);
+    final next = _clampedKhataBalance(entries);
+    if (_khataBalanceCache[key] != next) {
+      _khataBalanceCache[key] = next;
+      _customersCollectionInstance?.refresh();
+    }
   }
 
   /// Ledger semantics: udhaar is what the customer owes. A customer who
@@ -383,11 +398,14 @@ class FirebaseService {
   /// Tombstone keys for one customer's deleted khata entries, best-effort:
   /// an unreadable tombstone node degrades to "no tombstones" (the
   /// recompute still runs) instead of failing the whole write.
+  /// Bounded: a stalled read degrades the same way instead of hanging
+  /// the save that is waiting on it.
   Future<Set<String>> _deletedKhataKeys(String customerId) async {
     try {
       final delSnap = await _database
           .ref(FirebasePaths.deletedKhataEntriesByCustomer(customerId))
-          .get();
+          .get()
+          .timeout(const Duration(seconds: 5));
       if (!delSnap.exists || delSnap.value is! Map) return <String>{};
       final keys = <String>{};
       (delSnap.value as Map).forEach((k, v) {
@@ -397,6 +415,208 @@ class FirebaseService {
     } catch (_) {
       return <String>{};
     }
+  }
+
+  /// Authoritative balance for one customer, read from the ledger AFTER
+  /// a write — with a guard against the stale read that stranded real
+  /// debt at 0 (2026-12-10: a Rs. 1 Items-mode udhaar landed in the
+  /// ledger, then the post-write recompute's `get()` missed the
+  /// just-written entry and persisted balance 0).
+  ///
+  /// When [mustContainKey] names the entry just written and the first
+  /// snapshot does not contain it, the read is retried once; if it is
+  /// still missing, the balance is computed from the snapshot PLUS the
+  /// known entry ([knownEntryDelta], +amount for a LOAN, −amount for a
+  /// PAYMENT) and never below [floor] (the optimistic balance). A stale
+  /// read must never overwrite a true balance with a lower one.
+  /// Returns null when the ledger cannot be read at all.
+  Future<double?> _authoritativeKhataBalance(
+    String customerId, {
+    String? mustContainKey,
+    double? knownEntryDelta,
+    double? floor,
+  }) async {
+    try {
+      final deletedKeys = await _deletedKhataKeys(customerId);
+      final ref = _database.ref(FirebasePaths.khataByCustomer(customerId));
+      var snap = await ref.get().timeout(const Duration(seconds: 10));
+      var value = snap.value;
+      if (mustContainKey != null &&
+          value is Map &&
+          !ledgerContainsEntry(value, mustContainKey)) {
+        // One bounded re-read: the first may have been served from a
+        // stale replica / queued write. If it is still missing, the
+        // guarded computation below adds the known entry instead of
+        // persisting a balance that pretends it does not exist.
+        try {
+          snap = await ref.get().timeout(const Duration(seconds: 10));
+          value = snap.value;
+        } catch (_) {}
+      }
+      if (value == null || (value is Map && value.isEmpty)) {
+        // No ledger at all: the known entry is the whole balance.
+        if (knownEntryDelta != null) {
+          final only = knownEntryDelta;
+          return floor != null && only < floor ? floor : only;
+        }
+        return null;
+      }
+      return guardedKhataBalance(
+        value,
+        deletedKeys: deletedKeys,
+        mustContainKey: mustContainKey,
+        knownEntryDelta: knownEntryDelta,
+        floor: floor,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Optimistic balance write shared by the khata write paths: the
+  /// in-memory cache (which the customers list decorates from) AND the
+  /// stored customers-node balance move NOW, from the known new balance,
+  /// so the card shows the entry at once; the authoritative re-read
+  /// afterwards still corrects any drift. Skipped for unpromoted quick
+  /// ledgers (no customers row exists to update).
+  Future<void> _optimisticKhataBalance(
+    String customerId,
+    double newBalance, {
+    required bool skipCustomerWrite,
+  }) async {
+    _khataBalanceCache[customerId] =
+        newBalance > 0 ? newBalance : 0.0;
+    _customersCollectionInstance?.refresh();
+    if (!skipCustomerWrite) {
+      try {
+        await _database
+            .ref('${FirebasePaths.customers}/$customerId')
+            .update({
+              'balance': newBalance,
+              'updated_at': ServerValue.timestamp,
+            })
+            .timeout(const Duration(seconds: 10));
+      } catch (_) {
+        // Best-effort: the authoritative re-read below still lands.
+      }
+    }
+  }
+
+  /// Persist an authoritatively recomputed balance for one customer:
+  /// the stored field, the cache, and the displayed list move together.
+  /// A null [balance] means the ledger could not be read — nothing is
+  /// persisted, so a stale read can never overwrite a true balance.
+  Future<void> _persistKhataBalance(
+    String customerId,
+    double? balance, {
+    required bool skipCustomerWrite,
+  }) async {
+    if (balance == null) return;
+    _khataBalanceCache[customerId] = balance > 0 ? balance : 0.0;
+    _customersCollectionInstance?.refresh();
+    if (!skipCustomerWrite) {
+      try {
+        await _database
+            .ref('${FirebasePaths.customers}/$customerId')
+            .update({
+              'balance': balance,
+              'updated_at': ServerValue.timestamp,
+            })
+            .timeout(const Duration(seconds: 10));
+      } catch (_) {
+        // Best-effort: the cache already carries the right figure for
+        // this session; the next ledger read repairs the stored field.
+      }
+    }
+  }
+
+  bool _khataRepairAttempted = false;
+
+  /// One-shot self-heal for stored customer balances that drifted from
+  /// their ledgers (2026-12-10: 18 customers stored 0 while their
+  /// ledgers said they owed real money, after stale-read recomputes
+  /// persisted 0). Reads every customers row + every ledger once,
+  /// computes each ledger balance (tombstones excluded), and writes the
+  /// computed balance ONLY where the stored field is LOWER than the
+  /// ledger says — never lowering a stored balance, so a stale repair
+  /// read can never strand debt again. Ledger entries are never
+  /// touched. Returns the number of rows repaired; idempotent (a
+  /// second run finds nothing to do). Best-effort: never throws.
+  Future<int> repairStoredKhataBalances() async {
+    int repaired = 0;
+    try {
+      final customersSnap = await _database
+          .ref(FirebasePaths.customers)
+          .get()
+          .timeout(const Duration(seconds: 15));
+      final khataSnap = await _database
+          .ref(FirebasePaths.khata)
+          .get()
+          .timeout(const Duration(seconds: 15));
+      final deletedSnap = await _database
+          .ref(FirebasePaths.deletedKhataEntries)
+          .get()
+          .timeout(const Duration(seconds: 10));
+      if (!customersSnap.exists || customersSnap.value is! Map) return 0;
+      final customers = customersSnap.value as Map;
+      final khata = khataSnap.value is Map
+          ? khataSnap.value as Map
+          : <dynamic, dynamic>{};
+      final deleted = deletedSnap.value is Map
+          ? deletedSnap.value as Map
+          : <dynamic, dynamic>{};
+      for (final entry in customers.entries) {
+        final key = entry.key.toString();
+        final row = entry.value;
+        if (row is! Map) continue;
+        final storedRaw = row['balance'];
+        final stored = storedRaw is num
+            ? storedRaw.toDouble()
+            : (double.tryParse(storedRaw?.toString() ?? '') ?? 0.0);
+        final tombstones = <String>{};
+        final delForCustomer = deleted[key];
+        if (delForCustomer is Map) {
+          delForCustomer.forEach((k, v) {
+            if (v == true || v != null) tombstones.add(k.toString());
+          });
+        }
+        final computed = khataBalanceFromEntries(
+          khata[key],
+          deletedKeys: tombstones,
+        );
+        // Raise-only: the observed drift is stored-0 vs a positive
+        // ledger. Lowering belongs to the guarded recompute after a
+        // delete/edit, which knows the exact entry involved.
+        if (computed > stored) {
+          try {
+            await _database
+                .ref('${FirebasePaths.customers}/$key')
+                .update({
+                  'balance': computed,
+                  'updated_at': ServerValue.timestamp,
+                })
+                .timeout(const Duration(seconds: 10));
+            _khataBalanceCache[key] =
+                computed > 0 ? computed : 0.0;
+            repaired++;
+          } catch (_) {
+            // One failed row must not block the rest.
+          }
+        }
+      }
+      if (repaired > 0) _customersCollectionInstance?.refresh();
+    } catch (_) {
+      // Best-effort: the cache already shows ledger balances.
+    }
+    return repaired;
+  }
+
+  /// Fire-and-forget repair trigger: once per session, after the khata
+  /// cache's initial load lands. Best-effort; never throws into startup.
+  void _maybeRepairStoredKhataBalances() {
+    if (_khataRepairAttempted) return;
+    _khataRepairAttempted = true;
+    unawaited(repairStoredKhataBalances());
   }
 
   // [demo] is the namespace these bindings address, NOT necessarily
@@ -1241,6 +1461,114 @@ class FirebaseService {
     return false;
   }
 
+  /// The Khata leg of a Khata sale: write the sale-linked ledger entry
+  /// for [sale], then move the balance — optimistically first (same
+  /// treatment Money mode has), authoritatively after.
+  ///
+  /// Safe to call twice for one sale: an existing linked entry is
+  /// detected (key prefix or 'Khata Bill #…' marker) and the write is
+  /// skipped, so a retry after a partial first attempt never doubles
+  /// the debt — it finishes the missing leg instead. Returns an error
+  /// string when the entry could not be created, null on success.
+  /// The sale itself is never touched here.
+  Future<String?> _recordKhataSaleEntry({
+    required Sale sale,
+    required String customerId,
+    String? customerName,
+    String? khataNotes,
+  }) async {
+    final skipCustomerWrite = await _isUnpromotedQuickKey(customerId);
+    try {
+      final ledgerSnap = await _database
+          .ref(FirebasePaths.khataByCustomer(customerId))
+          .get()
+          .timeout(const Duration(seconds: 10));
+      if (ledgerSnap.exists &&
+          hasLinkedKhataEntry(ledgerSnap.value, sale.id)) {
+        // Already there (a retry, or another path wrote it): just
+        // make sure the balance reflects it.
+        final calc = await _authoritativeKhataBalance(customerId);
+        await _persistKhataBalance(customerId, calc,
+            skipCustomerWrite: skipCustomerWrite);
+        return null;
+      }
+    } catch (_) {
+      // Best-effort guard read: a failed read must not block the
+      // write below — the entry key is unique, so a duplicate write
+      // cannot collide; the guard only saves a re-write.
+    }
+
+    final String entryKey =
+        'khata_sale_${sale.id}_${DateTime.now().millisecondsSinceEpoch}';
+    final notes =
+        'Mobile POS Checkout: ${sale.items?.map((i) => '${i.quantity}x ${i.productName}').join(', ') ?? ''}${khataNotes != null && khataNotes.isNotEmpty ? ' — $khataNotes' : ''}';
+    try {
+      final khataRef =
+          _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
+      await khataRef
+          .set(khataSaleEntryJson(
+            entryKey: entryKey,
+            saleId: sale.id,
+            customerId: customerId,
+            amount: sale.total,
+            notes: notes,
+            timestamp: sale.timestamp,
+            createdAt: DateTime.now().toIso8601String(),
+            customerName: customerName,
+          ))
+          .timeout(const Duration(seconds: 10));
+    } catch (e) {
+      print('Khata credit sale update warning: $e');
+      return 'Khata ledger write failed: $e';
+    }
+
+    // Optimistic balance, same as Money mode (recordKhataTransaction
+    // step 2): the card moves NOW from the known new balance — the
+    // list used to lag a full server round-trip behind the ledger.
+    // Base is the in-memory cache (ledger-derived, always fresh);
+    // a cold cache falls back to one bounded stored-balance read.
+    double? base = _khataBalanceCache[customerId];
+    base ??= await _storedKhataBalance(customerId);
+    if (base != null) {
+      await _optimisticKhataBalance(customerId, base + sale.total,
+          skipCustomerWrite: skipCustomerWrite);
+    }
+
+    // Authoritative recompute, guarded against the stale read that
+    // stranded real debt at 0 (2026-12-10): the just-written entry
+    // must be in the snapshot, or the balance is computed from the
+    // snapshot plus the known entry and never below the optimistic
+    // figure. A null result means the ledger could not be read — the
+    // optimistic write above already stands, nothing is overwritten.
+    final calc = await _authoritativeKhataBalance(
+      customerId,
+      mustContainKey: entryKey,
+      knownEntryDelta: sale.total,
+      floor: base != null ? base + sale.total : null,
+    );
+    await _persistKhataBalance(customerId, calc,
+        skipCustomerWrite: skipCustomerWrite);
+    return null;
+  }
+
+  /// One bounded read of a customer's stored balance field. Null when
+  /// unreadable (offline, missing row) — callers treat that as "no
+  /// optimistic base", never as a zero balance.
+  Future<double?> _storedKhataBalance(String customerId) async {
+    try {
+      final snap = await _database
+          .ref('${FirebasePaths.customers}/$customerId/balance')
+          .get()
+          .timeout(const Duration(seconds: 5));
+      if (!snap.exists || snap.value == null) return null;
+      final v = snap.value;
+      if (v is num) return v.toDouble();
+      return double.tryParse(v.toString());
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Process & Complete a Mobile POS Sale Transaction.
   ///
   /// Returns the recorded sale plus [khataError] when the payment was
@@ -1303,7 +1631,21 @@ class FirebaseService {
           final existing = await getSaleById(existingId);
           if (existing != null) {
             _completedTxSales[txId] = existing;
-            return (sale: existing, khataError: null);
+            // A first attempt may have died after the sale landed but
+            // before its ledger entry: a retry must not report success
+            // while the debt is missing. Finish the khata leg instead.
+            String? retryError;
+            if (isKhataPaymentMethod(existing.paymentMethod) &&
+                customerId != null &&
+                customerId.isNotEmpty) {
+              retryError = await _recordKhataSaleEntry(
+                sale: existing,
+                customerId: customerId,
+                customerName: customerName,
+                khataNotes: khataNotes,
+              );
+            }
+            return (sale: existing, khataError: retryError);
           }
           saleId = existingId;
         }
@@ -1336,8 +1678,13 @@ class FirebaseService {
       clientTxId: txId,
     );
 
-    // 1. Push Sale transaction to Firebase
-    await _database.ref('${FirebasePaths.sales}/$saleId').set(sale.toJson());
+    // 1. Push Sale transaction to Firebase. Bounded: a stalled write
+    // must surface as a failure the caller can retry (same clientTxId
+    // makes the retry idempotent) instead of hanging the save forever.
+    await _database
+        .ref('${FirebasePaths.sales}/$saleId')
+        .set(sale.toJson())
+        .timeout(const Duration(seconds: 15));
     if (txId != null) _completedTxSales[txId] = sale;
 
     // 2. Decrement inventory for catalog items — atomic transactions prevent
@@ -1357,57 +1704,40 @@ class FirebaseService {
         final pid = item.productId;
         if (pid <= 0) continue; // skip custom / daily-closing items
         final prodRef = _database.ref('${FirebasePaths.products}/$pid/stock');
-        await prodRef.runTransaction((current) {
-          final currentStock = current is int
-              ? current
-              : (int.tryParse(current?.toString() ?? '0') ?? 0);
-          final newStock = (currentStock - item.quantity).clamp(0, 999999);
-          return Transaction.success(newStock);
-        });
+        await prodRef
+            .runTransaction((current) {
+              final currentStock = current is int
+                  ? current
+                  : (int.tryParse(current?.toString() ?? '0') ?? 0);
+              final newStock =
+                  (currentStock - item.quantity).clamp(0, 999999);
+              return Transaction.success(newStock);
+            })
+            .timeout(const Duration(seconds: 10));
       } catch (e) {
         print('Inventory update warning for product ${item.productId}: $e');
       }
     }
 
-    // 3. If payment is Khata (Udhaar / Credit), record in customer ledger
+    // 3. If payment is Khata (Udhaar / Credit), record in customer ledger.
+    // The helper writes the entry, moves the balance optimistically
+    // (cache + stored field, so the card shows it at once), then
+    // recomputes authoritatively with a guard against the stale read
+    // that stranded real debt at 0 (2026-12-10). It is also safe to
+    // call twice for one sale (a retry finishes a missing leg instead
+    // of doubling the debt).
     String? khataError;
     if (isKhataPaymentMethod(paymentMethod)) {
       if (customerId == null || customerId.isEmpty) {
         khataError =
             'No customer was picked for this Khata sale, so no ledger entry was created.';
       } else {
-        try {
-          final String entryKey = 'khata_sale_${saleId}_${DateTime.now().millisecondsSinceEpoch}';
-          final khataRef = _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
-          await khataRef.set(khataSaleEntryJson(
-            entryKey: entryKey,
-            saleId: saleId,
-            customerId: customerId,
-            amount: total,
-            notes: 'Mobile POS Checkout: ${items.map((i) => '${i.quantity}x ${i.productName}').join(', ')}${khataNotes != null && khataNotes.isNotEmpty ? ' — $khataNotes' : ''}',
-            timestamp: timestamp,
-            createdAt: DateTime.now().toIso8601String(),
-            customerName: customerName,
-          ));
-
-          // Compute exact balance from all entries (shared helper,
-          // tombstoned entries excluded). Skipped for unpromoted quick
-          // ledgers: there is no customers/<key> row to update, and
-          // writing one would invent a customer record.
-          if (!await _isUnpromotedQuickKey(customerId)) {
-            final snap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
-            if (snap.exists && snap.value != null) {
-              final double calcBal = khataBalanceFromEntries(
-                snap.value,
-                deletedKeys: await _deletedKhataKeys(customerId),
-              );
-              await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
-            }
-          }
-        } catch (e) {
-          print('Khata credit sale update warning: $e');
-          khataError = 'Khata ledger write failed: $e';
-        }
+        khataError = await _recordKhataSaleEntry(
+          sale: sale,
+          customerId: customerId,
+          customerName: customerName,
+          khataNotes: khataNotes,
+        );
       }
     }
 
@@ -1523,24 +1853,28 @@ class FirebaseService {
       rethrow;
     }
 
-    // Balance recompute, same as processMobileSale step 3 (and just
-    // as tolerant: a stale stored balance is repaired by the next
-    // ledger read, a missing entry would strand the debt).
+    // Balance recompute, guarded like the other khata write paths:
+    // the just-written entry must be in the snapshot, or the balance
+    // is computed from the snapshot plus the known entry and never
+    // below the optimistic figure — a stale read must never strand
+    // real debt at 0 (2026-12-10). The cache moves too, so the card
+    // shows the entry at once.
     try {
-      if (!await _isUnpromotedQuickKey(customerId)) {
-        final snap = await _database
-            .ref(FirebasePaths.khataByCustomer(customerId))
-            .get();
-        if (snap.exists && snap.value != null) {
-          final double calcBal = khataBalanceFromEntries(
-            snap.value,
-            deletedKeys: await _deletedKhataKeys(customerId),
-          );
-          await _database
-              .ref('${FirebasePaths.customers}/$customerId')
-              .update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
-        }
+      final skipCustomerWrite = await _isUnpromotedQuickKey(customerId);
+      final base = _khataBalanceCache[customerId] ??
+          await _storedKhataBalance(customerId);
+      if (base != null) {
+        await _optimisticKhataBalance(customerId, base + sale.total,
+            skipCustomerWrite: skipCustomerWrite);
       }
+      final calc = await _authoritativeKhataBalance(
+        customerId,
+        mustContainKey: entryKey,
+        knownEntryDelta: sale.total,
+        floor: base != null ? base + sale.total : null,
+      );
+      await _persistKhataBalance(customerId, calc,
+          skipCustomerWrite: skipCustomerWrite);
     } catch (e) {
       print('Move-to-Khata balance recompute warning: $e');
     }
@@ -3081,18 +3415,35 @@ class FirebaseService {
     // null on LOAN entries and on legacy callers, which the
     // read-time matcher treats as older unless proven same-day.
     String? wasoolFor,
+    // Idempotency key for a retried save (v2.7.141): the caller mints
+    // one key per attempt ([newKhataEntryKey]) and reuses it on retry.
+    // When the entry already exists, the write is skipped and the
+    // balance recompute still runs — a first attempt that landed but
+    // never confirmed cannot double-write. Null = legacy callers:
+    // a fresh key is minted, as before.
+    String? entryKey,
   }) async {
     // 1. Save khata entry audit record with unique key
-    final String entryKey = 'khata_${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(9999)}';
-    final entryRef = _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
+    final String key = entryKey ?? newKhataEntryKey();
+    final entryRef = _database.ref(FirebasePaths.khataEntry(customerId, key));
     final bool isQuickLedger = QuickKhata.isQuickKey(customerId);
     final String entryStampIso = entryDate == null
         ? DateTime.now().toIso8601String()
         : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
             .toIso8601String();
-    await entryRef.set({
-      'id': entryKey,
-      'sync_id': entryKey,
+    // Retry guard: an entry with this key already exists when the
+    // first attempt landed but never confirmed. Skip the write (the
+    // balance recompute below still runs) instead of double-writing.
+    final alreadyWritten = entryKey != null &&
+        await entryRef
+            .get()
+            .timeout(const Duration(seconds: 5))
+            .then((s) => s.exists)
+            .catchError((_) => false);
+    if (!alreadyWritten) {
+      await entryRef.set({
+      'id': key,
+      'sync_id': key,
       'customer_id': int.tryParse(customerId) ?? customerId,
       'type': type,
       'amount': amount,
@@ -3116,7 +3467,8 @@ class FirebaseService {
       // from older entries instead of poisoning the derivation.
       if (isQuickLedger && QuickKhata.isUsableQuickName(customerName))
         'quick_name': customerName,
-    });
+      }).timeout(const Duration(seconds: 15));
+    }
 
     // Unpromoted quick ledgers have no customers/<key> row: every
     // balance write below must be skipped for them, or the write
@@ -3133,37 +3485,23 @@ class FirebaseService {
     final double optimisticBalance =
         type == 'LOAN' ? currentBalance + amount : currentBalance - amount;
     // Mirror the cache listener's rule (credit clamps to 0 for display).
-    _khataBalanceCache[customerId] =
-        optimisticBalance > 0 ? optimisticBalance : 0.0;
-    if (!skipCustomerWrite) {
-      await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': optimisticBalance, 'updated_at': ServerValue.timestamp});
-    }
+    await _optimisticKhataBalance(customerId, optimisticBalance,
+        skipCustomerWrite: skipCustomerWrite);
 
-    // 3. Fetch all khata entries to calculate the exact, authoritative balance
-    // (single shared helper — see khata_utils.dart; tombstoned entries
-    // excluded so a deleted entry can never creep back into the balance).
-    try {
-      final snap = await _database.ref(FirebasePaths.khataByCustomer(customerId)).get();
-      if (snap.exists && snap.value != null) {
-        final double calcBal = khataBalanceFromEntries(
-          snap.value,
-          deletedKeys: await _deletedKhataKeys(customerId),
-        );
-        if (!skipCustomerWrite) {
-          await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
-        }
-      } else {
-        final double newBalance = type == 'LOAN' ? currentBalance + amount : currentBalance - amount;
-        if (!skipCustomerWrite) {
-          await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': newBalance, 'updated_at': ServerValue.timestamp});
-        }
-      }
-    } catch (e) {
-      final double newBalance = type == 'LOAN' ? currentBalance + amount : currentBalance - amount;
-      if (!skipCustomerWrite) {
-        await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': newBalance, 'updated_at': ServerValue.timestamp});
-      }
-    }
+    // 3. Authoritative balance, guarded against the stale read that
+    // stranded real debt at 0 (2026-12-10): the just-written entry
+    // must be in the snapshot, or the balance is computed from the
+    // snapshot plus the known entry and never below the optimistic
+    // figure. When the ledger cannot be read at all, nothing is
+    // persisted — the optimistic write above already stands.
+    final calc = await _authoritativeKhataBalance(
+      customerId,
+      mustContainKey: key,
+      knownEntryDelta: type == 'LOAN' ? amount : -amount,
+      floor: optimisticBalance,
+    );
+    await _persistKhataBalance(customerId, calc,
+        skipCustomerWrite: skipCustomerWrite);
 
     // Best-effort: keep the legacy numeric-id node's balance in sync too when
     // the khata lives under a different key (desktop-created customers).
@@ -3224,6 +3562,30 @@ class FirebaseService {
 
     await entryRef.update(updates);
 
+    // Sale-linked entries (khata_sale_<saleId>_…) MUST stay in step
+    // with their sale: a 2026-12-10 entry read Rs. 35 while its sale
+    // read Rs. 25, and the day's sale total and the ledger disagreed
+    // by Rs. 10 with no code path able to explain it at creation
+    // (both derive from the same total in processMobileSale). The only
+    // in-app path to a mismatch is this edit itself — the amount
+    // changes here while the sale keeps the old total. So an edit of
+    // a sale-linked entry carries the linked sale with it: total (and
+    // the single payment leg, the subtotal when there is no discount
+    // or tax, and a lone item line's price) move to the new amount.
+    // Best-effort: a sale-sync failure never fails the entry edit
+    // that already landed.
+    final linkedSaleId = saleIdFromKhataSaleKey(
+      entryKey,
+      entryData['payment_method']?.toString(),
+    );
+    if (linkedSaleId != null) {
+      try {
+        await _syncSaleTotalToKhataEdit(linkedSaleId, newAmount);
+      } catch (e) {
+        print('Sale sync on khata edit warning: $e');
+      }
+    }
+
     // Recalculate customer balance from all entries (shared helper,
     // tombstoned entries excluded). Skipped for unpromoted quick
     // ledgers: no customers/<key> row exists to update.
@@ -3240,6 +3602,45 @@ class FirebaseService {
       }
     } catch (e) {
       print('Recalculate balance on edit warning: $e');
+    }
+  }
+
+  /// Carry a sale-linked khata edit onto its sale: total, the payment
+  /// leg, and — when the sale has no discount/tax and a single item
+  /// line — the subtotal and that line's unit price. Keeps the sale
+  /// and the ledger telling the same story after a price correction.
+  Future<void> _syncSaleTotalToKhataEdit(
+      String saleId, double newAmount) async {
+    final sale = await getSaleById(saleId);
+    if (sale == null) return;
+    final saleRef = _database.ref(FirebasePaths.saleById(saleId));
+    final Map<String, Object?> saleUpdates = {'total': newAmount};
+    final legs = sale.payments;
+    if (legs != null && legs.isNotEmpty) {
+      saleUpdates['payments'] = legs
+          .map((p) => p.toJson()..['amount'] = newAmount)
+          .toList();
+    }
+    if (sale.discount == 0 && sale.tax == 0) {
+      saleUpdates['subtotal'] = newAmount;
+    }
+    final items = sale.items;
+    if (items != null && items.length == 1 && items.first.quantity > 0) {
+      final line = items.first;
+      saleUpdates['items'] = [
+        {
+          ...line.toJson(),
+          'price': newAmount / line.quantity,
+        }
+      ];
+    }
+    await saleRef.update(saleUpdates);
+    final cached = _cachedSales;
+    if (cached != null) {
+      final index = cached.indexWhere((s) => s.id == saleId);
+      if (index >= 0) {
+        cached[index] = sale.copyWith(total: newAmount);
+      }
     }
   }
 
@@ -3309,14 +3710,21 @@ class FirebaseService {
   }
 
   /// Expense CRUD
+  /// Add an expense. [expenseId] is the idempotency key (v2.7.141):
+  /// the caller mints one id per attempt and reuses it on retry, so a
+  /// first attempt that landed but never confirmed cannot double-add
+  /// the expense (`set` at a fixed key is a re-write, not a new row).
+  /// Null = legacy callers: a fresh id is minted, as before.
   Future<void> addExpense({
     required double amount,
     required String description,
     required String category,
     String loggedBy = 'Mobile Admin',
     String paymentMethod = 'Cash',
+    String? expenseId,
   }) async {
-    final String expId = DateTime.now().millisecondsSinceEpoch.toString();
+    final String expId =
+        expenseId ?? DateTime.now().millisecondsSinceEpoch.toString();
     final expenseRef = _database.ref('${FirebasePaths.expenses}/$expId');
     await expenseRef.set({
       'id': int.tryParse(expId) ?? expId,
@@ -3837,6 +4245,13 @@ class FirebaseService {
   }
 
   /// Add a new Bill / Delivery entry onto a Vendor's Purchase Order
+  /// Add a bill/delivery line to a purchase order.
+  ///
+  /// [entryId] is the idempotency key (v2.7.141): the caller mints one
+  /// id per attempt and reuses it on retry. When an entry with that id
+  /// already exists, the append is skipped — a first attempt that
+  /// landed but never confirmed cannot double-add the bill.
+  /// Null = legacy callers: a fresh id is minted, as before.
   Future<void> addVendorOrderEntry({
     required String poId,
     required double amount,
@@ -3844,10 +4259,11 @@ class FirebaseService {
     String? billUrl,
     // Backdated entry: the bill's book date. Null = today, stamped now.
     DateTime? entryDate,
+    int? entryId,
   }) async {
     // Generated once outside the transaction: the transaction function may run
     // multiple times and must stay pure.
-    final int entryId = DateTime.now().millisecondsSinceEpoch;
+    final int id = entryId ?? DateTime.now().millisecondsSinceEpoch;
     final String nowIso = DateTime.now().toIso8601String();
     final String stampIso = entryDate == null
         ? nowIso
@@ -3860,18 +4276,25 @@ class FirebaseService {
       final double totalCost =
           _poNum(poData['total_cost'] ?? poData['total_amount']);
       final double currentPaid = _poNum(poData['paid_amount']);
-      final double newTotalCost = totalCost + amount;
 
       final List<dynamic> currentEntries = _poList(poData['order_entries']);
-      currentEntries.add({
-        'id': entryId,
-        'po_id': int.tryParse(poId) ?? poId,
-        'vendor_id': poData['vendor_id'] ?? (int.tryParse(poId) ?? 0),
-        'amount': amount,
-        'notes': noteText,
-        if (billUrl != null && billUrl.isNotEmpty) 'bill_url': billUrl,
-        'timestamp': stampIso,
-      });
+      // Retry guard: an entry with this id is already recorded, so
+      // neither the entry nor its amount is added twice.
+      final alreadyRecorded = currentEntries.any((e) =>
+          e is Map && (e['id']?.toString() == id.toString()));
+      final double newTotalCost =
+          alreadyRecorded ? totalCost : totalCost + amount;
+      if (!alreadyRecorded) {
+        currentEntries.add({
+          'id': id,
+          'po_id': int.tryParse(poId) ?? poId,
+          'vendor_id': poData['vendor_id'] ?? (int.tryParse(poId) ?? 0),
+          'amount': amount,
+          'notes': noteText,
+          if (billUrl != null && billUrl.isNotEmpty) 'bill_url': billUrl,
+          'timestamp': stampIso,
+        });
+      }
 
       final String prevNotes = poData['notes']?.toString() ?? '';
       final updated = Map<String, dynamic>.from(poData);
@@ -3879,14 +4302,20 @@ class FirebaseService {
       updated['total_amount'] = newTotalCost;
       updated['payment_status'] = _poPaymentStatus(newTotalCost, currentPaid);
       updated['order_entries'] = currentEntries;
-      updated['notes'] = notes?.isNotEmpty == true
+      updated['notes'] = !alreadyRecorded && notes?.isNotEmpty == true
           ? (prevNotes.isNotEmpty ? '$prevNotes | $noteText' : noteText)
           : prevNotes;
       return updated;
     });
   }
 
-  /// Record Partial or Full Payment on a Purchase Order
+  /// Record Partial or Full Payment on a Purchase Order.
+  ///
+  /// [paymentId] is the idempotency key (v2.7.141): the caller mints one
+  /// id per attempt and reuses it on retry. When a payment with that id
+  /// already exists, the append is skipped — a first attempt that
+  /// landed but never confirmed cannot double-record the payment.
+  /// Null = legacy callers: a fresh id is minted, as before.
   Future<void> recordVendorPayment({
     required String poId,
     required int vendorId,
@@ -3896,8 +4325,9 @@ class FirebaseService {
     String? receiptUrl,
     // Backdated entry: the payment's book date. Null = today, stamped now.
     DateTime? entryDate,
+    int? paymentId,
   }) async {
-    final int paymentId = DateTime.now().millisecondsSinceEpoch;
+    final int id = paymentId ?? DateTime.now().millisecondsSinceEpoch;
     final String nowIso = DateTime.now().toIso8601String();
     final String stampIso = entryDate == null
         ? nowIso
@@ -3913,15 +4343,21 @@ class FirebaseService {
             _poNum(poData['total_cost'] ?? poData['total_amount']);
 
         final List<dynamic> currentPayments = _poList(poData['payments']);
-        currentPayments.add({
-          'id': paymentId,
-          'amount': amount,
-          'payment_method': paymentMethod,
-          'notes': noteText,
-        if (receiptUrl != null && receiptUrl.isNotEmpty)
-          'receipt_url': receiptUrl,
-        'timestamp': stampIso,
-      });
+        // Retry guard: a payment with this id is already recorded.
+        final alreadyRecorded = currentPayments.any((p) =>
+            p is Map &&
+            (p['id']?.toString() == id.toString()));
+        if (!alreadyRecorded) {
+          currentPayments.add({
+            'id': id,
+            'amount': amount,
+            'payment_method': paymentMethod,
+            'notes': noteText,
+            if (receiptUrl != null && receiptUrl.isNotEmpty)
+              'receipt_url': receiptUrl,
+            'timestamp': stampIso,
+          });
+        }
 
       // Re-sum total paid from all payments to ensure consistency
       double verifiedPaid = 0.0;

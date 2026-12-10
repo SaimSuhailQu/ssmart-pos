@@ -12,6 +12,7 @@ import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/receipt_printer_helper.dart';
+import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_loading_indicator.dart';
 import 'package:ssmart_pos_admin/core/widgets/barcode_scanner_sheet.dart';
@@ -409,8 +410,12 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                     label: const Text('Proceed to Payment', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
                     onPressed: _cart.isEmpty
                         ? null
-                        : () {
-                            Navigator.pop(ctx);
+                        : () async {
+                            // v2.7.141: the cart sheet snaps shut first;
+                            // the payment modal opens only after the
+                            // dismiss finishes, so the two animations
+                            // never fight.
+                            await dismissSheetPromptly(ctx);
                             _openPaymentModal();
                           },
                   ),
@@ -896,7 +901,10 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
       return;
     }
 
-    Navigator.pop(modalCtx); // Close payment modal
+    // v2.7.141: the payment modal snaps shut first (keyboard dismissed,
+    // dismiss awaited); the save runs after it, and the receipt lands on
+    // the live checkout screen — never mid-dismiss.
+    await dismissSheetPromptly(modalCtx);
 
     final firebaseService = context.read<FirebaseService>();
 
@@ -917,75 +925,106 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
     if (_isFinalizingSale) return;
     _isFinalizingSale = true;
 
+    // One save closure for the first attempt and for the retry below:
+    // the same clientTxId makes a retry idempotent (it returns the
+    // sale the first attempt wrote, and finishes a missing ledger leg
+    // instead of reporting success without one).
+    Future<({Sale sale, String? khataError})> saveSale() =>
+        firebaseService.processMobileSale(
+          items: saleItems,
+          subtotal: _subtotal,
+          discount: discount,
+          tax: _tax,
+          total: total,
+          paymentMethod: paymentMethod,
+          amountTendered: amountTendered,
+          changeGiven: changeGiven,
+          cashierName: 'Mobile Admin',
+          customerId: _selectedCustomer?.id.toString(),
+          customerName: _selectedCustomer?.name,
+          customerPhone: _selectedCustomer?.phone,
+          clientTxId: clientTxId,
+        );
+
     try {
-      final result = await firebaseService.processMobileSale(
-        items: saleItems,
-        subtotal: _subtotal,
-        discount: discount,
-        tax: _tax,
-        total: total,
-        paymentMethod: paymentMethod,
-        amountTendered: amountTendered,
-        changeGiven: changeGiven,
-        cashierName: 'Mobile Admin',
-        customerId: _selectedCustomer?.id.toString(),
-        customerName: _selectedCustomer?.name,
-        customerPhone: _selectedCustomer?.phone,
-        clientTxId: clientTxId,
-      );
-      final sale = result.sale;
+      await runSaveWithFeedback<({Sale sale, String? khataError})>(
+        screenContext: context,
+        savingMessage: 'Saving sale…',
+        failedMessage: 'Error saving sale',
+        save: saveSale,
+        onSaved: (result) async {
+          final sale = result.sale;
 
-      setState(() {
-        _cart.clear();
-        _discount = 0.0;
-        _tax = 0.0;
-        _selectedCustomer = null;
-        // Fresh bill, fresh method: the next checkout defaults to
-        // Cash instead of inheriting this bill's Khata selection.
-        _selectedMethod = 'Cash';
-      });
+          setState(() {
+            _cart.clear();
+            _discount = 0.0;
+            _tax = 0.0;
+            _selectedCustomer = null;
+            // Fresh bill, fresh method: the next checkout defaults to
+            // Cash instead of inheriting this bill's Khata selection.
+            _selectedMethod = 'Cash';
+          });
 
-      if (!context.mounted) return;
+          if (!context.mounted) return;
 
-      // The sale itself is recorded even when the ledger write failed —
-      // say so plainly, so the cashier adds the entry by hand instead
-      // of assuming the debt is on the books.
-      if (result.khataError != null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-                'Sale recorded, but the Khata entry failed: ${result.khataError} Add it from the customer\'s Khata screen.'),
-            backgroundColor: AppTheme.errorRed,
-            duration: const Duration(seconds: 6),
-          ),
-        );
-      } else {
-        // Offline, the sale is recorded locally and syncs later — say
-        // so, instead of the plain "recorded" that reads as synced.
-        final offline = context.read<FirebaseService>().isOffline;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(offline
-                ? 'Sale recorded on this phone — it will sync when you are back online.'
-                : 'Sale successfully recorded & stock updated!'),
-            backgroundColor:
-                offline ? AppTheme.warningOrange : AppTheme.successGreen,
-          ),
-        );
-      }
+          // The sale itself is recorded even when the ledger write failed —
+          // say so plainly, with a retry that finishes the missing leg,
+          // so the cashier does not have to add the entry by hand.
+          if (result.khataError != null) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                    'Sale recorded, but the Khata entry failed: ${result.khataError}'),
+                backgroundColor: AppTheme.errorRed,
+                duration: const Duration(seconds: 8),
+                action: SnackBarAction(
+                  label: 'Retry',
+                  textColor: Colors.white,
+                  onPressed: () {
+                    unawaited(runSaveWithFeedback<
+                        ({Sale sale, String? khataError})>(
+                      screenContext: context,
+                      savingMessage: 'Saving khata entry…',
+                      failedMessage: 'Khata entry failed',
+                      save: saveSale,
+                      onSaved: (_) async {
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Khata entry saved!'),
+                            backgroundColor: AppTheme.successGreen,
+                          ),
+                        );
+                      },
+                    ));
+                  },
+                ),
+              ),
+            );
+          } else {
+            // Offline, the sale is recorded locally and syncs later — say
+            // so, instead of the plain "recorded" that reads as synced.
+            final offline = context.read<FirebaseService>().isOffline;
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(offline
+                    ? 'Sale recorded on this phone — it will sync when you are back online.'
+                    : 'Sale successfully recorded & stock updated!'),
+                backgroundColor:
+                    offline ? AppTheme.warningOrange : AppTheme.successGreen,
+              ),
+            );
+          }
 
-      // Auto-print to the saved USB printer when enabled in USB
-      // Printer settings. Fire-and-forget: never blocks the receipt
-      // sheet, and a failed print still leaves the sheet open for a
-      // manual retry via its Print USB button.
-      unawaited(_autoPrintIfEnabled(sale));
+          // Auto-print to the saved USB printer when enabled in USB
+          // Printer settings. Fire-and-forget: never blocks the receipt
+          // sheet, and a failed print still leaves the sheet open for a
+          // manual retry via its Print USB button.
+          unawaited(_autoPrintIfEnabled(sale));
 
-      // Open printable visual receipt sheet with WhatsApp & Print options
-      ReceiptPrinterHelper.showReceiptDialog(context, sale: sale);
-    } catch (e) {
-      if (!context.mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error saving sale: $e'), backgroundColor: AppTheme.errorRed),
+          // Open printable visual receipt sheet with WhatsApp & Print options
+          ReceiptPrinterHelper.showReceiptDialog(context, sale: sale);
+        },
       );
     } finally {
       _isFinalizingSale = false;

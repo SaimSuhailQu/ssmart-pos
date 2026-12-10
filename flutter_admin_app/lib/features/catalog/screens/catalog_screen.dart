@@ -11,6 +11,7 @@ import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/currency_formatter.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
+import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
@@ -730,21 +731,24 @@ class _CatalogScreenState extends State<CatalogScreen> {
                       if (!context.mounted) return;
                     }
 
-                    Navigator.pop(ctx);
-                    await context.read<FirebaseService>().saveProduct(
-                      id: product?.syncKey,
-                      name: name,
-                      barcode: barcode,
-                      price: price,
-                      costPrice: cost,
-                      stock: stock,
-                      category: cat,
-                    );
-
-                    if (!context.mounted) return;
-                    showSuccessOverlay(
-                      context,
-                      message: isEditing ? '"$name" updated' : '"$name" saved',
+                    // v2.7.141: the sheet snaps shut first; the save
+                    // runs after it. The upsert is idempotent (same
+                    // product id), so a retry is safe.
+                    await completeSheetSave<void>(
+                      sheetContext: ctx,
+                      screenContext: context,
+                      savingMessage: 'Saving product…',
+                      savedMessage: isEditing ? '"$name" updated' : '"$name" saved',
+                      failedMessage: 'Failed to save product',
+                      save: () => context.read<FirebaseService>().saveProduct(
+                        id: product?.syncKey,
+                        name: name,
+                        barcode: barcode,
+                        price: price,
+                        costPrice: cost,
+                        stock: stock,
+                        category: cat,
+                      ),
                     );
                   },
                 ),

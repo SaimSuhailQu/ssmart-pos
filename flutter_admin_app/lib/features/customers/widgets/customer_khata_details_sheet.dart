@@ -6,6 +6,7 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
@@ -706,6 +707,13 @@ class _CustomerKhataDetailsSheetState
       return;
     }
 
+    // v2.7.141: the screen's context, captured BEFORE the sheet opens.
+    // Inside the sheet the StatefulBuilder's builder parameter is also
+    // named `context` and shadows this one — post-save feedback must
+    // use [screenContext], never the sheet's own context (it is
+    // unmounted by the pop, which made the old success snackbar dead).
+    final screenContext = context;
+
     final entryKey = entry['key']?.toString() ?? entry['sync_id']?.toString() ?? entry['id']?.toString() ?? '';
     final isPayment = (entry['type']?.toString().toUpperCase() ?? 'LOAN') == 'PAYMENT';
     final double currentAmt = (entry['amount'] is num)
@@ -879,12 +887,14 @@ class _CustomerKhataDetailsSheetState
                       return;
                     }
 
+                    // v2.7.96: a loan edit can change its cash source;
+                    // the pile guard applies to the new saved amount
+                    // (the old amount is added back — it is already
+                    // counted in the loaded pile when it was saved).
+                    // This check runs BEFORE the pop (its confirm dialog
+                    // needs the sheet), the save itself runs after it.
+                    String? effectiveLoanMethod;
                     try {
-                      // v2.7.96: a loan edit can change its cash source;
-                      // the pile guard applies to the new saved amount
-                      // (the old amount is added back — it is already
-                      // counted in the loaded pile when it was saved).
-                      String? effectiveLoanMethod;
                       if (loanMethodEditable) {
                         effectiveLoanMethod = loanMethod == 'Cash'
                             ? cashMethodForSource(cashSource)
@@ -914,28 +924,47 @@ class _CustomerKhataDetailsSheetState
                           }
                         }
                       }
-                      await firebaseService.updateKhataTransaction(
-                        customerId: customerId,
-                        entryKey: entryKey,
-                        newAmount: newAmt,
-                        notes: notesCtrl.text.trim().isNotEmpty ? notesCtrl.text.trim() : null,
-                        paymentMethod: isPayment ? paymentMethod : effectiveLoanMethod,
-                      );
-
-                      if (!ctx.mounted) return;
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(
-                          content: Text('✅ Khata entry updated to ${AppDateUtils.formatCurrency(newAmt)}!'),
-                          backgroundColor: AppTheme.successGreen,
-                        ),
-                      );
                     } catch (e) {
                       if (!ctx.mounted) return;
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Failed to update: $e'), backgroundColor: AppTheme.errorRed),
+                        SnackBar(
+                            content: Text('Failed to update: $e'),
+                            backgroundColor: AppTheme.errorRed),
                       );
+                      return;
                     }
+
+                    // v2.7.141: the sheet snaps shut first, the update
+                    // runs after it, and the result lands on the live
+                    // screen. The update itself is idempotent (same
+                    // amount/notes written twice is the same row), so
+                    // a retry is safe.
+                    await completeSheetSave<void>(
+                      sheetContext: ctx,
+                      screenContext: screenContext,
+                      savingMessage: 'Saving correction…',
+                      failedMessage: 'Failed to update',
+                      save: () => firebaseService.updateKhataTransaction(
+                        customerId: customerId,
+                        entryKey: entryKey,
+                        newAmount: newAmt,
+                        notes: notesCtrl.text.trim().isNotEmpty
+                            ? notesCtrl.text.trim()
+                            : null,
+                        paymentMethod:
+                            isPayment ? paymentMethod : effectiveLoanMethod,
+                      ),
+                      onSaved: (_) async {
+                        if (!screenContext.mounted) return;
+                        ScaffoldMessenger.of(screenContext).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                                '✅ Khata entry updated to ${AppDateUtils.formatCurrency(newAmt)}!'),
+                            backgroundColor: AppTheme.successGreen,
+                          ),
+                        );
+                      },
+                    );
                   },
                 ),
               ],

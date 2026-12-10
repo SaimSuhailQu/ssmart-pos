@@ -1,0 +1,162 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/widgets/success_overlay.dart';
+
+/// One close discipline for every sheet and dialog in the app
+/// (2026-12-10: the sluggish-close fix, v2.7.141).
+///
+/// The broken idiom was copied into ~20 sheets: `Navigator.pop(ctx)`
+/// followed immediately — on the same frame — by an awaited Firebase
+/// save, with the result guarded by `if (!context.mounted) return;`
+/// on the sheet's own (now unmounted) context. Two things went wrong
+/// at once: the save's stream rebuilds landed mid-dismiss and the
+/// sheet froze half-closed for ~1s, and the success/error feedback
+/// was dead code, so the user got zero confirmation.
+///
+/// The discipline, in this order:
+///   1. Dismiss the keyboard FIRST (an open keyboard fights the
+///      sheet-dismiss animation and is half the "freezes half-closed"
+///      symptom on its own).
+///   2. Pop at once — never hold the sheet open for the save.
+///   3. Start the work only AFTER the dismiss animation has finished
+///      (`Route.popped`), so no Firebase write or stream rebuild can
+///      steal frames from it.
+///   4. Deliver the result on the UNDERLYING screen, from a context
+///      captured before the sheet opened — a brief "Saving…" indicator
+///      only when the save is slow, the saved confirmation when it
+///      lands, an error with a Retry action when it fails or times out.
+///      Never silent.
+///
+/// Callers capture the screen context before opening the sheet
+/// (`final screenContext = context;` — inside a `StatefulBuilder` the
+/// builder parameter named `context` shadows it) and pass the sheet's
+/// own context as [sheetContext].
+///
+/// [completeSheetSave] is the full flow for save sheets; [dismissSheetPromptly]
+/// is the bare close for sheets whose work is a navigation or an
+/// external-app launch (WhatsApp, route push) rather than a save.
+
+/// Dismiss the keyboard, pop the sheet/dialog at once, and wait until
+/// the dismiss animation has fully finished. The caller starts its
+/// work only after this returns, so nothing competes with the animation.
+Future<void> dismissSheetPromptly(BuildContext sheetContext) async {
+  FocusScope.of(sheetContext).unfocus();
+  final route = ModalRoute.of(sheetContext);
+  Navigator.of(sheetContext).pop();
+  // `popped` completes when the route is fully removed — after the
+  // reverse animation — not when the pop merely starts. A null route
+  // (already gone) completes at once.
+  await route?.popped;
+}
+
+/// Runs [save] with the result reported on the live [screenContext]:
+///   - slow save (>600ms): a "Saving…" snackbar while it runs;
+///   - success: [onSaved] with the result (defaults to the success
+///     overlay with [savedMessage]);
+///   - failure or timeout: an error snackbar with a Retry action that
+///     re-runs [save] and reports the same way.
+/// The save is bounded by [timeout] (default 25s): a stalled write
+/// surfaces as an error with retry instead of hanging forever.
+/// Returns after the first attempt settles; a retry runs later from
+/// the snackbar action. Callers must dismiss their sheet BEFORE
+/// calling this (see [completeSheetSave] for the combined flow, or
+/// [dismissSheetPromptly] twice when two sheets stack).
+Future<void> runSaveWithFeedback<T>({
+  required BuildContext screenContext,
+  required Future<T> Function() save,
+  Future<void> Function(T result)? onSaved,
+  Duration timeout = const Duration(seconds: 25),
+  String savingMessage = 'Saving…',
+  String savedMessage = 'Saved',
+  String failedMessage = 'Save failed',
+}) async {
+  Future<void> attempt() async {
+    if (!screenContext.mounted) return;
+    final messenger = ScaffoldMessenger.of(screenContext);
+    var indicatorShown = false;
+    final indicatorTimer = Timer(const Duration(milliseconds: 600), () {
+      if (!screenContext.mounted) return;
+      indicatorShown = true;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Row(
+            children: [
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Text(savingMessage),
+            ],
+          ),
+          duration: const Duration(seconds: 30),
+        ),
+      );
+    });
+    try {
+      final result = await save().timeout(timeout);
+      indicatorTimer.cancel();
+      if (!screenContext.mounted) return;
+      if (indicatorShown) messenger.hideCurrentSnackBar();
+      if (onSaved != null) {
+        await onSaved(result);
+      } else {
+        await showSuccessOverlay(screenContext, message: savedMessage);
+      }
+    } catch (e) {
+      indicatorTimer.cancel();
+      if (!screenContext.mounted) return;
+      if (indicatorShown) messenger.hideCurrentSnackBar();
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('$failedMessage: $e'),
+          backgroundColor: AppTheme.errorRed,
+          duration: const Duration(seconds: 10),
+          action: SnackBarAction(
+            label: 'Retry',
+            textColor: Colors.white,
+            onPressed: () {
+              // Re-run the same save (callers close over the same
+              // idempotency key, so a retry never double-writes) and
+              // report the same way.
+              unawaited(attempt());
+            },
+          ),
+        ),
+      );
+    }
+  }
+
+  await attempt();
+}
+
+/// Pop the sheet at once, then run [save] after the dismiss finishes,
+/// reporting the outcome on the live [screenContext] (see
+/// [runSaveWithFeedback] for the reporting contract).
+Future<void> completeSheetSave<T>({
+  required BuildContext sheetContext,
+  required BuildContext screenContext,
+  required Future<T> Function() save,
+  Future<void> Function(T result)? onSaved,
+  Duration timeout = const Duration(seconds: 25),
+  String savingMessage = 'Saving…',
+  String savedMessage = 'Saved',
+  String failedMessage = 'Save failed',
+}) async {
+  await dismissSheetPromptly(sheetContext);
+  await runSaveWithFeedback<T>(
+    screenContext: screenContext,
+    save: save,
+    onSaved: onSaved,
+    timeout: timeout,
+    savingMessage: savingMessage,
+    savedMessage: savedMessage,
+    failedMessage: failedMessage,
+  );
+}

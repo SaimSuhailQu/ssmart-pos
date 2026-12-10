@@ -246,5 +246,41 @@ void main() {
         holder.cancel();
       });
     });
+
+    test('refresh() re-emits the current decorated state (v2.7.141)', () {
+      fakeAsync((async) {
+        final source = _FakeSource();
+        final col = _collection(source);
+        final seen = <List<String>>[];
+        final sub = col.stream.listen((list) => seen.add(_keys(list)));
+        source.emitAdded('a', {'v': 1});
+        async.elapse(const Duration(milliseconds: 30));
+        expect(seen, [
+          ['a']
+        ]);
+        // No child event happened — a cache-only change (a khata
+        // balance moving) still has to reach the screen.
+        col.refresh();
+        async.elapse(const Duration(milliseconds: 30));
+        expect(seen, [
+          ['a'],
+          ['a']
+        ]);
+        sub.cancel();
+      });
+    });
+
+    test('refresh() before ready is a no-op (v2.7.141)', () {
+      fakeAsync((async) {
+        final source = _FakeSource();
+        final col = _collection(source);
+        final seen = <List<String>>[];
+        final sub = col.stream.listen((list) => seen.add(_keys(list)));
+        col.refresh();
+        async.elapse(const Duration(milliseconds: 30));
+        expect(seen, isEmpty);
+        sub.cancel();
+      });
+    });
   });
 }
