@@ -11,6 +11,7 @@ import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_utils.dart' as vendor_utils;
 import 'package:ssmart_pos_admin/core/utils/vendor_write_guard.dart';
+import 'package:ssmart_pos_admin/core/utils/write_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/sales_ts_range.dart';
 import 'package:ssmart_pos_admin/core/utils/incremental_collection.dart';
@@ -609,45 +610,61 @@ class FirebaseService {
     }
   }
 
-  /// Verify one khata entry against the server by key, after the
-  /// write. 2026-12-10 (MQ Rs. 60 wasool): the entry `set()` resolved
-  /// and the app reported success, but the entry never reached the
-  /// server — on reopen MQ was back at 6,903 with no wasool row. A
-  /// write future resolving is NOT proof the server has the entry, so
-  /// no khata save reports success until this says landed. Two bounded
-  /// reads (~2s each, 1s apart): a read that finds the entry confirms
-  /// the landing; two reads that both miss it confirm it did not land
-  /// (the caller's idempotent retry then settles it — the
-  /// already-written guard finds a late landing instead of
-  /// double-writing). A read that cannot complete, or a phone known
+  /// Verify one node exists on the server, by reference — the generic
+  /// form of the khata entry verify below (v2.7.152): a write Future
+  /// resolving is NOT proof the server has the write (2026-12-10 MQ
+  /// case), so every write that reports success verifies this way.
+  /// Two bounded reads (~2s each, 1s apart): a read that finds the node
+  /// confirms the landing; a read that cannot complete, or a phone known
   /// to be offline (whose read could only return the locally-queued
-  /// copy), is unknown: the outcome is genuinely unknown, never
-  /// success. See [khataVerifyOutcome] for the pure decision.
-  Future<KhataVerifyOutcome> _verifyKhataEntryOnServer(
-    String customerId,
-    String entryKey,
+  /// copy), is unknown — never success. See [writeVerifyOutcome].
+  Future<WriteVerifyOutcome> _verifyNodeOnServer(
+    DatabaseReference ref,
   ) async {
-    if (!await _isConnectedNow()) return KhataVerifyOutcome.unknown;
-    final ref =
-        _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
+    if (!await _isConnectedNow()) return WriteVerifyOutcome.unknown;
     for (var attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0) {
         await Future<void>.delayed(const Duration(seconds: 1));
         if (!await _isConnectedNow()) {
-          return KhataVerifyOutcome.unknown;
+          return WriteVerifyOutcome.unknown;
         }
       }
       try {
         final snap = await ref.get().timeout(const Duration(seconds: 2));
-        return khataVerifyOutcome(
+        return writeVerifyOutcome(
           online: true,
-          entryPresent: snap.exists && snap.value != null,
+          present: snap.exists && snap.value != null,
         );
       } catch (_) {
         // Stalled read: one retry, then unknown.
       }
     }
-    return KhataVerifyOutcome.unknown;
+    return WriteVerifyOutcome.unknown;
+  }
+
+  /// Verify one khata entry against the server by key, after the
+  /// write. 2026-12-10 (MQ Rs. 60 wasool): the entry `set()` resolved
+  /// and the app reported success, but the entry never reached the
+  /// server — on reopen MQ was back at 6,903 with no wasool row. A
+  /// write future resolving is NOT proof the server has the entry, so
+  /// no khata save reports success until this says landed. Delegates to
+  /// [_verifyNodeOnServer]; see [khataVerifyOutcome] for the pure
+  /// decision.
+  Future<KhataVerifyOutcome> _verifyKhataEntryOnServer(
+    String customerId,
+    String entryKey,
+  ) async {
+    final outcome = await _verifyNodeOnServer(
+      _database.ref(FirebasePaths.khataEntry(customerId, entryKey)),
+    );
+    switch (outcome) {
+      case WriteVerifyOutcome.landed:
+        return KhataVerifyOutcome.landed;
+      case WriteVerifyOutcome.notLanded:
+        return KhataVerifyOutcome.notLanded;
+      case WriteVerifyOutcome.unknown:
+        return KhataVerifyOutcome.unknown;
+    }
   }
 
   /// Optimistic balance write shared by the khata write paths: the
@@ -1036,7 +1053,12 @@ class FirebaseService {
   Future<Sale?> getSaleById(String saleId) async {
     try {
       final saleRef = _database.ref(FirebasePaths.saleById(saleId));
-      final snapshot = await saleRef.get();
+      // Bounded (v2.7.152): this sits on the checkout retry path — a
+      // stalled read must not hang the retry. A timeout reads as "no
+      // sale found", and the caller finishes the write under the
+      // claimed id, so a slow read can never lose the sale.
+      final snapshot =
+          await saleRef.get().timeout(const Duration(seconds: 5));
 
       if (!snapshot.exists) {
         return null;
@@ -1913,13 +1935,26 @@ class FirebaseService {
       clientTxId: txId,
     );
 
-    // 1. Push Sale transaction to Firebase. Bounded: a stalled write
-    // must surface as a failure the caller can retry (same clientTxId
-    // makes the retry idempotent) instead of hanging the save forever.
-    await _database
-        .ref('${FirebasePaths.sales}/$saleId')
-        .set(sale.toJson())
-        .timeout(const Duration(seconds: 15));
+    // 1. Push Sale transaction to Firebase, then verify it landed on
+    // the server before reporting success. Bounded (12s write + ~5s
+    // verify, inside the 25s UI bound): a stalled write must surface
+    // as a failure the caller can retry (same clientTxId makes the
+    // retry idempotent) instead of hanging the save forever — and a
+    // `set()` that resolves is NOT proof the server has the sale
+    // (2026-12-10 MQ case: the khata entry resolved, the receipt
+    // showed, and the server never got it). A verified landing is the
+    // only success; a failed attempt whose sale IS on the server also
+    // returns normally (landed — report saved, not failed); an
+    // unreadable verify reports the outcome as unknown, never success.
+    await runWriteWithVerify(
+      what: 'sale',
+      attempt: () => _database
+          .ref('${FirebasePaths.sales}/$saleId')
+          .set(sale.toJson())
+          .timeout(const Duration(seconds: 12)),
+      verify: () =>
+          _verifyNodeOnServer(_database.ref(FirebasePaths.saleById(saleId))),
+    );
     if (txId != null) _completedTxSales[txId] = sale;
 
     // 2. Decrement inventory for catalog items — atomic transactions prevent
@@ -1986,7 +2021,11 @@ class FirebaseService {
 
   /// Delete a transaction/sale from Firebase Realtime Database
   Future<void> deleteSale(String saleId) async {
-    await _database.ref('${FirebasePaths.sales}/$saleId').remove();
+    // Bounded (v2.7.152): an unbounded remove hung the delete path.
+    await _database
+        .ref('${FirebasePaths.sales}/$saleId')
+        .remove()
+        .timeout(const Duration(seconds: 10));
     _cachedSales?.removeWhere((s) => s.id == saleId);
   }
 
@@ -3558,7 +3597,18 @@ class FirebaseService {
       payments: payments,
     );
 
-    await _database.ref('${FirebasePaths.sales}/$saleId').set(sale.toJson());
+    // Verified on the server before reporting success (v2.7.152): a
+    // `set()` that resolves is not proof the server has the sale
+    // (2026-12-10 MQ case). Bounded 12s write + ~5s verify.
+    await runWriteWithVerify(
+      what: 'sale',
+      attempt: () => _database
+          .ref('${FirebasePaths.sales}/$saleId')
+          .set(sale.toJson())
+          .timeout(const Duration(seconds: 12)),
+      verify: () =>
+          _verifyNodeOnServer(_database.ref(FirebasePaths.saleById(saleId))),
+    );
     // A closing writes a sale record too: same auto-backup announcement.
     try {
       BackupTriggerBus.onSaleSaved?.call();

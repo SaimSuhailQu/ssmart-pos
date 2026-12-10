@@ -100,9 +100,15 @@ bool ledgerContainsEntry(dynamic entries, String key) {
 /// contribution ([knownEntryDelta], +amount for a LOAN, −amount for a
 /// PAYMENT) is added instead of persisting a balance that pretends the
 /// entry does not exist; the result never drops below [floor] (the
-/// optimistic balance). A stale read must never overwrite a true
-/// balance with a lower one (2026-12-10: a Rs. 1 udhaar landed, then
-/// the recompute's `get()` missed it and persisted 0).
+/// optimistic balance) — but ONLY when the entry is missing.
+///
+/// The floor applies only in the missing-entry case, the stale-read case
+/// it exists for. When the read CONTAINS the entry, the ledger figure is
+/// authoritative: the floor comes from the caller's balance, which may
+/// itself be drifted (2026-12-11: a stored 31,770 against a true ledger
+/// 27,020 would have clamped the true figure upward). A stale read must
+/// never overwrite a true balance with a lower one, and a drifted floor
+/// must never overwrite a true balance with a higher one.
 double guardedKhataBalance(
   dynamic entries, {
   Set<String>? deletedKeys,
@@ -111,12 +117,13 @@ double guardedKhataBalance(
   double? floor,
 }) {
   var calc = khataBalanceFromEntries(entries, deletedKeys: deletedKeys);
-  if (mustContainKey != null &&
+  final entryMissing = mustContainKey != null &&
       knownEntryDelta != null &&
-      !ledgerContainsEntry(entries, mustContainKey)) {
-    calc += knownEntryDelta;
+      !ledgerContainsEntry(entries, mustContainKey);
+  if (entryMissing) {
+    calc += knownEntryDelta!;
   }
-  if (floor != null && calc < floor) return floor;
+  if (floor != null && entryMissing && calc < floor) return floor;
   return calc;
 }
 

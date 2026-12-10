@@ -195,6 +195,45 @@ void main() {
         6843,
       );
     });
+
+    test('a drifted floor never clamps a true ledger figure upward when the entry is present (v2.7.152)', () {
+      // 2026-12-11: a stored 31,770 against a true ledger 27,020 would
+      // have clamped the true figure upward, because the floor comes
+      // from the caller's balance, which may itself be drifted. When
+      // the read CONTAINS the entry, the ledger figure is
+      // authoritative — the floor only guards the missing-entry
+      // stale-read case.
+      final entries = <String, dynamic>{
+        'khata_1': {'type': 'LOAN', 'amount': 26770},
+        'khata_new_250': {'type': 'LOAN', 'amount': 250},
+      };
+      expect(
+        guardedKhataBalance(
+          entries,
+          mustContainKey: 'khata_new_250',
+          knownEntryDelta: 250,
+          floor: 31770,
+        ),
+        27020,
+      );
+    });
+
+    test('the floor still applies when the entry is missing, even above the computed figure', () {
+      // The missing-entry guard, unchanged: a stale read that misses
+      // the just-written entry still floors at the optimistic balance.
+      final entries = <String, dynamic>{
+        'khata_1': {'type': 'LOAN', 'amount': 26770},
+      };
+      expect(
+        guardedKhataBalance(
+          entries,
+          mustContainKey: 'khata_new_250',
+          knownEntryDelta: 250,
+          floor: 27500,
+        ),
+        27500,
+      );
+    });
   });
 
   group('KhataWriteUnconfirmedException', () {

@@ -29,13 +29,19 @@ class RtdbCheckoutTxStore implements CheckoutTxStore {
   @override
   Future<String?> claim(String clientTxId, String saleId) async {
     final ref = _database.ref(FirebasePaths.saleTxEntry(clientTxId));
-    final result = await ref.runTransaction((current) {
-      if (current != null) return Transaction.abort();
-      return Transaction.success({
-        'sale_id': saleId,
-        'created_at': ServerValue.timestamp,
-      });
-    });
+    // Bounded (v2.7.152): an unbounded transaction here hung the whole
+    // checkout. A timed-out claim may still have committed server-side —
+    // the caller re-claims with the same id and reads the winner, so a
+    // timeout can never produce a second sale.
+    final result = await ref
+        .runTransaction((current) {
+          if (current != null) return Transaction.abort();
+          return Transaction.success({
+            'sale_id': saleId,
+            'created_at': ServerValue.timestamp,
+          });
+        })
+        .timeout(const Duration(seconds: 6));
     if (result.committed) return null;
     // Aborted: another claim already holds this id. The snapshot is
     // the existing claim; if it is unreadable, fail closed — the
