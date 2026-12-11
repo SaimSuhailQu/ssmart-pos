@@ -12,6 +12,37 @@ import 'dart:math';
 String newKhataEntryKey() =>
     'khata_${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(9999)}';
 ///
+/// Whether any stored customer balance disagrees with its ledger
+/// balance by at least [epsilon] (v2.7.166: the startup repair gate).
+/// [stored] maps customer key → stored `balance` field; [ledger]
+/// maps customer key → ledger-computed balance, where a missing key
+/// reads as 0 — a stored balance with no ledger is drift. Pure, so
+/// the gate decision is unit-testable without Firebase.
+///
+/// Deliberate asymmetry, documented: the gate compares against the
+/// DISPLAY-clamped ledger cache, while the repair itself compares
+/// against the raw ledger sum — so a stored negative balance against
+/// a zero-or-negative ledger can read as drift (false positive: the
+/// repair runs, as before, and finds nothing) or, when stored is
+/// exactly 0 against a negative ledger, as clean (false negative —
+/// display-neutral, since both show 0, and the next save recomputes
+/// from the ledger). The gate can only ever skip a repair run that
+/// would have found nothing, or delay one by a launch when a pending
+/// local write makes the SDK view agree while the server disagrees;
+/// it can never authorise a wrong write — the repair itself is
+/// unchanged and still decides from server truth.
+bool khataStoredBalancesDrifted({
+  required Map<String, double> stored,
+  required Map<String, double> ledger,
+  double epsilon = 0.01,
+}) {
+  for (final entry in stored.entries) {
+    final ledgerBalance = ledger[entry.key] ?? 0.0;
+    if ((entry.value - ledgerBalance).abs() >= epsilon) return true;
+  }
+  return false;
+}
+
 /// Ledger semantics: a literal LOAN entry adds to what the customer owes;
 /// any other type value (PAYMENT or anything else present) subtracts.
 /// A MISSING type reads as LOAN. Amounts may be nums or numeric strings.

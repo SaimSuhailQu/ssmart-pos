@@ -326,6 +326,14 @@ class FirebaseService {
   // write (the old onValue listener did a full pass per event, which is
   // what made the ledger feel heavy as it grew).
   final Map<String, double> _khataBalanceCache = <String, double>{};
+  // Session cache for [_isUnpromotedQuickKey] (v2.7.166): a quick
+  // key's customers-row existence cannot change within a session —
+  // promotion deletes the quick node, so later saves use the new
+  // numeric key — so the bounded existence read runs once per key
+  // instead of once per save. Only successful reads are cached: a
+  // failed read (offline) still fails closed every time rather than
+  // poisoning the session with a stale answer.
+  final Map<String, bool> _unpromotedQuickKeyCache = <String, bool>{};
   StreamSubscription<DatabaseEvent>? _khataChildAdded;
   StreamSubscription<DatabaseEvent>? _khataChildChanged;
   StreamSubscription<DatabaseEvent>? _khataChildRemoved;
@@ -787,39 +795,41 @@ class FirebaseService {
     }
   }
 
-  /// Optimistic balance write shared by the khata write paths: the
-  /// in-memory cache (which the customers list decorates from) AND the
-  /// stored customers-node balance move NOW, from the known new balance,
-  /// so the card shows the entry at once; the authoritative re-read
-  /// afterwards still corrects any drift. Skipped for unpromoted quick
-  /// ledgers (no customers row exists to update).
+  /// Move the in-memory khata balance cache — and the customer list
+  /// that decorates from it — to the new balance NOW, so the card
+  /// shows the entry at once. No server round-trip.
+  ///
+  /// v2.7.166: this used to also `update()` the stored balance on
+  /// the server — one full round-trip per save — and the
+  /// authoritative persist one step later wrote the SAME node and
+  /// fields with the recomputed value. The server write was pure
+  /// duplication: the list reads this cache (updated synchronously
+  /// above), the detail reads the ledger stream, and nothing reads
+  /// the stored field between the two writes. The server write now
+  /// happens exactly once per save, in [_persistKhataBalance] —
+  /// which callers feed with the optimistic value as fallback when
+  /// the ledger cannot be re-read, so the failure case still lands
+  /// the optimistic balance on the server exactly as before.
+  /// ([skipCustomerWrite] is gone with the write: cache-only needs
+  /// no skip — the cache holds quick ledgers too.)
   Future<void> _optimisticKhataBalance(
     String customerId,
-    double newBalance, {
-    required bool skipCustomerWrite,
-  }) async {
+    double newBalance,
+  ) async {
     _khataBalanceCache[customerId] =
         newBalance > 0 ? newBalance : 0.0;
     _customersCollectionInstance?.refresh();
-    if (!skipCustomerWrite) {
-      try {
-        await _database
-            .ref('${FirebasePaths.customers}/$customerId')
-            .update({
-              'balance': newBalance,
-              'updated_at': ServerValue.timestamp,
-            })
-            .timeout(const Duration(seconds: 10));
-      } catch (_) {
-        // Best-effort: the authoritative re-read below still lands.
-      }
-    }
   }
 
   /// Persist an authoritatively recomputed balance for one customer:
   /// the stored field, the cache, and the displayed list move together.
   /// A null [balance] means the ledger could not be read — nothing is
   /// persisted, so a stale read can never overwrite a true balance.
+  /// Callers that need the failure case to still land a balance pass
+  /// the optimistic value as fallback instead of null (v2.7.166:
+  /// the pre-.166 optimistic server write landed it in exactly that
+  /// case — the fallback preserves the server state, it does not
+  /// invent a new one).
   Future<void> _persistKhataBalance(
     String customerId,
     double? balance, {
@@ -973,7 +983,49 @@ class FirebaseService {
   void _maybeRepairStoredKhataBalances() {
     if (_khataRepairAttempted) return;
     _khataRepairAttempted = true;
-    unawaited(repairStoredKhataBalances());
+    unawaited(_repairStoredKhataBalancesIfDrifted());
+  }
+
+  /// v2.7.166: the full repair downloads the customers, khata and
+  /// tombstone nodes over REST on EVERY launch, even when there is
+  /// nothing to heal. Gate it behind the drift the SDK-side data
+  /// already shows: the ledger balances are in [_khataBalanceCache]
+  /// (warmed by the bulk load just before this runs) and the stored
+  /// balances come from one cheap SDK read of the small, keepSynced
+  /// customers node. No drift → no REST reads at all. Drift → the
+  /// full REST repair, unchanged. A gate-read failure skips the
+  /// repair this launch (the same outcome as a failed REST repair).
+  /// Edge case, documented on [khataStoredBalancesDrifted]: a
+  /// pending local write can make the SDK view agree while the
+  /// server disagrees, delaying a heal by one launch — the repair
+  /// is best-effort and reruns next launch.
+  Future<void> _repairStoredKhataBalancesIfDrifted() async {
+    try {
+      final snap = await _database
+          .ref(FirebasePaths.customers)
+          .get()
+          .timeout(const Duration(seconds: 5));
+      if (!snap.exists || snap.value is! Map) return;
+      final stored = <String, double>{};
+      for (final entry in (snap.value as Map).entries) {
+        final row = entry.value;
+        if (row is! Map) continue;
+        final raw = row['balance'];
+        final value = raw is num
+            ? raw.toDouble()
+            : (double.tryParse(raw?.toString() ?? '') ?? 0.0);
+        stored[entry.key.toString()] = value;
+      }
+      if (!khataStoredBalancesDrifted(
+        stored: stored,
+        ledger: _khataBalanceCache,
+      )) {
+        return;
+      }
+    } catch (_) {
+      return;
+    }
+    await repairStoredKhataBalances();
   }
 
   // [demo] is the namespace these bindings address, NOT necessarily
@@ -1490,6 +1542,8 @@ class FirebaseService {
   /// existence read itself fails. Only ever called for quick keys.
   Future<bool> _isUnpromotedQuickKey(String key) async {
     if (!QuickKhata.isQuickKey(key)) return false;
+    final cached = _unpromotedQuickKeyCache[key];
+    if (cached != null) return cached;
     try {
       // Bounded (v2.7.158): called on the khata write path, so a
       // stalled read must fail closed (assume unpromoted) instead of
@@ -1498,7 +1552,9 @@ class FirebaseService {
           .ref('${FirebasePaths.customers}/$key')
           .get()
           .timeout(const Duration(seconds: 5));
-      return !snap.exists;
+      final unpromoted = !snap.exists;
+      _unpromotedQuickKeyCache[key] = unpromoted;
+      return unpromoted;
     } catch (_) {
       return true;
     }
@@ -1994,11 +2050,12 @@ class FirebaseService {
     // list used to lag a full server round-trip behind the ledger.
     // Base is the in-memory cache (ledger-derived, always fresh);
     // a cold cache falls back to one bounded stored-balance read.
+    // v2.7.166: cache-only now — the old network write to this same
+    // node was duplicated by the persist below.
     double? base = _khataBalanceCache[customerId];
     base ??= await _storedKhataBalance(customerId);
     if (base != null) {
-      await _optimisticKhataBalance(customerId, base + sale.total,
-          skipCustomerWrite: skipCustomerWrite);
+      await _optimisticKhataBalance(customerId, base + sale.total);
     }
 
     // Authoritative recompute, guarded against the stale read that
@@ -2006,15 +2063,21 @@ class FirebaseService {
     // must be in the snapshot, or the balance is computed from the
     // snapshot plus the known entry and never below the optimistic
     // figure. A null result means the ledger could not be read — the
-    // optimistic write above already stands, nothing is overwritten.
+    // optimistic value is persisted as fallback (v2.7.166: the
+    // pre-.166 optimistic server write landed it in exactly that
+    // case, and the server state must not change with the removed
+    // duplicate write).
     final calc = await _authoritativeKhataBalance(
       customerId,
       mustContainKey: entryKey,
       knownEntryDelta: sale.total,
       floor: base != null ? base + sale.total : null,
     );
-    await _persistKhataBalance(customerId, calc,
-        skipCustomerWrite: skipCustomerWrite);
+    await _persistKhataBalance(
+      customerId,
+      calc ?? (base != null ? base + sale.total : null),
+      skipCustomerWrite: skipCustomerWrite,
+    );
     return null;
   }
 
@@ -2406,8 +2469,7 @@ class FirebaseService {
       final base = _khataBalanceCache[customerId] ??
           await _storedKhataBalance(customerId);
       if (base != null) {
-        await _optimisticKhataBalance(customerId, base + sale.total,
-            skipCustomerWrite: skipCustomerWrite);
+        await _optimisticKhataBalance(customerId, base + sale.total);
       }
       final calc = await _authoritativeKhataBalance(
         customerId,
@@ -2415,8 +2477,14 @@ class FirebaseService {
         knownEntryDelta: sale.total,
         floor: base != null ? base + sale.total : null,
       );
-      await _persistKhataBalance(customerId, calc,
-          skipCustomerWrite: skipCustomerWrite);
+      // v2.7.166: the optimistic value is the persist fallback when
+      // the ledger could not be re-read — the pre-.166 optimistic
+      // server write landed it in exactly that case.
+      await _persistKhataBalance(
+        customerId,
+        calc ?? (base != null ? base + sale.total : null),
+        skipCustomerWrite: skipCustomerWrite,
+      );
     } catch (e) {
       print('Move-to-Khata balance recompute warning: $e');
     }
@@ -4191,28 +4259,30 @@ class FirebaseService {
     // 2. Optimistic balance: the outer customer list listens to the customers
     // node, while the detail sheet listens to the khata entries directly — so
     // the list used to lag behind by a full server round-trip (the ledger
-    // re-read below). Write the new balance NOW so the list updates on the
+    // re-read below). Move the in-memory cache NOW so the list updates on the
     // same local event as the detail sheet; step 3 still re-reads the ledger
     // and corrects any drift (concurrent edits from other devices).
+    // v2.7.166: cache-only now — the old network write to this same node
+    // was duplicated by the persist below, one round-trip per save.
     final double optimisticBalance =
         type == 'LOAN' ? currentBalance + amount : currentBalance - amount;
     // Mirror the cache listener's rule (credit clamps to 0 for display).
-    await _optimisticKhataBalance(customerId, optimisticBalance,
-        skipCustomerWrite: skipCustomerWrite);
+    await _optimisticKhataBalance(customerId, optimisticBalance);
 
     // 3. Authoritative balance, guarded against the stale read that
     // stranded real debt at 0 (2026-12-10): the just-written entry
     // must be in the snapshot, or the balance is computed from the
     // snapshot plus the known entry and never below the optimistic
-    // figure. When the ledger cannot be read at all, nothing is
-    // persisted — the optimistic write above already stands.
+    // figure. When the ledger cannot be read at all, the optimistic
+    // value is persisted as fallback (v2.7.166: the pre-.166
+    // optimistic server write landed it in exactly that case).
     final calc = await _authoritativeKhataBalance(
       customerId,
       mustContainKey: key,
       knownEntryDelta: type == 'LOAN' ? amount : -amount,
       floor: optimisticBalance,
     );
-    await _persistKhataBalance(customerId, calc,
+    await _persistKhataBalance(customerId, calc ?? optimisticBalance,
         skipCustomerWrite: skipCustomerWrite);
 
     // Best-effort: keep the legacy numeric-id node's balance in sync too when
