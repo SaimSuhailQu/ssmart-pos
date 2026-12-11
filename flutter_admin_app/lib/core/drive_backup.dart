@@ -205,6 +205,30 @@ class DriveBackupStatus {
   }
 }
 
+/// Plain-words reason from a Google Drive error body (v2.7.168):
+/// Drive answers failures with `{"error": {"message": "..."}}`. The
+/// list/download paths used to show only the HTTP status, so a 403 hid
+/// whether the Drive API is disabled, the grant expired, or storage is
+/// full. Returns '' when the body carries no usable message (callers
+/// then fall back to the status-only wording). Pure, so it is
+/// unit-testable without the Drive client. The message is truncated —
+/// provider bodies can be long — and never contains credentials.
+String extractDriveErrorDetail(String body, {int maxLength = 200}) {
+  try {
+    final decoded = jsonDecode(body);
+    if (decoded is! Map) return '';
+    final error = decoded['error'];
+    if (error is! Map) return '';
+    final message = error['message']?.toString().trim() ?? '';
+    if (message.isEmpty) return '';
+    return message.length > maxLength
+        ? message.substring(0, maxLength)
+        : message;
+  } catch (_) {
+    return '';
+  }
+}
+
 class DriveBackupService {
   /// The only Drive scope used: the hidden app-only folder. It cannot
   /// read or change any other file in the account's Drive.
@@ -320,8 +344,25 @@ class DriveBackupService {
       );
     }
     if (response.statusCode != 200) {
+      // v2.7.168: surface the reason Google Drive gave, not just the
+      // status code — a bare 403 hides whether the Drive API is
+      // disabled, the grant is gone, or storage is full, and the Dec 11
+      // promote-disaster recovery needs the Dec 8 backup from this very
+      // list. Same treatment as the upload path's accessNotConfigured
+      // branch below.
+      final detail = extractDriveErrorDetail(response.body);
+      if (response.statusCode == 403 &&
+          response.body.contains('accessNotConfigured')) {
+        throw const DriveBackupException(
+          'Google Drive API is not enabled in the Cloud project. Enable '
+          'it in Google Cloud Console (APIs & Services > Library > '
+          'Google Drive API), then try again.',
+          code: 'drive-api-disabled',
+        );
+      }
       throw DriveBackupException(
-        'Could not list the Drive backups (${response.statusCode}). '
+        'Could not list the Drive backups (${response.statusCode})'
+        '${detail.isEmpty ? '' : '. Google Drive says: $detail'}. '
         'Check the connection and try again.',
         code: 'drive-list-failed',
       );
@@ -374,8 +415,22 @@ class DriveBackupService {
       );
     }
     if (response.statusCode != 200) {
+      // v2.7.168: surface the reason Google Drive gave (see
+      // listDriveSnapshots) — a bare status code hides whether the file
+      // is gone, the grant expired, or the API is disabled.
+      final detail = extractDriveErrorDetail(response.body);
+      if (response.statusCode == 403 &&
+          response.body.contains('accessNotConfigured')) {
+        throw const DriveBackupException(
+          'Google Drive API is not enabled in the Cloud project. Enable '
+          'it in Google Cloud Console (APIs & Services > Library > '
+          'Google Drive API), then try again.',
+          code: 'drive-api-disabled',
+        );
+      }
       throw DriveBackupException(
-        'Could not download that backup (${response.statusCode}). It may '
+        'Could not download that backup (${response.statusCode})'
+        '${detail.isEmpty ? '' : '. Google Drive says: $detail'}. It may '
         'have been deleted — try another one.',
         code: 'drive-download-failed',
       );

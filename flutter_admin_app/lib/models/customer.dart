@@ -1,4 +1,12 @@
 class CustomerModel {
+  /// Neutral label for a record that carries no name (v2.7.168).
+  /// Identity is (record key + name) — phone is never an identity key —
+  /// so a nameless record must never render as 'Customer': that word
+  /// impersonates a person and, worse, is the legacy poison value the
+  /// quick-khata name logic must ignore (see [QuickKhata.fallbackName]).
+  /// 'Unnamed' says plainly that no name is on file.
+  static const String unnamedLabel = 'Unnamed';
+
   final String id;
   /// Realtime Database node key under `customers/`. This is the authoritative
   /// path segment for delete/edit/khata operations. It can differ from [id]
@@ -58,7 +66,7 @@ class CustomerModel {
     return CustomerModel(
       id: actualId,
       key: key,
-      name: json['name']?.toString() ?? 'Customer',
+      name: json['name']?.toString() ?? unnamedLabel,
       phone: json['phone']?.toString() ?? '',
       email: json['email']?.toString() ?? '',
       points: (json['points'] is num)

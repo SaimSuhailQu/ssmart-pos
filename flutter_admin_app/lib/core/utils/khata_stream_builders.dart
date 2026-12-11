@@ -157,8 +157,9 @@ List<KhataCashEntry> allKhataEntriesFromData(
 
 /// Name-only quick-khata ledgers from a `customer_khata` snapshot
 /// value: every `quick_` child, display name from the newest entry
-/// carrying a usable `quick_name` (the 'Customer' fallback is ignored,
-/// so a poisoned newest entry repairs to the older real name),
+/// carrying a usable `quick_name` (the code fallbacks — legacy
+/// 'Customer', current 'Unnamed' — are ignored, so a poisoned newest
+/// entry repairs to the older real name),
 /// tombstone-filtered balance and entry count. Newest first.
 List<QuickKhataLedger> quickKhataLedgersFromData(
   dynamic data,
@@ -199,7 +200,7 @@ List<QuickKhataLedger> quickKhataLedgersFromData(
     }
     if (kept.isEmpty) return;
     // The display name comes from the newest entry carrying a
-    // usable quick_name; the 'Customer' fallback stamped by a
+    // usable quick_name; a code fallback stamped by a
     // bill picked from a nameless stray row is ignored, so a
     // poisoned newest entry repairs to the older real name
     // (Ramzan) with no data touched.

@@ -8,6 +8,7 @@ import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_write_guard.dart';
+import 'package:ssmart_pos_admin/core/utils/ledger_shape.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_stream_builders.dart';
 import 'package:ssmart_pos_admin/core/utils/read_bounds.dart';
 import 'package:ssmart_pos_admin/core/utils/rtdb_rest_read.dart';
@@ -1596,6 +1597,7 @@ class FirebaseService {
     required String quickKey,
     required String displayName,
     required String phone,
+    int? expectedEntryCount,
   }) async {
     // Bounded (v2.7.158): a stalled ledger read or multi-path update
     // must not hold the promote action forever.
@@ -1604,22 +1606,24 @@ class FirebaseService {
         .get()
         .timeout(const Duration(seconds: 10));
     final deleted = await _deletedKhataKeys(quickKey);
-    final entries = <String, Map<String, dynamic>>{};
-    if (snap.exists && snap.value is Map) {
-      (snap.value as Map).forEach((k, v) {
-        if (v is! Map) return;
-        final rawKey = k.toString();
-        final e = Map<String, dynamic>.from(v);
-        final syncId = e['sync_id']?.toString() ?? '';
-        final id = e['id']?.toString() ?? '';
-        if (deleted.contains(rawKey) ||
-            (syncId.isNotEmpty && deleted.contains(syncId)) ||
-            (id.isNotEmpty && deleted.contains(id))) {
-          return;
-        }
-        entries[rawKey] = e;
-      });
+    // v2.7.168: validate the snapshot BEFORE building any write. On
+    // 2026-12-11 the read came back shaped like the whole khata book
+    // (children were other customers' ledgers, not entries) and the
+    // promote copied them under the new customer, then deleted the real
+    // ledger — four customers (Waleed, Naji, Ramzan, Imam) lost their
+    // history. The validator refuses on any ledger-shaped child or on
+    // an entry-count mismatch, and nothing is written or deleted.
+    // [expectedEntryCount] is the count the promote dialog showed; when
+    // supplied, a read that disagrees with it is refused too.
+    final validation = validateLedgerSnapshotForPromote(
+      snapshotValue: snap.exists ? snap.value : null,
+      deletedKeys: deleted,
+      expectedEntryCount: expectedEntryCount,
+    );
+    if (!validation.valid) {
+      throw PromoteRefusedException(validation.reason);
     }
+    final entries = validation.entries;
     final balance = khataBalanceFromEntries(entries);
     final newKey = DateTime.now().millisecondsSinceEpoch.toString();
     final updates = <String, Object?>{};
@@ -1648,12 +1652,22 @@ class FirebaseService {
   /// Delete a whole quick ledger: tombstone every entry key first (so a
   /// stale device can never resurrect an entry), then remove the node.
   /// Never touches the customers node — quick ledgers have no record.
+  /// v2.7.168: the snapshot is shape-validated first, same as promote —
+  /// a whole-book-shaped read must never tombstone customer keys as if
+  /// they were entries.
   Future<void> deleteQuickKhataLedger(String quickKey) async {
     // Bounded (v2.7.158), same as promote above.
     final snap = await _database
         .ref(FirebasePaths.khataByCustomer(quickKey))
         .get()
         .timeout(const Duration(seconds: 10));
+    final validation = validateLedgerSnapshotForPromote(
+      snapshotValue: snap.exists ? snap.value : null,
+      deletedKeys: <String>{},
+    );
+    if (!validation.valid) {
+      throw PromoteRefusedException(validation.reason);
+    }
     final updates = <String, Object?>{};
     if (snap.exists && snap.value is Map) {
       (snap.value as Map).forEach((k, v) {
@@ -1675,6 +1689,271 @@ class FirebaseService {
     // Bounded (v2.7.158): the tombstone-then-remove update must not
     // hold the delete action forever.
     await _database.ref().update(updates).timeout(const Duration(seconds: 10));
+  }
+
+  /// Dry-run plan for the 2026-12-11 promote-disaster repair
+  /// (v2.7.168): for each of the four victims, what the cleanup would
+  /// delete (nested garbage ledger copies + junk customer-key
+  /// tombstones) and what it would keep (real entries added after the
+  /// promote, if any). Read-only — no writes. The execution step
+  /// re-plans fresh before writing, so a shown plan can never go stale.
+  Future<List<PromoteRepairPlan>> planPromoteRepair() async {
+    final plans = <PromoteRepairPlan>[];
+    for (final victim in promoteDisasterVictims) {
+      final ledgerSnap = await _database
+          .ref(FirebasePaths.khataByCustomer(victim.newKey))
+          .get()
+          .timeout(const Duration(seconds: 10));
+      final tombs = await _deletedKhataKeys(victim.quickKey);
+      double storedBalance = 0;
+      try {
+        final customerSnap = await _database
+            .ref('${FirebasePaths.customers}/${victim.newKey}/balance')
+            .get()
+            .timeout(const Duration(seconds: 5));
+        final raw = customerSnap.value;
+        storedBalance = raw is num
+            ? raw.toDouble()
+            : (double.tryParse(raw?.toString() ?? '') ?? 0);
+      } catch (_) {
+        storedBalance = 0;
+      }
+      plans.add(buildPromoteRepairPlan(
+        victim: victim,
+        ledgerSnapshot: ledgerSnap.exists ? ledgerSnap.value : null,
+        tombstoneKeys: tombs,
+        storedBalance: storedBalance,
+      ));
+    }
+    return plans;
+  }
+
+  /// Execute the promote-disaster repair (v2.7.168). Deliberate and
+  /// user-triggered only — never on launch, never automatic. Re-plans
+  /// fresh, then per victim: deletes ONLY the nested garbage children
+  /// and the junk tombstones, leaves the customer record in place, and
+  /// re-persists the stored balance from the kept entries when it
+  /// differs. Every delete is REST-verified (garbage gone from the
+  /// ledger node, junk keys gone from the tombstone node) before the
+  /// victim is reported cleaned; a verify that cannot confirm is a
+  /// failure, never success. A plan with unclassifiable children is
+  /// skipped, never forced. The victims' original entries are NOT
+  /// restored here — they are gone from the server and come back only
+  /// through [restoreKhataEntries] with backup/paper data.
+  Future<List<PromoteRepairOutcome>> executePromoteRepair() async {
+    final plans = await planPromoteRepair();
+    final outcomes = <PromoteRepairOutcome>[];
+    for (final plan in plans) {
+      final victim = plan.victim;
+      if (!plan.hasWork) {
+        outcomes.add(PromoteRepairOutcome(
+          victim: victim,
+          status: PromoteRepairStatus.alreadyClean,
+          detail: 'Nothing to clean — no wrong copies or junk markers '
+              'were found for ${victim.displayName}.',
+        ));
+        continue;
+      }
+      if (!plan.isSafeToExecute) {
+        outcomes.add(PromoteRepairOutcome(
+          victim: victim,
+          status: PromoteRepairStatus.skipped,
+          detail: 'Skipped: the ledger holds rows that are neither real '
+              'entries nor wrong copies (${plan.unclassifiableChildKeys.join(', ')}). '
+              'A human must look first.',
+        ));
+        continue;
+      }
+      final updates = <String, Object?>{};
+      for (final child in plan.garbageChildKeys) {
+        updates[FirebasePaths.khataEntry(victim.newKey, child)] = null;
+      }
+      for (final tomb in plan.junkTombstoneKeys) {
+        updates[FirebasePaths.deletedKhataEntry(victim.quickKey, tomb)] =
+            null;
+      }
+      try {
+        await _database
+            .ref()
+            .update(updates)
+            .timeout(const Duration(seconds: 15));
+      } catch (e) {
+        outcomes.add(PromoteRepairOutcome(
+          victim: victim,
+          status: PromoteRepairStatus.failed,
+          detail: 'The cleanup write failed ($e). Nothing was confirmed '
+              'removed; try again.',
+        ));
+        continue;
+      }
+      final ledgerGone = await _verifyNodeMatches(
+        _database.ref(FirebasePaths.khataByCustomer(victim.newKey)),
+        (value) => repairGarbageGone(value, plan.garbageChildKeys),
+      );
+      final tombsGone = plan.junkTombstoneKeys.isEmpty
+          ? WriteVerifyOutcome.landed
+          : await _verifyNodeMatches(
+              _database.ref(
+                  FirebasePaths.deletedKhataEntriesByCustomer(
+                      victim.quickKey)),
+              (value) =>
+                  repairJunkTombstonesGone(value, plan.junkTombstoneKeys),
+            );
+      if (ledgerGone != WriteVerifyOutcome.landed ||
+          tombsGone != WriteVerifyOutcome.landed) {
+        outcomes.add(PromoteRepairOutcome(
+          victim: victim,
+          status: PromoteRepairStatus.failed,
+          detail: 'The cleanup write returned but the server could not '
+              'confirm the wrong copies are gone for '
+              '${victim.displayName}. Check the ledger before retrying.',
+        ));
+        continue;
+      }
+      if ((plan.storedBalance - plan.keptBalance).abs() >= 0.01) {
+        try {
+          await _persistKhataBalance(victim.newKey, plan.keptBalance);
+        } catch (e) {
+          outcomes.add(PromoteRepairOutcome(
+            victim: victim,
+            status: PromoteRepairStatus.failed,
+            detail: 'The wrong copies are gone for ${victim.displayName}, '
+                'but the balance could not be re-saved ($e). The ledger '
+                'is right; the shown balance may lag until the next save.',
+          ));
+          continue;
+        }
+      }
+      outcomes.add(PromoteRepairOutcome(
+        victim: victim,
+        status: PromoteRepairStatus.cleaned,
+        detail: 'Removed ${plan.garbageChildKeys.length} wrong '
+            '${plan.garbageChildKeys.length == 1 ? 'copy' : 'copies'} and '
+            '${plan.junkTombstoneKeys.length} junk '
+            '${plan.junkTombstoneKeys.length == 1 ? 'marker' : 'markers'} '
+            'for ${victim.displayName}. Their original entries are still '
+            'missing — they come back from the Dec 8 backup or the paper '
+            'book, not from this cleanup.',
+      ));
+    }
+    return outcomes;
+  }
+
+  /// Persist one customer's stored balance, server-verified. Used by
+  /// the repair/restore paths only — the ordinary save paths keep their
+  /// own recompute.
+  Future<void> _persistKhataBalance(String customerKey, double balance) async {
+    final ref =
+        _database.ref('${FirebasePaths.customers}/$customerKey/balance');
+    await runWriteWithVerify(
+      attempt: () => ref.set(balance).timeout(const Duration(seconds: 10)),
+      verify: () => _verifyNodeMatches(
+        ref,
+        (value) =>
+            value is num && (value.toDouble() - balance).abs() < 0.01,
+      ),
+      what: 'balance',
+    );
+  }
+
+  /// Restore khata entries by their ORIGINAL keys (v2.7.168) — the
+  /// mechanism the promote-disaster recovery consumes. [entries] are
+  /// rows from a verified source only: the Dec 8 phone Drive backup
+  /// (`ssmart-pos-backup-20261208-1229-phone.json`) or the paper book
+  /// amounts. Each row must carry its original key in `id` (or `key` /
+  /// `sync_id`) plus amount/type/timestamp; rows that are not
+  /// entry-shaped are refused, never invented. Never double-adds: a
+  /// key the server already holds is left untouched (REST presence
+  /// check first), and every write is REST-verified before it is
+  /// reported restored. The stored balance is recomputed from the
+  /// ledger afterwards when it changed.
+  Future<RestoreKhataEntriesResult> restoreKhataEntries({
+    required String customerKey,
+    required List<Map<String, dynamic>> entries,
+  }) async {
+    final outcomes = <RestoreKhataEntryOutcome>[];
+    for (final raw in entries) {
+      final entryKey = (raw['id'] ?? raw['key'] ?? raw['sync_id'])
+              ?.toString() ??
+          '';
+      if (entryKey.isEmpty || !isEntryShaped(raw)) {
+        outcomes.add(RestoreKhataEntryOutcome(
+          entryKey: entryKey.isEmpty ? '(no key)' : entryKey,
+          status: RestoreEntryStatus.refused,
+          detail: 'Refused: the row does not look like a khata entry.',
+        ));
+        continue;
+      }
+      final ref =
+          _database.ref(FirebasePaths.khataEntry(customerKey, entryKey));
+      final present = await _serverTruthReader.readJson(ref.path);
+      if (!present.ok) {
+        outcomes.add(RestoreKhataEntryOutcome(
+          entryKey: entryKey,
+          status: RestoreEntryStatus.unknown,
+          detail: 'The server could not be read, so it is unknown whether '
+              'this entry is already there. Nothing was written.',
+        ));
+        continue;
+      }
+      if (present.value != null) {
+        outcomes.add(RestoreKhataEntryOutcome(
+          entryKey: entryKey,
+          status: RestoreEntryStatus.alreadyPresent,
+          detail: 'Already on the server — left untouched.',
+        ));
+        continue;
+      }
+      final entry = Map<String, dynamic>.from(raw)
+        ..['customer_id'] = int.tryParse(customerKey) ?? customerKey
+        ..remove('quick')
+        ..remove('quick_name');
+      try {
+        await runWriteWithVerify(
+          attempt: () => ref.set(entry).timeout(const Duration(seconds: 15)),
+          verify: () => _verifyNodeMatches(
+            ref,
+            (value) =>
+                value is Map &&
+                (value['id']?.toString() == entryKey ||
+                    value['sync_id']?.toString() == entryKey),
+          ),
+          what: 'khata entry $entryKey',
+        );
+        outcomes.add(RestoreKhataEntryOutcome(
+          entryKey: entryKey,
+          status: RestoreEntryStatus.restored,
+          detail: 'Restored and server-verified.',
+        ));
+      } catch (e) {
+        outcomes.add(RestoreKhataEntryOutcome(
+          entryKey: entryKey,
+          status: RestoreEntryStatus.failed,
+          detail: 'The restore write did not confirm ($e).',
+        ));
+      }
+    }
+    if (outcomes.any((o) => o.status == RestoreEntryStatus.restored)) {
+      try {
+        final read = await _serverTruthReader
+            .readJson(FirebasePaths.khataByCustomer(customerKey));
+        if (!read.ok) {
+          throw WriteUnconfirmedException(
+              'balance', 'balance read failed');
+        }
+        final balance = khataBalanceFromEntries(read.value);
+        await _persistKhataBalance(customerKey, balance);
+      } catch (e) {
+        outcomes.add(RestoreKhataEntryOutcome(
+          entryKey: '(balance)',
+          status: RestoreEntryStatus.failed,
+          detail: 'Entries restored, but the balance could not be '
+              're-saved ($e). The ledger is right; the shown balance may '
+              'lag until the next save.',
+        ));
+      }
+    }
+    return RestoreKhataEntriesResult(outcomes: outcomes);
   }
 
   /// Get real-time stream of all registered vendors

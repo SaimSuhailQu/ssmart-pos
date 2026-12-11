@@ -53,19 +53,25 @@ class QuickKhata {
     return '$keyPrefix${hash.toRadixString(16).padLeft(16, '0')}';
   }
 
-  /// The display fallback [CustomerModel.fromJson] stamps on a nameless
-  /// record. Never a real typed quick-khata name: writers must never
-  /// stamp it as a `quick_name`, and readers must never let it outrank
-  /// an older real name. (A bill picked from the nameless stray row
-  /// stamped exactly this value onto Ramzan's newest entry in
-  /// 2026-12-05, and the Khata page — which names a ledger from its
-  /// newest entry — flipped from "Ramzan" back to "Customer".)
+  /// The display fallback [CustomerModel.fromJson] used to stamp on a
+  /// nameless record (before v2.7.168). Never a real typed quick-khata
+  /// name: writers must never stamp it as a `quick_name`, and readers
+  /// must never let it outrank an older real name. (A bill picked from
+  /// the nameless stray row stamped exactly this value onto Ramzan's
+  /// newest entry in 2026-12-05, and the Khata page — which names a
+  /// ledger from its newest entry — flipped from "Ramzan" back to
+  /// "Customer".) Kept as the legacy poison value even though fromJson
+  /// now stamps [CustomerModel.unnamedLabel] — old rows still carry it.
   static const String fallbackName = 'Customer';
 
   /// True when [name] is a real typed name worth stamping or
-  /// displaying: non-empty and not the code fallback above.
+  /// displaying: non-empty and not one of the code fallbacks — neither
+  /// the legacy 'Customer' poison nor the current 'Unnamed' label.
   static bool isUsableQuickName(String? name) =>
-      name != null && name.isNotEmpty && name != fallbackName;
+      name != null &&
+      name.isNotEmpty &&
+      name != fallbackName &&
+      name != CustomerModel.unnamedLabel;
 
   /// Display name for a quick ledger from its kept (tombstone-filtered)
   /// entries: the newest entry's usable `quick_name`, with the same
@@ -116,8 +122,8 @@ class QuickKhata {
   /// A stray `customers/<quickKey>` record — written when another writer
   /// ingested a quick key as a customer row — shares its dbKey with the
   /// real quick ledger, and the stray carries no name, so
-  /// [CustomerModel.fromJson] falls back to `'Customer'`. Without this
-  /// merge the same person renders twice: the nameless record and the
+  /// [CustomerModel.fromJson] falls back to
+  /// [CustomerModel.unnamedLabel]. Without this merge the same person renders twice: the nameless record and the
   /// ledger, and the headline total counts both balances. The ledger's
   /// synthetic row wins: the real display name from the newest entry's
   /// `quick_name` and the live tombstone-filtered balance. The stray

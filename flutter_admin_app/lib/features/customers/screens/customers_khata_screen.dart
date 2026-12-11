@@ -24,6 +24,7 @@ import 'package:ssmart_pos_admin/core/widgets/liquid_scaffold.dart';
 import 'package:ssmart_pos_admin/features/customers/widgets/customer_khata_details_sheet.dart';
 import 'package:ssmart_pos_admin/features/customers/widgets/khata_photo_picker.dart';
 import 'package:ssmart_pos_admin/features/customers/widgets/khata_photo_review_sheet.dart';
+import 'package:ssmart_pos_admin/features/customers/widgets/promote_repair_sheet.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
@@ -304,9 +305,21 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
             onSelected: (val) {
               if (val == 'clear_khata') {
                 _confirmClearAllKhata(context);
+              } else if (val == 'repair_promoted') {
+                _showPromoteRepairSheet(context);
               }
             },
             itemBuilder: (ctx) => [
+              const PopupMenuItem(
+                value: 'repair_promoted',
+                child: Row(
+                  children: [
+                    Icon(CupertinoIcons.wrench, color: GraphiteTheme.platinum, size: 18),
+                    SizedBox(width: 8),
+                    Text('Repair promoted ledgers', style: TextStyle(color: GraphiteTheme.ink, fontSize: 13, fontWeight: FontWeight.bold)),
+                  ],
+                ),
+              ),
               const PopupMenuItem(
                 value: 'clear_khata',
                 child: Row(
@@ -991,7 +1004,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
             TextField(
               controller: phoneCtrl,
               keyboardType: TextInputType.phone,
-              decoration: const InputDecoration(labelText: 'Phone Number (WhatsApp)', prefixIcon: Icon(CupertinoIcons.phone)),
+              decoration: const InputDecoration(labelText: 'Phone Number (Optional, WhatsApp)', prefixIcon: Icon(CupertinoIcons.phone)),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -1022,9 +1035,15 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                   final email = emailCtrl.text.trim();
                   final points = int.tryParse(pointsCtrl.text.trim()) ?? 0;
 
-                  if (name.isEmpty || phone.isEmpty) {
+                  // v2.7.168: a name is required; a phone number is
+                  // not. Identity is (record key + name) — phone is
+                  // never an identity key — so a customer with no
+                  // number is a full customer like any other, and
+                  // blocking the save on a missing phone pushed
+                  // phoneless people into the promote path instead.
+                  if (name.isEmpty) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Name and phone number are required')),
+                      const SnackBar(content: Text('A name is required')),
                     );
                     return;
                   }
@@ -1059,7 +1078,10 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                       }
                     }
                   }
-                  if (!isRealCustomerPhone(phone)) {
+                  // A missing phone is not a placeholder warning: the
+                  // customer simply has no number. Only a non-empty
+                  // phone that does not look real warns.
+                  if (phone.isNotEmpty && !isRealCustomerPhone(phone)) {
                     warnings.add(
                         'Phone "$phone" looks like a placeholder — WhatsApp receipts and phone matching will not work for this customer.');
                   }
@@ -2425,6 +2447,11 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           quickKey: ledger.key,
                           displayName: displayName,
                           phone: phone,
+                          // v2.7.168: the count the dialog showed. The
+                          // promote refuses when the read disagrees with
+                          // it, so a stale or wrong-shaped read can never
+                          // copy the wrong history.
+                          expectedEntryCount: ledger.entryCount,
                         ),
                     '"$displayName" is now a full customer — history moved with them.',
                   );
@@ -2434,6 +2461,18 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
           ],
         ),
       ),
+    );
+  }
+
+  /// Repair sheet for the 2026-12-11 promote disaster (v2.7.168): a
+  /// dry-run plan first, then a user-confirmed cleanup of the wrong
+  /// copies. Deliberate only — nothing runs on open or on launch.
+  void _showPromoteRepairSheet(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => const PromoteRepairSheet(),
     );
   }
 
