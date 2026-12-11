@@ -156,6 +156,19 @@ class ParsedCommand {
   /// single call instead.
   final String? clientTxId;
 
+  /// The merge entry id for a vendor order (v2.7.159): minted once
+  /// when the entry is born — the photo read, or the typed parse —
+  /// and carried across every rebuild and every Confirm tap, so the
+  /// merge path in [saveVendorPurchaseOrder] can tell a retried
+  /// Confirm from a new bill. Before this, the executor passed no
+  /// id, so every Confirm minted a fresh one and a manual
+  /// double-Confirm added the same bill twice (the v2.7.140
+  /// duplicate guard warned on the card first, but the write itself
+  /// had no defence). Null for every other action, and for legacy
+  /// callers that never minted one — the service then mints per
+  /// call, as before.
+  final int? billEntryId;
+
   /// Canonical payment method.
   ///
   /// vendorPayment: always set (default 'Cash'). khataWasool: the
@@ -214,6 +227,7 @@ class ParsedCommand {
     this.saleCustomerId,
     this.saleCustomerName,
     this.clientTxId,
+    this.billEntryId,
     this.billLines = const [],
     this.billVendorCandidates = const [],
     this.billUncertain = false,
@@ -240,6 +254,7 @@ class ParsedCommand {
     List<ParsedSaleItem>? saleItems,
     List<String>? candidates,
     String? clientTxId,
+    int? billEntryId,
     bool? confident,
   }) {
     return ParsedCommand(
@@ -256,6 +271,7 @@ class ParsedCommand {
       saleCustomerId: saleCustomerId,
       saleCustomerName: saleCustomerName,
       clientTxId: clientTxId ?? this.clientTxId,
+      billEntryId: billEntryId ?? this.billEntryId,
       billLines: billLines,
       billVendorCandidates: billVendorCandidates,
       billUncertain: billUncertain,
@@ -284,6 +300,7 @@ class ParsedCommand {
       saleCustomerId: saleCustomerId,
       saleCustomerName: saleCustomerName,
       clientTxId: clientTxId,
+      billEntryId: billEntryId,
       billLines: billLines,
       billVendorCandidates: billVendorCandidates,
       billUncertain: billUncertain,
@@ -312,6 +329,7 @@ class ParsedCommand {
       saleCustomerId: saleCustomerId,
       saleCustomerName: saleCustomerName,
       clientTxId: clientTxId,
+      billEntryId: billEntryId,
       billLines: billLines,
       billVendorCandidates: const [],
       billUncertain: billUncertain,
@@ -341,6 +359,7 @@ class ParsedCommand {
       saleCustomerId: saleCustomerId,
       saleCustomerName: saleCustomerName,
       clientTxId: clientTxId,
+      billEntryId: billEntryId,
       billLines: billLines,
       billVendorCandidates: const [],
       billUncertain: billUncertain,
@@ -369,6 +388,7 @@ class ParsedCommand {
       saleCustomerId: saleCustomerId,
       saleCustomerName: saleCustomerName,
       clientTxId: clientTxId,
+      billEntryId: billEntryId,
       billLines: billLines,
       billVendorCandidates: billVendorCandidates,
       billUncertain: billUncertain,
@@ -759,6 +779,10 @@ class CommandParser {
           preview: 'Create Rs $amt purchase order to ${match!.name} (unpaid)',
           confident: true,
           entryDate: entryDate,
+          // Minted once per parse (v2.7.159): the card carries this
+          // id across Confirm taps, so a retried Confirm reuses it
+          // and the merge path can tell it from a new bill.
+          billEntryId: DateTime.now().millisecondsSinceEpoch,
         );
       case CommandAction.vendorPayment:
         return ParsedCommand(

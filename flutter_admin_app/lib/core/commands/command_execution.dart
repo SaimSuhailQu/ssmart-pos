@@ -182,6 +182,13 @@ Future<bool> executeParsedCommand({
             : billLinesToPoItems(p.billLines),
         billUrl: p.billPhotoDataUrl,
         entryDate: bookDate,
+        // v2.7.159: the card's bill entry id, minted once when the
+        // entry was born (photo read or typed parse) and carried
+        // across Confirm taps — the merge path skips the append
+        // when an entry with this id is already recorded, so a
+        // double-Confirm can never add the bill twice. Null for
+        // legacy callers: the service mints per call, as before.
+        entryId: p.billEntryId,
       );
       break;
     case CommandAction.vendorPayment:

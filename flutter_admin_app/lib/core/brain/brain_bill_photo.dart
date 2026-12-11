@@ -274,6 +274,10 @@ ParsedCommand billPhotoToParsedCommand(
         'Add a bill of $totalRs from $vendorLabel — ${read.lines.length} lines from the photo.',
     confident: total != null,
     entryDate: read.billDate,
+    // Minted once per photo read (v2.7.159): the card carries this
+    // id across Confirm taps, so a retried Confirm reuses it and
+    // the merge path can tell it from a new bill.
+    billEntryId: DateTime.now().millisecondsSinceEpoch,
     billLines: read.lines,
     billVendorCandidates: match.candidates,
     billUncertain: read.uncertain,

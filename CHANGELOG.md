@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.159] - 2026-12-11
+
+### Fixed
+
+- **Production-readiness program, batch 4b (user: "Make the app fast remove hanging and make it production ready") — a double-Confirm of the same bill can no longer add it twice: the Ask sheet now carries the bill's merge entry id across Confirm taps (closes the known limit recorded in the v2.7.157 CHANGELOG).** Before this, the executor passed no id to `saveVendorPurchaseOrder`, so every Confirm minted a fresh `DateTime.now().millisecondsSinceEpoch` and the v2.7.157 merge path's skip-if-recorded guard never saw the same id twice — the v2.7.140 duplicate guard warned on the card first, but the write itself had no defence. Now `ParsedCommand` carries `billEntryId`, minted once when the entry is born — the photo read (`billPhotoToParsedCommand`) or the typed parse — carried across every rebuild (`copyWith`, `withMethod`, `withBillVendor`, `withBillNewVendor`, `withBillTotalFromLines`) and every Confirm tap, and passed through by the executor as the merge `entryId`; a second Confirm of the same card reuses the id, the merge finds the entry already recorded, and neither the entry, its payment nor its amount is added twice. A typed bill gets the same protection (the parser mints it once per parse, so Quick Entry typed bills are covered too). Legacy callers without an id are unchanged — the service still mints per call, as before. The vendor payment edit/delete paths are untouched (closed chapter). No dashboard redesign; the TOTAL SALE hero, the 4 PERFORMANCE tiles and the histogram widget are untouched. No money moved without Confirm. Firebase rules NOT deployed. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. Tests: new `production_batch4_bill_entry_id_test.dart` (photo and typed mint, id survives every rebuilder, double-Confirm passes the same id through the executor twice — photo and typed — legacy command still passes null).**
+
 ## [2.7.158] - 2026-12-11
 
 ### Fixed
