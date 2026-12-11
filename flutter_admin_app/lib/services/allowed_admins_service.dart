@@ -84,24 +84,31 @@ class FirebaseAllowedAdminsStore implements AllowedAdminsStore {
 
   @override
   Future<Map<String, dynamic>?> readEntry(String key) async {
-    final snap = await _ref.child(key).get();
+    // Bounded (v2.7.158): the sign-in check already applies its own
+    // 8s timeout, but no caller should ever be able to hang on this
+    // read; the store bounds it too.
+    final snap =
+        await _ref.child(key).get().timeout(const Duration(seconds: 10));
     if (!snap.exists || snap.value == null) return null;
     return Map<String, dynamic>.from(snap.value as Map);
   }
 
   @override
   Future<Map<String, dynamic>?> readAll() async {
-    final snap = await _ref.get();
+    // Bounded (v2.7.158): the management screen's list read had no
+    // timeout anywhere — a stalled read hung the screen.
+    final snap = await _ref.get().timeout(const Duration(seconds: 10));
     if (!snap.exists || snap.value == null) return null;
     return Map<String, dynamic>.from(snap.value as Map);
   }
 
   @override
   Future<void> writeEntry(String key, Map<String, dynamic> value) =>
-      _ref.child(key).set(value);
+      _ref.child(key).set(value).timeout(const Duration(seconds: 10));
 
   @override
-  Future<void> deleteEntry(String key) => _ref.child(key).remove();
+  Future<void> deleteEntry(String key) =>
+      _ref.child(key).remove().timeout(const Duration(seconds: 10));
 
   @override
   Stream<Map<String, dynamic>?> watchAll() {

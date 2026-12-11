@@ -7,6 +7,7 @@ import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_write_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_stream_builders.dart';
+import 'package:ssmart_pos_admin/core/utils/read_bounds.dart';
 import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_utils.dart' as vendor_utils;
@@ -236,9 +237,12 @@ class FirebaseService {
     if (uid == null || uid.isEmpty) return;
     try {
       final ref = _database.ref('tenantOwners/master');
-      final snap = await ref.get();
+      // Bounded (v2.7.158): an unbounded claim read at launch could
+      // stall startup; best-effort either way, so a timeout just
+      // skips the claim this launch.
+      final snap = await ref.get().timeout(const Duration(seconds: 5));
       if (!snap.exists) {
-        await ref.set(uid);
+        await ref.set(uid).timeout(const Duration(seconds: 5));
       }
     } catch (_) {
       // Best-effort: sync and login must never depend on the claim.
@@ -372,7 +376,11 @@ class FirebaseService {
       // child listeners above are the first pass; the bulk load
       // below is the second, consistent one.)
       _loadKhataTombstones().then((_) {
-        khataRef.get().then((snap) {
+        // Bounded (v2.7.158): a stalled bulk load must not hang the
+        // cache warm-up forever; the existing catchError below still
+        // prints and the child listeners repair the cache as events
+        // arrive.
+        khataRef.get().timeout(const Duration(seconds: 15)).then((snap) {
           final data = snap.value;
           if (data is Map) {
             data.forEach((cId, entries) {
@@ -1148,7 +1156,8 @@ class FirebaseService {
         query = query.startAfter(startAfterKey);
       }
 
-      final snapshot = await query.get();
+      final snapshot =
+          await query.get().timeout(const Duration(seconds: 10));
 
       if (!snapshot.exists) {
         return [];
@@ -1166,24 +1175,6 @@ class FirebaseService {
     } catch (e) {
       print('Error fetching paginated sales: $e');
       return [];
-    }
-  }
-
-  /// Get total transaction count
-  Future<int> getTransactionCount() async {
-    try {
-      final salesRef = _database.ref(FirebasePaths.sales);
-      final snapshot = await salesRef.get();
-
-      if (!snapshot.exists) {
-        return 0;
-      }
-
-      final salesMap = snapshot.value as Map<dynamic, dynamic>;
-      return salesMap.length;
-    } catch (e) {
-      print('Error getting transaction count: $e');
-      return 0;
     }
   }
 
@@ -1227,7 +1218,10 @@ class FirebaseService {
   Future<bool> testConnection() async {
     try {
       final connectedRef = _database.ref(FirebasePaths.connectionInfo);
-      final snapshot = await connectedRef.get();
+      // Bounded (v2.7.158): a connection test that never returns
+      // proves nothing.
+      final snapshot =
+          await connectedRef.get().timeout(const Duration(seconds: 5));
       return snapshot.value as bool? ?? false;
     } catch (e) {
       print('Connection test failed: $e');
@@ -1428,8 +1422,13 @@ class FirebaseService {
   Future<bool> _isUnpromotedQuickKey(String key) async {
     if (!QuickKhata.isQuickKey(key)) return false;
     try {
-      final snap =
-          await _database.ref('${FirebasePaths.customers}/$key').get();
+      // Bounded (v2.7.158): called on the khata write path, so a
+      // stalled read must fail closed (assume unpromoted) instead of
+      // holding the save.
+      final snap = await _database
+          .ref('${FirebasePaths.customers}/$key')
+          .get()
+          .timeout(const Duration(seconds: 5));
       return !snap.exists;
     } catch (_) {
       return true;
@@ -1473,8 +1472,12 @@ class FirebaseService {
     required String displayName,
     required String phone,
   }) async {
-    final snap =
-        await _database.ref(FirebasePaths.khataByCustomer(quickKey)).get();
+    // Bounded (v2.7.158): a stalled ledger read or multi-path update
+    // must not hold the promote action forever.
+    final snap = await _database
+        .ref(FirebasePaths.khataByCustomer(quickKey))
+        .get()
+        .timeout(const Duration(seconds: 10));
     final deleted = await _deletedKhataKeys(quickKey);
     final entries = <String, Map<String, dynamic>>{};
     if (snap.exists && snap.value is Map) {
@@ -1513,7 +1516,7 @@ class FirebaseService {
       updates[FirebasePaths.deletedKhataEntry(quickKey, entry.key)] = true;
     }
     updates[FirebasePaths.khataByCustomer(quickKey)] = null;
-    await _database.ref().update(updates);
+    await _database.ref().update(updates).timeout(const Duration(seconds: 10));
     return newKey;
   }
 
@@ -1521,8 +1524,11 @@ class FirebaseService {
   /// stale device can never resurrect an entry), then remove the node.
   /// Never touches the customers node — quick ledgers have no record.
   Future<void> deleteQuickKhataLedger(String quickKey) async {
-    final snap =
-        await _database.ref(FirebasePaths.khataByCustomer(quickKey)).get();
+    // Bounded (v2.7.158), same as promote above.
+    final snap = await _database
+        .ref(FirebasePaths.khataByCustomer(quickKey))
+        .get()
+        .timeout(const Duration(seconds: 10));
     final updates = <String, Object?>{};
     if (snap.exists && snap.value is Map) {
       (snap.value as Map).forEach((k, v) {
@@ -1541,7 +1547,9 @@ class FirebaseService {
       });
     }
     updates[FirebasePaths.khataByCustomer(quickKey)] = null;
-    await _database.ref().update(updates);
+    // Bounded (v2.7.158): the tombstone-then-remove update must not
+    // hold the delete action forever.
+    await _database.ref().update(updates).timeout(const Duration(seconds: 10));
   }
 
   /// Get real-time stream of all registered vendors
@@ -1675,7 +1683,11 @@ class FirebaseService {
       payload['created_at'] = DateTime.now().millisecondsSinceEpoch;
     } else {
       try {
-        final snap = await ref.get();
+        // Bounded (v2.7.158): a stalled read falls back to the plain
+        // field update below instead of holding the edit; a stalled
+        // update fails the edit plainly instead of hanging it.
+        final snap =
+            await ref.get().timeout(const Duration(seconds: 5));
         if (!snap.exists || snap.value is! Map) {
           payload['is_brought'] = false;
           payload['created_at'] = DateTime.now().millisecondsSinceEpoch;
@@ -1687,7 +1699,7 @@ class FirebaseService {
         // than failing the edit or resetting its state blindly.
       }
     }
-    await ref.update(payload);
+    await ref.update(payload).timeout(const Duration(seconds: 10));
   }
 
   Future<void> toggleItemBrought(String id, bool isBrought) async {
@@ -1695,11 +1707,14 @@ class FirebaseService {
     await ref.update({
       'is_brought': isBrought,
       'brought_at': isBrought ? DateTime.now().millisecondsSinceEpoch : null,
-    });
+    }).timeout(const Duration(seconds: 10));
   }
 
   Future<void> deleteItemToBring(String id) async {
-    await _database.ref('${FirebasePaths.itemsToBring}/$id').remove();
+    await _database
+        .ref('${FirebasePaths.itemsToBring}/$id')
+        .remove()
+        .timeout(const Duration(seconds: 10));
   }
 
   /// True when [method] is a khata-credit method: the sale must land in
@@ -1895,6 +1910,39 @@ class FirebaseService {
     return null;
   }
 
+  /// Mirror rows for [customerId]: `customers` rows (other than the
+  /// customer's own key) whose `id` field equals [customerId], with
+  /// their stored balances. Targeted `orderByChild('id')` queries
+  /// (the .157 vendor pattern), 5s each; a failed query degrades to
+  /// "no mirror", never a hang. The legacy numeric-id mirror is a
+  /// desktop-era shape — the row key and the `id` field disagree —
+  /// so the lookup is by field, not by key.
+  Future<Map<String, Object?>> _legacyMirrorCustomerBalances(
+    String customerId,
+  ) async {
+    final mirrors = <String, Object?>{};
+    final base = _database.ref(FirebasePaths.customers);
+    for (final value in legacyMirrorIdQueryValues(customerId)) {
+      try {
+        final snap = await base
+            .orderByChild('id')
+            .equalTo(value)
+            .limitToFirst(10)
+            .get()
+            .timeout(const Duration(seconds: 5));
+        if (snap.exists && snap.value is Map) {
+          for (final e in (snap.value as Map).entries) {
+            final k = e.key.toString();
+            if (k != customerId && e.value is Map) {
+              mirrors[k] = (e.value as Map)['balance'];
+            }
+          }
+        }
+      } catch (_) {}
+    }
+    return mirrors;
+  }
+
   /// One bounded read of a customer's stored balance field. Null when
   /// unreadable (offline, missing row) — callers treat that as "no
   /// optimistic base", never as a zero balance.
@@ -2056,10 +2104,23 @@ class FirebaseService {
     // transaction retry on concurrent writes is what makes the
     // decrement atomic. A manual stock recount (catalog edit) is the
     // only absolute stock write, and it is deliberate.
+    // v2.7.158: the loop shares ONE deadline ([stockLoopBudget]): each
+    // item's transaction already had its own 10s timeout, but a 20-line
+    // cart could stall the checkout for 200s. An item whose slice is
+    // exhausted is skipped and named in the warning instead of holding
+    // the sale — the same best-effort outcome as a failed transaction
+    // today (caught, printed, sale still completes).
+    final stockDeadline = DateTime.now().add(stockLoopBudget);
+    final skippedStock = <int>[];
     for (final item in items) {
       try {
         final pid = item.productId;
         if (pid <= 0) continue; // skip custom / daily-closing items
+        final slice = stockTxSlice(stockDeadline.difference(DateTime.now()));
+        if (slice <= Duration.zero) {
+          skippedStock.add(pid);
+          continue;
+        }
         final prodRef = _database.ref('${FirebasePaths.products}/$pid/stock');
         await prodRef
             .runTransaction((current) {
@@ -2070,10 +2131,16 @@ class FirebaseService {
                   (currentStock - item.quantity).clamp(0, 999999);
               return Transaction.success(newStock);
             })
-            .timeout(const Duration(seconds: 10));
+            .timeout(slice);
       } catch (e) {
         print('Inventory update warning for product ${item.productId}: $e');
       }
+    }
+    if (skippedStock.isNotEmpty) {
+      print(
+        'Inventory update skipped (stock-loop deadline '
+        '${stockLoopBudget.inSeconds}s): $skippedStock',
+      );
     }
 
     // 3. If payment is Khata (Udhaar / Credit), record in customer ledger.
@@ -2160,9 +2227,12 @@ class FirebaseService {
         'Sale $saleId has an inconsistent payment record; refusing to move it.',
       );
     }
+    // Bounded (v2.7.158): a stalled ledger read must fail the move
+    // plainly instead of holding it.
     final existing = await _database
         .ref(FirebasePaths.khataByCustomer(customerId))
-        .get();
+        .get()
+        .timeout(const Duration(seconds: 5));
     if (existing.exists && hasLinkedKhataEntry(existing.value, saleId)) {
       throw StateError(
         'Sale $saleId already has a khata ledger entry for this customer.',
@@ -2174,6 +2244,9 @@ class FirebaseService {
     final originalPayments =
         sale.payments?.map((p) => p.toJson()).toList();
     final saleRef = _database.ref(FirebasePaths.saleById(saleId));
+    // Bounded (v2.7.158): the re-bucket update and the ledger write
+    // must fail plainly on a stall instead of holding the move; the
+    // rollback below is bounded the same way.
     await saleRef.update({
       'payment_method': moved.paymentMethod,
       'payments': moved.payments!.map((p) => p.toJson()).toList(),
@@ -2182,7 +2255,7 @@ class FirebaseService {
         'customer_name': customerName ?? sale.customerName,
       if ((customerPhone ?? sale.customerPhone) != null)
         'customer_phone': customerPhone ?? sale.customerPhone,
-    });
+    }).timeout(const Duration(seconds: 10));
 
     final entryKey =
         'khata_sale_${saleId}_${DateTime.now().millisecondsSinceEpoch}';
@@ -2201,7 +2274,7 @@ class FirebaseService {
               createdAt: DateTime.now().toIso8601String(),
               customerName: customerName ?? sale.customerName,
             ),
-          );
+          ).timeout(const Duration(seconds: 10));
     } catch (e) {
       // Roll the sale record back: a khata-method sale with no ledger
       // entry would strand the debt. Best-effort; the error surfaces.
@@ -2209,7 +2282,7 @@ class FirebaseService {
         await saleRef.update({
           'payment_method': originalMethod,
           if (originalPayments != null) 'payments': originalPayments,
-        });
+        }).timeout(const Duration(seconds: 5));
       } catch (_) {}
       rethrow;
     }
@@ -2443,7 +2516,14 @@ class FirebaseService {
     };
     final entries = await Future.wait(nodes.entries.map((e) async {
       try {
-        final snap = await _database.ref(e.value).get();
+        // Bounded (v2.7.158): one denied or stalled node degrades to
+        // an _error entry instead of hanging the whole export; the
+        // reads run concurrently, so the wall time is one timeout,
+        // not thirteen.
+        final snap = await _database
+            .ref(e.value)
+            .get()
+            .timeout(const Duration(seconds: 30));
         return MapEntry(e.key, snap.value);
       } catch (err) {
         return MapEntry(e.key, {'_error': err.toString()});
@@ -4012,20 +4092,29 @@ class FirebaseService {
     // Best-effort: keep the legacy numeric-id node's balance in sync too when
     // the khata lives under a different key (desktop-created customers).
     // Quick keys never enter this: they have no numeric id and no mirror.
+    // v2.7.158: the old code downloaded ALL of `customers` on every
+    // khata save to find the mirror row — a full-collection read on a
+    // write path. The mirror is the row whose `id` field equals this
+    // customerId, so it is now asked for with a targeted
+    // orderByChild('id') query (the .157 vendor pattern: no `.indexOn`
+    // rule exists yet, so the server scans, but the client only
+    // receives the matching node).
     final numericId = int.tryParse(customerId);
     if (numericId == null && !isQuickLedger) {
       try {
-        final allSnap = await _database.ref(FirebasePaths.customers).get();
-        if (allSnap.exists && allSnap.value is Map) {
-          (allSnap.value as Map).forEach((k, v) {
-            if (v is Map &&
-                k.toString() != customerId &&
-                v['id']?.toString() == customerId) {
-              _database
-                  .ref('${FirebasePaths.customers}/$k/balance')
-                  .set(v['balance']);
-            }
-          });
+        final mirrors = await _legacyMirrorCustomerBalances(customerId);
+        for (final mirror in mirrors.entries) {
+          // Same write as before — the mirror's own stored balance
+          // written back — now fire-and-forget with a bound and a
+          // swallowed error instead of an unawaited unbounded set.
+          // (Whether it should carry the new ledger balance instead
+          // is a separate question, to settle against live data;
+          // the value written is unchanged here.)
+          unawaited(_database
+              .ref('${FirebasePaths.customers}/${mirror.key}/balance')
+              .set(mirror.value)
+              .timeout(const Duration(seconds: 5))
+              .catchError((_) {}));
         }
       } catch (_) {}
     }
@@ -4242,7 +4331,13 @@ class FirebaseService {
         deletedKeys: deletedKeys,
       );
       if (!await _isUnpromotedQuickKey(customerId)) {
-        await _database.ref('${FirebasePaths.customers}/$customerId').update({'balance': calcBal, 'updated_at': ServerValue.timestamp});
+        // Bounded (v2.7.158): a stalled balance write must not hold
+        // the delete past its bound; the surrounding try/catch still
+        // prints the warning.
+        await _database
+            .ref('${FirebasePaths.customers}/$customerId')
+            .update({'balance': calcBal, 'updated_at': ServerValue.timestamp})
+            .timeout(const Duration(seconds: 5));
       }
     } catch (e) {
       print('Recalculate balance on delete warning: $e');
@@ -4251,15 +4346,35 @@ class FirebaseService {
 
   Future<void> clearAllKhataRecords() async {
     // 1. Remove all audit entries
-    await _database.ref(FirebasePaths.khata).remove();
+    // Bounded (v2.7.158): a stalled remove must fail the clear-all
+    // plainly instead of hanging it.
+    await _database
+        .ref(FirebasePaths.khata)
+        .remove()
+        .timeout(const Duration(seconds: 10));
 
-    // 2. Reset all customer balances to 0
-    final custSnap = await _database.ref(FirebasePaths.customers).get();
+    // 2. Reset all customer balances to 0 — one multi-path update
+    // instead of one write per customer (v2.7.158): the old loop
+    // fired an unbounded update per customer, so a large customer
+    // list stalled the clear-all for minutes.
+    final custSnap = await _database
+        .ref(FirebasePaths.customers)
+        .get()
+        .timeout(const Duration(seconds: 15));
     if (custSnap.exists && custSnap.value != null) {
       final val = custSnap.value;
       if (val is Map) {
+        final updates = <String, Object?>{};
         for (final key in val.keys) {
-          await _database.ref('${FirebasePaths.customers}/$key').update({'balance': 0, 'updated_at': ServerValue.timestamp});
+          updates['${FirebasePaths.customers}/$key/balance'] = 0;
+          updates['${FirebasePaths.customers}/$key/updated_at'] =
+              ServerValue.timestamp;
+        }
+        if (updates.isNotEmpty) {
+          await _database
+              .ref()
+              .update(updates)
+              .timeout(const Duration(seconds: 10));
         }
       }
     }
@@ -5603,7 +5718,10 @@ class FirebaseService {
     while (DateTime.now().isBefore(deadline)) {
       await Future.delayed(const Duration(seconds: 1));
       try {
-        final snap = await ref.get();
+        // Bounded (v2.7.158): one stalled poll read must not eat the
+        // whole wait — the catch below keeps polling until the
+        // deadline, which still reports "sent, status unknown".
+        final snap = await ref.get().timeout(const Duration(seconds: 2));
         if (!snap.exists || snap.value == null) {
           return PrintRequestOutcome.printed;
         }
@@ -5636,6 +5754,8 @@ class FirebaseService {
       'total': i.total,
     },).toList();
 
+    // Bounded (v2.7.158): a stalled print-request write must fail
+    // plainly instead of holding the print.
     await printRef.set({
       'id': printReqId,
       'sale_id': sale.id,
@@ -5657,7 +5777,7 @@ class FirebaseService {
           }
         ],
       },
-    });
+    }).timeout(const Duration(seconds: 10));
     return printReqId;
   }
 

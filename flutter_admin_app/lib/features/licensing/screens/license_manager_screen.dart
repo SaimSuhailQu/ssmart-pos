@@ -38,7 +38,10 @@ class _LicenseManagerScreenState extends State<LicenseManagerScreen> {
   Future<void> _loadLicenses() async {
     setState(() => _loading = true);
     try {
-      final snap = await _db.ref('licenses').get();
+      // Bounded (v2.7.158): a stalled licenses read hung this screen
+      // with the spinner up; the catch below still shows the error.
+      final snap =
+          await _db.ref('licenses').get().timeout(const Duration(seconds: 10));
       if (snap.exists && snap.value != null) {
         final raw = Map<String, dynamic>.from(snap.value as Map);
         setState(() {

@@ -165,8 +165,14 @@ class LicenseService {
     }
 
     // 2. Firebase remote flow (device-code activation, kill switch).
+    // Bounded (v2.7.158): the licensing check runs at startup, so a
+    // stalled read must fall through to the local state instead of
+    // holding the launch; the catch below already falls through.
     try {
-      final snap = await _db.ref('licenses/$fingerprint').get();
+      final snap = await _db
+          .ref('licenses/$fingerprint')
+          .get()
+          .timeout(const Duration(seconds: 8));
 
       if (snap.exists && snap.value != null) {
         final remote = Map<String, dynamic>.from(snap.value as Map);
@@ -396,7 +402,12 @@ class LicenseService {
 
   Future<int> _fetchTrialDays() async {
     try {
-      final snap = await _db.ref('config/trial_days').get();
+      // Bounded (v2.7.158): same as the license read above — a stall
+      // falls back to the default instead of holding startup.
+      final snap = await _db
+          .ref('config/trial_days')
+          .get()
+          .timeout(const Duration(seconds: 8));
       if (snap.exists) {
         final val = int.tryParse(snap.value.toString());
         if (val != null && val > 0) return val;
