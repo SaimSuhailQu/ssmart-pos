@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.162] - 2026-12-11
+
+### Fixed
+
+- **Fix-forward of v2.7.161 (tag build failed, tag not moved): the store JSON the v2.7.161 commit wrote was invalid — the new version description and news caption contained unescaped double quotes around "mamu", "Shoaib" and "chachu", so `livecontainer_source.json` failed to parse and the tag iOS run failed its "Guard release version consistency" step before building anything.** The quotes are escaped now and the file parses; the app code is unchanged from v2.7.161 (multi-person khata photo + AI name matching, as in the v2.7.161 entry below). Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.161] - 2026-12-11
 
 ### Added
