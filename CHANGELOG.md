@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.167] - 2026-12-11
+
+### Fixed
+
+- **Khata photo error hides the real reason (user, 2026-12-11: screenshot "Could not read the page — Instance of 'GeminiFailure'"):** `GeminiFailure` already carried a plain-words `message` (timeout / offline / bad reply / empty / HTTP status + provider detail) but had no `toString()` override, so the two photo-error sites (`customers_khata_screen.dart`, `customer_khata_details_sheet.dart` — both `'Could not read the page — $failure'`) interpolated the raw exception and showed the Dart class name instead of the reason. Now `toString()` returns the plain-words message, so the banner says e.g. "Gemini timed out after 12 seconds — try again." or "The phone looks offline — Gemini needs internet." instead. `AiAuthException` had neither `message` nor `toString()` — same leak if a key is rejected — so it now carries both, naming the provider and pointing at Settings → AI Settings. No change to the error sites themselves, the Retry behaviour, or the Gemini → NVIDIA fallback. Vendor payment edit/delete paths untouched (closed chapter). No dashboard redesign; the TOTAL SALE hero, the 4 PERFORMANCE tiles and the histogram widget are untouched. Firebase rules NOT deployed. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. Tests: 1,432 passed (2 new toString tests: GeminiFailure timeout/offline/bad_response/empty/http-with-status-and-detail/http-with-status-only/unknown, AiAuthException Gemini + NVIDIA).
+
 ## [2.7.166] - 2026-12-11
 
 ### Fixed

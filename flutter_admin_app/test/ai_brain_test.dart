@@ -1726,6 +1726,67 @@ void main() {
       expect(message, contains('how was today'));
     });
 
+    test('toString names the reason instead of Instance of (v2.7.167)', () {
+      // The khata photo error banner interpolates the failure object,
+      // so toString must be the plain-words message — never the Dart
+      // default `Instance of 'GeminiFailure'`.
+      expect(
+        const GeminiFailure(reason: 'timeout').toString(),
+        'Gemini timed out after 12 seconds — try again.',
+      );
+      expect(
+        const GeminiFailure(reason: 'offline').toString(),
+        contains('looks offline'),
+      );
+      expect(
+        const GeminiFailure(reason: 'bad_response').toString(),
+        contains("couldn't read"),
+      );
+      expect(
+        const GeminiFailure(reason: 'empty', provider: 'NVIDIA').toString(),
+        'NVIDIA answered but said nothing — try again.',
+      );
+      expect(
+        const GeminiFailure(
+          reason: 'http',
+          statusCode: 429,
+          detail: 'Quota exceeded for quota metric.',
+        ).toString(),
+        'Gemini failed (429): Quota exceeded for quota metric.',
+      );
+      expect(
+        const GeminiFailure(reason: 'http', statusCode: 500).toString(),
+        'Gemini failed (500) — try again.',
+      );
+      expect(
+        const GeminiFailure(reason: 'unknown').toString(),
+        'Gemini failed — try again.',
+      );
+      for (final failure in [
+        const GeminiFailure(reason: 'timeout'),
+        const GeminiFailure(reason: 'http', statusCode: 500),
+      ]) {
+        expect(failure.toString(), isNot(contains('Instance of')));
+      }
+    });
+
+    test('AiAuthException toString names the provider and the key screen',
+        () {
+      expect(
+        const AiAuthException().toString(),
+        'The Gemini key was rejected — check it in Settings → '
+        'AI Settings (Gemini key).',
+      );
+      expect(
+        const AiAuthException('NVIDIA').toString(),
+        contains('NVIDIA key was rejected'),
+      );
+      expect(
+        const AiAuthException('NVIDIA').toString(),
+        isNot(contains('Instance of')),
+      );
+    });
+
     test('Gemini fails → NVIDIA answers', () async {
       final seen = <http.BaseRequest>[];
       final client = MockClient((request) async {

@@ -808,6 +808,12 @@ class GeminiFailure implements Exception {
         return '$provider failed — try again.';
     }
   }
+
+  /// String form is the plain-words message, so any `$failure`
+  /// interpolation (khata photo, bill photo) names the real reason
+  /// instead of leaking `Instance of 'GeminiFailure'`.
+  @override
+  String toString() => message;
 }
 
 /// A provider rejected the saved key (401/403, or Google's 400 with
@@ -815,6 +821,17 @@ class GeminiFailure implements Exception {
 class AiAuthException implements Exception {
   final String provider;
   const AiAuthException([this.provider = 'Gemini']);
+
+  /// Plain-words line naming the provider and where to fix the key.
+  String get message =>
+      'The $provider key was rejected — check it in Settings → '
+      'AI Settings ($provider key).';
+
+  /// String form is the plain-words message, so any `$failure`
+  /// interpolation names the real reason instead of leaking
+  /// `Instance of 'AiAuthException'`.
+  @override
+  String toString() => message;
 }
 
 /// Where an Ask-bar answer came from: Gemini first, NVIDIA NIM fallback.
