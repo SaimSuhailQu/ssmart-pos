@@ -107,6 +107,41 @@ KhataVerifyOutcome khataVerifyOutcome({
       : KhataVerifyOutcome.notLanded;
 }
 
+/// What to do when the retry guard found the entry key already
+/// present. The guard read alone is never proof: it can return the
+/// phone's own locally-queued copy of an entry the server never got
+/// (2026-12-11: a retry reported "Khata entry saved" for
+/// khata_1796983845304_1904 while the server had nothing — the first
+/// attempt had stalled, the retry saw the entry in the phone's own
+/// memory, skipped the write and the verify). Only a fresh server
+/// check decides.
+enum AlreadyWrittenAction {
+  /// The server has the entry: skip the write, proceed to balances.
+  skipWrite,
+
+  /// The server lacks it: the guard saw the queued copy — re-issue
+  /// set() with the same key (idempotent) and verify after.
+  rewriteAndVerify,
+
+  /// The server could not be read: unconfirmed, never success.
+  unconfirmed,
+}
+
+/// Decide the retry-guard action from the fresh server check
+/// ([KhataVerifyOutcome] from the server verify). The guard read
+/// itself is never an input: a "found" from the phone's own cache is
+/// exactly what this decision exists to distrust.
+AlreadyWrittenAction decideAlreadyWrittenAction(KhataVerifyOutcome serverCheck) {
+  switch (serverCheck) {
+    case KhataVerifyOutcome.landed:
+      return AlreadyWrittenAction.skipWrite;
+    case KhataVerifyOutcome.notLanded:
+      return AlreadyWrittenAction.rewriteAndVerify;
+    case KhataVerifyOutcome.unknown:
+      return AlreadyWrittenAction.unconfirmed;
+  }
+}
+
 /// Pick the receipt "New balance" after a verified khata save.
 ///
 /// [arithmeticBalance] is the snapshot arithmetic (pre-save balance

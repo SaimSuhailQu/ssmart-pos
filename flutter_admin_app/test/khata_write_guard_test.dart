@@ -236,6 +236,37 @@ void main() {
     });
   });
 
+  group('decideAlreadyWrittenAction', () {
+    test('server has the entry: skip the write, no double-write', () {
+      expect(
+        decideAlreadyWrittenAction(KhataVerifyOutcome.landed),
+        AlreadyWrittenAction.skipWrite,
+      );
+    });
+
+    test('server lacks it: the guard saw the queued copy — rewrite with the same key and verify', () {
+      // 2026-12-11: khata_1796983845304_1904 — the retry's guard
+      // read found the entry in the phone's memory while the server
+      // had nothing; the old code skipped the write and the verify
+      // and reported "Khata entry saved". The fix re-issues set()
+      // on the same key and verifies instead of trusting the guard.
+      expect(
+        decideAlreadyWrittenAction(KhataVerifyOutcome.notLanded),
+        AlreadyWrittenAction.rewriteAndVerify,
+      );
+    });
+
+    test('server unreadable: unconfirmed, never success', () {
+      // Offline a guard read can return the locally-queued copy, so
+      // an unreadable server is unconfirmed even when the guard
+      // "found" the entry — the 2026-12-10 MQ shape.
+      expect(
+        decideAlreadyWrittenAction(KhataVerifyOutcome.unknown),
+        AlreadyWrittenAction.unconfirmed,
+      );
+    });
+  });
+
   group('KhataWriteUnconfirmedException', () {
     test('message says plainly the outcome is unknown and a retry cannot double-write', () {
       final message = KhataWriteUnconfirmedException('read timed out')

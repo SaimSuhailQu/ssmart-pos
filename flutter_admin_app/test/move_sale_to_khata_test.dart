@@ -279,6 +279,45 @@ void main() {
       );
     });
   });
+
+  group('linkedKhataEntryKey', () {
+    test('returns the khata_sale_ key for the sale', () {
+      expect(
+        FirebaseService.linkedKhataEntryKey({
+          'khata_1': {'type': 'LOAN', 'amount': 100},
+          'khata_sale_s9_1796450000000': {'amount': 300},
+        }, 's9'),
+        'khata_sale_s9_1796450000000',
+      );
+      expect(
+        FirebaseService.linkedKhataEntryKey({
+          'khata_sale_s10_1796450000000': {'amount': 300},
+        }, 's9'),
+        isNull,
+      );
+    });
+
+    test('returns the plain key carrying the Khata Bill marker', () {
+      expect(
+        FirebaseService.linkedKhataEntryKey({
+          'plainkey': {'payment_method': 'Khata Bill #s9', 'amount': 300},
+        }, 's9'),
+        'plainkey',
+      );
+      expect(
+        FirebaseService.linkedKhataEntryKey({
+          'plainkey': {'payment_method': 'Khata Bill #other', 'amount': 300},
+        }, 's9'),
+        isNull,
+      );
+    });
+
+    test('returns null for empty and non-map snapshots', () {
+      expect(FirebaseService.linkedKhataEntryKey({}, 's9'), isNull);
+      expect(FirebaseService.linkedKhataEntryKey(null, 's9'), isNull);
+      expect(FirebaseService.linkedKhataEntryKey('nope', 's9'), isNull);
+    });
+  });
 }
 
 extension on Sale {

@@ -1795,6 +1795,30 @@ class FirebaseService {
     return false;
   }
 
+  /// The key of the sale-linked entry for [saleId] in a ledger
+  /// snapshot, if any — the same match as [hasLinkedKhataEntry]
+  /// (key prefix `khata_sale_<saleId>_` or the 'Khata Bill #<saleId>'
+  /// method marker). The retry guard needs the key, not just a
+  /// boolean: the server check verifies that exact node, and a
+  /// re-write re-issues set() on it (idempotent) instead of minting
+  /// a fresh key, which would risk a second row for the same sale
+  /// when the queued first write later flushes.
+  static String? linkedKhataEntryKey(dynamic entries, String saleId) {
+    if (entries is! Map) return null;
+    final keyPrefix = 'khata_sale_${saleId}_'.toLowerCase();
+    final marker = 'khata bill #$saleId';
+    for (final entry in entries.entries) {
+      final key = entry.key?.toString() ?? '';
+      if (key.toLowerCase().startsWith(keyPrefix)) return key;
+      final value = entry.value;
+      if (value is Map) {
+        final method = value['payment_method']?.toString().toLowerCase() ?? '';
+        if (method == marker) return key;
+      }
+    }
+    return null;
+  }
+
   /// The Khata leg of a Khata sale: write the sale-linked ledger entry
   /// for [sale], then move the balance — optimistically first (same
   /// treatment Money mode has), authoritatively after.
@@ -1812,38 +1836,53 @@ class FirebaseService {
     String? khataNotes,
   }) async {
     final skipCustomerWrite = await _isUnpromotedQuickKey(customerId);
+    // A retry (or another path) may already hold a linked entry for
+    // this sale. The guard read alone is NEVER proof it is on the
+    // server: offline it can return the locally-queued copy of an
+    // entry the server never got (2026-12-10 MQ case) — the same
+    // hole v2.7.164 closes in Money mode (recordKhataTransaction),
+    // where a retry reported "saved" for an entry the server never
+    // had. So a guard hit only ever earns a fresh server check on
+    // the linked entry's own key ([decideAlreadyWrittenAction]):
+    // landed → balance only; not landed → re-issue set() with the
+    // SAME key (idempotent — a fresh key here would risk a second
+    // row for the same sale when the queued first write later
+    // flushes); unknown → unconfirmed, never success.
+    String? existingLinkedKey;
     try {
       final ledgerSnap = await _database
           .ref(FirebasePaths.khataByCustomer(customerId))
           .get()
           .timeout(const Duration(seconds: 10));
-      if (ledgerSnap.exists &&
-          hasLinkedKhataEntry(ledgerSnap.value, sale.id)) {
-        // Already there (a retry, or another path wrote it): just
-        // make sure the balance reflects it. The guard read is only
-        // proof when the phone is online: offline it can return the
-        // locally-queued copy of an entry the server never got
-        // (2026-12-10 MQ case), so an offline "already there" is
-        // unconfirmed, never success — and a fresh write here would
-        // risk a second row for the same sale.
-        if (!await _isConnectedNow()) {
-          return KhataWriteUnconfirmedException(
-            'retry guard read for sale ${sale.id} could not confirm '
-            'the entry on the server',
-          ).toString();
-        }
-        final calc = await _authoritativeKhataBalance(customerId);
-        await _persistKhataBalance(customerId, calc,
-            skipCustomerWrite: skipCustomerWrite);
-        return null;
+      if (ledgerSnap.exists) {
+        existingLinkedKey =
+            linkedKhataEntryKey(ledgerSnap.value, sale.id);
       }
     } catch (_) {
       // Best-effort guard read: a failed read must not block the
       // write below — the entry key is unique, so a duplicate write
       // cannot collide; the guard only saves a re-write.
     }
+    if (existingLinkedKey != null) {
+      final guardCheck = await _verifyKhataEntryOnServer(
+          customerId, existingLinkedKey);
+      switch (decideAlreadyWrittenAction(guardCheck)) {
+        case AlreadyWrittenAction.skipWrite:
+          final calc = await _authoritativeKhataBalance(customerId);
+          await _persistKhataBalance(customerId, calc,
+              skipCustomerWrite: skipCustomerWrite);
+          return null;
+        case AlreadyWrittenAction.rewriteAndVerify:
+          break; // Fall through: re-issue set() with the same key below.
+        case AlreadyWrittenAction.unconfirmed:
+          return KhataWriteUnconfirmedException(
+            'retry guard read for sale ${sale.id} could not confirm '
+            'the entry on the server',
+          ).toString();
+      }
+    }
 
-    final String entryKey =
+    final String entryKey = existingLinkedKey ??
         'khata_sale_${sale.id}_${DateTime.now().millisecondsSinceEpoch}';
     final notes =
         'Mobile POS Checkout: ${sale.items?.map((i) => '${i.quantity}x ${i.productName}').join(', ') ?? ''}${khataNotes != null && khataNotes.isNotEmpty ? ' — $khataNotes' : ''}';
@@ -3981,10 +4020,12 @@ class FirebaseService {
     String? wasoolFor,
     // Idempotency key for a retried save (v2.7.141): the caller mints
     // one key per attempt ([newKhataEntryKey]) and reuses it on retry.
-    // When the entry already exists, the write is skipped and the
-    // balance recompute still runs — a first attempt that landed but
-    // never confirmed cannot double-write. Null = legacy callers:
-    // a fresh key is minted, as before.
+    // When the entry already exists, the server check decides: a
+    // server-confirmed entry skips the write (a first attempt that
+    // landed but never confirmed cannot double-write); a guard hit
+    // the server lacks re-issues set() on the same key and verifies
+    // (v2.7.164 — the guard read alone is never proof). Null =
+    // legacy callers: a fresh key is minted, as before.
     String? entryKey,
   }) async {
     // 1. Save khata entry audit record with unique key
@@ -3996,24 +4037,40 @@ class FirebaseService {
         : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
             .toIso8601String();
     // Retry guard: an entry with this key already exists when the
-    // first attempt landed but never confirmed. Skip the write (the
-    // balance recompute below still runs) instead of double-writing.
-    // The guard read is only proof when the phone is online: offline
-    // it can return the locally-queued copy of an entry the server
-    // never got (2026-12-10 MQ case), so an offline "already there"
-    // is unconfirmed, never success.
+    // first attempt landed but never confirmed. The guard read alone
+    // is NEVER proof: it can return the locally-queued copy of an
+    // entry the server never got, and `.info/connected` can say
+    // online on a dead socket — together they used to skip the write
+    // AND the verify and report "Khata entry saved" for an entry
+    // the server never had (2026-12-11, khata_1796983845304_1904:
+    // first attempt stalled, the retry saw the entry in the phone's
+    // own memory, skipped the real write, showed saved; live data:
+    // the key is nowhere on the server and zero wasools landed
+    // that day). So a guard hit only ever earns a fresh server
+    // check ([decideAlreadyWrittenAction]): landed → skip the
+    // write; not landed → re-issue set() with the SAME key
+    // (idempotent) and verify; unknown → unconfirmed, never success.
     final alreadyWritten = entryKey != null &&
         await entryRef
             .get()
             .timeout(const Duration(seconds: 5))
             .then((s) => s.exists)
             .catchError((_) => false);
-    if (alreadyWritten && !await _isConnectedNow()) {
-      throw KhataWriteUnconfirmedException(
-        'retry guard read for $key could not confirm the entry on the server',
-      );
+    var needsWrite = true;
+    if (alreadyWritten) {
+      final guardCheck = await _verifyKhataEntryOnServer(customerId, key);
+      switch (decideAlreadyWrittenAction(guardCheck)) {
+        case AlreadyWrittenAction.skipWrite:
+          needsWrite = false;
+        case AlreadyWrittenAction.rewriteAndVerify:
+          needsWrite = true;
+        case AlreadyWrittenAction.unconfirmed:
+          throw KhataWriteUnconfirmedException(
+            'retry guard read for $key could not confirm the entry on the server',
+          );
+      }
     }
-    if (!alreadyWritten) {
+    if (needsWrite) {
       await entryRef.set({
       'id': key,
       'sync_id': key,
