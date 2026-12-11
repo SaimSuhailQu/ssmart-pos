@@ -57,12 +57,15 @@ PurchaseOrderModel? selectTargetPo(List<PurchaseOrderModel> pos) {
 /// One-shot read of a vendor's purchase orders, matched by record id
 /// or name. No cache here — Quick Entry keeps its own per-vendor
 /// cache for its duplicate check; the executor always reads fresh.
+/// Bounded (v2.7.160): a stream that never emits (offline, no
+/// cache) hung the entry instead of failing it plainly.
 Future<List<PurchaseOrderModel>> vendorPOsFor(
   FirebaseService svc,
   String entityId,
   String entityName,
 ) async {
-  final all = await svc.getPurchaseOrdersStream().first;
+  final all =
+      await svc.getPurchaseOrdersStream().first.timeout(const Duration(seconds: 5));
   final name = entityName.trim().toLowerCase();
   return all
       .where((po) =>
@@ -133,7 +136,12 @@ Future<bool> executeParsedCommand({
     case CommandAction.khataLoan:
     case CommandAction.khataWasool:
       // Look up current balance for the authoritative write.
-      final customers = await svc.getCustomersStream().first;
+      // Bounded (v2.7.160): same as vendorPOsFor above — a stream
+      // that never emits must fail the entry plainly, not hang it.
+      final customers = await svc
+          .getCustomersStream()
+          .first
+          .timeout(const Duration(seconds: 5));
       final cust = customers.firstWhere(
         (c) => (c.key.isNotEmpty ? c.key : c.id) == p.entityId,
         orElse: () => customers.firstWhere((c) => c.name == p.entityName),

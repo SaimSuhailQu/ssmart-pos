@@ -60,6 +60,17 @@ class MobileCheckoutScreen extends StatefulWidget {
 class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
   final List<CartItemModel> _cart = [];
 
+  /// The cart toast's own controller (v2.7.160): a cart toast is
+  /// replaced by closing THIS controller, never
+  /// hideCurrentSnackBar() — which hides whatever snackbar is
+  /// current, and during a retried khata save that is the "Saving
+  /// khata entry…" indicator (the .151 bug, in miniature: the
+  /// indicator would vanish early while the save still runs, and
+  /// its controller-close afterwards would be a no-op on a toast
+  /// that is already gone).
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>?
+      _cartToastController;
+
   /// Synchronous submit lock: set on the first tap of Complete Sale,
   /// before the first await, so a double tap can never start a second
   /// save. Reset in `finally` — every path, including validation
@@ -124,8 +135,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
     final existingIndex = _cart.indexWhere((item) => item.productId == product.id || item.barcode == product.barcode);
     final inCart = existingIndex >= 0 ? _cart[existingIndex].quantity : 0;
     if (inCart >= product.stock) {
-      ScaffoldMessenger.of(context).hideCurrentSnackBar();
-      ScaffoldMessenger.of(context).showSnackBar(
+      _showCartToast(
         SnackBar(
           content: Text(
             product.stock <= 0
@@ -152,14 +162,21 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
       }
     });
 
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
+    _showCartToast(
       SnackBar(
         content: Text('Added "${product.name}" to cart'),
         duration: const Duration(milliseconds: 1000),
         behavior: SnackBarBehavior.floating,
       ),
     );
+  }
+
+  /// Show a cart toast, replacing the previous cart toast by closing
+  /// its own controller (v2.7.160 — see [_cartToastController]).
+  void _showCartToast(SnackBar snackBar) {
+    _cartToastController?.close();
+    _cartToastController =
+        ScaffoldMessenger.of(context).showSnackBar(snackBar);
   }
 
   void _addCustomItemDialog() {

@@ -1,5 +1,9 @@
+import 'dart:async';
+import 'dart:ui';
+
 import 'package:firebase_core/firebase_core.dart' hide FirebaseService;
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_crashlytics/firebase_crashlytics.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -111,8 +115,16 @@ void main() async {
       if (Firebase.apps.isNotEmpty) {
         print('Firebase already initialized natively; skipping explicit init.');
       } else if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+        // Every init await is bounded (v2.7.160): a stalled init hung
+        // the splash forever. A TimeoutException skips the fallback
+        // and goes straight to the error screen with Retry — the
+        // fallback would stall the same way.
         try {
-          await Firebase.initializeApp();
+          await Firebase.initializeApp().timeout(
+            const Duration(seconds: 10),
+          );
+        } on TimeoutException {
+          rethrow;
         } catch (iosInitErr) {
           print('Native plist init notice: $iosInitErr. Falling back to explicit options...');
           await Firebase.initializeApp(
@@ -127,7 +139,7 @@ void main() async {
               measurementId: measurementId,
               iosBundleId: 'com.ssmart.pos.admin',
             ),
-          );
+          ).timeout(const Duration(seconds: 10));
         }
       } else {
         await Firebase.initializeApp(
@@ -141,7 +153,7 @@ void main() async {
             appId: appId,
             measurementId: measurementId,
           ),
-        );
+        ).timeout(const Duration(seconds: 10));
       }
 
       // Enable Offline Disk Persistence (100MB Cache for offline CRUD & browsing)
@@ -155,6 +167,32 @@ void main() async {
 
       print('✓ Firebase initialized successfully');
       isFirebaseReady = true;
+
+      // Crash reporting (v2.7.160, production batch 4c): same
+      // Firebase project, no new account. Guarded — a reporting
+      // failure must never block launch or the dashboard.
+      // Note: iOS crashes are reported, but dSYMs are not uploaded
+      // by the build (no upload-symbols phase yet), so native frames
+      // stay unsymbolicated; Dart stack traces are readable.
+      try {
+        await FirebaseCrashlytics.instance
+            .setCrashlyticsCollectionEnabled(true);
+        FlutterError.onError = (details) {
+          FirebaseCrashlytics.instance.recordFlutterFatalError(details);
+          // Keep the default console dump alongside the report.
+          FlutterError.presentError(details);
+        };
+        PlatformDispatcher.instance.onError = (error, stack) {
+          FirebaseCrashlytics.instance.recordError(
+            error,
+            stack,
+            fatal: true,
+          );
+          return true;
+        };
+      } catch (e) {
+        print('Crashlytics notice: $e');
+      }
     } catch (e, stack) {
       print('✗ Firebase initialization failed: $e\n$stack');
       initError = e.toString();

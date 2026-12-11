@@ -180,9 +180,21 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
   Future<void> _loadNames() async {
     try {
       final svc = context.read<FirebaseService>();
-      final customers = await svc.getCustomersStream().first;
-      final vendors = await svc.getVendorsStream().first;
-      final products = await svc.getProductsStream().first;
+      // Bounded (v2.7.160): a stream that never emits (offline, no
+      // cache) left Quick Entry with no names and no error; the
+      // catch below still clears the loading state on failure.
+      final customers = await svc
+          .getCustomersStream()
+          .first
+          .timeout(const Duration(seconds: 5));
+      final vendors = await svc
+          .getVendorsStream()
+          .first
+          .timeout(const Duration(seconds: 5));
+      final products = await svc
+          .getProductsStream()
+          .first
+          .timeout(const Duration(seconds: 5));
       if (!mounted) return;
       setState(() {
         _customers = customers
@@ -397,7 +409,14 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
           break;
         case CommandAction.khataLoan:
         case CommandAction.khataWasool:
-          final entries = await svc.getCustomerKhataStream(p.entityId!).first;
+          // Bounded (v2.7.160): the duplicate check is best-effort
+          // and fails open (the catch below clears the warning), so
+          // a stalled read must time out instead of holding the
+          // check forever.
+          final entries = await svc
+              .getCustomerKhataStream(p.entityId!)
+              .first
+              .timeout(const Duration(seconds: 5));
           if (gen != _dupGen || !mounted) return;
           hit = findKhataDuplicate(
             entries: entries,
@@ -409,7 +428,10 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
           );
           break;
         case CommandAction.expense:
-          final expenses = await svc.getExpensesStream().first;
+          final expenses = await svc
+              .getExpensesStream()
+              .first
+              .timeout(const Duration(seconds: 5));
           if (gen != _dupGen || !mounted) return;
           hit = findExpenseDuplicate(
             expenses: expenses
@@ -435,7 +457,10 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
           // and the "Add anyway" tick are the same as the other
           // actions; the sale still confirms — a genuine repeat
           // writes exactly one more sale.
-          final sales = await svc.getSalesStream().first;
+          final sales = await svc
+              .getSalesStream()
+              .first
+              .timeout(const Duration(seconds: 5));
           if (gen != _dupGen || !mounted) return;
           hit = findSaleDuplicate(
             sales: sales,
@@ -461,7 +486,12 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
       String entityId, String entityName) async {
     if (_vendorPOsKey == entityId) return _vendorPOs;
     final svc = context.read<FirebaseService>();
-    final all = await svc.getPurchaseOrdersStream().first;
+    // Bounded (v2.7.160): same fail-open duplicate-check read as
+    // above — a stalled stream must time out, not hang the check.
+    final all = await svc
+        .getPurchaseOrdersStream()
+        .first
+        .timeout(const Duration(seconds: 5));
     final name = entityName.trim().toLowerCase();
     final pos = all
         .where((po) =>

@@ -1181,7 +1181,11 @@ class FirebaseService {
   /// Get today's total revenue
   Future<double> getTodaysRevenue() async {
     try {
-      final todaysSales = await getTodaysSalesStream().first;
+      // Bounded (v2.7.160): a stream that never emits hung this
+      // read; the catch below still returns 0.0 on failure.
+      final todaysSales = await getTodaysSalesStream()
+          .first
+          .timeout(const Duration(seconds: 5));
       return todaysSales.fold<double>(0.0, (sum, sale) => sum + sale.total);
     } catch (e) {
       print('Error calculating todays revenue: $e');

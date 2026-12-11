@@ -1,7 +1,7 @@
 name: ssmart_pos_admin
 description: iOS Admin Dashboard for SSmart POS - Real-time sales monitoring and analytics
 publish_to: 'none'
-version: 2.7.159+242
+version: 2.7.160+243
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -14,6 +14,7 @@ dependencies:
   firebase_core: ^4.10.0
   firebase_database: ^12.4.2
   firebase_auth: ^6.5.2
+  firebase_crashlytics: ^5.0.0 # v2.7.160 production batch 4c: crash reports, same project
 
   # Google Sign-In (owner master login) — v7 API: initialize() + authenticate()
   google_sign_in: ^7.2.0
