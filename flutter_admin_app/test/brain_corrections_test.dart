@@ -132,13 +132,36 @@ void main() {
       );
     });
 
+    test('seeded aliases are present before anything is learned', () async {
+      final mem = <String, String>{};
+      final store = storeWith(mem);
+      final aliases = await store.aliases();
+      // "mamu" is the user's own word for his maternal uncle Jamshad
+      // Mamu — seeded in code, never invented.
+      expect(aliases['mamu'], 'Jamshad Mamu');
+    });
+
+    test('a stored alias overrides the seed on key collision', () async {
+      final mem = <String, String>{};
+      final store = storeWith(mem);
+      await store.recordAlias(
+        wrongName: 'mamu',
+        entityId: 'x',
+        entityName: 'Someone Else',
+      );
+      expect((await store.aliases())['mamu'], 'Someone Else');
+    });
+
     test('a broken store fails open — the brain just does not learn', () async {
       final store = BrainCorrections(
         read: (_) async => throw Exception('boom'),
         write: (_, __) async {},
       );
       expect(await store.phraseFor('falak got 5000'), isNull);
-      expect(await store.aliases(), isEmpty);
+      // The seeded aliases ride in code, not in the store, so they
+      // still apply when the store itself is broken — only learned
+      // aliases are lost.
+      expect(await store.aliases(), khataSeedAliases);
       await store.recordPhrase(typedText: 'falak got 5000', finalParsed: confirmed);
     });
   });

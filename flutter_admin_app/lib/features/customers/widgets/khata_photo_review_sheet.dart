@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_corrections.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_khata_photo.dart';
 import 'package:ssmart_pos_admin/core/commands/duplicate_check.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
@@ -13,43 +14,64 @@ import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
-/// Confirm card for a photographed paper khata page (v2.7.155).
+/// Confirm card for a photographed paper khata page (v2.7.155,
+/// multi-person in v2.7.161).
 ///
-/// The person is already known — this sheet opens from the customer
-/// detail sheet — so there is no person matching, only a mismatch
-/// warning when the name read from the page clearly differs from the
-/// ledger's person. Nothing is written until Confirm: each writable
-/// line is then written through the existing Money-mode
+/// A page can carry several people, so the card is grouped by
+/// person: each group shows the name as written on the page, the
+/// customer it resolves to (or the picks when it does not), and that
+/// person's entries underneath. Each group writes to its own
+/// ledger. Nothing is written until Confirm: each writable line is
+/// then written through the existing Money-mode
 /// [FirebaseService.recordKhataTransaction], one call per line, with
 /// one entry key per line minted once on the first Confirm and reused
 /// by a retry. A LOAN line writes with the 'Khata (Udhaar)' method —
 /// goods on credit, no drawer cash moves. A PAYMENT line writes with
 /// the channel and the today/older pick from the card — both start
 /// unpicked, and Confirm stays blocked until both are picked.
+///
+/// Name matching (deterministic, app-side — the vision only returns
+/// names verbatim): alias memory first (seeded "mamu" -> Jamshad
+/// Mamu, plus every pick the shopkeeper made before), then the fuzzy
+/// scorer. An unknown name ("chachu" has no record) never guesses —
+/// the card asks him to pick, and that pick is recorded as the alias
+/// for next time. A group with no readable name belongs to the ledger
+/// the photo was taken from (the detail sheet); from the list screen
+/// it asks too.
 class KhataPhotoReviewSheet extends StatefulWidget {
-  final CustomerModel customer;
+  /// The full customer list, for matching written names and for the
+  /// person picker.
+  final List<CustomerModel> allCustomers;
 
-  /// Verified ledger balance at open time; each written line chains
-  /// the post-save balance the service returns.
-  final double currentBalance;
+  /// The ledger the photo was taken from (the detail sheet). Null
+  /// from the list screen, where no person is known. A nameless
+  /// group belongs to this customer; a group that resolves to
+  /// someone else says so plainly on the card.
+  final CustomerModel? knownCustomer;
 
-  /// The customer's ledger maps, for the duplicate check.
-  final List<Map<String, dynamic>> ledgerEntries;
+  /// Verified ledger balance at open time, for the known customer
+  /// only; each written line chains the post-save balance the
+  /// service returns.
+  final double? knownBalance;
+
+  /// The known customer's ledger maps, for the duplicate check.
+  final List<Map<String, dynamic>>? knownLedgerEntries;
 
   final KhataPhotoRead read;
   final List<int> photoBytes;
 
-  /// The detail sheet's context: on Confirm the sheet pops at once
-  /// and the save runs after the dismiss, with its result reported
-  /// on the detail sheet (the .144 close discipline — never hold
-  /// the sheet open for the save).
+  /// The caller's context: on Confirm the sheet pops at once and the
+  /// save runs after the dismiss, with its result reported on the
+  /// caller's screen (the .144 close discipline — never hold the
+  /// sheet open for the save).
   final BuildContext screenContext;
 
   const KhataPhotoReviewSheet({
     super.key,
-    required this.customer,
-    required this.currentBalance,
-    required this.ledgerEntries,
+    required this.allCustomers,
+    this.knownCustomer,
+    this.knownBalance,
+    this.knownLedgerEntries,
     required this.read,
     required this.photoBytes,
     required this.screenContext,
@@ -60,18 +82,20 @@ class KhataPhotoReviewSheet extends StatefulWidget {
 }
 
 class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
-  late final List<KhataPhotoLineReview> _reviews;
+  late final List<KhataPhotoGroupReview> _groups;
 
-  /// True when there is no name mismatch to acknowledge (the read
-  /// name is consistent with the ledger's person, or the page gave
-  /// no readable name). False only on a real mismatch — Confirm
-  /// stays blocked until the shopkeeper says the page is still this
-  /// person's.
-  late bool _nameMismatchAck;
+  /// True once names are matched and every needed ledger has loaded.
+  /// Confirm waits for this — it never writes against a ledger it
+  /// has not seen.
+  bool _matched = false;
 
-  /// One entry key per writable line, minted once on the first
-  /// Confirm and reused by a retry, so a retried Confirm can never
-  /// double-write a line.
+  /// A ledger load failure, if any — the card shows it with a Retry
+  /// instead of blocking silently.
+  String? _loadError;
+
+  /// One entry key per writable line across all groups, minted once
+  /// on the first Confirm and reused by a retry, so a retried
+  /// Confirm can never double-write a line.
   List<String>? _entryKeys;
 
   String? _error;
@@ -79,22 +103,93 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
   @override
   void initState() {
     super.initState();
-    _reviews = [
-      for (final line in widget.read.lines) KhataPhotoLineReview(line),
+    _groups = [
+      for (final group in widget.read.groups)
+        KhataPhotoGroupReview(group: group),
     ];
-    _nameMismatchAck = khataPhotoPersonConsistent(
-      widget.read.personName,
-      widget.customer.name,
-    );
-    // Duplicate warnings, computed once when the card opens: each
-    // writable line against the ledger on its own book date. A hit
-    // is a warning, never a block — photographing the same page
-    // twice warns on every line, and Confirm still writes.
-    for (final review in _reviews) {
+    _init();
+  }
+
+  /// Match every group's written name, then load each resolved
+  /// person's ledger (once, bounded) and compute the duplicate
+  /// warnings against it. The known customer's ledger arrives with
+  /// the sheet and is never re-fetched.
+  Future<void> _init() async {
+    // Capture the service before the first await: context reads
+    // after an await are unsafe once the widget may be gone.
+    final svc = context.read<FirebaseService>();
+    setState(() {
+      _matched = false;
+      _loadError = null;
+    });
+    final aliases = await BrainCorrections().aliases();
+    if (!mounted) return;
+    for (final group in _groups) {
+      final written = group.group.personName.trim();
+      if (written.isEmpty) {
+        // No name on the page: the ledger it was taken from, or
+        // unresolved from the list screen (the card asks).
+        group.customer = widget.knownCustomer;
+        group.candidates = const [];
+      } else {
+        final match = resolveKhataPhotoPerson(
+          writtenName: written,
+          aliases: aliases,
+          customers: widget.allCustomers,
+        );
+        group.customer = match.customer;
+        group.candidates = match.candidates;
+      }
+    }
+    try {
+      for (final group in _groups) {
+        await _loadGroupLedger(svc, group);
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loadError = 'Could not load a ledger — $e');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _matched = true);
+  }
+
+  /// Load one group's ledger and duplicate warnings. The known
+  /// customer's ledger arrives with the sheet; every other person is
+  /// read once, bounded at 5s (the .160 discipline — a stream that
+  /// never emits fails plainly instead of hanging the card).
+  /// Groups with no writable lines need no ledger.
+  Future<void> _loadGroupLedger(
+    FirebaseService svc,
+    KhataPhotoGroupReview group,
+  ) async {
+    if (group.writableReviews.isEmpty) {
+      group.ledgerLoaded = true;
+      return;
+    }
+    final customer = group.customer;
+    if (customer == null) return; // Unresolved: no ledger to load yet.
+    final known = widget.knownCustomer;
+    if (known != null &&
+        customer.dbKey == known.dbKey &&
+        widget.knownLedgerEntries != null) {
+      group.ledgerEntries = widget.knownLedgerEntries!;
+      group.balance =
+          widget.knownBalance ?? khataBalanceFromEntries(group.ledgerEntries);
+    } else {
+      final entries = await svc
+          .getCustomerKhataStream(customer.dbKey)
+          .first
+          .timeout(const Duration(seconds: 5));
+      group.ledgerEntries = entries;
+      group.balance = khataBalanceFromEntries(entries);
+    }
+    group.ledgerLoaded = true;
+    for (final review in group.lineReviews) {
       final line = review.line;
       if (!line.writable) continue;
       review.duplicate = findKhataDuplicate(
-        entries: widget.ledgerEntries,
+        entries: group.ledgerEntries,
         amount: line.amount!,
         date: line.bookDate,
         type: line.type!,
@@ -102,19 +197,70 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
     }
   }
 
-  List<KhataPhotoLineReview> get _writableReviews =>
-      _reviews.where((r) => r.line.writable).toList();
+  /// The person picker: search + the full customer list, the ledger
+  /// the photo was taken from pinned first. Returns the picked
+  /// customer, or null when the shopkeeper backs out.
+  Future<CustomerModel?> _showPersonPicker(
+    KhataPhotoGroupReview group,
+  ) {
+    return showModalBottomSheet<CustomerModel>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: GraphiteTheme.graphiteDeep,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _KhataPhotoPersonPicker(
+        customers: widget.allCustomers,
+        knownCustomer: widget.knownCustomer,
+        current: group.customer,
+      ),
+    );
+  }
 
-  String? get _blocked => khataPhotoNeedsReview(
-        read: widget.read,
-        reviews: _reviews,
-        nameMismatchAcknowledged: _nameMismatchAck,
-      );
+  /// Set a group's person by hand (a candidate chip or the picker):
+  /// the written name is remembered as an alias for that person on
+  /// Confirm, and the group's ledger is reloaded before Confirm can
+  /// proceed.
+  Future<void> _setGroupPerson(
+    KhataPhotoGroupReview group,
+    CustomerModel picked,
+  ) async {
+    if (picked.dbKey == group.customer?.dbKey) return;
+    final svc = context.read<FirebaseService>();
+    setState(() {
+      group.customer = picked;
+      group.candidates = const [];
+      group.personChangedByHand = true;
+      group.ledgerLoaded = false;
+      _matched = false;
+      _loadError = null;
+    });
+    try {
+      await _loadGroupLedger(svc, group);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _loadError = 'Could not load a ledger — $e');
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _matched = true);
+  }
 
-  double get _newBalance =>
-      widget.currentBalance +
-      widget.read.loanTotal -
-      widget.read.paymentTotal;
+  String? get _blocked {
+    if (_loadError != null) return _loadError;
+    return khataPhotoGroupsNeedReview(
+      groups: _groups,
+      ledgersReady: _matched,
+    );
+  }
+
+  int get _writableCount => _groups.fold<int>(
+      0, (sum, g) => sum + g.writableReviews.length);
+
+  int get _groupsWithEntries => _groups
+      .where((g) => g.writableReviews.isNotEmpty)
+      .length;
 
   Future<void> _confirm() async {
     final blocked = _blocked;
@@ -122,18 +268,43 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
       setState(() => _error = blocked);
       return;
     }
-    final writable = _writableReviews;
+    // Teach the aliases: every person the shopkeeper picked by hand
+    // is remembered under the name as written, so next time that
+    // name resolves automatically. An auto-match never records.
+    final corrections = BrainCorrections();
+    for (final group in _groups) {
+      if (group.personChangedByHand &&
+          group.customer != null &&
+          group.group.personName.trim().isNotEmpty) {
+        await corrections.recordAlias(
+          wrongName: group.group.personName,
+          entityId: group.customer!.dbKey,
+          entityName: group.customer!.name,
+        );
+      }
+    }
+    final items = <({KhataPhotoGroupReview group, KhataPhotoLineReview review})>[
+      for (final g in _groups)
+        for (final r in g.lineReviews)
+          if (r.line.writable) (group: g, review: r),
+    ];
     _entryKeys ??= [
-      for (var i = 0; i < writable.length; i++) newKhataEntryKey(),
+      for (var i = 0; i < items.length; i++) newKhataEntryKey(),
     ];
     final keys = _entryKeys!;
     // Capture the service before the pop: the save runs after the
-    // sheet dismisses, on the detail sheet's context.
+    // sheet dismisses, on the caller's context.
     final svc = context.read<FirebaseService>();
-    final customer = widget.customer;
-    final startBalance = widget.currentBalance;
+    // One running balance per person, chained as lines land — two
+    // groups for the same person share one chain, in page order.
+    final balances = <String, double>{
+      for (final g in _groups)
+        if (g.customer != null) g.customer!.dbKey: g.balance,
+    };
+    final count = items.length;
+    final people = _groupsWithEntries;
     // The .144 close discipline: pop at once, save after the
-    // dismiss, report on the detail sheet. A retry re-runs this
+    // dismiss, report on the caller's screen. A retry re-runs this
     // closure with the same entry keys, and the service's retry
     // guard skips any line whose key already landed — a retried
     // Confirm can never double-write a line.
@@ -141,24 +312,27 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
       sheetContext: context,
       screenContext: widget.screenContext,
       savingMessage: 'Saving khata entries…',
-      savedMessage:
-          'Khata photo saved — ${writable.length} ${writable.length == 1 ? 'entry' : 'entries'}',
+      savedMessage: people > 1
+          ? 'Khata photo saved — $count ${count == 1 ? 'entry' : 'entries'} across $people people'
+          : 'Khata photo saved — $count ${count == 1 ? 'entry' : 'entries'}',
       failedMessage: 'Khata photo save failed',
       save: () async {
-        var balance = startBalance;
-        for (var i = 0; i < writable.length; i++) {
-          final review = writable[i];
+        for (var i = 0; i < items.length; i++) {
+          final group = items[i].group;
+          final review = items[i].review;
           final line = review.line;
+          final customer = group.customer!;
           final isLoan = line.type == 'LOAN';
           // LOAN: goods on credit — the 'Khata (Udhaar)' method moves
           // no drawer cash. PAYMENT: the channel picked on the card.
           final method = isLoan
               ? 'Khata (Udhaar)'
               : (review.channel == 'cash' ? 'Cash' : review.onlineMethod!);
-          balance = await svc.recordKhataTransaction(
+          balances[customer.dbKey] =
+              await svc.recordKhataTransaction(
             customerId: customer.dbKey,
             customerName: customer.name,
-            currentBalance: balance,
+            currentBalance: balances[customer.dbKey]!,
             amount: line.amount!,
             type: line.type!,
             paymentMethod: method,
@@ -172,7 +346,7 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
             entryKey: keys[i],
           );
         }
-        return writable.length;
+        return items.length;
       },
     );
   }
@@ -462,15 +636,178 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
     );
   }
 
+  /// One person's group on the card: who the page says, who the
+  /// entries go to (tap to change), the entries, and the new balance.
+  Widget _groupCard(KhataPhotoGroupReview group) {
+    final written = group.group.personName.trim();
+    final customer = group.customer;
+    final known = widget.knownCustomer;
+    // Opened from one ledger but this group goes to another: say so
+    // plainly (the old mismatch banner's job), without blocking.
+    final goesElsewhere = known != null &&
+        customer != null &&
+        customer.dbKey != known.dbKey;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 14),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: GraphiteTheme.cardSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: GraphiteTheme.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () async {
+              final picked = await _showPersonPicker(group);
+              if (picked != null && mounted) {
+                await _setGroupPerson(group, picked);
+              }
+            },
+            child: Row(
+              children: [
+                CircleAvatar(
+                  radius: 18,
+                  backgroundColor: customer == null
+                      ? AppTheme.warningOrange.withValues(alpha: 0.15)
+                      : GraphiteTheme.platinumFaint,
+                  child: Icon(
+                    CupertinoIcons.person_fill,
+                    color: customer == null
+                        ? AppTheme.warningOrange
+                        : GraphiteTheme.platinum,
+                    size: 18,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        customer == null
+                            ? (written.isEmpty
+                                ? 'Who is this?'
+                                : 'Who is "$written"?')
+                            : customer.name,
+                        style: TextStyle(
+                          color: customer == null
+                              ? AppTheme.warningOrange
+                              : GraphiteTheme.ink,
+                          fontSize: 16,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      if (customer != null &&
+                          written.isNotEmpty &&
+                          written.toLowerCase() !=
+                              customer.name.toLowerCase())
+                        Text(
+                          'Page says: "$written"',
+                          style: const TextStyle(
+                            color: GraphiteTheme.slate,
+                            fontSize: 12,
+                          ),
+                        ),
+                      if (customer == null && !_matched)
+                        const Text(
+                          'Matching the name…',
+                          style: TextStyle(
+                            color: GraphiteTheme.slate,
+                            fontSize: 12,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const Icon(
+                  CupertinoIcons.chevron_up_chevron_down,
+                  color: GraphiteTheme.slate,
+                  size: 16,
+                ),
+              ],
+            ),
+          ),
+          if (goesElsewhere) ...[
+            const SizedBox(height: 8),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: AppTheme.warningOrange.withValues(alpha: 0.12),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Text(
+                'Opened from ${known.name}\u2019s ledger — this group goes to ${customer!.name} instead. Tap the name above to change it.',
+                style: const TextStyle(
+                    color: AppTheme.warningOrange, fontSize: 12),
+              ),
+            ),
+          ],
+          if (customer == null && group.candidates.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final candidate in group.candidates)
+                  GestureDetector(
+                    onTap: () => _setGroupPerson(group, candidate),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: AppTheme.successGreen.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: AppTheme.successGreen),
+                      ),
+                      child: Text(
+                        candidate.name,
+                        style: const TextStyle(
+                          color: AppTheme.successGreen,
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+          const SizedBox(height: 10),
+          ...group.lineReviews.map(_lineCard),
+          if (group.writableReviews.isNotEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Udhaar Rs. ${AppDateUtils.formatAmount(group.group.loanTotal)}  ·  Wasool Rs. ${AppDateUtils.formatAmount(group.group.paymentTotal)}',
+              style: const TextStyle(
+                  color: GraphiteTheme.ink,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 13),
+            ),
+            if (customer != null) ...[
+              const SizedBox(height: 2),
+              Text(
+                'New balance after adding: Rs. ${AppDateUtils.formatAmount(group.newBalance)} (now Rs. ${AppDateUtils.formatAmount(group.balance)})',
+                style: const TextStyle(
+                    color: GraphiteTheme.slate, fontSize: 12),
+              ),
+            ],
+          ],
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final read = widget.read;
     final blocked = _blocked;
-    final writableCount = _writableReviews.length;
-    final mismatch = !khataPhotoPersonConsistent(
-      read.personName,
-      widget.customer.name,
-    );
+    final writableCount = _writableCount;
+    final people = _groupsWithEntries;
+    final known = widget.knownCustomer;
     return Container(
       height: MediaQuery.of(context).size.height * 0.9,
       decoration: const BoxDecoration(
@@ -517,7 +854,9 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
             child: Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                'Adding to ${widget.customer.name} — check every line, then Confirm. Nothing is written until then.',
+                known == null
+                    ? 'A page can carry several people — each group goes to its own ledger. Check every line, then Confirm. Nothing is written until then.'
+                    : 'Opened from ${known.name} — groups go to their own ledgers. Check every line, then Confirm. Nothing is written until then.',
                 style: const TextStyle(
                     color: GraphiteTheme.slate, fontSize: 13),
               ),
@@ -539,66 +878,8 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
                       fit: BoxFit.cover,
                     ),
                   ),
-                  const SizedBox(height: 10),
-                  Text(
-                    read.personName.isEmpty
-                        ? 'Page name not read — adding to ${widget.customer.name}.'
-                        : 'Page says: ${read.personName}',
-                    style: TextStyle(
-                      color: read.personName.isEmpty
-                          ? GraphiteTheme.slate
-                          : GraphiteTheme.ink,
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  if (mismatch) ...[
-                    const SizedBox(height: 8),
-                    Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: GraphiteTheme.errorRed.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                            color: GraphiteTheme.errorRed
-                                .withValues(alpha: 0.4)),
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'The name on this page ("${read.personName}") does not match this ledger (${widget.customer.name}). Make sure it is the right page.',
-                            style: const TextStyle(
-                                color: GraphiteTheme.errorRed,
-                                fontSize: 13),
-                          ),
-                          const SizedBox(height: 8),
-                          GestureDetector(
-                            onTap: () => setState(
-                                () => _nameMismatchAck = true),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 8),
-                              decoration: BoxDecoration(
-                                color: GraphiteTheme.errorRed,
-                                borderRadius: BorderRadius.circular(20),
-                              ),
-                              child: const Text(
-                                'Yes, this page is for this person',
-                                style: TextStyle(
-                                    color: Colors.white,
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
                   const SizedBox(height: 12),
-                  ..._reviews.map(_lineCard),
+                  ..._groups.map(_groupCard),
                   const SizedBox(height: 4),
                   Container(
                     width: double.infinity,
@@ -617,7 +898,9 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          'New balance after adding: Rs. ${AppDateUtils.formatAmount(_newBalance)} (now Rs. ${AppDateUtils.formatAmount(widget.currentBalance)})',
+                          people > 1
+                              ? '$writableCount ${writableCount == 1 ? 'entry' : 'entries'} across $people people'
+                              : '$writableCount ${writableCount == 1 ? 'entry' : 'entries'} to add',
                           style: const TextStyle(
                               color: GraphiteTheme.slate, fontSize: 13),
                         ),
@@ -634,6 +917,27 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
                       ],
                     ),
                   ),
+                  if (_loadError != null) ...[
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _loadError!,
+                            style: const TextStyle(
+                                color: GraphiteTheme.errorRed, fontSize: 13),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () => _init(),
+                          child: const Text('Retry',
+                              style: TextStyle(
+                                  color: GraphiteTheme.platinum,
+                                  fontWeight: FontWeight.bold)),
+                        ),
+                      ],
+                    ),
+                  ],
                   if (_error != null) ...[
                     const SizedBox(height: 10),
                     Text(
@@ -642,7 +946,7 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
                           color: GraphiteTheme.errorRed, fontSize: 13),
                     ),
                   ],
-                  if (blocked != null) ...[
+                  if (blocked != null && _loadError == null) ...[
                     const SizedBox(height: 10),
                     Text(
                       blocked,
@@ -672,7 +976,9 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
                         }
                       },
                       child: Text(
-                        'Add $writableCount ${writableCount == 1 ? 'entry' : 'entries'}',
+                        people > 1
+                            ? 'Add $writableCount ${writableCount == 1 ? 'entry' : 'entries'} across $people people'
+                            : 'Add $writableCount ${writableCount == 1 ? 'entry' : 'entries'}',
                         style: const TextStyle(
                             fontWeight: FontWeight.bold, fontSize: 15),
                       ),
@@ -692,6 +998,192 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
                 ],
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The person picker for a khata photo group: search + the full
+/// customer list, the ledger the photo was taken from pinned first.
+/// A tap returns the picked customer; backing out returns null.
+class _KhataPhotoPersonPicker extends StatefulWidget {
+  final List<CustomerModel> customers;
+  final CustomerModel? knownCustomer;
+  final CustomerModel? current;
+
+  const _KhataPhotoPersonPicker({
+    required this.customers,
+    required this.knownCustomer,
+    required this.current,
+  });
+
+  @override
+  State<_KhataPhotoPersonPicker> createState() =>
+      _KhataPhotoPersonPickerState();
+}
+
+class _KhataPhotoPersonPickerState extends State<_KhataPhotoPersonPicker> {
+  String _query = '';
+
+  List<CustomerModel> get _filtered {
+    final q = _query.trim().toLowerCase();
+    final known = widget.knownCustomer;
+    final rest = widget.customers.where((c) {
+      if (q.isEmpty) return true;
+      return c.name.toLowerCase().contains(q) ||
+          c.phone.toLowerCase().contains(q);
+    }).toList();
+    rest.sort((a, b) =>
+        a.name.toLowerCase().compareTo(b.name.toLowerCase()));
+    // The ledger the photo was taken from first — it is the most
+    // likely pick when the name did not resolve.
+    if (known != null) {
+      rest.removeWhere((c) => c.dbKey == known.dbKey);
+      final matchesQuery = q.isEmpty ||
+          known.name.toLowerCase().contains(q) ||
+          known.phone.toLowerCase().contains(q);
+      if (matchesQuery) return [known, ...rest];
+    }
+    return rest;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final filtered = _filtered;
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.75,
+      decoration: const BoxDecoration(
+        color: GraphiteTheme.graphiteDeep,
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 8),
+            child: Container(
+              width: 40,
+              height: 4,
+              decoration: BoxDecoration(
+                color: GraphiteTheme.slateDim.withValues(alpha: 0.4),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 20),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'Who is this?',
+                style: TextStyle(
+                  color: GraphiteTheme.ink,
+                  fontSize: 19,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20),
+            child: TextField(
+              autofocus: true,
+              style: const TextStyle(color: GraphiteTheme.ink),
+              decoration: InputDecoration(
+                hintText: 'Search by name or phone',
+                hintStyle: const TextStyle(color: GraphiteTheme.slate),
+                prefixIcon:
+                    const Icon(CupertinoIcons.search, color: GraphiteTheme.slate),
+                filled: true,
+                fillColor: AppTheme.cardBackground,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide:
+                      const BorderSide(color: GraphiteTheme.cardBorder),
+                ),
+              ),
+              onChanged: (v) => setState(() => _query = v),
+            ),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: filtered.isEmpty
+                ? const Center(
+                    child: Text(
+                      'No customer matches that name.',
+                      style: TextStyle(color: GraphiteTheme.slate),
+                    ),
+                  )
+                : ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    itemCount: filtered.length,
+                    itemBuilder: (context, index) {
+                      final c = filtered[index];
+                      final isCurrent =
+                          widget.current?.dbKey == c.dbKey;
+                      final isKnown =
+                          widget.knownCustomer?.dbKey == c.dbKey;
+                      return ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        leading: CircleAvatar(
+                          radius: 18,
+                          backgroundColor: GraphiteTheme.platinumFaint,
+                          child: const Icon(
+                            CupertinoIcons.person_fill,
+                            color: GraphiteTheme.platinum,
+                            size: 18,
+                          ),
+                        ),
+                        title: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                c.name,
+                                style: const TextStyle(
+                                    color: GraphiteTheme.ink,
+                                    fontWeight: FontWeight.w600),
+                              ),
+                            ),
+                            if (isKnown)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: GraphiteTheme.platinum
+                                      .withValues(alpha: 0.15),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: const Text(
+                                  'This ledger',
+                                  style: TextStyle(
+                                      color: GraphiteTheme.platinum,
+                                      fontSize: 11),
+                                ),
+                              ),
+                            if (isCurrent)
+                              const Padding(
+                                padding: EdgeInsets.only(left: 8),
+                                child: Icon(
+                                  CupertinoIcons.check_mark,
+                                  color: AppTheme.successGreen,
+                                  size: 16,
+                                ),
+                              ),
+                          ],
+                        ),
+                        subtitle: Text(
+                          c.phone.isEmpty
+                              ? 'Rs. ${AppDateUtils.formatAmount(c.balance)}'
+                              : '${c.phone} · Rs. ${AppDateUtils.formatAmount(c.balance)}',
+                          style: const TextStyle(
+                              color: GraphiteTheme.slate, fontSize: 12),
+                        ),
+                        onTap: () => Navigator.pop(context, c),
+                      );
+                    },
+                  ),
           ),
         ],
       ),

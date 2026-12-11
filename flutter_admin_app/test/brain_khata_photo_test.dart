@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_khata_photo.dart';
 import 'package:ssmart_pos_admin/core/commands/duplicate_check.dart';
+import 'package:ssmart_pos_admin/models/customer.dart';
 
 /// Pure tests for the khata photo read + confirm gate (v2.7.155):
 /// photograph a paper khata page, read the udhaar, confirm before
@@ -175,7 +176,7 @@ void main() {
 
   group('khataPhotoNeedsReview', () {
     KhataPhotoRead readWithLines(List<KhataPhotoLine> lines) =>
-        KhataPhotoRead(
+        KhataPhotoRead.single(
             personName: 'Jamshad Mamu',
             personUncertain: false,
             lines: lines);
@@ -339,32 +340,364 @@ void main() {
       expect(wasool, isNotNull);
     });
 
-    test('a different day, amount or direction is no duplicate', () {
+  group('multi-person parse (v2.7.161)', () {
+    Map<String, dynamic> multiPage() {
+      return {
+        'people': [
+          {
+            'person': 'Jamshad Mamu',
+            'personConfidence': 'certain',
+            'entries': [
+              entry(amount: 5000, note: 'atta'),
+              entry(
+                date: '09-12-2026',
+                amount: 2000,
+                type: 'payment',
+                note: 'wasool',
+              ),
+            ],
+          },
+          {
+            'person': 'Shoaib',
+            'personConfidence': 'certain',
+            'entries': [
+              entry(amount: 3800, note: 'atta', date: '10-12-2026'),
+            ],
+          },
+          {
+            'person': 'chachu',
+            'personConfidence': 'unsure',
+            'entries': [
+              entry(amount: 1500, note: 'cheeni', date: '08-12-2026'),
+            ],
+          },
+        ],
+      };
+    }
+
+    test('three people on one page parse into three groups', () {
+      final read = parseKhataPhotoJson(multiPage());
+      expect(read.groups.length, 3);
+      expect(read.groups[0].personName, 'Jamshad Mamu');
+      expect(read.groups[0].lines.length, 2);
+      expect(read.groups[0].loanTotal, 5000.0);
+      expect(read.groups[0].paymentTotal, 2000.0);
+      expect(read.groups[1].personName, 'Shoaib');
+      expect(read.groups[1].lines.length, 1);
+      expect(read.groups[1].loanTotal, 3800.0);
+      expect(read.groups[2].personName, 'chachu');
+      expect(read.groups[2].personUncertain, isTrue);
+      expect(read.groups[2].loanTotal, 1500.0);
+      // Aggregates still hold across groups.
+      expect(read.loanTotal, 10300.0);
+      expect(read.paymentTotal, 2000.0);
+      expect(read.lines.length, 4);
+    });
+
+    test('old single-person shape still parses to exactly one group', () {
+      final read = parseKhataPhotoJson(page(entries: [entry()]));
+      expect(read.groups.length, 1);
+      expect(read.groups[0].personName, 'Jamshad Mamu');
+      expect(read.personName, 'Jamshad Mamu');
+    });
+
+    test('a group with no lines is skipped', () {
+      final read = parseKhataPhotoJson({
+        'people': [
+          {
+            'person': 'Jamshad Mamu',
+            'personConfidence': 'certain',
+            'entries': [entry()],
+          },
+          {
+            'person': 'Nobody',
+            'personConfidence': 'certain',
+            'entries': const [],
+          },
+        ],
+      });
+      expect(read.groups.length, 1);
+      expect(read.groups[0].personName, 'Jamshad Mamu');
+    });
+
+    test('a nameless group parses with an empty person name', () {
+      final read = parseKhataPhotoJson({
+        'people': [
+          {
+            'person': '',
+            'personConfidence': 'unsure',
+            'entries': [entry()],
+          },
+        ],
+      });
+      expect(read.groups.length, 1);
+      expect(read.groups[0].personName, isEmpty);
+      expect(read.groups[0].personUncertain, isTrue);
+    });
+
+    test('an empty people list falls back to one empty group', () {
+      final read = parseKhataPhotoJson({'people': []});
+      expect(read.groups.length, 1);
+      expect(read.writableLines, isEmpty);
+    });
+  });
+
+  group('resolveKhataPhotoPerson — AI name matching (v2.7.161)', () {
+    CustomerModel customer(String id, String name) => CustomerModel(
+          id: id,
+          name: name,
+          phone: '',
+          email: '',
+          points: 0,
+          balance: 0,
+        );
+
+    final customers = [
+      customer('7', 'Jamshad Mamu'),
+      customer('8', 'Shoaib Ries'),
+      customer('5', 'MQ'),
+      customer('9', 'Rashid Uncle'),
+    ];
+
+    test('seeded alias: "mamu" resolves to Jamshad Mamu', () {
+      final match = resolveKhataPhotoPerson(
+        writtenName: 'mamu',
+        aliases: {'mamu': 'Jamshad Mamu'},
+        customers: customers,
+      );
+      expect(match.resolved, isTrue);
+      expect(match.customer!.name, 'Jamshad Mamu');
+    });
+
+    test('"Shoaib" resolves to Shoaib Ries by substring, no alias needed',
+        () {
+      final match = resolveKhataPhotoPerson(
+        writtenName: 'Shoaib',
+        aliases: const {},
+        customers: customers,
+      );
+      expect(match.resolved, isTrue);
+      expect(match.customer!.name, 'Shoaib Ries');
+    });
+
+    test('an exact written name resolves at 1.0', () {
+      final match = resolveKhataPhotoPerson(
+        writtenName: 'Rashid Uncle',
+        aliases: const {},
+        customers: customers,
+      );
+      expect(match.customer!.name, 'Rashid Uncle');
+    });
+
+    test('"chachu" with no record is unresolved and never guessed', () {
+      final match = resolveKhataPhotoPerson(
+        writtenName: 'chachu',
+        aliases: const {},
+        customers: customers,
+      );
+      expect(match.resolved, isFalse);
+      expect(match.customer, isNull);
+      expect(match.candidates, isEmpty);
+    });
+
+    test('a learned alias resolves "chachu" next time', () {
+      // The pick on the card is recorded as the alias; the next
+      // photo with "chachu" resolves automatically.
+      final match = resolveKhataPhotoPerson(
+        writtenName: 'chachu',
+        aliases: {'chachu': 'MQ'},
+        customers: customers,
+      );
+      expect(match.resolved, isTrue);
+      expect(match.customer!.name, 'MQ');
+    });
+
+    test('two close rivals stay ambiguous with both as picks', () {
+      final rivals = [
+        customer('8', 'Shoaib Ries'),
+        customer('10', 'Shoaib Ahmed'),
+      ];
+      final match = resolveKhataPhotoPerson(
+        writtenName: 'Shoaib',
+        aliases: const {},
+        customers: rivals,
+      );
+      expect(match.resolved, isFalse);
+      expect(match.ambiguous, isTrue);
       expect(
-        findKhataDuplicate(
-          entries: ledger,
-          amount: 5000,
-          date: DateTime(2026, 12, 11),
-          type: 'LOAN',
+        match.candidates.map((c) => c.name),
+        containsAll(['Shoaib Ries', 'Shoaib Ahmed']),
+      );
+    });
+
+    test('an alias to a customer that no longer exists falls through', () {
+      final match = resolveKhataPhotoPerson(
+        writtenName: 'boss',
+        aliases: {'boss': 'Nobody Here'},
+        customers: customers,
+      );
+      expect(match.resolved, isFalse);
+    });
+
+    test('an empty written name is unresolved', () {
+      final match = resolveKhataPhotoPerson(
+        writtenName: '',
+        aliases: const {},
+        customers: customers,
+      );
+      expect(match.resolved, isFalse);
+      expect(match.candidates, isEmpty);
+    });
+  });
+
+  group('khataPhotoGroupsNeedReview', () {
+    CustomerModel customer(String id, String name) => CustomerModel(
+          id: id,
+          name: name,
+          phone: '',
+          email: '',
+          points: 0,
+          balance: 0,
+        );
+
+    KhataPhotoGroupReview groupWith({
+      required String person,
+      required List<KhataPhotoLine> lines,
+      CustomerModel? resolvedTo,
+      bool ledgerLoaded = true,
+    }) {
+      final review = KhataPhotoGroupReview(
+        group: KhataPhotoPersonGroup(
+          personName: person,
+          personUncertain: false,
+          lines: lines,
         ),
+        customer: resolvedTo,
+      );
+      review.ledgerLoaded = ledgerLoaded;
+      review.balance = resolvedTo?.balance ?? 0;
+      return review;
+    }
+
+    KhataPhotoLine loanLine({double amount = 5000}) => KhataPhotoLine(
+          date: DateTime(2026, 12, 10),
+          amount: amount,
+          type: 'LOAN',
+          note: 'atta',
+        );
+
+    test('blocked while a group person is unresolved', () {
+      final groups = [
+        groupWith(person: 'chachu', lines: [loanLine()]),
+      ];
+      expect(
+        khataPhotoGroupsNeedReview(groups: groups, ledgersReady: true),
+        contains('Pick who "chachu" is'),
+      );
+      groups[0].customer = customer('5', 'MQ');
+      expect(
+        khataPhotoGroupsNeedReview(groups: groups, ledgersReady: true),
         isNull,
       );
-      expect(
-        findKhataDuplicate(
-          entries: ledger,
-          amount: 6000,
-          date: DateTime(2026, 12, 10),
-          type: 'LOAN',
+    });
+
+    test('blocked while ledgers are still loading', () {
+      final groups = [
+        groupWith(
+          person: 'Jamshad Mamu',
+          lines: [loanLine()],
+          resolvedTo: customer('7', 'Jamshad Mamu'),
+          ledgerLoaded: false,
         ),
+      ];
+      expect(
+        khataPhotoGroupsNeedReview(groups: groups, ledgersReady: false),
+        contains('Matching names'),
+      );
+    });
+
+    test('blocked while an unsure line is unchecked, per group', () {
+      final groups = [
+        groupWith(
+          person: 'Jamshad Mamu',
+          lines: [
+            const KhataPhotoLine(
+              amount: 5000,
+              type: 'LOAN',
+              note: 'atta',
+              uncertain: true,
+            ),
+          ],
+          resolvedTo: customer('7', 'Jamshad Mamu'),
+        ),
+      ];
+      expect(
+        khataPhotoGroupsNeedReview(groups: groups, ledgersReady: true),
+        contains('Check the ? figures'),
+      );
+      groups[0].lineReviews[0].checked = true;
+      expect(
+        khataPhotoGroupsNeedReview(groups: groups, ledgersReady: true),
         isNull,
       );
-      expect(
-        findKhataDuplicate(
-          entries: ledger,
-          amount: 5000,
-          date: DateTime(2026, 12, 10),
-          type: 'PAYMENT',
+    });
+
+    test('a wasool line blocks until channel and age are picked', () {
+      final groups = [
+        groupWith(
+          person: 'Shoaib',
+          lines: [
+            const KhataPhotoLine(
+              amount: 2000,
+              type: 'PAYMENT',
+              note: 'wasool',
+            ),
+          ],
+          resolvedTo: customer('8', 'Shoaib Ries'),
         ),
+      ];
+      expect(
+        khataPhotoGroupsNeedReview(groups: groups, ledgersReady: true),
+        contains('Cash or Online'),
+      );
+      groups[0].lineReviews[0].channel = 'cash';
+      groups[0].lineReviews[0].wasoolFor = 'older';
+      expect(
+        khataPhotoGroupsNeedReview(groups: groups, ledgersReady: true),
+        isNull,
+      );
+    });
+
+    test('a group with nothing writable needs no person', () {
+      final groups = [
+        groupWith(
+          person: 'chachu',
+          lines: [
+            const KhataPhotoLine(amount: null, type: 'LOAN', note: 'atta'),
+          ],
+        ),
+      ];
+      expect(
+        khataPhotoGroupsNeedReview(groups: groups, ledgersReady: true),
+        contains('Nothing readable'),
+      );
+    });
+
+    test('two resolved groups pass together', () {
+      final groups = [
+        groupWith(
+          person: 'Jamshad Mamu',
+          lines: [loanLine()],
+          resolvedTo: customer('7', 'Jamshad Mamu'),
+        ),
+        groupWith(
+          person: 'Shoaib',
+          lines: [loanLine(amount: 3800)],
+          resolvedTo: customer('8', 'Shoaib Ries'),
+        ),
+      ];
+      expect(
+        khataPhotoGroupsNeedReview(groups: groups, ledgersReady: true),
         isNull,
       );
     });

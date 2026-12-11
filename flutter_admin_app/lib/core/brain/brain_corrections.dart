@@ -81,6 +81,20 @@ class BrainCorrection {
 /// instead of misreading old corrections.
 const String brainCorrectionsStorageKey = 'brain_corrections_v1';
 
+/// Proven relationship/nickname aliases, seeded in code (v2.7.161,
+/// multi-person khata photo): "mamu" is the user's own word for his
+/// maternal uncle Jamshad Mamu. Seed ONLY what is proven — never
+/// invent an alias for a name with no record ("chachu" has none, so
+/// it is deliberately NOT here: the first time it appears the card
+/// asks him to pick the person, and that pick is recorded as the
+/// alias for next time). Stored aliases override these on key
+/// collision. Merged into [BrainCorrections.aliases], so the Ask bar
+/// and Quick Entry get the seed through the same lookup they already
+/// use — one matcher, never two that can drift apart.
+const Map<String, String> khataSeedAliases = {
+  'mamu': 'Jamshad Mamu',
+};
+
 /// The phrase key for [text]: lowercased, punctuation and amount
 /// words stripped, digits stripped — so "Falak got 5000" and
 /// "Falak got 6000" are the same correction. Pure — unit-tested.
@@ -199,14 +213,18 @@ class BrainCorrections {
   }
 
   /// All stored name aliases: normalised wrong name -> canonical name.
+  /// The seeded aliases ride along (stored ones win on collision),
+  /// so a proven nickname works from the first use, before any
+  /// correction is ever recorded.
   Future<Map<String, String>> aliases() async {
     final data = await _load();
     final raw = data['aliases'] as Map<String, dynamic>?;
-    if (raw == null) return {};
-    return {
-      for (final e in raw.entries)
-        if (e.value is String) e.key: e.value as String,
+    final stored = <String, String>{
+      if (raw != null)
+        for (final e in raw.entries)
+          if (e.value is String) e.key: e.value as String,
     };
+    return {...khataSeedAliases, ...stored};
   }
 
   /// Remember what the shopkeeper confirmed for these words: the

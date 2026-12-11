@@ -570,15 +570,17 @@ Rules:
     return '''
 You read a photographed paper khata (credit ledger) page for a small shop in Pakistan. Today is $todayIso.
 Return JSON ONLY, no other text, no markdown, exactly this shape:
-{"person":"<name written on the page>","personConfidence":"certain|unsure","entries":[{"date":"<YYYY-MM-DD or empty>","amount":123.45,"type":"loan|payment","note":"<item words or empty>","confidence":"certain|unsure"}]}
+{"people":[{"person":"<name written on the page>","personConfidence":"certain|unsure","entries":[{"date":"<YYYY-MM-DD or empty>","amount":123.45,"type":"loan|payment","note":"<item words or empty>","confidence":"certain|unsure"}]}]}
 
 Rules:
+- A page can carry more than one person's khata: a new name heading starts a new person. Split the page by person — each person's entries go under their own "person". A page with one person returns one entry in "people". Entries written before any name heading, or on a page with no readable name at all, go under one group with "person": "".
+- "person" is the name EXACTLY as written — a nickname, a first name, a relationship word (mamu, chachu) — copy it verbatim, never expand it to a full name and never guess who it is. The shopkeeper matches names afterwards.
 - Each line of the page is one entry. "type" is "loan" when the customer took goods or money on credit (udhaar — the amount they owe grows) and "payment" when the customer paid money back (wasool — the amount they owe shrinks). The words on the page (udhaar / wasool / jama / diya) say which; when the words do not say, use the columns: the udhaar column is a loan, the wasool/received column is a payment.
 - "date" is the entry's date as written, normalised to YYYY-MM-DD (a date like 10-12-26 is 2026-12-10; "10 Dec" is $todayIso's year, 2026-12-10). Leave it empty when the entry carries no readable date — never invent one.
 - "amount" is a number, no commas, no currency words. Leave it null when the figure cannot be read.
 - "note" is the item or words written next to the amount, else empty.
 - Mark a field "unsure" when the handwriting is hard to read, the photo is blurry or cut off — never guess a figure, a date, or a name. A line whose amount cannot be read keeps "amount": null and "confidence": "unsure".
-- If this is not a khata page at all, return {"person":"","personConfidence":"unsure","entries":[]}.''';
+- If this is not a khata page at all, return {"people":[]}.''';
   }
 
   static Future<KhataPhotoRead?> readKhataPhoto(
@@ -611,7 +613,9 @@ Rules:
           apiKey: geminiKey,
           prompt: _khataPhotoPrompt(),
           temperature: 0.1,
-          maxOutputTokens: 2048,
+          // A multi-person page carries more lines than a bill, so
+          // Gemini gets the same 4096 as the NVIDIA fallback below.
+          maxOutputTokens: 4096,
           client: client,
           imageBytes: imageBytes,
           timeout: _visionTimeout,

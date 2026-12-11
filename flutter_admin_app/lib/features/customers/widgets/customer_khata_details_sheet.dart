@@ -1,7 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/brain/brain_khata_photo.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
@@ -12,6 +11,7 @@ import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
+import 'package:ssmart_pos_admin/features/customers/widgets/khata_photo_picker.dart';
 import 'package:ssmart_pos_admin/features/customers/widgets/khata_photo_review_sheet.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
@@ -83,84 +83,10 @@ class _CustomerKhataDetailsSheetState
     List<Map<String, dynamic>> entries,
     double displayBalance,
   ) async {
-    // Source picker, mirroring the Ask sheet's bill-photo picker.
-    final source = await showModalBottomSheet<ImageSource>(
-      context: context,
-      backgroundColor: GraphiteTheme.graphiteDeep,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
-      ),
-      builder: (ctx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const SizedBox(height: 12),
-            Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: GraphiteTheme.slateDim.withValues(alpha: 0.4),
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
-            const SizedBox(height: 12),
-            const Text(
-              'Photograph khata page',
-              style: TextStyle(
-                color: GraphiteTheme.ink,
-                fontWeight: FontWeight.bold,
-                fontSize: 16,
-              ),
-            ),
-            const SizedBox(height: 8),
-            ListTile(
-              leading: const Icon(
-                CupertinoIcons.camera_fill,
-                color: AppTheme.successGreen,
-              ),
-              title: const Text(
-                'Take Photo with Camera',
-                style: TextStyle(color: GraphiteTheme.ink),
-              ),
-              onTap: () => Navigator.pop(ctx, ImageSource.camera),
-            ),
-            ListTile(
-              leading: const Icon(
-                CupertinoIcons.photo_fill,
-                color: GraphiteTheme.platinumLight,
-              ),
-              title: const Text(
-                'Choose from Photo Gallery',
-                style: TextStyle(color: GraphiteTheme.ink),
-              ),
-              onTap: () => Navigator.pop(ctx, ImageSource.gallery),
-            ),
-            const SizedBox(height: 8),
-          ],
-        ),
-      ),
-    );
-    if (source == null || !mounted) return;
-    List<int> bytes;
-    try {
-      final file = await ImagePicker().pickImage(
-        source: source,
-        maxWidth: 1200,
-        maxHeight: 1200,
-        imageQuality: 75,
-      );
-      if (file == null || !mounted) return;
-      bytes = await file.readAsBytes();
-    } catch (e) {
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Could not pick the photo — $e'),
-          backgroundColor: GraphiteTheme.errorRed,
-        ),
-      );
-      return;
-    }
+    // Shared picker (the list screen uses the same one): camera or
+    // gallery, then the photo bytes — null when backed out or failed.
+    final bytes = await pickKhataPhotoImage(context);
+    if (bytes == null || !mounted) return;
     _keptPhotoEntries = entries;
     _keptPhotoBalance = displayBalance;
     await _readKhataPhoto(bytes);
@@ -205,9 +131,11 @@ class _CustomerKhataDetailsSheetState
       context: context,
       isScrollControlled: true,
       builder: (_) => KhataPhotoReviewSheet(
-        customer: customer,
-        currentBalance: balance,
-        ledgerEntries: entries,
+        allCustomers:
+            context.read<FirebaseService>().cachedCustomers ?? const [],
+        knownCustomer: customer,
+        knownBalance: balance,
+        knownLedgerEntries: entries,
         read: read!,
         photoBytes: bytes,
         screenContext: context,

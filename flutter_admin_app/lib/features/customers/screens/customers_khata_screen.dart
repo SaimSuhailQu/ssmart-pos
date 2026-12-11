@@ -1,6 +1,8 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_khata_photo.dart';
+import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
@@ -20,6 +22,8 @@ import 'package:ssmart_pos_admin/core/widgets/success_overlay.dart';
 import 'package:ssmart_pos_admin/core/widgets/graphite_empty_state.dart';
 import 'package:ssmart_pos_admin/core/widgets/liquid_scaffold.dart';
 import 'package:ssmart_pos_admin/features/customers/widgets/customer_khata_details_sheet.dart';
+import 'package:ssmart_pos_admin/features/customers/widgets/khata_photo_picker.dart';
+import 'package:ssmart_pos_admin/features/customers/widgets/khata_photo_review_sheet.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
@@ -99,6 +103,10 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
   /// waiting first. Off restores the existing order.
   bool _overdueOnly = false;
 
+  /// The photo bytes of a khata page whose read failed, kept so the
+  /// error SnackBar's Retry re-reads the same photo (never retakes).
+  List<int>? _keptPhotoBytes;
+
   @override
   void initState() {
     super.initState();
@@ -123,6 +131,107 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
       _allKhataStream =
           context.read<FirebaseService>().getAllKhataEntriesStream();
     });
+  }
+
+  /// Photograph a paper khata page from the list (v2.7.161): no
+  /// person is known here, so every group on the page is matched —
+  /// or picked — on the confirm card, each to its own ledger.
+  Future<void> _photographKhataPage() async {
+    final bytes = await pickKhataPhotoImage(context);
+    if (bytes == null || !mounted) return;
+    await _readKhataPhoto(bytes);
+  }
+
+  /// Run the vision read on [bytes] and open the confirm card. A
+  /// failure shows an error SnackBar with a Retry that re-reads the
+  /// kept bytes — the photo is never retaken for a read failure. No
+  /// AI key saved is a plain message, never a silent nothing. The
+  /// reading indicator closes via its own held controller (.151).
+  Future<void> _readKhataPhoto(List<int> bytes) async {
+    final svc = context.read<FirebaseService>();
+    _keptPhotoBytes = bytes;
+    final indicator = ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        duration: Duration(seconds: 30),
+        content: Row(
+          children: [
+            SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: GraphiteTheme.platinum,
+              ),
+            ),
+            SizedBox(width: 10),
+            Text('Reading the khata page…'),
+          ],
+        ),
+      ),
+    );
+    KhataPhotoRead? read;
+    Object? failure;
+    try {
+      read = await AiCommandInterpreter.readKhataPhoto(bytes);
+    } catch (e) {
+      failure = e;
+    }
+    indicator.close();
+    if (!mounted) return;
+    if (read == null && failure == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Add your Gemini or NVIDIA key in Settings → AI Settings to read photos.'),
+          backgroundColor: GraphiteTheme.errorRed,
+        ),
+      );
+      return;
+    }
+    if (failure != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not read the page — $failure'),
+          backgroundColor: GraphiteTheme.errorRed,
+          action: SnackBarAction(
+            label: 'Retry',
+            textColor: GraphiteTheme.platinum,
+            onPressed: () {
+              final kept = _keptPhotoBytes;
+              if (kept != null) _readKhataPhoto(kept);
+            },
+          ),
+        ),
+      );
+      return;
+    }
+    // The customer list for matching: the cached stream value, or
+    // one bounded read when the stream has not emitted yet.
+    var all = svc.cachedCustomers ?? <CustomerModel>[];
+    if (all.isEmpty) {
+      try {
+        all = await svc
+            .getCustomersStream()
+            .first
+            .timeout(const Duration(seconds: 5));
+      } catch (_) {
+        all = <CustomerModel>[];
+      }
+      if (!mounted) return;
+    }
+    // The review sheet pops itself on Confirm (completeSheetSave)
+    // and reports the save on this screen; the streams re-emit the
+    // new entries, so there is nothing to do with the result here.
+    await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => KhataPhotoReviewSheet(
+        allCustomers: all,
+        read: read!,
+        photoBytes: bytes,
+        screenContext: context,
+      ),
+    );
   }
 
   @override
@@ -175,6 +284,11 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
         // scrolls (zero height when test mode is off).
         bottom: const DemoModeBanner(),
         actions: [
+          IconButton(
+            icon: const Icon(CupertinoIcons.camera_fill, color: GraphiteTheme.platinum),
+            tooltip: 'Photograph khata page',
+            onPressed: () => _photographKhataPage(),
+          ),
           IconButton(
             icon: const Icon(CupertinoIcons.bolt_fill, color: GraphiteTheme.platinum),
             tooltip: 'Quick khata (name only)',
