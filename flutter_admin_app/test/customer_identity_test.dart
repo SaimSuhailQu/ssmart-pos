@@ -63,7 +63,7 @@ void main() {
         ledgers: [],
       );
       expect(rows.length, 2);
-      expect(rows.map((r) => r.customer.name).toSet(), {'Waleed', 'Naji'});
+      expect(rows.map((r) => r.name).toSet(), {'Waleed', 'Naji'});
     });
 
     test('two phoneless customers with the same name stay distinct', () {

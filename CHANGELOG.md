@@ -4,11 +4,17 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.172] - 2026-12-11
+
+### Fixed
+
+- **Fix-forward of v2.7.171 (tag Android failed, tag not moved): two of my own new tests were wrong, not the app code — the tag's Android run reported 1,459 passed, 2 failed.** (1) `promote_repair_test.dart` expected the garbage keys in ledger-insertion order, but `buildPromoteRepairPlan` sorts them — the expectation is corrected to the sorted order. (2) `customer_identity_test.dart` read `row.customer.name`, but `mergeRows` returns rows that carry `name` directly — corrected to `row.name`; the same file also failed to load on that error, so its 10 tests never ran on .171. No app-code change in this release; the promote guard, repair sheet, identity rule and Drive surfacing are exactly as in .168/.171. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. Tests: 1,470 passed.
+
 ## [2.7.171] - 2026-12-11
 
 ### Fixed
 
-- **Fix-forward of v2.7.168 (tag Android failed, tag not moved): my repair code added a second `_persistKhataBalance` in `firebase_service.dart` without noticing one already existed (the save paths' best-effort persist) — the tag's Android run failed to compile with "'_persistKhataBalance' is already declared in this scope" and 24 test files failed to load on that same error.** The repair/restore persist is now `_persistKhataBalanceVerified` (server-verified via `runWriteWithVerify`, as the repair requires) with both repair call sites updated; the save paths' `_persistKhataBalance` is untouched. No change to the promote guard, the repair sheet, the identity rule, or the Drive surfacing — the .168 code is otherwise exactly as tagged. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. Tests: 1,470 passed (38 new from .168: 17 promote-guard, 8 repair-plan, 10 identity, 3 Drive error-detail).
+- **Fix-forward of v2.7.168 (tag Android failed, tag not moved): my repair code added a second `_persistKhataBalance` in `firebase_service.dart` without noticing one already existed (the save paths' best-effort persist) — the tag's Android run failed to compile with "'_persistKhataBalance' is already declared in this scope" and 24 test files failed to load on that same error.** The repair/restore persist is now `_persistKhataBalanceVerified` (server-verified via `runWriteWithVerify`, as the repair requires) with both repair call sites updated; the save paths' `_persistKhataBalance` is untouched. No change to the promote guard, the repair sheet, the identity rule, or the Drive surfacing — the .168 code is otherwise exactly as tagged. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. Tests: the tag's Android run reported 1,459 passed, 2 failed — two of the new tests were wrong (see v2.7.172), so the suite first passed whole there at 1,470.
 
 ## [2.7.168] - 2026-12-11
 

@@ -102,7 +102,7 @@ void main() {
         storedBalance: 0,
       );
       expect(plan.garbageChildKeys,
-          ['quick_34061d6a166e5e94', '1788531578929']);
+          ['1788531578929', 'quick_34061d6a166e5e94']);
       expect(plan.junkTombstoneKeys,
           ['1797010244990', 'quick_34061d6a166e5e94']);
       expect(plan.keptEntryKeys, ['khata_1797010300000_1234']);
