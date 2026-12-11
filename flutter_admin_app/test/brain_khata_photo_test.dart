@@ -340,6 +340,37 @@ void main() {
       expect(wasool, isNotNull);
     });
 
+    test('a different day, amount or direction is no duplicate', () {
+      expect(
+        findKhataDuplicate(
+          entries: ledger,
+          amount: 5000,
+          date: DateTime(2026, 12, 11),
+          type: 'LOAN',
+        ),
+        isNull,
+      );
+      expect(
+        findKhataDuplicate(
+          entries: ledger,
+          amount: 6000,
+          date: DateTime(2026, 12, 10),
+          type: 'LOAN',
+        ),
+        isNull,
+      );
+      expect(
+        findKhataDuplicate(
+          entries: ledger,
+          amount: 5000,
+          date: DateTime(2026, 12, 10),
+          type: 'PAYMENT',
+        ),
+        isNull,
+      );
+    });
+  });
+
   group('multi-person parse (v2.7.161)', () {
     Map<String, dynamic> multiPage() {
       return {

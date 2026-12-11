@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.163] - 2026-12-11
+
+### Fixed
+
+- **Fix-forward of v2.7.162 (tag Android failed, tag not moved): my v2.7.161 test edit dropped the second duplicate-guard test ("a different day, amount or direction is no duplicate") and the duplicate-guard group's closing brace, so `brain_khata_photo_test.dart` did not compile — 1,354 tests passed, the whole file failed to load.** The test and the group close are restored; the app code is unchanged from v2.7.161/162. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.162] - 2026-12-11
 
 ### Fixed
