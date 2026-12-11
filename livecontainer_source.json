@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.164",
+      "version": "2.7.165",
       "versionDate": "2026-12-11",
-      "versionDescription": "SSmart POS v2.7.164 — khata retry fix: a retry no longer reports Khata entry saved unless the server confirms the entry; if the server lacks it, the retry re-sends the same entry and verifies. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.164/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.165 — server verification hardened: a save now proves the entry is on the server with a direct server read, so a pending write in the phone's own memory can no longer fake a landing. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.165/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.165 Released!",
+      "identifier": "release-v2.7.165",
+      "caption": "SSmart POS v2.7.165 Update — server verification hardened: a save now proves the entry is on the server with a direct server read, so a pending write in the phone's own memory can no longer fake a landing — the fresh Rs. 330 wasool that showed saved but never landed now fails plainly with a safe retry instead. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-11",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.164 Released!",
       "identifier": "release-v2.7.164",

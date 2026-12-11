@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:math';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:ssmart_pos_admin/core/backup_trigger_bus.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
@@ -8,6 +10,7 @@ import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_write_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_stream_builders.dart';
 import 'package:ssmart_pos_admin/core/utils/read_bounds.dart';
+import 'package:ssmart_pos_admin/core/utils/rtdb_rest_read.dart';
 import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_utils.dart' as vendor_utils;
@@ -32,6 +35,32 @@ import 'package:ssmart_pos_admin/models/item_to_bring.dart';
 /// Handles all interactions with Firebase including real-time streams and data queries
 class FirebaseService {
   final FirebaseDatabase _database;
+
+  /// Server-truth reader for write verification and the stored-balance
+  /// repair (v2.7.165): REST, not SDK `get()` — see [RtdbRestReader].
+  /// Built lazily; the ID token is fetched fresh on every read, and the
+  /// URL is the database this service writes to, so the REST call can
+  /// never address a different database than the SDK writes.
+  RtdbRestReader? _serverTruthReaderCache;
+  RtdbRestReader get _serverTruthReader =>
+      _serverTruthReaderCache ??= RtdbRestReader(
+        getIdToken: () async {
+          final user = FirebaseAuth.instance.currentUser;
+          if (user == null) return null;
+          return user.getIdToken();
+        },
+        databaseUrl: _restDatabaseUrl,
+      );
+
+  /// The database URL the SDK is connected to, from the initialized
+  /// app options; the compiled-in default when the options carry none.
+  String get _restDatabaseUrl {
+    try {
+      final url = Firebase.app().options.databaseURL;
+      if (url != null && url.isNotEmpty) return url;
+    } catch (_) {}
+    return FirebaseDefaultConfig.databaseUrl;
+  }
 
   // Connection status
   ConnectionStatus _currentStatus = ConnectionStatus.connecting;
@@ -553,6 +582,20 @@ class FirebaseService {
   /// ledger, then the post-write recompute's `get()` missed the
   /// just-written entry and persisted balance 0).
   ///
+  /// Audit (v2.7.165): this ledger read is still an SDK `get()`, which
+  /// can reflect a pending local copy — but every save-flow caller runs
+  /// it only AFTER a REST-verified write, so the entry it must contain
+  /// is server-confirmed by then and a read including it is correct;
+  /// the mustContainKey + knownEntryDelta + floor guards cover a stale
+  /// read missing it. The one residual is the tombstone read
+  /// ([_deletedKhataKeys]): a pending local tombstone can exclude an
+  /// entry the server still holds, persisting a low balance — the
+  /// REST-based repair ([repairStoredKhataBalances]) raises it back
+  /// from true server state on the next launch. The read stays SDK
+  /// here deliberately: switching the hot save-path recompute to REST
+  /// would add a second network round-trip to every khata save for no
+  /// additional proof once the write itself is REST-verified.
+  ///
   /// When [mustContainKey] names the entry just written and the first
   /// snapshot does not contain it, the read is retried once; if it is
   /// still missing, the balance is computed from the snapshot PLUS the
@@ -620,13 +663,24 @@ class FirebaseService {
   }
 
   /// Verify one node exists on the server, by reference — the generic
-  /// form of the khata entry verify below (v2.7.152): a write Future
-  /// resolving is NOT proof the server has the write (2026-12-10 MQ
-  /// case), so every write that reports success verifies this way.
-  /// Two bounded reads (~2s each, 1s apart): a read that finds the node
-  /// confirms the landing; a read that cannot complete, or a phone known
-  /// to be offline (whose read could only return the locally-queued
-  /// copy), is unknown — never success. See [writeVerifyOutcome].
+  /// form of the khata entry verify below (v2.7.152, hardened v2.7.165):
+  /// a write Future resolving is NOT proof the server has the write
+  /// (2026-12-10 MQ case), so every write that reports success verifies
+  /// this way. v2.7.165: the read is a REST GET ([RtdbRestReader]), not
+  /// an SDK `get()` — with persistence on, an SDK `get()` can return
+  /// the phone's own pending local write as if the server had it
+  /// (2026-12-11: a fresh Sahib Khan Rs. 330 wasool showed "Khata
+  /// entry saved" while the server had nothing — the verify's SDK
+  /// `get()` read the pending copy back as "landed"). REST never
+  /// touches the SDK cache, so a 200 holding the node proves the server
+  /// has it and a 200 holding null proves it does not. Two bounded
+  /// reads (~3s each, 1s apart): a read that finds the node confirms
+  /// the landing; a read that cannot complete is unknown — never
+  /// success. The `.info/connected` check is only a fast path now, not
+  /// a trust anchor: a stale-true flag cannot fake a REST 200, and a
+  /// stale-false flag only costs a retry. `online: true` in the decision
+  /// is earned by the REST 200 itself — a live server round-trip.
+  /// See [writeVerifyOutcome].
   Future<WriteVerifyOutcome> _verifyNodeOnServer(
     DatabaseReference ref,
   ) async {
@@ -638,15 +692,12 @@ class FirebaseService {
           return WriteVerifyOutcome.unknown;
         }
       }
-      try {
-        final snap = await ref.get().timeout(const Duration(seconds: 2));
-        return writeVerifyOutcome(
-          online: true,
-          present: snap.exists && snap.value != null,
-        );
-      } catch (_) {
-        // Stalled read: one retry, then unknown.
-      }
+      final read = await _serverTruthReader.readJson(ref.path);
+      if (!read.ok) continue; // Stalled/unreadable: one retry, then unknown.
+      return writeVerifyOutcome(
+        online: true,
+        present: read.value != null,
+      );
     }
     return WriteVerifyOutcome.unknown;
   }
@@ -654,7 +705,9 @@ class FirebaseService {
   /// Verify a DELETE landed: the node must be GONE on a fresh server
   /// read. Mirror of [_verifyNodeOnServer] with the sense inverted —
   /// a read that still finds the node is notLanded, a read that cannot
-  /// complete (or an offline phone) is unknown, never success.
+  /// complete is unknown, never success. v2.7.165: REST, for the same
+  /// reason — an SDK `get()` can return the pending local delete as
+  /// "gone" while the server still holds the node.
   Future<WriteVerifyOutcome> _verifyNodeGoneOnServer(
     DatabaseReference ref,
   ) async {
@@ -666,15 +719,12 @@ class FirebaseService {
           return WriteVerifyOutcome.unknown;
         }
       }
-      try {
-        final snap = await ref.get().timeout(const Duration(seconds: 2));
-        if (!snap.exists || snap.value == null) {
-          return WriteVerifyOutcome.landed;
-        }
-        return WriteVerifyOutcome.notLanded;
-      } catch (_) {
-        // Stalled read: one retry, then unknown.
-      }
+      final read = await _serverTruthReader.readJson(ref.path);
+      if (!read.ok) continue; // Stalled/unreadable: one retry, then unknown.
+      // REST 200 holding null: the server has nothing at the node.
+      return read.value == null
+          ? WriteVerifyOutcome.landed
+          : WriteVerifyOutcome.notLanded;
     }
     return WriteVerifyOutcome.unknown;
   }
@@ -683,7 +733,9 @@ class FirebaseService {
   /// what was written, decided by [matches] (a pure row-match check —
   /// see write_verify.dart). Existence alone would prove nothing here:
   /// the pre-edit row would satisfy it too. A read that cannot complete
-  /// (or an offline phone) is unknown, never success.
+  /// is unknown, never success. v2.7.165: REST, for the same reason —
+  /// an SDK `get()` can return the pending local edit as a "match"
+  /// while the server still holds the old row.
   Future<WriteVerifyOutcome> _verifyNodeMatches(
     DatabaseReference ref,
     bool Function(dynamic value) matches,
@@ -696,17 +748,14 @@ class FirebaseService {
           return WriteVerifyOutcome.unknown;
         }
       }
-      try {
-        final snap = await ref.get().timeout(const Duration(seconds: 2));
-        if (!snap.exists || snap.value == null) {
-          return WriteVerifyOutcome.notLanded;
-        }
-        return matches(snap.value)
-            ? WriteVerifyOutcome.landed
-            : WriteVerifyOutcome.notLanded;
-      } catch (_) {
-        // Stalled read: one retry, then unknown.
+      final read = await _serverTruthReader.readJson(ref.path);
+      if (!read.ok) continue; // Stalled/unreadable: one retry, then unknown.
+      if (read.value == null) {
+        return WriteVerifyOutcome.notLanded;
       }
+      return matches(read.value)
+          ? WriteVerifyOutcome.landed
+          : WriteVerifyOutcome.notLanded;
     }
     return WriteVerifyOutcome.unknown;
   }
@@ -716,7 +765,9 @@ class FirebaseService {
   /// and the app reported success, but the entry never reached the
   /// server — on reopen MQ was back at 6,903 with no wasool row. A
   /// write future resolving is NOT proof the server has the entry, so
-  /// no khata save reports success until this says landed. Delegates to
+  /// no khata save reports success until this says landed. v2.7.165:
+  /// the read underneath is REST, so a pending local copy can no longer
+  /// fake a landing (2026-12-11 fresh-entry case). Delegates to
   /// [_verifyNodeOnServer]; see [khataVerifyOutcome] for the pure
   /// decision.
   Future<KhataVerifyOutcome> _verifyKhataEntryOnServer(
@@ -812,26 +863,33 @@ class FirebaseService {
   Future<int> repairStoredKhataBalances() async {
     int repaired = 0;
     try {
-      final customersSnap = await _database
-          .ref(FirebasePaths.customers)
-          .get()
-          .timeout(const Duration(seconds: 15));
-      final khataSnap = await _database
-          .ref(FirebasePaths.khata)
-          .get()
-          .timeout(const Duration(seconds: 15));
-      final deletedSnap = await _database
-          .ref(FirebasePaths.deletedKhataEntries)
-          .get()
-          .timeout(const Duration(seconds: 10));
-      if (!customersSnap.exists || customersSnap.value is! Map) return 0;
-      final customers = customersSnap.value as Map;
-      final khata = khataSnap.value is Map
-          ? khataSnap.value as Map
-          : <dynamic, dynamic>{};
-      final deleted = deletedSnap.value is Map
-          ? deletedSnap.value as Map
-          : <dynamic, dynamic>{};
+      // v2.7.165: these bulk reads are REST ([RtdbRestReader]), not SDK
+      // `get()` — an SDK read can reflect a pending local write, so a
+      // repair computed from it can "confirm" a balance that includes
+      // an entry the server never got. Proven 2026-12-11: a fresh
+      // Sahib Khan Rs. 330 wasool never landed, yet the post-save
+      // recompute (SDK read) persisted a 0 stored balance against a
+      // 330 ledger. With REST reads the repair sees true server state,
+      // so it raises that 0 back to 330 on the next launch.
+      final customersRead = await _serverTruthReader.readJson(
+        FirebasePaths.customers,
+        timeout: const Duration(seconds: 10),
+      );
+      final khataRead = await _serverTruthReader.readJson(
+        FirebasePaths.khata,
+        timeout: const Duration(seconds: 10),
+      );
+      final deletedRead = await _serverTruthReader.readJson(
+        FirebasePaths.deletedKhataEntries,
+        timeout: const Duration(seconds: 10),
+      );
+      if (!customersRead.ok || customersRead.value == null) return 0;
+      if (!khataRead.ok || !deletedRead.ok) return 0;
+      final customers = restBodyAsMap(customersRead.value);
+      if (customers == null) return 0;
+      final khata = restBodyAsMap(khataRead.value) ?? <String, dynamic>{};
+      final deleted =
+          restBodyAsMap(deletedRead.value) ?? <String, dynamic>{};
       for (final entry in customers.entries) {
         final key = entry.key.toString();
         final row = entry.value;
@@ -888,16 +946,23 @@ class FirebaseService {
   /// targeted reads (not the bulk snapshot): the lowering guard for
   /// [repairStoredKhataBalances]. A missing ledger is a 0 balance;
   /// null when either read fails, so a failed guard never authorises
-  /// a lowering.
+  /// a lowering. v2.7.165: the ledger read is REST ([RtdbRestReader]),
+  /// so a pending local entry cannot inflate the fresh figure — the
+  /// bulk read is REST too, and the two must agree on server truth.
+  /// The tombstone read stays an SDK `get()` ([_deletedKhataKeys]): a
+  /// pending local tombstone can only make this figure LOWER, which
+  /// blocks a lowering (fail-closed) and can never authorise a wrong
+  /// one.
   Future<double?> _freshKhataBalance(String customerId) async {
     try {
-      final snap = await _database
-          .ref(FirebasePaths.khataByCustomer(customerId))
-          .get()
-          .timeout(const Duration(seconds: 10));
-      if (!snap.exists || snap.value == null) return 0.0;
+      final read = await _serverTruthReader.readJson(
+        FirebasePaths.khataByCustomer(customerId),
+        timeout: const Duration(seconds: 10),
+      );
+      if (!read.ok) return null;
+      if (read.value == null) return 0.0;
       final deletedKeys = await _deletedKhataKeys(customerId);
-      return khataBalanceFromEntries(snap.value, deletedKeys: deletedKeys);
+      return khataBalanceFromEntries(read.value, deletedKeys: deletedKeys);
     } catch (_) {
       return null;
     }
