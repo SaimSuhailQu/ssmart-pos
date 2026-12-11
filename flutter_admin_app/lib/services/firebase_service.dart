@@ -1812,7 +1812,7 @@ class FirebaseService {
       }
       if ((plan.storedBalance - plan.keptBalance).abs() >= 0.01) {
         try {
-          await _persistKhataBalance(victim.newKey, plan.keptBalance);
+          await _persistKhataBalanceVerified(victim.newKey, plan.keptBalance);
         } catch (e) {
           outcomes.add(PromoteRepairOutcome(
             victim: victim,
@@ -1841,8 +1841,11 @@ class FirebaseService {
 
   /// Persist one customer's stored balance, server-verified. Used by
   /// the repair/restore paths only — the ordinary save paths keep their
-  /// own recompute.
-  Future<void> _persistKhataBalance(String customerKey, double balance) async {
+  /// own recompute. Named distinctly from [_persistKhataBalance]
+  /// (best-effort, used by the save paths): the repair must not report
+  /// a balance as repaired until the server proves it holds it.
+  Future<void> _persistKhataBalanceVerified(
+      String customerKey, double balance) async {
     final ref =
         _database.ref('${FirebasePaths.customers}/$customerKey/balance');
     await runWriteWithVerify(
@@ -1942,7 +1945,7 @@ class FirebaseService {
               'balance', 'balance read failed');
         }
         final balance = khataBalanceFromEntries(read.value);
-        await _persistKhataBalance(customerKey, balance);
+        await _persistKhataBalanceVerified(customerKey, balance);
       } catch (e) {
         outcomes.add(RestoreKhataEntryOutcome(
           entryKey: '(balance)',
