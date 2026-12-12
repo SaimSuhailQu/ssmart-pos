@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.188] - 2026-12-12
+
+### Fixed
+
+- **Fix-forward of v2.7.187 (tag Android failed, 1,603 passed / 4 failed, tag not moved): four of my own new-test bugs in the .187 access-requests code, not app behaviour.** (1) The two `watchStatus` live-transition tests approved/denied in the same microtask as subscribing, so the approval landed before the stream's initial check ran and the stream (correctly) never emitted `pending` — the tests now wait for the initial pending emission before the owner acts. (2) The two requester screens repeated their AppBar title as a body heading ("Waiting for approval" / "Not approved" twice on screen), so `find.text` found two widgets — the duplicated body headings are removed; the AppBar title is the heading. No behaviour change from .187 otherwise: the access-approval queue is exactly as built there. Tests: 1,607 (18 new in `test/access_requests_test.dart`).
+
 ## [2.7.187] - 2026-12-12
 
 ### Added

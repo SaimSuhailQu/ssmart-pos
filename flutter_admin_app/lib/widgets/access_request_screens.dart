@@ -113,12 +113,6 @@ class _WaitingForApprovalScreenState extends State<WaitingForApprovalScreen> {
             children: [
               const Icon(Icons.hourglass_top_outlined, size: 48),
               const SizedBox(height: 16),
-              const Text(
-                'Waiting for approval',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 12),
               Text(
                 '${widget.email} asked the owner for access to this shop. '
                 'You will be let in as soon as the owner approves it.',
@@ -227,12 +221,6 @@ class NotApprovedScreen extends StatelessWidget {
             children: [
               const Icon(Icons.block_outlined, size: 48),
               const SizedBox(height: 16),
-              const Text(
-                'Not approved',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 12),
               Text(
                 'The owner did not approve $email for this shop. Ask '
                 'the owner to add it in Settings > Allowed accounts, '

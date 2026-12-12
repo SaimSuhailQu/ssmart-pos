@@ -413,16 +413,32 @@ void main() {
         currentUserEmail: OwnerConfig.ownerEmail,
       );
       await service.requestAccess('friend@gmail.com');
-      final statuses = service.watchStatus('friend@gmail.com');
-      final future = expectLater(
-        statuses,
-        emitsInOrder([
-          AccessRequestStatus.pending,
-          AccessRequestStatus.allowed,
-        ]),
-      );
+      // Collect events and wait for the initial pending emission
+      // BEFORE the owner acts: approving in the same microtask as
+      // subscribing would let the approval land first, and the stream
+      // would (correctly) never emit pending.
+      final events = <AccessRequestStatus>[];
+      final pendingSeen = Completer<void>();
+      final allowedSeen = Completer<void>();
+      final sub = service.watchStatus('friend@gmail.com').listen((status) {
+        events.add(status);
+        if (status == AccessRequestStatus.pending &&
+            !pendingSeen.isCompleted) {
+          pendingSeen.complete();
+        }
+        if (status == AccessRequestStatus.allowed &&
+            !allowedSeen.isCompleted) {
+          allowedSeen.complete();
+        }
+      });
+      await pendingSeen.future;
       await service.approve('friend@gmail.com');
-      await future;
+      await allowedSeen.future.timeout(const Duration(seconds: 5));
+      expect(events, [
+        AccessRequestStatus.pending,
+        AccessRequestStatus.allowed,
+      ]);
+      await sub.cancel();
     });
 
     test('watchStatus flips pending -> denied when the owner denies',
@@ -435,16 +451,28 @@ void main() {
         currentUserEmail: OwnerConfig.ownerEmail,
       );
       await service.requestAccess('friend@gmail.com');
-      final statuses = service.watchStatus('friend@gmail.com');
-      final future = expectLater(
-        statuses,
-        emitsInOrder([
-          AccessRequestStatus.pending,
-          AccessRequestStatus.denied,
-        ]),
-      );
+      final events = <AccessRequestStatus>[];
+      final pendingSeen = Completer<void>();
+      final deniedSeen = Completer<void>();
+      final sub = service.watchStatus('friend@gmail.com').listen((status) {
+        events.add(status);
+        if (status == AccessRequestStatus.pending &&
+            !pendingSeen.isCompleted) {
+          pendingSeen.complete();
+        }
+        if (status == AccessRequestStatus.denied &&
+            !deniedSeen.isCompleted) {
+          deniedSeen.complete();
+        }
+      });
+      await pendingSeen.future;
       await service.deny('friend@gmail.com');
-      await future;
+      await deniedSeen.future.timeout(const Duration(seconds: 5));
+      expect(events, [
+        AccessRequestStatus.pending,
+        AccessRequestStatus.denied,
+      ]);
+      await sub.cancel();
     });
 
     test('owner is allowed; null or blank email is denied', () async {
