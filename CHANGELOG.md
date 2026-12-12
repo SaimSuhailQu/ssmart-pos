@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.191] - 2026-12-12
+
+### Fixed
+
+- **Fix-forward of v2.7.190 (tag Android failed, 1,607 passed / 1 failed, tag not moved): one of my own test errors remained.** The single failure was the new test file not loading: `const day = DateTime(2026, 12, 12)` does not compile in this toolchain — the same DateTime-in-a-const-context error that sank .189's `const DayUdhaarBreakdown` (both failures point at a `DateTime` inside a const expression). It is now `final`. No behaviour change from .190 otherwise: the link-a-khata-bill repair and the cleanup hardening are exactly as built in .189. Tests: 1,622 (15 new in `test/link_sale_to_customer_test.dart`). Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.190] - 2026-12-12
 
 ### Fixed

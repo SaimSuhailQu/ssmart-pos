@@ -214,7 +214,7 @@ void main() {
 
     test('a full-amount link replaces the unmatched leg, total unchanged',
         () {
-      const day = DateTime(2026, 12, 12);
+      final day = DateTime(2026, 12, 12);
       final before = dayUdhaarBreakdown(
         day: day,
         sales: [
