@@ -50,6 +50,21 @@ class RtdbRestReader {
   /// JSON, null when the server holds nothing at the path. A node
   /// holding a scalar (`false`, `0`, `""`) decodes to that scalar, not
   /// null — presence is `value != null`, never truthiness.
+  ///
+  /// One retry (v2.7.199, API audit): a verify read is read-only and
+  /// idempotent, so a single retry on a RETRYABLE failure costs
+  /// nothing and saves the user a false "could not verify" when the
+  /// network blips mid-save. Retryable is a 429/5xx answer or a
+  /// thrown network/timeout error; a 400/401/403/404 answer is final
+  /// (retrying a refused read cannot make it succeed) and is never
+  /// retried. The token fetch is NOT retried — a token failure is an
+  /// auth problem, and the read fails closed either way.
+  static const _maxAttempts = 2;
+  static const _retryDelay = Duration(milliseconds: 500);
+
+  static bool _isRetryableStatus(int status) =>
+      status == 429 || (status >= 500 && status < 600);
+
   Future<({bool ok, dynamic value})> readJson(
     String path, {
     Duration timeout = const Duration(seconds: 3),
@@ -69,11 +84,30 @@ class RtdbRestReader {
         pathSegments: segments,
         queryParameters: {'auth': token},
       );
-      final response = await _client.get(uri).timeout(timeout);
-      if (response.statusCode != 200) return (ok: false, value: null);
-      final body = response.body.trim();
-      if (body.isEmpty || body == 'null') return (ok: true, value: null);
-      return (ok: true, value: jsonDecode(body));
+      for (var attempt = 1;; attempt++) {
+        try {
+          final response = await _client.get(uri).timeout(timeout);
+          if (response.statusCode == 200) {
+            final body = response.body.trim();
+            if (body.isEmpty || body == 'null') {
+              return (ok: true, value: null);
+            }
+            return (ok: true, value: jsonDecode(body));
+          }
+          if (_isRetryableStatus(response.statusCode) &&
+              attempt < _maxAttempts) {
+            await Future.delayed(_retryDelay);
+            continue;
+          }
+          return (ok: false, value: null);
+        } catch (_) {
+          if (attempt < _maxAttempts) {
+            await Future.delayed(_retryDelay);
+            continue;
+          }
+          return (ok: false, value: null);
+        }
+      }
     } catch (_) {
       return (ok: false, value: null);
     }

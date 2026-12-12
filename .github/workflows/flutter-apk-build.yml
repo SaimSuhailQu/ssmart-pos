@@ -32,6 +32,21 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Guard — SideStore feed must match the release tag (v2.7.199).
+      # The iOS workflow has this guard; the Android workflow did not,
+      # so a bad tag (feed not bumped — exactly the v2.7.197 miss)
+      # would build and publish the APK while iOS refused the tag.
+      # Fail fast here too, before any build work.
+      - name: Guard release version consistency
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          FEED_VERSION=$(python3 -c "import json; print(json.load(open('livecontainer_source.json'))['apps'][0]['version'])")
+          if [ "$TAG_VERSION" != "$FEED_VERSION" ]; then
+            echo "Feed version is $FEED_VERSION but the tag is $TAG_VERSION — bump livecontainer_source.json before tagging."
+            exit 1
+          fi
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:

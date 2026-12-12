@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -260,6 +261,15 @@ class DriveBackupService {
       'https://www.googleapis.com/auth/drive.appdata';
 
   static const int _keepNewest = 30;
+
+  /// Bound for every Drive HTTP call (v2.7.199, API audit): none of
+  /// the Drive calls had a timeout, so a stalled network could hold
+  /// a backup, a list, a download or a prune forever with no error
+  /// at all. 30s covers a snapshot upload on a slow connection;
+  /// the prune uses a shorter bound (it is best-effort and runs
+  /// after a successful upload).
+  static const Duration _driveTimeout = Duration(seconds: 30);
+  static const Duration _pruneTimeout = Duration(seconds: 15);
 
   /// Manual backup (the "Back up now" button). Prompts for Google
   /// sign-in + Drive permission as needed. Throws [DriveBackupException]
@@ -564,6 +574,7 @@ class DriveBackupService {
     required Future<http.Response> Function(Uri uri,
             {Map<String, String>? headers})
         get,
+    Duration timeout = _driveTimeout,
   }) async {
     String? silent;
     try {
@@ -580,14 +591,15 @@ class DriveBackupService {
       token = await promptToken();
       prompted = true;
     }
-    var response =
-        await get(uri, headers: {'Authorization': 'Bearer $token'});
+    var response = await get(uri, headers: {'Authorization': 'Bearer $token'})
+        .timeout(timeout);
     if (!isDriveScopeError(response.statusCode, response.body)) {
       return response;
     }
     if (prompted) return response;
     token = await promptToken();
-    return get(uri, headers: {'Authorization': 'Bearer $token'});
+    return get(uri, headers: {'Authorization': 'Bearer $token'})
+        .timeout(timeout);
   }
 
   /// Plain-words error when Drive still refuses the backup folder
@@ -915,16 +927,31 @@ class DriveBackupService {
       ..write(json)
       ..write('\r\n--$boundary--\r\n');
 
-    final response = await http.post(
-      Uri.parse(
-        'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
-      ),
-      headers: {
-        'Authorization': 'Bearer $token',
-        'Content-Type': 'multipart/related; boundary=$boundary',
-      },
-      body: body.toString(),
-    );
+    // v2.7.199: the upload had no timeout — a stalled POST held the
+    // backup run forever. A timeout is a plain-words failure, never
+    // a raw exception: the manual path shows it as-is and the
+    // automatic path records it and retries on the next run.
+    final http.Response response;
+    try {
+      response = await http
+          .post(
+            Uri.parse(
+              'https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart',
+            ),
+            headers: {
+              'Authorization': 'Bearer $token',
+              'Content-Type': 'multipart/related; boundary=$boundary',
+            },
+            body: body.toString(),
+          )
+          .timeout(_driveTimeout);
+    } on TimeoutException {
+      throw const DriveBackupException(
+        'Google Drive took too long to answer the upload. Check the '
+        'connection and try again.',
+        code: 'drive-upload-timeout',
+      );
+    }
     if (response.statusCode == 200) return;
     if (response.statusCode == 403 &&
         response.body.contains('accessNotConfigured')) {
@@ -951,18 +978,20 @@ class DriveBackupService {
         "'appDataFolder' in parents and "
         "name contains 'ssmart-pos-backup-' and trashed = false",
       );
-      final listResponse = await http.get(
-        Uri.parse(
-          'https://www.googleapis.com/drive/v3/files?q=$query'
-          '&orderBy=createdTime desc'
-          '&fields=files(id,name,createdTime)&pageSize=35'
-          // Same spaces requirement as the list above: without it the
-          // request defaults to the drive space and a
-          // drive.appdata-only token gets a scope 403.
-          '&spaces=appDataFolder',
-        ),
-        headers: {'Authorization': 'Bearer $token'},
-      );
+      final listResponse = await http
+          .get(
+            Uri.parse(
+              'https://www.googleapis.com/drive/v3/files?q=$query'
+              '&orderBy=createdTime desc'
+              '&fields=files(id,name,createdTime)&pageSize=35'
+              // Same spaces requirement as the list above: without it the
+              // request defaults to the drive space and a
+              // drive.appdata-only token gets a scope 403.
+              '&spaces=appDataFolder',
+            ),
+            headers: {'Authorization': 'Bearer $token'},
+          )
+          .timeout(_pruneTimeout);
       if (listResponse.statusCode != 200) return;
       final decoded = jsonDecode(listResponse.body) as Map<String, dynamic>;
       final files = (decoded['files'] as List? ?? [])
@@ -978,10 +1007,13 @@ class DriveBackupService {
           .toList();
       for (final file in selectDriveFilesToDelete(files, keepNewest: _keepNewest)) {
         try {
-          await http.delete(
-            Uri.parse('https://www.googleapis.com/drive/v3/files/${file.id}'),
-            headers: {'Authorization': 'Bearer $token'},
-          );
+          await http
+              .delete(
+                Uri.parse(
+                    'https://www.googleapis.com/drive/v3/files/${file.id}'),
+                headers: {'Authorization': 'Bearer $token'},
+              )
+              .timeout(_pruneTimeout);
         } catch (_) {
           // One failed delete must not stop the rest.
         }

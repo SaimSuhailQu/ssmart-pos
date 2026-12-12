@@ -189,11 +189,18 @@ class AiCommandInterpreter {
       });
     }
     try {
+      // v2.7.199: the key used to ride in the URL query string
+      // (`?key=…`), where it can land in logs, proxies and crash
+      // reports. Google accepts the same key as the `x-goog-api-key`
+      // header, so it travels there now and never in the URL.
       res = await _post(
         client,
         Uri.parse(
-            'https://generativelanguage.googleapis.com/v1beta/models/$geminiModel:generateContent?key=$apiKey'),
-        headers: {'Content-Type': 'application/json'},
+            'https://generativelanguage.googleapis.com/v1beta/models/$geminiModel:generateContent'),
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         body: jsonEncode({
           'contents': [
             {

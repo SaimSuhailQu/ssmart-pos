@@ -175,6 +175,56 @@ void main() {
       expect(read.ok, isTrue);
       expect(read.value, 0);
     });
+
+    test('500 then 200: one retry, read succeeds', () async {
+      // A transient 5xx mid-save must not report "could not verify"
+      // when the server answers on the retry (v2.7.199 API audit).
+      var calls = 0;
+      final reader = readerWith(MockClient((request) async {
+        calls++;
+        if (calls == 1) return http.Response('error', 500);
+        return http.Response('{"amount":330}', 200);
+      }));
+      final read = await reader.readJson(entryPath);
+      expect(read.ok, isTrue);
+      expect(read.value['amount'], 330);
+      expect(calls, 2);
+    });
+
+    test('500 twice: retried once, still unreadable', () async {
+      var calls = 0;
+      final reader = readerWith(MockClient((request) async {
+        calls++;
+        return http.Response('error', 500);
+      }));
+      final read = await reader.readJson(entryPath);
+      expect(read.ok, isFalse);
+      expect(calls, 2);
+    });
+
+    test('403 is final: never retried', () async {
+      var calls = 0;
+      final reader = readerWith(MockClient((request) async {
+        calls++;
+        return http.Response('Permission denied', 403);
+      }));
+      final read = await reader.readJson(entryPath);
+      expect(read.ok, isFalse);
+      expect(calls, 1);
+    });
+
+    test('network failure then 200: one retry, read succeeds', () async {
+      var calls = 0;
+      final reader = readerWith(MockClient((request) async {
+        calls++;
+        if (calls == 1) throw const SocketException('no route to host');
+        return http.Response('{"amount":330}', 200);
+      }));
+      final read = await reader.readJson(entryPath);
+      expect(read.ok, isTrue);
+      expect(read.value['amount'], 330);
+      expect(calls, 2);
+    });
   });
 
   group('REST verify decision', () {

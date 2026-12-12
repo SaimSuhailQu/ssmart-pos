@@ -33,6 +33,7 @@ import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/header_title_geometry.dart';
 import 'package:ssmart_pos_admin/core/utils/identity_memo.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/perf_timings.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/header_status_cluster.dart';
 import 'package:ssmart_pos_admin/core/widgets/demo_mode_banner.dart';
@@ -784,14 +785,24 @@ class _DashboardScreenState extends State<DashboardScreen>
         final chainOnlineAmountsByDay =
             onlineClosingAmountsByDay(inputs.closings);
         final chainRecordsByDay = latestClosingsByDay(inputs.closings);
-        DailyCashSummary summaryForDay(DateTime d) => summarizeDailyCash(
-              d,
-              chainCashEvents,
-              countedClosingsByDay: chainCountedByDay,
-              onlineEvents: chainOnlineEvents,
-              onlineClosingAmountsByDay: chainOnlineAmountsByDay,
-              closingRecordsByDay: chainRecordsByDay,
-              movements: inputs.movements,
+        // v2.7.199: the dashboard recompute runs on every data change
+        // and had no numbers attached at all — the v2.7.197 review
+        // deferred it for exactly that reason ("no measured baseline").
+        // Time it, do not change it: the numbers land in the
+        // perf-timings recorder, and any optimisation waits for a
+        // real phone to report them.
+        DailyCashSummary summaryForDay(DateTime d) =>
+            PerfTimings.timeSync(
+              'dashboard.recompute',
+              () => summarizeDailyCash(
+                d,
+                chainCashEvents,
+                countedClosingsByDay: chainCountedByDay,
+                onlineEvents: chainOnlineEvents,
+                onlineClosingAmountsByDay: chainOnlineAmountsByDay,
+                closingRecordsByDay: chainRecordsByDay,
+                movements: inputs.movements,
+              ),
             );
         final todayOpening = summaryForDay(today);
         final yesterdayOpening = summaryForDay(yesterday);

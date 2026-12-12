@@ -15,6 +15,8 @@ import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_stream_builders.dart';
 import 'package:ssmart_pos_admin/core/utils/read_bounds.dart';
 import 'package:ssmart_pos_admin/core/utils/rtdb_rest_read.dart';
+import 'package:ssmart_pos_admin/core/utils/perf_timings.dart';
+import 'package:ssmart_pos_admin/core/utils/stock_decrements.dart';
 import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_utils.dart' as vendor_utils;
@@ -3842,50 +3844,13 @@ class FirebaseService {
     // of a pending sale, or the outbox flush) is done.
     _removePendingByKey(pendingKey);
 
-    // 2. Decrement inventory for catalog items — atomic transactions prevent
-    // lost updates when desktop POS and mobile sell the same item concurrently.
-    // Phase 3 contract: this transaction is the PHONE side of stock sync.
-    // The desktop side must never overwrite this result with an absolute
-    // stock push (see src/core/stockSync.ts — the old pushDelta path did,
-    // and lost the sale this transaction just recorded). The desktop
-    // reconciles its local movements as server-side increments against
-    // its last synced baseline, so the two sides compose. Do not replace
-    // this transaction with an absolute set or a get-then-update: the
-    // transaction retry on concurrent writes is what makes the
-    // decrement atomic. A manual stock recount (catalog edit) is the
-    // only absolute stock write, and it is deliberate.
-    // v2.7.158: the loop shares ONE deadline ([stockLoopBudget]): each
-    // item's transaction already had its own 10s timeout, but a 20-line
-    // cart could stall the checkout for 200s. An item whose slice is
-    // exhausted is skipped and named in the warning instead of holding
-    // the sale — the same best-effort outcome as a failed transaction
-    // today (caught, printed, sale still completes).
+    // 2. Decrement inventory for catalog items — one transaction per
+    // DISTINCT product, concurrently, under the one shared deadline
+    // ([_decrementStockForSale]). Was one sequential transaction per
+    // LINE item: a 20-line cart paid 20 serial round trips before the
+    // sale finished. See the method for the safety argument.
     final stockDeadline = DateTime.now().add(stockLoopBudget);
-    final skippedStock = <int>[];
-    for (final item in items) {
-      try {
-        final pid = item.productId;
-        if (pid <= 0) continue; // skip custom / daily-closing items
-        final slice = stockTxSlice(stockDeadline.difference(DateTime.now()));
-        if (slice <= Duration.zero) {
-          skippedStock.add(pid);
-          continue;
-        }
-        final prodRef = _database.ref('${FirebasePaths.products}/$pid/stock');
-        await prodRef
-            .runTransaction((current) {
-              final currentStock = current is int
-                  ? current
-                  : (int.tryParse(current?.toString() ?? '0') ?? 0);
-              final newStock =
-                  (currentStock - item.quantity).clamp(0, 999999);
-              return Transaction.success(newStock);
-            })
-            .timeout(slice);
-      } catch (e) {
-        print('Inventory update warning for product ${item.productId}: $e');
-      }
-    }
+    final skippedStock = await _decrementStockForSale(items, stockDeadline);
     if (skippedStock.isNotEmpty) {
       print(
         'Inventory update skipped (stock-loop deadline '
@@ -3934,6 +3899,70 @@ class FirebaseService {
       khataPending: khataPending,
       khataPendingItem: khataPendingItem,
     );
+  }
+
+  /// Decrement stock for one sale: one RTDB transaction per DISTINCT
+  /// product, run concurrently under the one shared [stockLoopBudget]
+  /// deadline (v2.7.199). Returns the product ids whose decrement was
+  /// skipped (deadline exhausted) so the caller can name them.
+  ///
+  /// Was: one sequential transaction per LINE item — a 20-line cart
+  /// paid 20 serial round trips (~1–3s each) before the sale
+  /// finished, and the same product on two lines paid twice. Lines
+  /// are now grouped first ([groupStockDecrements] — same result,
+  /// fewer transactions) and the per-product transactions run
+  /// together, so the loop costs ~one transaction instead of the sum.
+  ///
+  /// Safety (the v2.7.197 review called parallelisation "unsafe"
+  /// without proof — here is the proof): an RTDB transaction is
+  /// atomic per location and auto-retries on conflict, so concurrent
+  /// transactions on DIFFERENT product nodes cannot interfere; and
+  /// same-node concurrency is gone by construction, because grouping
+  /// leaves exactly one transaction per product. The handler is a
+  /// pure function of the current stock (current − qty, clamped at
+  /// 0), so a retry re-reads the latest value and still applies
+  /// exactly once. The Phase 3 contract is unchanged: this is still
+  /// the PHONE side of stock sync (a transaction, never an absolute
+  /// set or get-then-update), the desktop still reconciles as
+  /// server-side increments, and a manual recount is still the only
+  /// absolute stock write. Each transaction stays best-effort: a
+  /// failure or timeout skips that product and names it, never the
+  /// sale. The loop's wall time is recorded
+  /// (`checkout.stockLoop`) for the perf-timings recorder.
+  Future<List<int>> _decrementStockForSale(
+    List<SaleItem> items,
+    DateTime stockDeadline,
+  ) async {
+    final decrements = groupStockDecrements(items);
+    if (decrements.isEmpty) return const [];
+    final stopwatch = Stopwatch()..start();
+    final skipped = <int>[];
+    await Future.wait(decrements.entries.map((entry) async {
+      final pid = entry.key;
+      final qty = entry.value;
+      try {
+        final slice = stockTxSlice(stockDeadline.difference(DateTime.now()));
+        if (slice <= Duration.zero) {
+          skipped.add(pid);
+          return;
+        }
+        final prodRef = _database.ref('${FirebasePaths.products}/$pid/stock');
+        await prodRef
+            .runTransaction((current) {
+              final currentStock = current is int
+                  ? current
+                  : (int.tryParse(current?.toString() ?? '0') ?? 0);
+              final newStock = (currentStock - qty).clamp(0, 999999);
+              return Transaction.success(newStock);
+            })
+            .timeout(slice);
+      } catch (e) {
+        print('Inventory update warning for product $pid: $e');
+      }
+    }));
+    stopwatch.stop();
+    PerfTimings.record('checkout.stockLoop', stopwatch.elapsed);
+    return skipped;
   }
 
   /// Delete a transaction/sale from Firebase Realtime Database

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -301,6 +302,25 @@ void main() {
               throw StateError('offline'),
         ),
         throwsA(isA<StateError>()),
+      );
+      expect(promptCalls, 0);
+    });
+
+    test('a hung GET times out instead of hanging forever (v2.7.199)', () async {
+      // Before the fix no Drive call had a timeout at all — a stalled
+      // network held the backup/list/download with no error. The
+      // timeout surfaces as a TimeoutException for the caller to
+      // report as unreachable in plain words.
+      await expectLater(
+        DriveBackupService.driveGetWithScopeRetry(
+          uri: Uri.parse('https://example.test/files'),
+          silentToken: () async => 'silent-token',
+          promptToken: promptToken,
+          get: (Uri uri, {Map<String, String>? headers}) =>
+              Completer<http.Response>().future,
+          timeout: const Duration(milliseconds: 50),
+        ),
+        throwsA(isA<TimeoutException>()),
       );
       expect(promptCalls, 0);
     });

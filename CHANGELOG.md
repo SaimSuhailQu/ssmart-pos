@@ -4,6 +4,22 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.199] - 2026-12-13
+
+### Fixed
+
+- **Whole-app sweep from the new skills (adversarial review of the whole app — verdict: CONCERNS). Checkout is faster on big bills.** The stock update ran one round trip per line item, one after another — a 20-line bill waited for 20 trips before the sale finished. Lines are now grouped by product and the stock updates run together, so a big bill costs about one trip instead of twenty. The safety is unchanged: each update is still an atomic transaction that retries on conflict (the review's "parallelisation is unsafe" worry was checked and disproved — concurrent transactions on different products cannot interfere, and grouping leaves exactly one transaction per product), and the phone/desktop stock-sync contract is untouched. A skipped update still names the product and never blocks the sale.
+- **A stalled network can no longer hang a backup, a backup list, or a download forever.** None of the Google Drive calls had a time limit. Every Drive call now gives up after 30 seconds (15 for the tidy-up) with a plain-words message instead of spinning silently.
+- **A brief network blip no longer makes a save report "could not verify".** The server-truth check that proves a write landed now retries once when the answer is a 429 or a server error, or when the network drops mid-read. A refused read (403) is still final and never retried.
+- **Sign-in errors no longer tell anyone whether an email has an account.** "No account found with this email address" versus "Incorrect password" gave that away; both now say the same thing.
+- **The Gemini key no longer travels in the web address.** It used to ride in the URL, where it can land in logs; it now travels in a header, like the NVIDIA key already did.
+- **The dashboard now measures its own slowest steps instead of guessing.** The recompute time on every dashboard load and the checkout stock time are now recorded on the phone (a readable diagnostics line follows in the next update). Nothing about the figures changed — the dashboard recompute itself is untouched until real numbers come back from a phone.
+- **The release process can't repeat the v2.7.197 miss.** A version-check script (`scripts/check_release_versions.sh`) now verifies the Flutter version, the desktop version and the SideStore feed all agree before any tag is created, and the Android workflow got the same feed-vs-tag guard the iOS workflow already had. The Electron workflow no longer tries to update the floating "latest-build" release on every push — that release had collected 1,000 files (every push added version-named files and nothing ever deleted them) and GitHub refused any more, which is why every Electron run on main failed while tag runs worked. Releases now happen from tags only; the phone and desktop install from tag releases as before. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
+### Tests
+
+- 24 new tests: stock grouping (duplicates summed, custom items skipped, a 20-line cart collapses to its distinct products), the timing recorder (slowest-wins, run counts, plain-words slowest line), the REST retry (500-then-200, 500-twice, 403 never retried, network failure then 200), the Drive timeout (a hung list times out instead of hanging forever), the auth messages (unknown-email and wrong-password identical), and the Gemini header (key in the header, never in the URL). The review also re-checked the money math (no figure or rule error), the backup prune (newest 30 kept, deletes up to 5 a run — sound), and the AI error paths (12s timeout, plain-words failures, keys in secure storage).
+
 ## [2.7.198] - 2026-12-12
 
 ### Fixed

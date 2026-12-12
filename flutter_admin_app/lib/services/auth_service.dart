@@ -328,57 +328,52 @@ class AuthService {
 
   /// Handle Firebase Auth exceptions and convert to user-friendly messages
   AuthException _handleAuthException(FirebaseAuthException e) {
-    String message;
+    return AuthException(
+      messageForAuthCode(e.code, e.message),
+      code: e.code,
+    );
+  }
 
-    switch (e.code) {
+  /// Plain-words message for a FirebaseAuth error code. Pure —
+  /// unit-tested. `user-not-found` and `wrong-password` deliberately
+  /// share the `invalid-credential` message: distinct messages would
+  /// tell anyone trying addresses whether an email has an account
+  /// here (user enumeration, v2.7.199 auth audit). Firebase's newer
+  /// `invalid-credential` already merges the two; the legacy codes
+  /// are mapped the same way so no SDK version can leak the
+  /// distinction.
+  @visibleForTesting
+  static String messageForAuthCode(String code, String? fallback) {
+    switch (code) {
       case 'user-not-found':
-        message = 'No account found with this email address.';
-        break;
       case 'wrong-password':
-        message = 'Incorrect password. Please try again.';
-        break;
-      case 'invalid-email':
-        message = 'Invalid email address format.';
-        break;
-      case 'user-disabled':
-        message = 'This account has been disabled.';
-        break;
-      case 'too-many-requests':
-        message = 'Too many failed attempts. Please try again later.';
-        break;
-      case 'network-request-failed':
-        message = 'Network error. Please check your internet connection.';
-        break;
-      case 'email-already-in-use':
-        message = 'An account with this email already exists.';
-        break;
-      case 'weak-password':
-        message = 'Password is too weak. Use at least 6 characters.';
-        break;
-      case 'requires-recent-login':
-        message = 'Please sign in again to complete this action.';
-        break;
       case 'invalid-credential':
-        message = 'Invalid email or password. Please check your credentials.';
-        break;
+        return 'Invalid email or password. Please check your credentials.';
+      case 'invalid-email':
+        return 'Invalid email address format.';
+      case 'user-disabled':
+        return 'This account has been disabled.';
+      case 'too-many-requests':
+        return 'Too many failed attempts. Please try again later.';
+      case 'network-request-failed':
+        return 'Network error. Please check your internet connection.';
+      case 'email-already-in-use':
+        return 'An account with this email already exists.';
+      case 'weak-password':
+        return 'Password is too weak. Use at least 6 characters.';
+      case 'requires-recent-login':
+        return 'Please sign in again to complete this action.';
       case 'account-exists-with-different-credential':
-        message =
-            'An account already exists with this email using a different sign-in method. '
+        return 'An account already exists with this email using a different sign-in method. '
             'Sign in with email and password first.';
-        break;
       case 'operation-not-allowed':
-        message =
-            'Google sign-in is not enabled for this Firebase project. '
+        return 'Google sign-in is not enabled for this Firebase project. '
             'Enable the Google provider in the Firebase console.';
-        break;
       case 'unauthorized-domain':
-        message = 'This app domain is not authorized for Google sign-in.';
-        break;
+        return 'This app domain is not authorized for Google sign-in.';
       default:
-        message = e.message ?? 'Authentication failed. Please try again.';
+        return fallback ?? 'Authentication failed. Please try again.';
     }
-
-    return AuthException(message, code: e.code);
   }
 }
 

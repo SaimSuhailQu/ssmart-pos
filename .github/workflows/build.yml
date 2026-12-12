@@ -102,12 +102,23 @@ jobs:
             out/make/**/*.nupkg
             out/make/**/RELEASES
 
+      # Releases are TAG-ONLY (v2.7.199). Main pushes used to update a
+      # floating "latest-build" release, and every push appended
+      # version-named files (offline-mart-pos-linux-x64-2.7.198.zip, ...)
+      # to it without ever deleting the old ones. GitHub caps a release
+      # at 1000 assets, so the release step failed on EVERY main push
+      # once the count hit the cap ("file_count limited to 1000 assets
+      # per release") — while tag releases, with their own tag each,
+      # kept working. Nothing consumes the floating release (no updater
+      # points at it; the desktop ships from tag releases), so main
+      # pushes now build and upload artifacts only, and this step runs
+      # on tags alone.
       - name: Create or Update GitHub Release
         uses: softprops/action-gh-release@v2
-        if: startsWith(github.ref, 'refs/tags/') || github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'workflow_dispatch'
+        if: startsWith(github.ref, 'refs/tags/')
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || 'latest-build' }}
-          name: ${{ startsWith(github.ref, 'refs/tags/') && format('SS Mart POS {0}', github.ref_name) || 'SS Mart POS (Latest Build)' }}
+          tag_name: ${{ github.ref_name }}
+          name: ${{ format('SS Mart POS {0}', github.ref_name) }}
           prerelease: false
           draft: false
           generate_release_notes: true

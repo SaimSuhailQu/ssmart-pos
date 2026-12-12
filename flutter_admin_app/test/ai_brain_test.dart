@@ -1849,6 +1849,32 @@ void main() {
       expect(nvidiaCalls, 0);
     });
 
+    test('Gemini key travels in a header, never in the URL (v2.7.199)', () async {
+      // A key in the query string lands in logs, proxies and crash
+      // reports; the header keeps it out of the URL entirely.
+      http.BaseRequest? geminiCall;
+      final client = MockClient((request) async {
+        if (request.url.host.contains('generativelanguage')) {
+          geminiCall = request;
+        }
+        return http.Response(
+          '{"candidates": [{"content": {"parts": [{"text": "Gemini says hi."}]}}]}',
+          200,
+        );
+      });
+      await AiCommandInterpreter.answerQuestion(
+        'was today good?',
+        'Total sale 28,330',
+        client: client,
+        geminiKeyOverride: 'gemini-test-key',
+        nvidiaKeyOverride: 'nvapi-test-key',
+      );
+      expect(geminiCall, isNotNull);
+      expect(geminiCall!.headers['x-goog-api-key'], 'gemini-test-key');
+      expect(geminiCall!.url.toString(), isNot(contains('key=')));
+      expect(geminiCall!.url.toString(), isNot(contains('gemini-test-key')));
+    });
+
     test('both fail → the message names the NVIDIA failure', () async {
       final client = MockClient((request) async {
         if (request.url.host.contains('generativelanguage')) {
