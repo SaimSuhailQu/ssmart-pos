@@ -339,16 +339,24 @@ class PendingWrite {
 /// (same key) is kept as-is — a re-enqueue after a stalled first
 /// attempt must never duplicate or re-mint it. Result is FIFO
 /// (oldest first).
+///
+/// The result MUST stay growable (v2.7.186): the service holds the
+/// merged list as its in-memory outbox and mutates it in place —
+/// `removeWhere` in `_removePendingByKey` and index assignment in
+/// the flush — so an unmodifiable result makes every verified write
+/// report "failed" after it has already landed on the server
+/// (2026-12-12 Shani bill + payment). The public `pendingOutbox`
+/// getter is the read-only boundary; this merge is not.
 List<PendingWrite> mergePendingWrites(
   List<PendingWrite> existing,
   PendingWrite incoming,
 ) {
   if (existing.any((p) => p.key == incoming.key)) {
-    return List<PendingWrite>.unmodifiable(existing);
+    return List<PendingWrite>.of(existing);
   }
   final merged = [...existing, incoming]
     ..sort((a, b) => a.createdAtMs.compareTo(b.createdAtMs));
-  return List<PendingWrite>.unmodifiable(merged);
+  return merged;
 }
 
 /// Merge pending rows into server ledger rows for display: server
@@ -890,15 +898,19 @@ class PendingOutboxStore {
   Future<List<PendingWrite>> load() async {
     try {
       final file = await _file();
-      if (!await file.exists()) return const <PendingWrite>[];
+      // Growable (v2.7.186): the service holds the loaded list as its
+      // in-memory outbox and mutates it in place (removeWhere /
+      // index assignment), so a const empty list here made every
+      // verified write fail after landing on a fresh install.
+      if (!await file.exists()) return <PendingWrite>[];
       final decoded = jsonDecode(await file.readAsString());
-      if (decoded is! List) return const <PendingWrite>[];
+      if (decoded is! List) return <PendingWrite>[];
       return decoded
           .map(PendingWrite.fromJson)
           .whereType<PendingWrite>()
           .toList();
     } catch (_) {
-      return const <PendingWrite>[];
+      return <PendingWrite>[];
     }
   }
 

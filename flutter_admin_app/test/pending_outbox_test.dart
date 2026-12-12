@@ -768,4 +768,100 @@ void main() {
       expect(await store().load(), isEmpty);
     });
   });
+
+  // v2.7.186 regression: the .185 outbox handed the service
+  // unmodifiable lists (mergePendingWrites wrapped both branches,
+  // the store returned const []), so _removePendingByKey's
+  // removeWhere threw AFTER every verified write had already landed
+  // on the server — Shani bill + payment, 2026-12-12 18:01/18:02.
+  // The service mutates its in-memory outbox in place (removeWhere,
+  // index assignment in the flush), so the merged / loaded list must
+  // stay growable. The public pendingOutbox getter is the read-only
+  // boundary and stays an unmodifiable view (firebase_service.dart);
+  // it cannot be instantiated in unit tests because the service needs
+  // live Firebase, so that line is verified by inspection, not here.
+  group('outbox list stays growable (v2.7.186)', () {
+    test('merged list supports removeWhere for a present and an absent key',
+        () {
+      var merged = <PendingWrite>[];
+      merged = mergePendingWrites(merged, _money(key: 'k1'));
+      merged = mergePendingWrites(merged, _money(key: 'k2'));
+      // Absent key: the _removePendingByKey no-op path — must not throw.
+      merged.removeWhere((p) => p.key == 'missing');
+      expect(merged.length, 2);
+      // Present key: the verified-write cleanup path — must drop it.
+      merged.removeWhere((p) => p.key == 'k1');
+      expect(merged.map((w) => w.key).toList(), ['k2']);
+    });
+
+    test('merge dedupe branch also returns a growable list', () {
+      var merged = mergePendingWrites([], _money(key: 'k1', amount: 500));
+      merged = mergePendingWrites(merged, _money(key: 'k1', amount: 999));
+      expect(merged.length, 1);
+      expect(merged.first.amount, 500);
+      merged.removeWhere((p) => p.key == 'k1');
+      expect(merged, isEmpty);
+    });
+
+    test('merged list supports index assignment (flush attempt bumps)', () {
+      final merged = mergePendingWrites([], _money(key: 'k1'));
+      merged[0] = merged[0].copyWith(attempts: 1);
+      expect(merged.first.attempts, 1);
+    });
+
+    test('store load with no file returns a growable list', () async {
+      final dir = await Directory.systemTemp.createTemp('outbox_grow_');
+      try {
+        final store =
+            PendingOutboxStore(directoryProvider: () async => dir);
+        final loaded = await store.load();
+        // Fresh .185 install: _initOutbox loaded this const list, then
+        // the first verified write's cleanup threw on it.
+        loaded.removeWhere((p) => p.key == 'absent');
+        loaded.add(_money(key: 'k1'));
+        expect(loaded.length, 1);
+      } finally {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      }
+    });
+
+    test('store load of a corrupt file returns a growable list', () async {
+      final dir = await Directory.systemTemp.createTemp('outbox_grow_');
+      try {
+        final file = File('${dir.path}/pending_outbox.json');
+        await file.writeAsString('{not json at all');
+        final store =
+            PendingOutboxStore(directoryProvider: () async => dir);
+        final loaded = await store.load();
+        expect(loaded, isEmpty);
+        loaded.removeWhere((p) => p.key == 'absent');
+        loaded.add(_money(key: 'k1'));
+        expect(loaded.length, 1);
+      } finally {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      }
+    });
+
+    test('simulated verified write: load, enqueue, clear by key succeeds',
+        () async {
+      // The service sequence, with the real functions: _initOutbox
+      // loads, enqueuePendingWrite merges, the verified write lands,
+      // _removePendingByKey clears. Before .186 this threw
+      // UnsupportedError at the last step — after the write landed.
+      final dir = await Directory.systemTemp.createTemp('outbox_grow_');
+      try {
+        final store =
+            PendingOutboxStore(directoryProvider: () async => dir);
+        var outbox = await store.load();
+        final item = _money(key: 'khata_9');
+        outbox = mergePendingWrites(outbox, item);
+        expect(outbox.length, 1);
+        // Write lands on the server here; then the cleanup runs.
+        outbox.removeWhere((p) => p.key == item.key);
+        expect(outbox, isEmpty);
+      } finally {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      }
+    });
+  });
 }
