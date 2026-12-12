@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.174] - 2026-12-12
+
+### Fixed
+
+- **Fix-forward of v2.7.173 (tag Android failed, tag not moved): three of my own new tests were wrong, not the app code — the tag's Android run reported 1,488 passed, 3 failed.** All three were the `accessNotConfigured` cases: the test bodies used a humanised `"message": "Access Not Configured. ..."` string, but Google's real error body carries the camelCase reason field (`"errors": [{"reason": "accessNotConfigured", ...}]`), which is what both the app code and `isDriveScopeError` match — so the tests saw a scope retry (or the generic error) where the code correctly saw the API-disabled case. The three bodies now carry the real `reason` field. No app-code change in this release; the scope-403 retry and the plain-words `drive-scope-denied` error are exactly as in .173. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. Tests: 1,491 passed.
+
 ## [2.7.173] - 2026-12-12
 
 ### Fixed

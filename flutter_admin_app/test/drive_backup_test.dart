@@ -119,10 +119,13 @@ void main() {
     });
 
     test('accessNotConfigured never retries — no sign-in can fix it', () {
+      // Google's real body carries the camelCase reason field; the
+      // human-readable message alone says "Access Not Configured"
+      // with spaces and does not match.
       expect(
         isDriveScopeError(
           403,
-          '{"error": {"message": "Access Not Configured. Drive API has not been used before."}}',
+          '{"error": {"errors": [{"domain": "usageLimits", "reason": "accessNotConfigured", "message": "Access Not Configured. Drive API has not been used in project 123 before or it is disabled."}], "code": 403, "message": "Access Not Configured. Drive API has not been used in project 123 before or it is disabled."}}',
         ),
         isFalse,
       );
@@ -278,7 +281,7 @@ void main() {
         promptToken: promptToken,
         get: getFor({
           'silent-token': http.Response(
-            '{"error": {"message": "Access Not Configured."}}',
+            '{"error": {"errors": [{"reason": "accessNotConfigured", "message": "Access Not Configured."}], "message": "Access Not Configured."}}',
             403,
           ),
         }),
@@ -405,7 +408,7 @@ void main() {
           },
           get: (Uri uri, {Map<String, String>? headers}) async =>
               http.Response(
-            '{"error": {"message": "Access Not Configured. Drive API has not been used before."}}',
+            '{"error": {"errors": [{"reason": "accessNotConfigured", "message": "Access Not Configured. Drive API has not been used before."}], "message": "Access Not Configured. Drive API has not been used before."}}',
             403,
           ),
         ),
