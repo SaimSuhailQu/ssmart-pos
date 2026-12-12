@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/services/access_requests_service.dart';
 import 'package:ssmart_pos_admin/services/allowed_admins_service.dart';
 import 'package:ssmart_pos_admin/services/auth_service.dart';
 
@@ -188,6 +189,10 @@ class _AllowedAccountsScreenState extends State<AllowedAccountsScreen> {
             ),
           ),
           const SizedBox(height: 8),
+          PendingAccessRequestsSection(
+            requests: context.read<AccessRequestsService>(),
+            isOwner: isOwner,
+          ),
           Expanded(
             child: StreamBuilder<List<AllowedAdmin>>(
               stream: service.watchAll(),
@@ -261,5 +266,209 @@ class _AllowedAccountsScreenState extends State<AllowedAccountsScreen> {
     final day = local.day.toString().padLeft(2, '0');
     final month = local.month.toString().padLeft(2, '0');
     return '$day/$month/${local.year}';
+  }
+}
+
+/// "Waiting for approval" — the accounts that signed in, are not the
+/// owner and are not on the allowed list, and asked the owner to let
+/// them in (v2.7.187). Owner only: a non-owner never sees this
+/// section (the screen itself already returns early for non-owners;
+/// this widget enforces the same at its own layer, so it is safe to
+/// reuse anywhere).
+///
+/// Approve adds the account to the allowed list and clears the
+/// request; Deny clears the request only — the account then sees
+/// "Not approved" and can ask again. While the two small Console
+/// rules are not in place, the stream errors with permission-denied
+/// and the section says so plainly instead of showing an empty list.
+class PendingAccessRequestsSection extends StatefulWidget {
+  const PendingAccessRequestsSection({
+    super.key,
+    required this.requests,
+    required this.isOwner,
+  });
+
+  final AccessRequestsService requests;
+  final bool isOwner;
+
+  @override
+  State<PendingAccessRequestsSection> createState() =>
+      _PendingAccessRequestsSectionState();
+}
+
+class _PendingAccessRequestsSectionState
+    extends State<PendingAccessRequestsSection> {
+  final _busy = <String>{};
+
+  Future<void> _approve(AccessRequest request) async {
+    if (_busy.contains(request.email)) return;
+    setState(() => _busy.add(request.email));
+    try {
+      await widget.requests.approve(request.email);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('${request.email} can now sign in to this shop.'),
+          backgroundColor: AppTheme.successGreen,
+        ),
+      );
+    } on AccessRequestException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not approve that account: $e'),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy.remove(request.email));
+    }
+  }
+
+  Future<void> _deny(AccessRequest request) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: AppTheme.surfaceDark,
+        title: const Text('Deny this request?'),
+        content: Text(
+          '${request.email} will see "Not approved" and will not be '
+          'able to sign in until you add it — it can ask again from '
+          'that screen.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Keep it'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.errorRed,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: const Text('Deny'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    if (_busy.contains(request.email)) return;
+    setState(() => _busy.add(request.email));
+    try {
+      await widget.requests.deny(request.email);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Request from ${request.email} denied.'),
+          backgroundColor: AppTheme.successGreen,
+        ),
+      );
+    } on AccessRequestException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not deny that request: $e'),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+    } finally {
+      if (mounted) setState(() => _busy.remove(request.email));
+    }
+  }
+
+  String _formatDate(DateTime value) {
+    final local = value.toLocal();
+    final day = local.day.toString().padLeft(2, '0');
+    final month = local.month.toString().padLeft(2, '0');
+    return '$day/$month/${local.year}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.isOwner) return const SizedBox.shrink();
+    return StreamBuilder<List<AccessRequest>>(
+      stream: widget.requests.watchPending(),
+      builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+            child: Text(
+              'Could not load waiting requests: ${snapshot.error}',
+              style: AppTheme.bodySmall,
+            ),
+          );
+        }
+        final pending = snapshot.data ?? const <AccessRequest>[];
+        if (pending.isEmpty) return const SizedBox.shrink();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              child: Text(
+                'Waiting for approval',
+                style: AppTheme.bodySmall.copyWith(
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Text(
+                'Accounts that signed in and asked for access. Approve '
+                'to let one in, Deny to turn it away.',
+                style: AppTheme.bodySmall,
+              ),
+            ),
+            ...pending.map((request) {
+              final busy = _busy.contains(request.email);
+              return ListTile(
+                leading: const Icon(Icons.hourglass_top_outlined),
+                title: Text(request.email),
+                subtitle: Text('Requested ${_formatDate(request.requestedAt)}'),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TextButton(
+                      onPressed: busy ? null : () => _deny(request),
+                      child: const Text('Deny'),
+                    ),
+                    const SizedBox(width: 4),
+                    ElevatedButton(
+                      onPressed: busy ? null : () => _approve(request),
+                      child: busy
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Approve'),
+                    ),
+                  ],
+                ),
+              );
+            }),
+            const Divider(height: 1),
+          ],
+        );
+      },
+    );
   }
 }

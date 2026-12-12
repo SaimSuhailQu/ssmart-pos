@@ -17,6 +17,7 @@ import 'package:ssmart_pos_admin/core/deep_link/deep_link_handler.dart';
 import 'package:ssmart_pos_admin/features/auth/screens/login_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/dashboard_screen.dart';
 import 'package:ssmart_pos_admin/services/admin_password_service.dart';
+import 'package:ssmart_pos_admin/services/access_requests_service.dart';
 import 'package:ssmart_pos_admin/services/allowed_admins_service.dart';
 import 'package:ssmart_pos_admin/services/auth_service.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
@@ -266,11 +267,28 @@ class SSMartPOSAdminApp extends StatelessWidget {
           ),
         ),
 
+        // Access requests (v2.7.187): accounts that signed in but are
+        // not allowed yet ask the owner from here; the gate shows
+        // their waiting screen. Registered before AuthService, which
+        // records the request at sign-in.
+        Provider<AccessRequestsService>(
+          create: (context) => AccessRequestsService(
+            store: FirebaseAccessRequestsStore(
+              context.read<FirebaseDatabase>(),
+            ),
+            local: SecureAccessRequestLocalState(),
+            allowedAdmins: context.read<AllowedAdminsService>(),
+            currentUserEmail: () =>
+                FirebaseAuth.instance.currentUser?.email,
+          ),
+        ),
+
         // Auth service (created once)
         Provider<AuthService>(
           create: (context) => AuthService(
             context.read<FirebaseAuth>(),
             allowedAdmins: context.read<AllowedAdminsService>(),
+            accessRequests: context.read<AccessRequestsService>(),
           ),
         ),
 

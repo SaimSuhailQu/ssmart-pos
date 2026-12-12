@@ -138,6 +138,18 @@ class OwnerConfig {
   /// the app is in real or test mode.
   static const String allowedAdminsNode = 'allowed_admins';
 
+  /// RTDB node holding access requests: Google accounts that signed
+  /// in, are not the owner and are not on the allowed list, and asked
+  /// the owner to let them in (v2.7.187). Key = the same email key as
+  /// the allowlist (normalized email, '.' -> ','); value is
+  /// `{email, requestedAt}`. One request per email — a re-sign-in
+  /// never duplicates it. An identity node like [allowedAdminsNode]:
+  /// NEVER demo-prefixed. Only the owner reads the whole node; a
+  /// requester reads ONLY their own key (see the Console rules — the
+  /// repo rules file is NOT deployed, so the two small Console
+  /// additions are what make this node work live).
+  static const String accessRequestsNode = 'access_requests';
+
   /// Normalize an email for allowlist comparison and storage: trim +
   /// lowercase. The owner email is stored normalized too.
   static String normalizeAdminEmail(String email) =>

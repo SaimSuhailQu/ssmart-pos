@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
+import 'package:ssmart_pos_admin/services/access_requests_service.dart';
 import 'package:ssmart_pos_admin/services/allowed_admins_service.dart';
 
 /// Service class for Firebase Authentication
@@ -13,15 +14,26 @@ import 'package:ssmart_pos_admin/services/allowed_admins_service.dart';
 class AuthService {
   final FirebaseAuth _auth;
   final AllowedAdminsService _allowedAdmins;
+  late final AccessRequestsService _accessRequests;
 
-  AuthService(this._auth, {AllowedAdminsService? allowedAdmins})
+  AuthService(this._auth,
+      {AllowedAdminsService? allowedAdmins,
+      AccessRequestsService? accessRequests})
       : _allowedAdmins = allowedAdmins ??
             AllowedAdminsService(
               store: FirebaseAllowedAdminsStore(FirebaseDatabase.instance),
               cache: SecureAllowedAdminsCache(),
               currentUserEmail: () =>
                   FirebaseAuth.instance.currentUser?.email,
-            );
+            ) {
+    _accessRequests = accessRequests ??
+        AccessRequestsService(
+          store: FirebaseAccessRequestsStore(FirebaseDatabase.instance),
+          local: SecureAccessRequestLocalState(),
+          allowedAdmins: _allowedAdmins,
+          currentUserEmail: () => FirebaseAuth.instance.currentUser?.email,
+        );
+  }
 
   /// Get current user
   User? get currentUser => _auth.currentUser;
@@ -32,36 +44,49 @@ class AuthService {
   /// Get auth state changes stream
   Stream<User?> get authStateChanges => _auth.authStateChanges();
 
-  /// True when [user]'s account may stay signed in (owner, or on the
-  /// owner-managed allowlist). Used by the startup gate in main.dart:
-  /// a removed account is signed out on next app start.
-  Future<bool> isSessionAllowed(User user) =>
-      _allowedAdmins.isAllowed(user.email);
-
   /// Reject any account that is not allowed in (see
   /// [AllowedAdminsService]). The Google provider accepts every Gmail,
   /// so the app itself must enforce the allowlist at both sign-in entry
   /// points. The hardcoded owner always passes, even offline; anyone
   /// else needs an entry in the list.
+  ///
+  /// v2.7.187: a non-allowed account is no longer signed out on the
+  /// spot with a bare error. Its sign-in records exactly one access
+  /// request (one per email — a re-sign-in never duplicates it) and
+  /// the session goes through to [AllowedSessionGate], which shows
+  /// "Waiting for approval" (or "Not approved" when the owner denied
+  /// it). The session stays signed in but sees NO shop data: the
+  /// dashboard never mounts for a non-allowed account, and the
+  /// database rules refuse its reads.
   Future<void> _ensureAllowedAccount(User user) async {
-    if (!await _allowedAdmins.isAllowed(user.email)) {
-      // Do not leave a non-allowed session signed in.
+    final email = user.email;
+    if (email == null || email.trim().isEmpty) {
+      // No email address: no request can be recorded for it.
       try {
         await _auth.signOut();
       } catch (_) {
         // Sign-out failure must not mask the rejection.
       }
       throw AuthException(
-        'This Google account (${user.email}) is not allowed into this '
-        'shop. Ask the owner (${OwnerConfig.ownerEmail}) to add it in '
-        'Settings > Allowed accounts.',
+        'This Google account has no email address, so it cannot be '
+        'allowed into this shop.',
         code: 'not-allowed',
       );
     }
-    // Best-effort: keep the owner's own row in the list node, so the
-    // management screen lists the owner from data.
-    if (OwnerConfig.isMasterEmail(user.email)) {
+    if (OwnerConfig.isMasterEmail(email)) {
+      // Best-effort: keep the owner's own row in the list node, so the
+      // management screen lists the owner from data.
       unawaited(_allowedAdmins.ensureOwnerEntry());
+      return;
+    }
+    if (await _allowedAdmins.isAllowed(email)) return;
+    // Not allowed: record the request (best effort — a failure to
+    // write it never breaks sign-in; the gate shows the waiting
+    // screen with a "could not be sent yet" note and a retry).
+    try {
+      await _accessRequests.requestAccess(email);
+    } catch (_) {
+      // The gate re-checks the status anyway.
     }
   }
 
