@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.177] - 2026-12-12
+
+### Fixed
+
+- **Fix-forward of v2.7.176 (tag Android failed, tag not moved): one missing import, not app code — the tag's Android run could not compile `promote_repair_sheet.dart` (`DriveBackupException isn't a type` at two `on` clauses).** The exception class lives in `core/backup_history.dart`, not `core/drive_backup.dart`; the sheet now imports both. No behaviour change from .176: the recursive garbage classification and the Ramzan restore step are exactly as built there. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. Tests: 1,503 passed (11 new in .176: 5 recursion cases, 6 restore-helper cases).
+
 ## [2.7.176] - 2026-12-12
 
 ### Fixed
