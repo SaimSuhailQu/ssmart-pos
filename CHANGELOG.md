@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.182] - 2026-12-12
+
+### Fixed
+
+- **Fix-forward of v2.7.181 (tag Android failed 1,538 passed / 3 failed, tag not moved): the last three of my own new-test bugs in the .178 outbox code.** (1) Two exception tests expected the substring 'will send when you are back online', but the message says "you're" (contracted) — the tests were wrong, the message was right. (2) `PendingWrite.fromJson` silently turned a present-but-not-a-map payload ('not-a-map') into an empty map instead of dropping the row; a corrupt payload now drops the row (a missing payload still defaults to empty) — the flush needs the entry/sale JSON inside the payload, so a row without a usable one can never send. No behaviour change from .178 otherwise: the offline outbox, the flush-time duplicate check and the pending UI are exactly as built there. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. Tests: 1,541 passed (38 new in .178).
+
 ## [2.7.181] - 2026-12-12
 
 ### Fixed

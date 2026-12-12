@@ -194,6 +194,10 @@ class PendingWrite {
               : double.tryParse(amountRaw.toString());
       if (amount == null) return null;
       final payloadRaw = value['payload'];
+      // A present-but-not-a-map payload is corrupt data (the flush
+      // needs the entry/sale JSON inside it): drop the row. A
+      // missing payload defaults to empty.
+      if (payloadRaw != null && payloadRaw is! Map) return null;
       final payload = payloadRaw is Map
           ? Map<String, dynamic>.from(payloadRaw)
           : <String, dynamic>{};

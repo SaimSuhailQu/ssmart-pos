@@ -463,7 +463,7 @@ void main() {
     test('khata pending exception says pending, never saved', () {
       final e = KhataWritePendingException(_money());
       expect(e.message, contains('pending'));
-      expect(e.message, contains('will send when you are back online'));
+      expect(e.message, contains('will send when you\u2019re back online'));
       expect(e.message, contains('NOT on the server yet'));
       expect(e.toString(), contains('pending'));
     });
@@ -471,7 +471,7 @@ void main() {
     test('sale pending exception says pending, never saved', () {
       final e = SaleWritePendingException(_sale());
       expect(e.message, contains('pending'));
-      expect(e.message, contains('will send when you are back online'));
+      expect(e.message, contains('will send when you\u2019re back online'));
     });
 
     test('note is appended when provided', () {
