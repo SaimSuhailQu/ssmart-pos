@@ -439,6 +439,12 @@ void main() {
 
     Future<void> openPickerAndPickBablo(WidgetTester tester) async {
       await tester.tap(find.text('Link to customer'));
+      // The handler loads alias memory first (a platform-channel
+      // read), which completes without scheduling a frame — so
+      // pumpAndSettle alone would return before the picker opens.
+      // Give that read a turn, then settle the sheet in.
+      await tester.pump();
+      await tester.pump();
       await tester.pumpAndSettle();
       expect(find.text('Bablo'), findsWidgets);
       await tester.tap(find.widgetWithText(ListTile, 'Bablo'));

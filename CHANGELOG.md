@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.192] - 2026-12-12
+
+### Fixed
+
+- **Fix-forward of v2.7.191 (tag Android failed, 1,619 passed / 3 failed, tag not moved): three of my own widget-test failures, not app behaviour.** The link-flow tests tapped "Link to customer" and called `pumpAndSettle`, but the handler first loads alias memory through a platform-channel read, which completes without scheduling a frame — `pumpAndSettle` returned before the picker opened, so the customer was never found. The tests now give that read a turn (pump, then settle) before looking for the customer. No app behaviour change from .191 otherwise: the link-a-khata-bill repair and the cleanup hardening are exactly as built in .189. Tests: 1,622 (15 new in `test/link_sale_to_customer_test.dart`). Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.191] - 2026-12-12
 
 ### Fixed
