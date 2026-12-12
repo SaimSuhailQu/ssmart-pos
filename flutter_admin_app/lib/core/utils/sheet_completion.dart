@@ -171,25 +171,24 @@ Future<void> runSaveWithFeedback<T>({
       indicatorTimer.cancel();
       if (!screenContext.mounted) return;
       indicatorController?.close();
-      // Pending, not failure (v2.7.178): the write is durably queued
-      // on this phone and the outbox sends it when back online. Amber,
-      // never red — the old red "may already have landed" banner is
-      // what told the user offline was broken. Retry re-runs the same
-      // save with the same idempotency key, so it can never
-      // double-write; the flush will send it anyway on reconnect.
-      if (e is KhataWritePendingException || e is SaleWritePendingException) {
-        final item = e is KhataWritePendingException
-            ? e.item
-            : (e as SaleWritePendingException).item;
+      // Pending, not failure (v2.7.178, extended v2.7.183): the write
+      // is durably queued on this phone and the outbox sends it when
+      // back online. Amber, never red — the old red "may already have
+      // landed" banner is what told the user offline was broken. Retry
+      // re-runs the same save with the same idempotency key, so it can
+      // never double-write; the flush will send it anyway on
+      // reconnect. Any pending kind reports through the shared
+      // [PendingWriteException] interface (khata, sale, expense, cash
+      // movement, vendor, closing).
+      if (e is PendingWriteException) {
+        final item = e.item;
         if (onPending != null) {
           await onPending(item);
           if (!screenContext.mounted) return;
         }
         messenger.showSnackBar(
           SnackBar(
-            content: Text(
-              e is KhataWritePendingException ? e.message : (e as SaleWritePendingException).message,
-            ),
+            content: Text(e.message),
             backgroundColor: AppTheme.warningOrange,
             duration: const Duration(seconds: 10),
             action: SnackBarAction(

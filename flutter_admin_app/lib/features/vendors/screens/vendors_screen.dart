@@ -8,6 +8,8 @@ import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/admin_password_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_write_dialog.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_delete_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
@@ -60,6 +62,14 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
     'Wholesale',
   ];
 
+  /// Pending outbox (v2.7.183): the PO totals are pending-inclusive
+  /// (a pending bill/payment counts at once, marked Pending), so the
+  /// screen rebuilds whenever the outbox changes — a queue, a flush,
+  /// or a discard moves the figures. The streams are created once
+  /// and are not resubscribed by the rebuild.
+  late final ValueNotifier<int> _outboxVersion;
+  VoidCallback? _outboxListener;
+
   @override
   void initState() {
     super.initState();
@@ -75,10 +85,18 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
         setState(() {});
       }
     });
+    _outboxVersion = context.read<FirebaseService>().outboxVersion;
+    _outboxListener = () {
+      if (mounted) setState(() {});
+    };
+    _outboxVersion.addListener(_outboxListener!);
   }
 
   @override
   void dispose() {
+    if (_outboxListener != null) {
+      _outboxVersion.removeListener(_outboxListener!);
+    }
     _poSearchDebouncer.cancel();
     _vendorSearchDebouncer.cancel();
     _tabController.dispose();
@@ -204,13 +222,62 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
         }
 
         final pos = snapshot.data ?? [];
-        final totalPayable = pos.fold<double>(0, (sum, p) => sum + p.balanceDue);
-        final totalPaid = pos.fold<double>(0, (sum, p) => sum + p.paidAmount);
+        // Pending vendor writes (v2.7.183): pending bills/payments
+        // count in the shown PO totals and in the KPI above at once,
+        // marked Pending — never reported as saved. Per-PO shown
+        // figures are computed once here, so the cards, the filter,
+        // the chips and the KPI all read the same numbers.
+        final outbox = firebaseService.pendingOutbox;
+        final existingPoIds = {
+          for (final p in pos) p.key,
+          for (final p in pos) p.id.toString(),
+        };
+        final shownPos = pos.map((p) {
+          var billed = 0.0;
+          var paid = 0.0;
+          for (final id in {p.key, p.id.toString()}) {
+            final d = pendingVendorDelta(outbox, id);
+            billed += d.billed;
+            paid += d.paid;
+          }
+          if (billed == 0 && paid == 0) return p;
+          return p.copyWith(
+            totalCost: p.totalCost + billed,
+            paidAmount: p.paidAmount + paid,
+          );
+        }).toList();
+        final pendingPoKeys = <String>{};
+        var pendingVendorCount = 0;
+        for (final item in outbox) {
+          if (item.kind != PendingWriteKind.vendorBill &&
+              item.kind != PendingWriteKind.vendorPayment &&
+              item.kind != PendingWriteKind.vendorPo) {
+            continue;
+          }
+          pendingVendorCount++;
+          final itemPoId = item.payload['poId']?.toString() ?? '';
+          if (itemPoId.isNotEmpty) pendingPoKeys.add(itemPoId);
+        }
+        // Pending NEW purchase orders: a whole-PO save for a PO the
+        // server does not have yet. Shown as their own cards above
+        // the server list — never merged into an existing PO.
+        final pendingNewPos = <PendingWrite>[];
+        for (final item in outbox) {
+          if (item.kind != PendingWriteKind.vendorPo) continue;
+          final itemPoId = item.payload['poId']?.toString() ?? '';
+          if (itemPoId.isEmpty || existingPoIds.contains(itemPoId)) {
+            continue;
+          }
+          pendingNewPos.add(item);
+        }
+        final hasPendingVendor = pendingVendorCount > 0;
+        final totalPayable = shownPos.fold<double>(0, (sum, p) => sum + p.balanceDue);
+        final totalPaid = shownPos.fold<double>(0, (sum, p) => sum + p.paidAmount);
         final pendingCount = pos.where((p) => !p.isReceived).length;
 
         final q = _poSearchQuery.trim().toLowerCase();
         final tokens = q.split(RegExp(r'\s+'));
-        final filtered = pos.where((po) {
+        final filtered = shownPos.where((po) {
           if (q.isNotEmpty) {
             final itemsSearchable = po.items.map((i) => '${i.productName} ${i.barcode ?? ''}').join(' ');
             final searchable = '${po.id} ${po.vendorName} ${po.phone} ${po.notes} $itemsSearchable'.toLowerCase();
@@ -274,6 +341,19 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           'Paid: ${AppDateUtils.formatCurrency(totalPaid)} • Pending Fulfillment: $pendingCount',
                           style: GraphiteTheme.body.copyWith(color: GraphiteTheme.slate, fontSize: 11),
                         ),
+                        // Pending-inclusive KPI (v2.7.183): the due
+                        // above already counts pending bills/payments.
+                        if (hasPendingVendor)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              'Includes pending bills/payments — not yet on the server',
+                              style: const TextStyle(
+                                  color: AppTheme.warningOrange,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold),
+                            ),
+                          ),
                       ],
                     ),
                     Container(
@@ -339,15 +419,78 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                 padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
                 child: Row(
                   children: [
-                    _buildFilterChip('ALL', 'All (${pos.length})'),
-                    _buildFilterChip('PAYABLE', 'Payable (${pos.where((p) => p.balanceDue > 0).length})'),
+                    _buildFilterChip('ALL', 'All (${shownPos.length + pendingNewPos.length})'),
+                    _buildFilterChip('PAYABLE', 'Payable (${shownPos.where((p) => p.balanceDue > 0).length})'),
                     _buildFilterChip('PENDING', 'Pending Delivery ($pendingCount)'),
-                    _buildFilterChip('RECEIVED', 'Received (${pos.where((p) => p.isReceived).length})'),
-                    _buildFilterChip('PAID', 'Cleared / Paid (${pos.where((p) => p.balanceDue <= 0 && p.totalCost > 0).length})'),
+                    _buildFilterChip('RECEIVED', 'Received (${shownPos.where((p) => p.isReceived).length})'),
+                    _buildFilterChip('PAID', 'Cleared / Paid (${shownPos.where((p) => p.balanceDue <= 0 && p.totalCost > 0).length})'),
                   ],
                 ),
                 ),
               ),
+
+              // Pending outbox banner + pending new POs (v2.7.183):
+              // queued bills/payments show on their PO cards below;
+              // a whole new PO shows as its own card here.
+              if (hasPendingVendor)
+                SliverToBoxAdapter(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                        AppTheme.spacingM, 8, AppTheme.spacingM, 0),
+                    child: InkWell(
+                      onTap: () => retryPendingWritesNow(context),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: AppTheme.warningOrange
+                              .withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                              color: AppTheme.warningOrange
+                                  .withValues(alpha: 0.4)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(CupertinoIcons.clock,
+                                size: 16, color: AppTheme.warningOrange),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                pendingVendorCount == 1
+                                    ? '1 vendor bill/payment pending — will send when you are back online. Tap to retry now.'
+                                    : '$pendingVendorCount vendor bills/payments pending — will send when you are back online. Tap to retry now.',
+                                style: const TextStyle(
+                                    color: AppTheme.warningOrange,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              if (pendingNewPos.isNotEmpty)
+                SliverPadding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTheme.spacingM,
+                    8,
+                    AppTheme.spacingM,
+                    0,
+                  ),
+                  sliver: SliverList.separated(
+                    itemCount: pendingNewPos.length,
+                    separatorBuilder: (_, __) =>
+                        const SizedBox(height: AppTheme.spacingS),
+                    itemBuilder: (context, index) {
+                      return _buildPendingPOCard(
+                          context, pendingNewPos[index]);
+                    },
+                  ),
+                ),
 
               // PO List — scrolls as one with the header above.
               if (filtered.isEmpty)
@@ -373,13 +516,30 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                     separatorBuilder: (_, __) => const SizedBox(height: AppTheme.spacingS),
                     itemBuilder: (context, index) {
                           final po = filtered[index];
+                          // The card shows the pending-inclusive PO,
+                          // but the details sheet must receive the
+                          // CONFIRMED PO: the sheet adds the pending
+                          // deltas itself — passing the adjusted one
+                          // would double them.
+                          final originalPo = pos.firstWhere(
+                            (p) => p.key == po.key,
+                            orElse: () => po,
+                          );
+                          final hasPending =
+                              pendingPoKeys.contains(po.key) ||
+                                  pendingPoKeys.contains(po.id.toString());
                           return SwipeToDelete(
                             key: ValueKey('po_${po.key.isNotEmpty ? po.key : po.id}'),
                             label: 'Delete PO',
                             onDelete: () => _confirmDeletePO(context, po),
                             child: StaggeredEntrance(
                               delay: Duration(milliseconds: (index % 12) * 35),
-                              child: _buildPOCard(context, po),
+                              child: _buildPOCard(
+                                context,
+                                po,
+                                originalPo: originalPo,
+                                hasPendingVendor: hasPending,
+                              ),
                             ),
                           );
                         },
@@ -418,18 +578,26 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
     );
   }
 
-  Widget _buildPOCard(BuildContext context, PurchaseOrderModel po) {
+  Widget _buildPOCard(
+    BuildContext context,
+    PurchaseOrderModel po, {
+    PurchaseOrderModel? originalPo,
+    bool hasPendingVendor = false,
+  }) {
     final isCleared = po.balanceDue <= 0;
 
     return Container(
       decoration: BoxDecoration(
         color: GraphiteTheme.graphiteCard,
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: GraphiteTheme.cardBorder),
+        border: Border.all(
+            color: hasPendingVendor
+                ? AppTheme.warningOrange.withValues(alpha: 0.4)
+                : GraphiteTheme.cardBorder),
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () => _showPODetailsSheet(context, po),
+        onTap: () => _showPODetailsSheet(context, originalPo ?? po),
         child: Padding(
           padding: const EdgeInsets.all(AppTheme.spacingM),
           child: Column(
@@ -455,6 +623,28 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                   ),
                   Row(
                     children: [
+                      // Pending-sync chip (v2.7.183): this PO's shown
+                      // figures already count pending bills or
+                      // payments. Labelled SYNC so it cannot be read
+                      // as the delivery status chip beside it.
+                      if (hasPendingVendor)
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                          margin: const EdgeInsets.only(right: 4),
+                          decoration: BoxDecoration(
+                            color: AppTheme.warningOrange.withValues(alpha: 0.15),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: AppTheme.warningOrange.withValues(alpha: 0.4)),
+                          ),
+                          child: const Text(
+                            'PENDING SYNC',
+                            style: TextStyle(
+                              fontSize: 9,
+                              fontWeight: FontWeight.bold,
+                              color: AppTheme.warningOrange,
+                            ),
+                          ),
+                        ),
                       // Status chip (Pending / Received)
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
@@ -549,7 +739,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                       style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4)),
                       icon: const Icon(CupertinoIcons.chat_bubble_2_fill, size: 15, color: Color(0xFF25D366)),
                       label: const Text('WhatsApp', style: TextStyle(color: Color(0xFF25D366), fontSize: 11, fontWeight: FontWeight.bold)),
-                      onPressed: () => WhatsAppHelper.sendVendorPO(po: po),
+                      onPressed: () => WhatsAppHelper.sendVendorPO(po: originalPo ?? po),
                     ),
                     const SizedBox(width: 4),
                   ],
@@ -557,7 +747,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                     style: TextButton.styleFrom(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4)),
                     icon: const Icon(CupertinoIcons.money_dollar, size: 15, color: GraphiteTheme.platinum),
                     label: const Text('Pay', style: TextStyle(color: GraphiteTheme.platinum, fontSize: 11, fontWeight: FontWeight.bold)),
-                    onPressed: () => _showPODetailsSheet(context, po),
+                    onPressed: () => _showPODetailsSheet(context, originalPo ?? po),
                   ),
                   Builder(
                     builder: (context) {
@@ -592,7 +782,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                               if (!context.mounted) return;
                               _showAddEditPODialog(
                                 context,
-                                po: po,
+                                po: originalPo ?? po,
                                 passwordGated: poIsOld,
                               );
                             },
@@ -603,7 +793,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                             tooltip: poIsOld
                                 ? 'Delete PO (admin password needed)'
                                 : 'Undo / Delete PO (${poRemainingMins}m left)',
-                            onPressed: () => _confirmDeletePO(context, po),
+                            onPressed: () => _confirmDeletePO(context, originalPo ?? po),
                             padding: EdgeInsets.zero,
                             constraints: const BoxConstraints(),
                           ),
@@ -612,6 +802,107 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                     },
                   ),
                 ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Card for a pending NEW purchase order (v2.7.183): a whole-PO
+  /// save the server does not have yet. It counts in nothing else —
+  /// it is its own card, amber-bordered, with a Pending chip. Tap
+  /// opens Retry / Discard / Close for that one save.
+  Widget _buildPendingPOCard(BuildContext context, PendingWrite item) {
+    final vendorName = item.payload['vendorName']?.toString().isNotEmpty == true
+        ? item.payload['vendorName']!.toString()
+        : (item.customerName.isNotEmpty ? item.customerName : 'Vendor');
+    final total =
+        (item.payload['totalAmount'] as num?)?.toDouble() ?? item.amount;
+    final paid =
+        (item.payload['paidAmount'] as num?)?.toDouble() ?? 0.0;
+    final due = (total - paid).clamp(0.0, double.infinity);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: GraphiteTheme.graphiteCard,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+            color: AppTheme.warningOrange.withValues(alpha: 0.4)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: () => showPendingWriteDialog(context, item),
+        child: Padding(
+          padding: const EdgeInsets.all(AppTheme.spacingM),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      vendorName,
+                      style: GraphiteTheme.bodyStrong,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color:
+                          AppTheme.warningOrange.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: AppTheme.warningOrange
+                              .withValues(alpha: 0.4)),
+                    ),
+                    child: const Text(
+                      'PENDING',
+                      style: TextStyle(
+                        fontSize: 9,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.warningOrange,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: GraphiteTheme.cardSurface,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: GraphiteTheme.cardBorder),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    _buildAmountColumn('Total Billed',
+                        AppDateUtils.formatCurrency(total), GraphiteTheme.ink),
+                    _buildAmountColumn('Paid',
+                        AppDateUtils.formatCurrency(paid), AppTheme.successGreen),
+                    _buildAmountColumn('Balance Due',
+                        AppDateUtils.formatCurrency(due),
+                        due > 0
+                            ? GraphiteTheme.errorRed
+                            : AppTheme.successGreen,
+                        isBold: true),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'New purchase order — not yet on the server. Tap to retry or discard.',
+                style: TextStyle(
+                    color: AppTheme.warningOrange,
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold),
               ),
             ],
           ),
@@ -680,10 +971,34 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
             final Map<String, double> vendorBalances = {};
             final Map<String, int> vendorPOCounts = {};
 
+            // Pending-inclusive vendor balances (v2.7.183): a pending
+            // bill/payment counts in the vendor's shown due at once,
+            // marked Pending on the card.
+            final vendorPendingKeys = <String>{};
             for (final po in pos) {
               final vKey = po.vendorName.trim().toLowerCase();
-              vendorBalances[vKey] = (vendorBalances[vKey] ?? 0.0) + po.balanceDue;
+              var billed = 0.0;
+              var paid = 0.0;
+              for (final id in {po.key, po.id.toString()}) {
+                final d = pendingVendorDelta(
+                    firebaseService.pendingOutbox, id);
+                billed += d.billed;
+                paid += d.paid;
+              }
+              final shownDue =
+                  ((po.totalCost + billed) - (po.paidAmount + paid))
+                      .clamp(0.0, double.infinity);
+              vendorBalances[vKey] = (vendorBalances[vKey] ?? 0.0) + shownDue;
               vendorPOCounts[vKey] = (vendorPOCounts[vKey] ?? 0) + 1;
+            }
+            for (final item in firebaseService.pendingOutbox) {
+              if (item.kind != PendingWriteKind.vendorBill &&
+                  item.kind != PendingWriteKind.vendorPayment &&
+                  item.kind != PendingWriteKind.vendorPo) {
+                continue;
+              }
+              final name = item.customerName.trim().toLowerCase();
+              if (name.isNotEmpty) vendorPendingKeys.add(name);
             }
 
             final filteredVendors = vendors.where((v) {
@@ -830,8 +1145,16 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                             final vendor = filteredVendors[index];
                             final double due = vendorBalances[vendor.name.trim().toLowerCase()] ?? 0.0;
                             final int poCount = vendorPOCounts[vendor.name.trim().toLowerCase()] ?? 0;
+                            final hasPendingVendor = vendorPendingKeys
+                                .contains(vendor.name.trim().toLowerCase());
 
-                            return _buildVendorCard(context, vendor, due, poCount);
+                            return _buildVendorCard(
+                              context,
+                              vendor,
+                              due,
+                              poCount,
+                              hasPendingVendor: hasPendingVendor,
+                            );
                           },
                         ),
                 ),
@@ -844,7 +1167,9 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
     );
   }
 
-  Widget _buildVendorCard(BuildContext context, VendorModel vendor, double due, int poCount) {
+  Widget _buildVendorCard(BuildContext context, VendorModel vendor,
+      double due, int poCount,
+      {bool hasPendingVendor = false}) {
     return Container(
       decoration: BoxDecoration(
         color: AppTheme.cardBackground,
@@ -923,6 +1248,17 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                         fontSize: 13,
                       ),
                     ),
+                    // Pending-inclusive due (v2.7.183): the figure
+                    // above already counts pending bills/payments.
+                    if (hasPendingVendor)
+                      const Text(
+                        'Pending',
+                        style: TextStyle(
+                          color: AppTheme.warningOrange,
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
                     Text(
                       '$poCount POs recorded',
                       style: const TextStyle(color: AppTheme.textSecondary, fontSize: 10),
@@ -1610,6 +1946,36 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
           }
         }
 
+        // Pending vendor payments (v2.7.183): queued payments show
+        // here too, marked Pending, and count in the total above.
+        // Server-landed ones are skipped — the server row is the
+        // truth once it lands.
+        final pendingPaymentItems = <PendingWrite>[];
+        for (final item in firebaseService.pendingOutbox) {
+          if (item.kind != PendingWriteKind.vendorPayment) continue;
+          final paymentId = item.payload['paymentId']?.toString() ?? '';
+          final alreadyOnServer = paymentId.isNotEmpty &&
+              allPayments.any(
+                  (p) => p['id']?.toString() == paymentId);
+          if (alreadyOnServer) continue;
+          pendingPaymentItems.add(item);
+          allPayments.add(<String, dynamic>{
+            'id': paymentId,
+            'amount': item.amount,
+            'payment_method': item.payload['paymentMethod'] ?? 'Cash',
+            'timestamp': item.payload['paymentDateIso'] ??
+                DateTime.fromMillisecondsSinceEpoch(item.createdAtMs)
+                    .toIso8601String(),
+            'notes': item.payload['paymentNotes'] ?? '',
+            'po_id': item.payload['poId'] ?? '',
+            'po_key': item.payload['poId'] ?? '',
+            'vendor_name': item.customerName,
+            'payment_index': -1,
+            'is_pending': true,
+            'pending_item': item,
+          });
+        }
+
         // Sort descending by timestamp
         allPayments.sort((a, b) {
           final tA = a['timestamp']?.toString() ?? '';
@@ -1661,6 +2027,20 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           '${allPayments.length} Payment installments recorded',
                           style: const TextStyle(color: GraphiteTheme.slate, fontSize: 11),
                         ),
+                        // Pending-inclusive total (v2.7.183): the figure
+                        // above already counts pending payments.
+                        if (pendingPaymentItems.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              'Includes ${AppDateUtils.formatCurrency(pendingPaymentItems.fold<double>(0.0, (sum, item) => sum + item.amount))} pending — not yet on the server',
+                              style: const TextStyle(
+                                color: AppTheme.warningOrange,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                     Container(
@@ -1703,6 +2083,9 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           final String method = displayPaymentMethod(pay['payment_method']?.toString() ?? 'Cash');
                           final String time = pay['timestamp']?.toString() ?? '';
                           final String notes = pay['notes']?.toString() ?? '';
+                          // Pending row (v2.7.183): queued payment, not
+                          // yet on the server.
+                          final isPending = pay['is_pending'] == true;
                           final String vendorName = pay['vendor_name']?.toString() ?? 'Vendor';
                           final dynamic poId = pay['po_id'];
                           final dynamic paymentId = pay['id'] ?? pay['payment_index'];
@@ -1724,7 +2107,9 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                             decoration: BoxDecoration(
                               color: AppTheme.cardBackground,
                               borderRadius: BorderRadius.circular(AppTheme.radiusM),
-                              border: Border.all(color: Colors.green.withValues(alpha: 0.2)),
+                              border: Border.all(color: isPending
+                                  ? AppTheme.warningOrange.withValues(alpha: 0.4)
+                                  : Colors.green.withValues(alpha: 0.2)),
                             ),
                             child: Row(
                               children: [
@@ -1769,9 +2154,43 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                       ),
                                     ),
                                     const SizedBox(height: 4),
-                                    InkWell(
-                                      onTap: () async {
-                                        // Old records need the admin password
+                                    // Pending rows (v2.7.183) have no Undo:
+                                    // the server row does not exist yet, so
+                                    // there is nothing to undo — Discard
+                                    // lives in the pending dialog.
+                                    if (isPending)
+                                      InkWell(
+                                        onTap: () => showPendingWriteDialog(
+                                            context,
+                                            pay['pending_item']
+                                                as PendingWrite),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 7, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.warningOrange
+                                                .withValues(alpha: 0.15),
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            border: Border.all(
+                                                color: AppTheme.warningOrange
+                                                    .withValues(alpha: 0.4)),
+                                          ),
+                                          child: const Text(
+                                            'PENDING',
+                                            style: TextStyle(
+                                              fontSize: 9,
+                                              fontWeight: FontWeight.bold,
+                                              color:
+                                                  AppTheme.warningOrange,
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                    else
+                                      InkWell(
+                                        onTap: () async {
+                                          // Old records need the admin password
                                         // first; young records undo as before.
                                         final isOld =
                                             isPastVendorGraceWindow(time);
@@ -1915,6 +2334,38 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
           }
         }
 
+        // Pending order entries (v2.7.183): queued bills — and the
+        // bill inside a queued whole new PO — show here too, marked
+        // Pending, and count in the total above. Server-landed ones
+        // are skipped.
+        final pendingEntryItems = <PendingWrite>[];
+        for (final item in firebaseService.pendingOutbox) {
+          if (item.kind != PendingWriteKind.vendorBill &&
+              item.kind != PendingWriteKind.vendorPo) {
+            continue;
+          }
+          final entryId = item.payload['entryId']?.toString() ?? '';
+          final alreadyOnServer = entryId.isNotEmpty &&
+              allEntries.any((e) => e['id']?.toString() == entryId);
+          if (alreadyOnServer) continue;
+          pendingEntryItems.add(item);
+          allEntries.add(<String, dynamic>{
+            'id': entryId,
+            'amount': item.amount,
+            'notes': item.payload['notes']?.toString() ??
+                'Stock delivery invoice',
+            'timestamp': item.payload['entryDateIso'] ??
+                DateTime.fromMillisecondsSinceEpoch(item.createdAtMs)
+                    .toIso8601String(),
+            'po_id': item.payload['poId'] ?? '',
+            'po_key': item.payload['poId'] ?? '',
+            'vendor_name': item.customerName,
+            'entry_index': -1,
+            'is_pending': true,
+            'pending_item': item,
+          });
+        }
+
         // Sort descending by timestamp
         allEntries.sort((a, b) {
           final tA = a['timestamp']?.toString() ?? '';
@@ -1966,6 +2417,20 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           '${allEntries.length} Stock deliveries logged',
                           style: const TextStyle(color: GraphiteTheme.slate, fontSize: 11),
                         ),
+                        // Pending-inclusive total (v2.7.183): the figure
+                        // above already counts pending bills.
+                        if (pendingEntryItems.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              'Includes ${AppDateUtils.formatCurrency(pendingEntryItems.fold<double>(0.0, (sum, item) => sum + item.amount))} pending — not yet on the server',
+                              style: const TextStyle(
+                                color: AppTheme.warningOrange,
+                                fontSize: 11,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
                       ],
                     ),
                     Container(
@@ -2010,6 +2475,9 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           final String vendorName = entry['vendor_name']?.toString() ?? 'Vendor';
                           final dynamic poId = entry['po_id'];
                           final dynamic entryId = entry['id'] ?? entry['entry_index'];
+                          // Pending row (v2.7.183): queued bill, not yet
+                          // on the server.
+                          final isPending = entry['is_pending'] == true;
 
                           // 30 minute grace window
                           bool isEditable = false;
@@ -2028,7 +2496,9 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                             decoration: BoxDecoration(
                               color: AppTheme.cardBackground,
                               borderRadius: BorderRadius.circular(AppTheme.radiusM),
-                              border: Border.all(color: Colors.cyan.withValues(alpha: 0.2)),
+                              border: Border.all(color: isPending
+                                  ? AppTheme.warningOrange.withValues(alpha: 0.4)
+                                  : Colors.cyan.withValues(alpha: 0.2)),
                             ),
                             child: Row(
                               children: [
@@ -2073,19 +2543,53 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                       ),
                                     ),
                                     const SizedBox(height: 4),
-                                    InkWell(
-                                      onTap: () async {
-                                        // Old records need the admin password
-                                        // first; young records undo as before.
-                                        final isOld =
-                                            isPastVendorGraceWindow(time);
-                                        if (isOld) {
-                                          final allowed = await AdminPasswordGate
-                                              .requireAdminPassword(
+                                    // Pending rows (v2.7.183) have no Undo:
+                                    // the server row does not exist yet, so
+                                    // there is nothing to undo — Discard
+                                    // lives in the pending dialog.
+                                    if (isPending)
+                                      InkWell(
+                                        onTap: () => showPendingWriteDialog(
                                             context,
-                                            isOldRecord: true,
-                                            actionLabel:
-                                                'Delete this order delivery of ${AppDateUtils.formatCurrency(amount)} for $vendorName.',
+                                            entry['pending_item']
+                                                as PendingWrite),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 7, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.warningOrange
+                                                .withValues(alpha: 0.15),
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                            border: Border.all(
+                                                color: AppTheme.warningOrange
+                                                    .withValues(alpha: 0.4)),
+                                          ),
+                                          child: const Text(
+                                            'PENDING',
+                                            style: TextStyle(
+                                              fontSize: 9,
+                                              fontWeight: FontWeight.bold,
+                                              color:
+                                                  AppTheme.warningOrange,
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                    else
+                                      InkWell(
+                                        onTap: () async {
+                                          // Old records need the admin password
+                                          // first; young records undo as before.
+                                          final isOld =
+                                              isPastVendorGraceWindow(time);
+                                          if (isOld) {
+                                            final allowed = await AdminPasswordGate
+                                                .requireAdminPassword(
+                                              context,
+                                              isOldRecord: true,
+                                              actionLabel:
+                                                  'Delete this order delivery of ${AppDateUtils.formatCurrency(amount)} for $vendorName.',
                                           );
                                           if (!context.mounted) {
                                             return;

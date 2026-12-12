@@ -59,6 +59,10 @@ class DuplicateHit {
         return 'Rs $amt sale of ${itemSummary ?? 'items'}'
             '${method == null ? '' : ' via $method'} already recorded'
             '${party == null ? '' : ' for $party'} ($when).';
+      case 'cash':
+        return 'Rs $amt cash ${label ?? 'movement'} already recorded ($when).';
+      case 'closing':
+        return 'A closing for $when is already on the server.';
       default:
         return 'Rs $amt entry already recorded ($when).';
     }
@@ -191,6 +195,70 @@ DuplicateHit? findExpenseDuplicate({
       amount: _asDouble(e['amount']) ?? amount,
       date: recDate,
       label: e['description']?.toString() ?? label,
+    );
+  }
+  return null;
+}
+
+/// Same-day + same-amount + same-kind + same-pool cash movement, if
+/// any (v2.7.183, flush-time duplicate check for the offline outbox).
+/// [movements] are maps with 'amount', 'kind', 'source_pool',
+/// 'timestamp'. A deposit to Cash and a withdrawal from Cash of the
+/// same amount are different movements — kind and pool both compare.
+DuplicateHit? findCashMovementDuplicate({
+  required List<Map<String, dynamic>> movements,
+  required double amount,
+  required DateTime date,
+  required String kind,
+  required String sourcePool,
+}) {
+  for (final m in movements) {
+    final recDate = _recordDate(m['timestamp']);
+    if (recDate == null || !_sameDay(recDate, date)) continue;
+    if (!_sameAmount(_asDouble(m['amount']), amount)) continue;
+    final recKind = (m['kind']?.toString() ?? '').trim().toLowerCase();
+    if (recKind != kind.trim().toLowerCase()) continue;
+    final recPool =
+        (m['source_pool']?.toString() ?? m['pool']?.toString() ?? 'cash')
+            .trim()
+            .toLowerCase();
+    if (recPool != sourcePool.trim().toLowerCase()) continue;
+    return DuplicateHit(
+      kind: 'cash',
+      amount: _asDouble(m['amount']) ?? amount,
+      date: recDate,
+      label: '$kind · $sourcePool',
+    );
+  }
+  return null;
+}
+
+/// A closing for the same calendar date already on the server, if
+/// any (v2.7.183, flush-time duplicate check for the offline outbox).
+/// [closings] are maps with 'date' ('yyyy-MM-dd') and optionally
+/// 'timestamp'; [excludeKey] is the node key of the closing being
+/// flushed, so a re-flush never flags its own row.
+DuplicateHit? findClosingDuplicate({
+  required List<Map<String, dynamic>> closings,
+  required String dateKey,
+  String? excludeKey,
+}) {
+  for (final c in closings) {
+    final key = c['_nodeKey']?.toString() ??
+        c['id']?.toString() ??
+        c['key']?.toString() ??
+        '';
+    if (excludeKey != null && excludeKey.isNotEmpty && key == excludeKey) {
+      continue;
+    }
+    final recDate = (c['date']?.toString() ?? '').trim();
+    if (recDate.isEmpty) continue;
+    if (recDate != dateKey) continue;
+    final parsed = DateTime.tryParse('${recDate}T12:00:00');
+    return DuplicateHit(
+      kind: 'closing',
+      amount: _asDouble(c['total']) ?? 0,
+      date: parsed ?? DateTime.now(),
     );
   }
   return null;

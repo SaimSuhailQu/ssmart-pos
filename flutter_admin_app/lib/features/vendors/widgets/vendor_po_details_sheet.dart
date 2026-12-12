@@ -8,6 +8,8 @@ import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/admin_password_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/cost_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_write_dialog.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
@@ -112,8 +114,15 @@ class VendorPODetailsSheet extends StatelessWidget {
     // which made the old success/error feedback dead code.
     final screenContext = Navigator.of(context).context;
     final firebaseService = context.read<FirebaseService>();
+    // Pending-inclusive due (v2.7.183): the prefilled amount, the
+    // shown due and the overpayment warning all count pending bills
+    // and payments — the figure the sheet itself shows.
+    final recordDeltas = _pendingDeltas(firebaseService.pendingOutbox);
+    final shownDue = ((po.totalCost + recordDeltas.billed) -
+            (po.paidAmount + recordDeltas.paid))
+        .clamp(0.0, double.infinity);
     final amountCtrl = TextEditingController(
-      text: po.balanceDue > 0 ? po.balanceDue.toStringAsFixed(0) : '',
+      text: shownDue > 0 ? shownDue.toStringAsFixed(0) : '',
     );
     final noteCtrl = TextEditingController();
     String selectedMethod = 'Cash';
@@ -202,9 +211,9 @@ class VendorPODetailsSheet extends StatelessWidget {
                     style: const TextStyle(color: GraphiteTheme.slate, fontSize: 13),
                   ),
                   Text(
-                    'Current Balance Due: ${AppDateUtils.formatCurrency(po.balanceDue)}',
+                    'Current Balance Due: ${AppDateUtils.formatCurrency(shownDue)}',
                     style: TextStyle(
-                      color: po.balanceDue > 0 ? AppTheme.errorRed : AppTheme.successGreen,
+                      color: shownDue > 0 ? AppTheme.errorRed : AppTheme.successGreen,
                       fontWeight: FontWeight.bold,
                       fontSize: 14,
                     ),
@@ -225,10 +234,10 @@ class VendorPODetailsSheet extends StatelessWidget {
                   ),
                   // Overpayment is a WARNING only: the payment is still
                   // recorded in full when Save is tapped. No cap, no block.
-                  if ((double.tryParse(amountCtrl.text.trim()) ?? 0) > po.balanceDue && po.balanceDue > 0) ...[
+                  if ((double.tryParse(amountCtrl.text.trim()) ?? 0) > shownDue && shownDue > 0) ...[
                     const SizedBox(height: 8),
                     Text(
-                      'Warning: this payment is more than the balance due (${AppDateUtils.formatCurrency(po.balanceDue)}). The extra amount will be recorded as an overpayment.',
+                      'Warning: this payment is more than the balance due (${AppDateUtils.formatCurrency(shownDue)}). The extra amount will be recorded as an overpayment.',
                       style: const TextStyle(color: AppTheme.errorRed, fontSize: 12, fontWeight: FontWeight.bold),
                     ),
                   ],
@@ -822,6 +831,13 @@ class VendorPODetailsSheet extends StatelessWidget {
     // which made the old success/error feedback dead code.
     final screenContext = Navigator.of(context).context;
     final firebaseService = context.read<FirebaseService>();
+    // Pending-inclusive figures (v2.7.183): the shown billed total
+    // and balance count pending bills/payments.
+    final billDeltas = _pendingDeltas(firebaseService.pendingOutbox);
+    final shownBilled = po.totalCost + billDeltas.billed;
+    final shownDue = ((po.totalCost + billDeltas.billed) -
+            (po.paidAmount + billDeltas.paid))
+        .clamp(0.0, double.infinity);
     final amountCtrl = TextEditingController();
     final noteCtrl = TextEditingController();
     String? attachedBillUrl;
@@ -868,7 +884,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                     style: const TextStyle(color: GraphiteTheme.slate, fontSize: 13),
                   ),
                   Text(
-                    'Total Billed so far: ${AppDateUtils.formatCurrency(po.totalCost)} | Current Balance: ${AppDateUtils.formatCurrency(po.balanceDue)}',
+                    'Total Billed so far: ${AppDateUtils.formatCurrency(shownBilled)} | Current Balance: ${AppDateUtils.formatCurrency(shownDue)}',
                     style: const TextStyle(
                       color: AppTheme.textSecondary,
                       fontSize: 12,
@@ -1847,9 +1863,111 @@ class VendorPODetailsSheet extends StatelessWidget {
     );
   }
 
+  /// Pending billed/paid deltas for this PO (v2.7.183): sums
+  /// [pendingVendorDelta] over both PO key forms (the payload poId
+  /// is po.key, falling back to the numeric id). A pending bill or
+  /// payment counts in the shown totals at once, marked Pending.
+  ({double billed, double paid}) _pendingDeltas(
+    List<PendingWrite> outbox,
+  ) {
+    var billed = 0.0;
+    var paid = 0.0;
+    for (final id in {po.key, po.id.toString()}) {
+      final d = pendingVendorDelta(outbox, id);
+      billed += d.billed;
+      paid += d.paid;
+    }
+    return (billed: billed, paid: paid);
+  }
+
   @override
   Widget build(BuildContext context) {
-    final isCleared = po.balanceDue <= 0;
+    // Pending-inclusive display PO (v2.7.183): the sheet shows this
+    // PO with pending bills/payments already counted, marked Pending.
+    // The formal records — the PDF statement and the WhatsApp PO —
+    // stay server-only (serverPo below), because a pending bill is
+    // not yet on the server.
+    return ValueListenableBuilder<int>(
+      valueListenable: context.read<FirebaseService>().outboxVersion,
+      builder: (context, _, __) {
+        final svc = context.read<FirebaseService>();
+        final serverPo = po;
+        final deltas = _pendingDeltas(svc.pendingOutbox);
+        // Local `po` shadows the field for the whole sheet body, so
+        // every shown figure is the pending-inclusive one; serverPo
+        // is used only for the PDF and WhatsApp records.
+        final po = (deltas.billed == 0 && deltas.paid == 0)
+            ? serverPo
+            : serverPo.copyWith(
+                totalCost: serverPo.totalCost + deltas.billed,
+                paidAmount: serverPo.paidAmount + deltas.paid,
+              );
+        final hasPendingVendor =
+            deltas.billed != 0 || deltas.paid != 0;
+        // Pending bills/payments for this PO, server-deduped by
+        // entry/payment id so a row that landed while its removal
+        // was in flight shows once, as the server row.
+        final serverEntryIds = {
+          for (final e in serverPo.orderEntries)
+            if (e is Map) e['id']?.toString(),
+        };
+        final serverPaymentIds = {
+          for (final p in serverPo.payments)
+            if (p is Map) p['id']?.toString(),
+        };
+        final pendingBills = <Map<String, dynamic>>[];
+        final pendingPayments = <Map<String, dynamic>>[];
+        final pendingItemsByKey = <String, PendingWrite>{};
+        for (final item in svc.pendingOutbox) {
+          final itemPoId = item.payload['poId']?.toString() ?? '';
+          if (itemPoId != po.key && itemPoId != po.id.toString()) {
+            continue;
+          }
+          if (item.kind == PendingWriteKind.vendorBill ||
+              item.kind == PendingWriteKind.vendorPo) {
+            final entryId = item.payload['entryId']?.toString() ?? '';
+            if (entryId.isEmpty || serverEntryIds.contains(entryId)) {
+              continue;
+            }
+            final row = item.toDisplayRow();
+            if (row == null) continue;
+            pendingBills.add(row);
+            pendingItemsByKey[item.key] = item;
+            // A whole-PO save can carry payments too: show them
+            // with the pending bill, deduped by payment id.
+            if (item.kind == PendingWriteKind.vendorPo) {
+              final payloadPayments = item.payload['payments'];
+              if (payloadPayments is List) {
+                for (final pay in payloadPayments) {
+                  if (pay is! Map) continue;
+                  final payMap = Map<String, dynamic>.from(pay);
+                  final payId = payMap['id']?.toString() ?? '';
+                  if (payId.isEmpty ||
+                      serverPaymentIds.contains(payId)) {
+                    continue;
+                  }
+                  payMap['pending'] = true;
+                  payMap['key'] = item.key;
+                  pendingPayments.add(payMap);
+                  pendingItemsByKey[item.key] = item;
+                }
+              }
+            }
+          } else if (item.kind == PendingWriteKind.vendorPayment) {
+            final paymentId = item.payload['paymentId']?.toString() ?? '';
+            if (paymentId.isEmpty ||
+                serverPaymentIds.contains(paymentId)) {
+              continue;
+            }
+            final row = item.toDisplayRow();
+            if (row == null) continue;
+            pendingPayments.add(row);
+            pendingItemsByKey[item.key] = item;
+          }
+        }
+        final shownEntries = [...serverPo.orderEntries, ...pendingBills];
+        final shownPayments = [...serverPo.payments, ...pendingPayments];
+        final isCleared = po.balanceDue <= 0;
 
     DateTime parsedTime;
     try {
@@ -1983,6 +2101,21 @@ class VendorPODetailsSheet extends StatelessWidget {
                               color: isCleared ? AppTheme.successGreen : AppTheme.errorRed,
                             ),
                           ),
+                          // Pending-inclusive balance (v2.7.183): the
+                          // figure above already counts pending bills
+                          // and payments — this marker says so until
+                          // they land.
+                          if (hasPendingVendor)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                'Includes pending bills/payments — not yet on the server',
+                                style: const TextStyle(
+                                    color: AppTheme.warningOrange,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold),
+                              ),
+                            ),
                         ],
                       ),
                       Row(
@@ -1992,7 +2125,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                               style: IconButton.styleFrom(backgroundColor: const Color(0xFF25D366)),
                               icon: const Icon(CupertinoIcons.chat_bubble_2_fill, color: Colors.white, size: 20),
                               tooltip: 'Send PO via WhatsApp',
-                              onPressed: () => WhatsAppHelper.sendVendorPO(po: po),
+                              onPressed: () => WhatsAppHelper.sendVendorPO(po: serverPo),
                             ),
                           const SizedBox(width: 4),
                           Builder(
@@ -2003,7 +2136,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                               onPressed: () async {
                                 try {
                                 final paymentRows = <Map<String, String>>[];
-                                for (final p in po.payments) {
+                                for (final p in serverPo.payments) {
                                   try {
                                     final m = Map<String, dynamic>.from(p as Map);
                                     final double amt = (m['amount'] is num)
@@ -2017,7 +2150,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                     });
                                   } catch (_) {}
                                 }
-                                final itemRows = po.items.map((i) {
+                                final itemRows = serverPo.items.map((i) {
                                   final m = Map<String, dynamic>.from(i as Map);
                                   final int qty = (m['qty'] is num) ? (m['qty'] as num).toInt() : (int.tryParse(m['qty']?.toString() ?? '') ?? 1);
                                   final double cost = (m['cost_price'] is num) ? (m['cost_price'] as num).toDouble() : (double.tryParse(m['cost_price']?.toString() ?? '') ?? 0.0);
@@ -2035,7 +2168,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                 // each bill as one line; the totals above
                                 // the table still come from the PO itself,
                                 // so this never changes the billed figure.
-                                for (final entry in po.orderEntries) {
+                                for (final entry in serverPo.orderEntries) {
                                   try {
                                     final m = Map<String, dynamic>.from(entry as Map);
                                     final double amt = (m['amount'] is num)
@@ -2052,13 +2185,13 @@ class VendorPODetailsSheet extends StatelessWidget {
                                 }
 
                                 await StatementPdfHelper.shareVendorStatement(
-                                  vendorName: po.vendorName,
-                                  phone: po.phone,
-                                  poNumber: po.id,
-                                  poStatus: po.status,
-                                  totalBilled: po.totalCost,
-                                  totalPaid: po.paidAmount,
-                                  balanceDue: po.balanceDue,
+                                  vendorName: serverPo.vendorName,
+                                  phone: serverPo.phone,
+                                  poNumber: serverPo.id,
+                                  poStatus: serverPo.status,
+                                  totalBilled: serverPo.totalCost,
+                                  totalPaid: serverPo.paidAmount,
+                                  balanceDue: serverPo.balanceDue,
                                   items: itemRows,
                                   payments: paymentRows,
                                   sharePositionOrigin:
@@ -2099,6 +2232,22 @@ class VendorPODetailsSheet extends StatelessWidget {
                       _StatItem(label: 'Status', value: po.status, color: po.isReceived ? AppTheme.successGreen : Colors.orangeAccent),
                     ],
                   ),
+                  // Pending-inclusive stats (v2.7.183): Billed & Paid
+                  // above already count pending entries.
+                  if (hasPendingVendor)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'Billed & paid above include pending entries — not yet on the server',
+                          style: const TextStyle(
+                              color: AppTheme.warningOrange,
+                              fontSize: 11,
+                              fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -2322,13 +2471,17 @@ class VendorPODetailsSheet extends StatelessWidget {
                 _PoCostGuardSection(po: po),
 
                 // Order Entries / Invoices breakdown
-                if (po.orderEntries.isNotEmpty) ...[
+                // Bills: server entries first, then pending bills
+                // (v2.7.183) — a pending bill already counts in the
+                // totals above, marked Pending. No Undo on a pending
+                // row: it is not on the server yet.
+                if (shownEntries.isNotEmpty) ...[
                   const Text(
                     'Order Invoices / Billing History',
                     style: TextStyle(color: GraphiteTheme.ink, fontWeight: FontWeight.bold, fontSize: 13),
                   ),
                   const SizedBox(height: 8),
-                  ...po.orderEntries.asMap().entries.map((entryItem) {
+                  ...shownEntries.asMap().entries.map((entryItem) {
                     final int idx = entryItem.key;
                     final entry = entryItem.value;
                     final double amount = (entry['amount'] is num) ? (entry['amount'] as num).toDouble() : (double.tryParse(entry['amount']?.toString() ?? '') ?? 0.0);
@@ -2336,6 +2489,8 @@ class VendorPODetailsSheet extends StatelessWidget {
                     final String time = entry['timestamp']?.toString() ?? '';
                     final String? billUrl = entry['bill_url']?.toString();
                     final dynamic entryId = entry['id'] ?? idx;
+                    final isPendingRow =
+                        entry is Map && entry['pending'] == true;
 
                     // Minutes left in the 30-minute grace window,
                     // shown on young rows; old rows are gated by the
@@ -2402,7 +2557,33 @@ class VendorPODetailsSheet extends StatelessWidget {
                             children: [
                               Text('${AppDateUtils.formatCurrency(amount)}', style: const TextStyle(color: AppTheme.primaryCyan, fontWeight: FontWeight.bold)),
                               const SizedBox(width: 8),
-                              InkWell(
+                              // Pending row (v2.7.183): no Undo — the
+                              // bill is not on the server yet. Tap the
+                              // chip to retry or discard it.
+                              if (isPendingRow)
+                                InkWell(
+                                  onTap: () {
+                                    final item = pendingItemsByKey[
+                                        entry['key']?.toString() ?? ''];
+                                    if (item != null) {
+                                      showPendingWriteDialog(context, item);
+                                    }
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.warningOrange.withValues(alpha: 0.15),
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(color: AppTheme.warningOrange.withValues(alpha: 0.4)),
+                                    ),
+                                    child: const Text(
+                                      'Pending',
+                                      style: TextStyle(color: AppTheme.warningOrange, fontSize: 10, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                )
+                              else
+                                InkWell(
                                 onTap: () async {
                                   // Old entries need the admin password
                                   // first; young entries undo as before.
@@ -2498,14 +2679,18 @@ class VendorPODetailsSheet extends StatelessWidget {
                   const SizedBox(height: 12),
                 ],
 
-                // Payment History breakdown
-                if (po.payments.isNotEmpty) ...[
+                // Payment History breakdown: server payments first,
+                // then pending payments (v2.7.183) — a pending payment
+                // already counts in Total Paid above, marked Pending.
+                // No Edit/Delete on a pending row: it is not on the
+                // server yet.
+                if (shownPayments.isNotEmpty) ...[
                   const Text(
                     'Payments Made to Vendor',
                     style: TextStyle(color: GraphiteTheme.ink, fontWeight: FontWeight.bold, fontSize: 13),
                   ),
                   const SizedBox(height: 8),
-                  ...po.payments.asMap().entries.map((payItem) {
+                  ...shownPayments.asMap().entries.map((payItem) {
                     final int idx = payItem.key;
                     final p = payItem.value;
                     final double amount = (p['amount'] is num) ? (p['amount'] as num).toDouble() : (double.tryParse(p['amount']?.toString() ?? '') ?? 0.0);
@@ -2514,6 +2699,8 @@ class VendorPODetailsSheet extends StatelessWidget {
                     final String notes = p['notes']?.toString() ?? '';
                     final String? receiptUrl = p['receipt_url']?.toString();
                     final dynamic paymentId = p['id'] ?? idx;
+                    final isPendingRow =
+                        p is Map && p['pending'] == true;
 
                     // Minutes left in the 30-minute grace window,
                     // shown on young rows; old rows are gated by the
@@ -2583,7 +2770,33 @@ class VendorPODetailsSheet extends StatelessWidget {
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text('-${AppDateUtils.formatCurrency(amount)}', style: const TextStyle(color: AppTheme.successGreen, fontWeight: FontWeight.bold)),
-                              Row(
+                              // Pending row (v2.7.183): no Edit/Delete —
+                              // the payment is not on the server yet.
+                              // Tap the chip to retry or discard it.
+                              if (isPendingRow)
+                                InkWell(
+                                  onTap: () {
+                                    final item = pendingItemsByKey[
+                                        p['key']?.toString() ?? ''];
+                                    if (item != null) {
+                                      showPendingWriteDialog(context, item);
+                                    }
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: AppTheme.warningOrange.withValues(alpha: 0.15),
+                                      borderRadius: BorderRadius.circular(4),
+                                      border: Border.all(color: AppTheme.warningOrange.withValues(alpha: 0.4)),
+                                    ),
+                                    child: const Text(
+                                      'Pending',
+                                      style: TextStyle(color: AppTheme.warningOrange, fontSize: 10, fontWeight: FontWeight.bold),
+                                    ),
+                                  ),
+                                )
+                              else
+                                Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
                                   InkWell(
@@ -2745,6 +2958,8 @@ class VendorPODetailsSheet extends StatelessWidget {
           ),
         ],
       ),
+    );
+      },
     );
   }
 }

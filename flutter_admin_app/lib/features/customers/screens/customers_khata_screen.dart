@@ -109,6 +109,14 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
   /// error SnackBar's Retry re-reads the same photo (never retakes).
   List<int>? _keptPhotoBytes;
 
+  /// Pending outbox (v2.7.183): the list balances are pending-
+  /// inclusive (a wasool deducts at once, marked Pending), so the
+  /// screen rebuilds whenever the outbox changes — a queue, a flush,
+  /// or a discard moves the figures. The streams are created once
+  /// and are not resubscribed by the rebuild.
+  late final ValueNotifier<int> _outboxVersion;
+  VoidCallback? _outboxListener;
+
   @override
   void initState() {
     super.initState();
@@ -122,6 +130,11 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
         context.read<FirebaseService>().getQuickKhataLedgersStream();
     _allKhataStream =
         context.read<FirebaseService>().getAllKhataEntriesStream();
+    _outboxVersion = context.read<FirebaseService>().outboxVersion;
+    _outboxListener = () {
+      if (mounted) setState(() {});
+    };
+    _outboxVersion.addListener(_outboxListener!);
   }
 
   Future<void> _refreshCustomers() async {
@@ -238,6 +251,9 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
 
   @override
   void dispose() {
+    if (_outboxListener != null) {
+      _outboxVersion.removeListener(_outboxListener!);
+    }
     _searchDebouncer.cancel();
     _searchController.dispose();
     super.dispose();
@@ -393,13 +409,35 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                 customers: customers,
                 ledgers: quickLedgers,
               );
-              final totalKhata = _totalUdhaar(rows);
+              // Pending-inclusive list balances (v2.7.183): a pending
+              // wasool deducts from the card and from TOTAL UDHAAR at
+              // once, marked Pending — the same helper as the detail
+              // sheet, so list and detail can never disagree. The
+              // screen rebuilds on outbox changes (listener in
+              // initState), so a queue, a flush or a discard moves
+              // the figures at once.
+              final pendingByCustomer = <String, List<PendingWrite>>{};
+              for (final p in firebaseService.pendingOutbox) {
+                if (p.customerId.isEmpty) continue;
+                (pendingByCustomer[p.customerId] ??= []).add(p);
+              }
+              final pendingCustomerKeys = pendingByCustomer.keys.toSet();
+              final totalPendingCount = pendingByCustomer.values
+                  .fold<int>(0, (sum, items) => sum + items.length);
+              final displayedRows = rows.map((c) {
+                final delta = pendingKhataDelta(
+                    pendingByCustomer[c.dbKey] ?? const []);
+                return delta == 0
+                    ? c
+                    : c.copyWith(balance: c.balance + delta);
+              }).toList();
+              final totalKhata = _totalUdhaar(displayedRows);
 
               final q = _searchQuery.trim().toLowerCase();
               final digitsQuery = _digitsOnly(q);
               final tokens = q.split(RegExp(r'\s+'));
 
-              final filtered = rows.where((c) {
+              final filtered = displayedRows.where((c) {
             if (q.isEmpty) return true;
             final cDigits = _digitsOnly(c.phone);
             final searchable = '${c.name} ${c.phone} ${c.email}'.toLowerCase();
@@ -456,7 +494,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                     : filtered;
                 final overdueCount =
                     overdueKhataRowsFirst<CustomerModel>(
-                  rows: rows,
+                  rows: displayedRows,
                   lastPaymentByKey: lastPaymentByKey,
                   keyOf: (c) => c.dbKey,
                   balanceOf: (c) => c.balance,
@@ -508,6 +546,19 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                               ],
                             ),
                           ),
+                          // Pending-inclusive total (v2.7.183): the
+                          // figure above already counts pending entries.
+                          if (totalPendingCount > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                'Includes $totalPendingCount pending ${totalPendingCount == 1 ? 'entry' : 'entries'} — not yet on the server',
+                                style: const TextStyle(
+                                    color: AppTheme.warningOrange,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -664,6 +715,19 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                         separatorBuilder: (_, __) => const SizedBox(height: AppTheme.spacingS),
                         itemBuilder: (context, index) {
                           final item = visible[index];
+                          // The card shows the pending-inclusive
+                          // balance, but the detail sheet and the
+                          // add-entry dialog must receive the CONFIRMED
+                          // customer: the sheet adds the pending delta
+                          // itself, and the dialog's currentBalance is
+                          // the pre-entry confirmed figure. Passing the
+                          // adjusted row would double the pending delta
+                          // wherever the sheet falls back to the stored
+                          // balance (empty ledger).
+                          final confirmedItem = rows.firstWhere(
+                            (c) => c.dbKey == item.dbKey,
+                            orElse: () => item,
+                          );
                           final hasDebt = item.balance > 0;
                           final hasCredit = item.balance < 0;
                           final isQuick =
@@ -696,7 +760,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           ),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(16),
-                            onTap: () => _showKhataDetailsSheet(context, item, quickLedger: quickLedger),
+                            onTap: () => _showKhataDetailsSheet(context, confirmedItem, quickLedger: quickLedger),
                             child: Padding(
                               padding: const EdgeInsets.all(AppTheme.spacingM),
                               child: Column(
@@ -805,6 +869,46 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                                               ),
                                             ),
                                           ),
+                                          // Pending-inclusive card balance
+                                          // (v2.7.183): this customer's
+                                          // shown balance already counts
+                                          // their pending entries.
+                                          if (pendingCustomerKeys
+                                              .contains(item.dbKey))
+                                            Padding(
+                                              padding: const EdgeInsets.only(
+                                                  top: 4),
+                                              child: Container(
+                                                padding: const EdgeInsets
+                                                    .symmetric(
+                                                        horizontal: 8,
+                                                        vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  color: AppTheme
+                                                      .warningOrange
+                                                      .withValues(
+                                                          alpha: 0.15),
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                          10),
+                                                  border: Border.all(
+                                                      color: AppTheme
+                                                          .warningOrange
+                                                          .withValues(
+                                                              alpha: 0.4)),
+                                                ),
+                                                child: const Text(
+                                                  'Pending',
+                                                  style: TextStyle(
+                                                    color: AppTheme
+                                                        .warningOrange,
+                                                    fontSize: 10,
+                                                    fontWeight:
+                                                        FontWeight.bold,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
                                           // Phase 5 aging badge: banded
                                           // days since last payment.
                                           // 30d+ is red (overdue).
@@ -884,7 +988,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                                       TextButton.icon(
                                         icon: const Icon(CupertinoIcons.money_dollar_circle, size: 16, color: GraphiteTheme.platinum),
                                         label: const Text('Loan Entry', style: TextStyle(color: GraphiteTheme.platinum, fontSize: 12, fontWeight: FontWeight.bold)),
-                                        onPressed: () => _showKhataTransactionDialog(context, item),
+                                        onPressed: () => _showKhataTransactionDialog(context, confirmedItem),
                                       ),
                                       // Edit Customer button — quick
                                       // ledgers offer promotion instead:

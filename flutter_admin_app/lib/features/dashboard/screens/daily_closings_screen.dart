@@ -5,6 +5,8 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_write_dialog.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
@@ -439,13 +441,63 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
           }
 
           final allClosings = snapshot.data ?? [];
-          final grouped = _groupClosingsByDate(allClosings);
 
           // Find closings for currently selected date
           final selectedDateKey = '${_selectedDate.year}-${_selectedDate.month.toString().padLeft(2, '0')}-${_selectedDate.day.toString().padLeft(2, '0')}';
-          final selectedDayClosings = grouped[selectedDateKey] ?? [];
 
-          return RefreshIndicator(
+          // Pending outbox (v2.7.183): rebuild when a closing or a
+          // counted pile is queued or flushed. Pending closings count
+          // in the shown day totals at once, marked Pending — never
+          // reported as saved. Server-deduped by closing id, so a
+          // closing that landed while its removal was in flight is
+          // never counted twice.
+          return ValueListenableBuilder<int>(
+            valueListenable: firebaseService.outboxVersion,
+            builder: (context, _, __) {
+              final serverIds = {for (final c in allClosings) c.id};
+              final pendingClosings = <DailyClosingModel>[];
+              final pendingClosingItems = <PendingWrite>[];
+              final pendingPileItems = <PendingWrite>[];
+              for (final p in firebaseService.pendingOutbox) {
+                final closingId = p.payload['closingId']?.toString() ?? '';
+                if (closingId.isEmpty || serverIds.contains(closingId)) {
+                  continue;
+                }
+                if (p.kind == PendingWriteKind.dailyClosing) {
+                  final row = p.toDisplayRow();
+                  if (row == null) continue;
+                  pendingClosings.add(
+                      DailyClosingModel.fromJson(closingId, row));
+                  pendingClosingItems.add(p);
+                } else if (p.kind == PendingWriteKind.countedPile) {
+                  pendingPileItems.add(p);
+                }
+              }
+              // Pending-inclusive closings for the day totals: the
+              // summary card and the history day totals count a
+              // pending closing at once, marked Pending.
+              final allClosingsShown = [...allClosings, ...pendingClosings];
+              final groupedShown = _groupClosingsByDate(allClosingsShown);
+              final selectedDayClosings =
+                  groupedShown[selectedDateKey] ?? [];
+              final pendingClosingsByDate =
+                  <String, List<PendingWrite>>{};
+              for (final p in pendingClosingItems) {
+                final d = p.payload['dateKey']?.toString() ?? '';
+                (pendingClosingsByDate[d] ??= []).add(p);
+              }
+              final pendingPilesByDate = <String, List<PendingWrite>>{};
+              for (final p in pendingPileItems) {
+                final d = p.payload['dateKey']?.toString() ?? '';
+                (pendingPilesByDate[d] ??= []).add(p);
+              }
+              final selectedPendingClosings =
+                  pendingClosingsByDate[selectedDateKey] ?? [];
+              final selectedPendingPiles =
+                  pendingPilesByDate[selectedDateKey] ?? [];
+              final totalPendingCount =
+                  pendingClosingItems.length + pendingPileItems.length;
+              return RefreshIndicator(
             onRefresh: _refreshClosings,
             color: GraphiteTheme.platinum,
             backgroundColor: GraphiteTheme.graphiteDeep,
@@ -476,6 +528,8 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                         selectedDayClosings,
                         null,
                         true,
+                        pendingClosingItems: selectedPendingClosings,
+                        pendingPileItems: selectedPendingPiles,
                       );
                     }
                     if (!salesSnapshot.hasData) {
@@ -485,6 +539,8 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                         selectedDayClosings,
                         null,
                         false,
+                        pendingClosingItems: selectedPendingClosings,
+                        pendingPileItems: selectedPendingPiles,
                       );
                     }
                     return StreamBuilder<DashboardInputs>(
@@ -498,6 +554,8 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                             selectedDayClosings,
                             null,
                             true,
+                            pendingClosingItems: selectedPendingClosings,
+                            pendingPileItems: selectedPendingPiles,
                           );
                         }
                         if (!inputsSnapshot.hasData) {
@@ -507,6 +565,8 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                             selectedDayClosings,
                             null,
                             false,
+                            pendingClosingItems: selectedPendingClosings,
+                            pendingPileItems: selectedPendingPiles,
                           );
                         }
                         final inputs = inputsSnapshot.data!;
@@ -516,7 +576,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                           expenses: inputs.expenses,
                           orders: inputs.orders,
                           khata: inputs.khata,
-                          closings: allClosings,
+                          closings: allClosingsShown,
                           movements: inputs.movements,
                           adjustments: inputs.adjustments,
                         );
@@ -537,7 +597,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                             adjustments: inputs.adjustments,
                           ),
                           countedClosingsByDay:
-                              countedClosingsByDay(allClosings),
+                              countedClosingsByDay(allClosingsShown),
                           onlineEvents: buildOnlineFlowEvents(
                             sales: salesSnapshot.data!,
                             expenses: inputs.expenses,
@@ -546,9 +606,9 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                             customerNames: const {},
                           ),
                           onlineClosingAmountsByDay:
-                              onlineClosingAmountsByDay(allClosings),
+                              onlineClosingAmountsByDay(allClosingsShown),
                           closingRecordsByDay:
-                              latestClosingsByDay(allClosings),
+                              latestClosingsByDay(allClosingsShown),
                           movements: inputs.movements,
                         ).closingCashBalance;
                         return _buildSelectedDateSummaryCard(
@@ -558,6 +618,8 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                           totals,
                           false,
                           closingCashBalance: closingCashBalance,
+                          pendingClosingItems: selectedPendingClosings,
+                          pendingPileItems: selectedPendingPiles,
                         );
                       },
                     );
@@ -571,13 +633,21 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
               ),
 
               // Historical Closing Days List
-              _buildHistorySection(firebaseService, grouped),
+              ..._buildHistorySection(
+                firebaseService,
+                groupedShown,
+                pendingClosingsByDate,
+                pendingPilesByDate,
+                totalPendingCount,
+              ),
 
               const SliverToBoxAdapter(
                 child: SizedBox(height: AppTheme.spacingL),
               ),
               ],
             ),
+          );
+            },
           );
         },
       ),
@@ -702,6 +772,12 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
     // folded in — the balances line needs it, never the model
     // balance (opening 0 here). Null while the totals load.
     double? closingCashBalance,
+    // Pending closings / counted piles for the selected day
+    // (v2.7.183): they already count in the figures below, marked
+    // Pending — the banner under the header says so, with tap to
+    // retry or discard.
+    List<PendingWrite> pendingClosingItems = const [],
+    List<PendingWrite> pendingPileItems = const [],
   }) {
     double totalRevenue = 0.0;
     double cashAmount = 0.0;
@@ -716,6 +792,13 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
         onlineAmount += c.onlineAmount;
       }
     }
+
+    // A pending closing has no server record yet: Delete must not
+    // run against it (the flush would resurrect it). Discard lives
+    // in the pending banner's dialog instead.
+    final primaryIsPending = primaryClosing != null &&
+        pendingClosingItems.any((p) =>
+            p.payload['closingId']?.toString() == primaryClosing!.id);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(
@@ -734,7 +817,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                 date: _selectedDate,
                 entryCount: closings.length,
                 hasClosing: primaryClosing != null,
-                onDelete: primaryClosing == null
+                onDelete: primaryClosing == null || primaryIsPending
                     ? null
                     : () => _confirmDeleteClosing(
                           context,
@@ -753,6 +836,57 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                   );
                 },
               ),
+              // Pending closings / piles for this day (v2.7.183):
+              // they already count in the figures below, marked
+              // Pending — tap to retry or discard one.
+              if (pendingClosingItems.isNotEmpty ||
+                  pendingPileItems.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                InkWell(
+                  onTap: () async {
+                    final first = pendingClosingItems.isNotEmpty
+                        ? pendingClosingItems.first
+                        : pendingPileItems.first;
+                    await showPendingWriteDialog(context, first);
+                  },
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    decoration: BoxDecoration(
+                      color:
+                          AppTheme.warningOrange.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: AppTheme.warningOrange
+                              .withValues(alpha: 0.4)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(CupertinoIcons.clock,
+                            size: 16, color: AppTheme.warningOrange),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            [
+                              if (pendingClosingItems.isNotEmpty)
+                                pendingClosingItems.length == 1
+                                    ? '1 closing pending — will send when you are back online. Tap to retry or discard.'
+                                    : '${pendingClosingItems.length} closings pending — will send when you are back online. Tap to retry or discard.',
+                              if (pendingPileItems.isNotEmpty)
+                                'Counted pile ${AppDateUtils.formatCurrency(pendingPileItems.first.amount)} pending — will send when back online.',
+                            ].join('\n'),
+                            style: const TextStyle(
+                                color: AppTheme.warningOrange,
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 16),
 
               // Headline: the unified Total Sale for the selected day
@@ -802,6 +936,19 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                     color: GraphiteTheme.slate,
                   ),
                 ),
+                // Pending-inclusive headline (v2.7.183): the Total
+                // Sale above already counts a pending closing.
+                if (pendingClosingItems.isNotEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 4),
+                    child: Text(
+                      'Includes a pending closing — not yet on the server',
+                      style: TextStyle(
+                          color: AppTheme.warningOrange,
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold),
+                    ),
+                  ),
               ] else if (totalsUnavailable) ...[
                 const Text(
                   'COUNTED CLOSING',
@@ -1156,7 +1303,13 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
     );
   }
 
-  Widget _buildHistorySection(FirebaseService firebaseService, Map<String, List<DailyClosingModel>> grouped) {
+  List<Widget> _buildHistorySection(
+    FirebaseService firebaseService,
+    Map<String, List<DailyClosingModel>> grouped,
+    Map<String, List<PendingWrite>> pendingClosingsByDate,
+    Map<String, List<PendingWrite>> pendingPilesByDate,
+    int totalPendingCount,
+  ) {
     // Filter keys
     List<String> keys = grouped.keys.toList();
     keys.sort((a, b) => b.compareTo(a)); // Newest date first
@@ -1176,42 +1329,87 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
     }
 
     if (keys.isEmpty) {
-      return SliverToBoxAdapter(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Center(
-            child: Column(
-              children: [
-                const Icon(CupertinoIcons.calendar_badge_minus, size: 48, color: GraphiteTheme.slate),
-                const SizedBox(height: 12),
-                const Text(
-                  'No Daily Closing Logged',
-                  style: TextStyle(color: GraphiteTheme.ink, fontSize: 16, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Tap the button below to add a closing sale record for this date.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: GraphiteTheme.slate, fontSize: 13),
-                ),
-                const SizedBox(height: 16),
-                ElevatedButton.icon(
-                  onPressed: () => ManualClosingDialog.show(context, initialDate: _selectedDate),
-                  icon: const Icon(CupertinoIcons.plus, size: 14),
-                  label: const Text('Add Daily Closing Sale'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: GraphiteTheme.platinumLight,
-                    foregroundColor: GraphiteTheme.graphiteDeep,
+      return [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Center(
+              child: Column(
+                children: [
+                  const Icon(CupertinoIcons.calendar_badge_minus, size: 48, color: GraphiteTheme.slate),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'No Daily Closing Logged',
+                    style: TextStyle(color: GraphiteTheme.ink, fontSize: 16, fontWeight: FontWeight.bold),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 6),
+                  const Text(
+                    'Tap the button below to add a closing sale record for this date.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: GraphiteTheme.slate, fontSize: 13),
+                  ),
+                  const SizedBox(height: 16),
+                  ElevatedButton.icon(
+                    onPressed: () => ManualClosingDialog.show(context, initialDate: _selectedDate),
+                    icon: const Icon(CupertinoIcons.plus, size: 14),
+                    label: const Text('Add Daily Closing Sale'),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: GraphiteTheme.platinumLight,
+                      foregroundColor: GraphiteTheme.graphiteDeep,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-      );
+      ];
     }
 
-    return SliverPadding(
+    return [
+      // Pending outbox banner (v2.7.183): any queued closing or
+      // counted pile — tap to retry them all now.
+      if (totalPendingCount > 0)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(AppTheme.spacingM, 0,
+                AppTheme.spacingM, AppTheme.spacingS),
+            child: InkWell(
+              onTap: () => retryPendingWritesNow(context),
+              child: Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: AppTheme.warningOrange.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                      color:
+                          AppTheme.warningOrange.withValues(alpha: 0.4)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(CupertinoIcons.clock,
+                        size: 16, color: AppTheme.warningOrange),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        totalPendingCount == 1
+                            ? '1 closing or pile pending — will send when you are back online. Tap to retry now.'
+                            : '$totalPendingCount closings or piles pending — will send when you are back online. Tap to retry now.',
+                        style: const TextStyle(
+                            color: AppTheme.warningOrange,
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      SliverPadding(
       padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
       sliver: SliverList(
         delegate: SliverChildBuilderDelegate(
@@ -1220,6 +1418,17 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
             final dayClosings = grouped[dateStr] ?? [];
             final total = dayClosings.fold<double>(0.0, (sum, c) => sum + c.total);
             final firstClosing = dayClosings.isNotEmpty ? dayClosings.first : null;
+            // Pending-inclusive day total (v2.7.183): dayClosings
+            // already includes pending closings for the date — the
+            // tag below says so, and a pending counted pile is named
+            // in the second row.
+            final hasPendingClosing =
+                (pendingClosingsByDate[dateStr] ?? []).isNotEmpty;
+            final pendingPile =
+                (pendingPilesByDate[dateStr] ?? []).firstOrNull;
+            final pileSuffix = pendingPile == null
+                ? ''
+                : ' · Pile ${AppDateUtils.formatCurrency(pendingPile.amount)} pending';
 
             // Parse date for title
             DateTime? parsedDt;
@@ -1318,6 +1527,18 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                                     fontWeight: isCurrentSelected ? FontWeight.bold : FontWeight.normal,
                                   ),
                                 ),
+                                if (hasPendingClosing)
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 2),
+                                    child: Text(
+                                      'Pending',
+                                      style: TextStyle(
+                                        color: AppTheme.warningOrange,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    ),
+                                  ),
                               ],
                             ),
                           ],
@@ -1330,8 +1551,8 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                             Expanded(
                               child: Text(
                                 firstClosing?.notes.isNotEmpty == true
-                                    ? firstClosing!.notes
-                                    : 'Counted closing · Cash: ${firstClosing == null ? 'Rs. 0' : AppDateUtils.formatCurrency(firstClosing.cashAmount)} • Online: ${firstClosing == null ? 'Rs. 0' : AppDateUtils.formatCurrency(firstClosing.onlineAmount)}',
+                                    ? '${firstClosing!.notes}$pileSuffix'
+                                    : 'Counted closing · Cash: ${firstClosing == null ? 'Rs. 0' : AppDateUtils.formatCurrency(firstClosing.cashAmount)} • Online: ${firstClosing == null ? 'Rs. 0' : AppDateUtils.formatCurrency(firstClosing.onlineAmount)}$pileSuffix',
                                 style: const TextStyle(color: GraphiteTheme.slate, fontSize: 12),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
@@ -1364,6 +1585,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
           childCount: keys.length,
         ),
       ),
-    );
+      ),
+    ];
   }
 }

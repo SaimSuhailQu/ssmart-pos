@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/closing_anomalies.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
@@ -461,7 +464,10 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
 
     setState(() => _isLoading = true);
 
-    try {
+    // One attempt closure so the snackbar Retry re-runs the same
+    // save with the same closing id — a retry can never record the
+    // closing twice.
+    Future<void> attempt() async {
       final firebaseService = context.read<FirebaseService>();
       _closingIdForSave ??= widget.closingId ??
           DateTime.now().millisecondsSinceEpoch.toString();
@@ -473,6 +479,10 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
         onlineAmount: online,
         notes: notes.isNotEmpty ? notes : null,
       );
+    }
+
+    try {
+      await attempt();
       // Phase 4: saveDailyClosing announces the save to the backup
       // scheduler itself, which fires one silent Drive backup
       // (one-hour debounce, fire-and-forget). Nothing is awaited
@@ -488,6 +498,25 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                 : '✅ Daily closing of ${AppDateUtils.formatCurrency(total)} added successfully!',
           ),
           backgroundColor: AppTheme.successGreen,
+        ),
+      );
+    } on ClosingWritePendingException catch (e) {
+      // Pending, not failure (v2.7.183): the closing is durably
+      // queued and sends itself when back online. Amber, never red.
+      if (!mounted) return;
+      Navigator.pop(context);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(e.message),
+          backgroundColor: AppTheme.warningOrange,
+          duration: const Duration(seconds: 10),
+          action: SnackBarAction(
+            label: 'Retry',
+            textColor: Colors.white,
+            onPressed: () {
+              unawaited(attempt());
+            },
+          ),
         ),
       );
     } catch (e) {

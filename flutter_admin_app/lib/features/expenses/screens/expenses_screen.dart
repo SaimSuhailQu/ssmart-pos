@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_write_dialog.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
@@ -93,7 +95,12 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           ),
         ),
       ),
-      body: StreamBuilder<List<ExpenseModel>>(
+      body: ValueListenableBuilder<int>(
+        // Pending outbox (v2.7.183): rebuild when a write is queued
+        // or flushed, so pending rows appear and vanish with the
+        // outbox. The StreamBuilder inside keeps its stream.
+        valueListenable: context.read<FirebaseService>().outboxVersion,
+        builder: (context, _, __) => StreamBuilder<List<ExpenseModel>>(
         initialData: firebaseService.cachedExpenses,
         stream: _expensesStream,
         builder: (context, snapshot) {
@@ -128,8 +135,65 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
             return true;
           }).toList();
 
-          final totalExpenses = allExpenses.fold<double>(0, (sum, e) => sum + e.amount);
-          final filteredTotal = filteredExpenses.fold<double>(0, (sum, e) => sum + e.amount);
+          // Pending outbox rows (v2.7.183): expenses saved offline
+          // merge into the displayed list AND into the totals below —
+          // a pending expense counts in the shown total at once,
+          // marked Pending, never reported as saved. A pending row
+          // whose expense already landed on the server shows once, as
+          // the server row (and its amount is never counted twice).
+          final pendingById = <String, PendingWrite>{};
+          final pendingModels = <ExpenseModel>[];
+          final allPendingModels = <ExpenseModel>[];
+          {
+            final pending = context
+                .read<FirebaseService>()
+                .pendingForKind(PendingWriteKind.expense);
+            final serverKeys = {
+              for (final e in allExpenses) e.key,
+              for (final e in allExpenses) e.id.toString(),
+            };
+            for (final p in pending) {
+              final expenseId = p.payload['expenseId']?.toString() ?? '';
+              if (expenseId.isEmpty || serverKeys.contains(expenseId)) {
+                continue;
+              }
+              final row = p.toDisplayRow();
+              if (row == null) continue;
+              final model = ExpenseModel.fromJson(expenseId, row);
+              allPendingModels.add(model);
+              if (q.isNotEmpty) {
+                final searchable =
+                    '${model.description} ${model.category} ${model.loggedBy} ${model.amount.toStringAsFixed(0)}'
+                        .toLowerCase();
+                if (!tokens.every((t) => searchable.contains(t))) continue;
+              }
+              if (_selectedCategory != 'ALL' &&
+                  model.category.trim().toLowerCase() !=
+                      _selectedCategory.toLowerCase()) {
+                continue;
+              }
+              pendingById[expenseId] = p;
+              pendingById[model.key] = p;
+              pendingModels.add(model);
+            }
+          }
+          // Pending-inclusive totals (v2.7.183): the hero shows the
+          // filtered total when a search/category is active, else the
+          // full total; both include their pending share, with the
+          // Pending marker next to the figure while any is inside it.
+          final totalExpenses = allExpenses.fold<double>(
+                  0, (sum, e) => sum + e.amount) +
+              allPendingModels.fold<double>(0, (sum, e) => sum + e.amount);
+          final filteredTotal = filteredExpenses.fold<double>(
+                  0, (sum, e) => sum + e.amount) +
+              pendingModels.fold<double>(0, (sum, e) => sum + e.amount);
+          final shownPendingTotal =
+              (_searchQuery.isNotEmpty || _selectedCategory != 'ALL')
+                  ? pendingModels.fold<double>(0, (sum, e) => sum + e.amount)
+                  : allPendingModels.fold<double>(
+                      0, (sum, e) => sum + e.amount);
+          // Pending first (they are the newest), then the server rows.
+          final displayedExpenses = [...pendingModels, ...filteredExpenses];
 
           return Column(
             children: [
@@ -170,6 +234,21 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                               ],
                             ),
                           ),
+                          // Pending-inclusive total (v2.7.183): the
+                          // figure above already counts pending
+                          // expenses — this marker says so until they
+                          // land.
+                          if (shownPendingTotal > 0)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4),
+                              child: Text(
+                                'Includes ${AppDateUtils.formatCurrency(shownPendingTotal)} pending — not yet on the server',
+                                style: const TextStyle(
+                                    color: AppTheme.warningOrange,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.bold),
+                              ),
+                            ),
                         ],
                       ),
                     ),
@@ -253,9 +332,49 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                   ),
                 ),
 
+              // Pending outbox banner (v2.7.183): tap retries now.
+              if (pendingModels.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                      AppTheme.spacingM, 0, AppTheme.spacingM, 8),
+                  child: InkWell(
+                    onTap: () => retryPendingWritesNow(context),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.warningOrange.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color: AppTheme.warningOrange
+                                .withValues(alpha: 0.4)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(CupertinoIcons.clock,
+                              size: 16, color: AppTheme.warningOrange),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              pendingModels.length == 1
+                                  ? '1 expense pending — will send when you are back online. Tap to retry now.'
+                                  : '${pendingModels.length} expenses pending — will send when you are back online. Tap to retry now.',
+                              style: const TextStyle(
+                                  color: AppTheme.warningOrange,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+
               // Expense List
               Expanded(
-                child: filteredExpenses.isEmpty
+                child: displayedExpenses.isEmpty
                     ? GraphiteEmptyState(
                         icon: allExpenses.isEmpty
                             ? CupertinoIcons.creditcard
@@ -289,10 +408,19 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                           right: AppTheme.spacingM,
                           bottom: AppTheme.spacingXL * 2,
                         ),
-                        itemCount: filteredExpenses.length,
+                        itemCount: displayedExpenses.length,
                         separatorBuilder: (_, __) => const SizedBox(height: AppTheme.spacingS),
                         itemBuilder: (context, index) {
-                          final expense = filteredExpenses[index];
+                          final expense = displayedExpenses[index];
+                          // Pending outbox row (v2.7.183): not on the
+                          // server yet — no swipe-delete, no edit, tap
+                          // opens Retry / Discard.
+                          final pendingItem = pendingById[expense.key] ??
+                              pendingById[expense.id.toString()];
+                          if (pendingItem != null) {
+                            return _pendingExpenseCard(
+                                context, expense, pendingItem);
+                          }
                           final formattedDate = AppDateUtils.formatDateTime(DateTime.parse(expense.date));
 
                           return SwipeToDelete(
@@ -399,6 +527,120 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
             ],
           );
         },
+        ),
+      ),
+    );
+  }
+
+  /// Pending outbox row (v2.7.183): amber border + Pending chip, no
+  /// swipe-delete, no edit — tap opens Retry / Discard. Mirrors the
+  /// server row's layout so the list reads the same.
+  Widget _pendingExpenseCard(
+    BuildContext context,
+    ExpenseModel expense,
+    PendingWrite item,
+  ) {
+    final formattedDate =
+        AppDateUtils.formatDateTime(DateTime.parse(expense.date));
+    return GestureDetector(
+      onTap: () => showPendingWriteDialog(context, item),
+      child: Container(
+        padding: const EdgeInsets.all(AppTheme.spacingM),
+        decoration: BoxDecoration(
+          color: GraphiteTheme.graphiteCard,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(
+            color: AppTheme.warningOrange.withValues(alpha: 0.5),
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: const BoxDecoration(
+                color: GraphiteTheme.platinumFaint,
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(CupertinoIcons.arrow_down_right,
+                  color: GraphiteTheme.errorRed, size: 20),
+            ),
+            const SizedBox(width: AppTheme.spacingM),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          expense.description,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: GraphiteTheme.bodyStrong,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      pendingChip(
+                        duplicateSuspected: item.duplicateSuspected,
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: GraphiteTheme.cardSurface,
+                            border: Border.all(
+                                color: GraphiteTheme.cardBorder),
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            expense.category,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GraphiteTheme.captionPlatinum
+                                .copyWith(fontSize: 10),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Flexible(
+                        child: Text(
+                          formattedDate,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GraphiteTheme.body.copyWith(
+                              color: GraphiteTheme.slateDim, fontSize: 11),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    AppDateUtils.formatCurrency(expense.amount),
+                    maxLines: 1,
+                    style: GraphiteTheme.metricValue.copyWith(
+                      color: GraphiteTheme.errorRed,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

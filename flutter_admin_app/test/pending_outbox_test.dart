@@ -1,12 +1,16 @@
-/// Offline outbox (v2.7.178): pending is a real state, saved is
-/// server proof. The outbox is a durable JSON file in the app
-/// documents directory; pending rows show in the ledger as Pending
-/// and are never counted in totals until the server confirms them.
+/// Offline outbox (v2.7.178, rule changed v2.7.183): pending is a
+/// real state, saved is server proof. The outbox is a durable JSON
+/// file in the app documents directory; pending rows show in the
+/// ledger as Pending and COUNT in the shown balance/total at once —
+/// a wasool deducts before it gets online — always with an amber
+/// Pending marker, and never reported as saved. The stored/server
+/// balance only moves on confirmed writes.
 ///
 /// These tests cover the outbox itself (codec, store, merge, server
-/// refusal): the service wiring (enqueue on unknown verify, flush on
-/// reconnect, no double-add) is exercised by the service tests and
-/// the device checks, because it needs a live Firebase connection.
+/// refusal, pending-inclusive display deltas): the service wiring
+/// (enqueue on unknown verify, flush on reconnect, no double-add)
+/// is exercised by the service tests and the device checks, because
+/// it needs a live Firebase connection.
 import 'dart:convert';
 import 'dart:io';
 
@@ -480,6 +484,224 @@ void main() {
         note: '2 of 3 saved; 1 pending — will send when back online.',
       );
       expect(e.message, contains('2 of 3 saved'));
+    });
+  });
+
+  group('pending counts in the shown balance (v2.7.183)', () {
+    PendingWrite cashItem({
+      String key = 'cash_1',
+      double amount = 5000,
+      String kind = 'deposit',
+      String pool = 'cash',
+    }) =>
+        PendingWrite(
+          key: key,
+          kind: PendingWriteKind.cashMovement,
+          customerId: '',
+          customerName: '',
+          amount: amount,
+          type: 'CASH',
+          timestampIso: '2026-12-12T10:55:00.000',
+          createdAtMs: 1000,
+          payload: {
+            'movementId': key,
+            'kind': kind,
+            'sourcePool': pool,
+          },
+        );
+
+    PendingWrite vendorItem({
+      String key = 'vendor_bill_1',
+      PendingWriteKind kind = PendingWriteKind.vendorBill,
+      double amount = 3000,
+      String poId = 'po1',
+      double totalAmount = 0,
+      double paidAmount = 0,
+    }) =>
+        PendingWrite(
+          key: key,
+          kind: kind,
+          customerId: '',
+          customerName: 'Falak Naz',
+          amount: amount,
+          type: 'BILL',
+          timestampIso: '2026-12-12T10:55:00.000',
+          createdAtMs: 1000,
+          payload: {
+            'poId': poId,
+            if (kind == PendingWriteKind.vendorPo) ...{
+              'totalAmount': totalAmount,
+              'paidAmount': paidAmount,
+            },
+          },
+        );
+
+    test('a pending wasool deducts from the shown balance at once', () {
+      expect(
+          displayedKhataBalance(
+              330, [_money(type: 'PAYMENT', amount: 330)]),
+          0);
+    });
+
+    test('a pending loan adds to the shown balance at once', () {
+      expect(displayedKhataBalance(0, [_money(amount: 500)]), 500);
+    });
+
+    test('a pending khata sale leg adds; a cash sale adds nothing', () {
+      expect(displayedKhataBalance(0, [_leg()]), 220);
+      expect(displayedKhataBalance(0, [_sale()]), 220);
+      final cashSale = PendingWrite(
+        key: 'tx_cash',
+        kind: PendingWriteKind.sale,
+        customerId: '',
+        customerName: '',
+        amount: 220,
+        type: 'LOAN',
+        timestampIso: '2026-12-12T11:05:00.000',
+        createdAtMs: 9000,
+        payload: {'saleId': 's9', 'paymentMethod': 'Cash'},
+      );
+      expect(displayedKhataBalance(0, [cashSale]), 0);
+    });
+
+    test('mixed pending khata items sum: loan + wasool + leg', () {
+      expect(
+          displayedKhataBalance(1000, [
+            _money(amount: 500),
+            _money(key: 'khata_2', type: 'PAYMENT', amount: 330),
+            _leg(),
+          ]),
+          1390);
+    });
+
+    test('a duplicate-flagged pending item still counts until decided',
+        () {
+      final flagged = _money(type: 'PAYMENT', amount: 330).copyWith(
+        duplicateSuspected: true,
+        duplicateDetail: 'Rs 330 wasool already on this khata.',
+      );
+      expect(displayedKhataBalance(330, [flagged]), 0);
+    });
+
+    test('landing does not move the shown figure', () {
+      // Before: confirmed 330, pending wasool 330 → shown 0.
+      expect(
+          displayedKhataBalance(
+              330, [_money(type: 'PAYMENT', amount: 330)]),
+          0);
+      // After: the wasool landed, the pending row is gone at the
+      // same moment — confirmed 0, nothing pending → shown 0.
+      expect(displayedKhataBalance(0, const <PendingWrite>[]), 0);
+    });
+
+    test('non-khata kinds contribute zero to the khata delta', () {
+      final expense = PendingWrite(
+        key: 'expense_1',
+        kind: PendingWriteKind.expense,
+        customerId: '',
+        customerName: '',
+        amount: 200,
+        type: 'EXPENSE',
+        timestampIso: '2026-12-12T10:55:00.000',
+        createdAtMs: 1000,
+        payload: const {},
+      );
+      expect(pendingKhataDelta([expense]), 0);
+    });
+
+    test('pending expenses add to the shown expense total', () {
+      final expense = PendingWrite(
+        key: 'expense_1',
+        kind: PendingWriteKind.expense,
+        customerId: '',
+        customerName: '',
+        amount: 200,
+        type: 'EXPENSE',
+        timestampIso: '2026-12-12T10:55:00.000',
+        createdAtMs: 1000,
+        payload: const {},
+      );
+      expect(pendingExpenseDelta([expense, _money()]), 200);
+    });
+
+    test('pending cash deposit moves cash to online; withdrawal reverses',
+        () {
+      final deposit = pendingCashDelta([cashItem(amount: 5000)]);
+      expect(deposit.cash, -5000);
+      expect(deposit.online, 5000);
+      final withdrawal =
+          pendingCashDelta([cashItem(kind: 'withdrawal', amount: 2000)]);
+      expect(withdrawal.cash, 2000);
+      expect(withdrawal.online, -2000);
+    });
+
+    test('pending owner draw leaves its source pool', () {
+      final fromCash =
+          pendingCashDelta([cashItem(kind: 'ownerDraw', pool: 'cash')]);
+      expect(fromCash.cash, -5000);
+      expect(fromCash.online, 0);
+      final fromOnline =
+          pendingCashDelta([cashItem(kind: 'ownerDraw', pool: 'online')]);
+      expect(fromOnline.cash, 0);
+      expect(fromOnline.online, -5000);
+    });
+
+    test('pending vendor bill adds billed, payment adds paid', () {
+      final d = pendingVendorDelta([
+        vendorItem(),
+        vendorItem(
+            key: 'vendor_payment_1',
+            kind: PendingWriteKind.vendorPayment,
+            amount: 1000),
+      ], 'po1');
+      expect(d.billed, 3000);
+      expect(d.paid, 1000);
+    });
+
+    test('pending whole-PO save adds its total and paid; other POs zero',
+        () {
+      final d = pendingVendorDelta([
+        vendorItem(
+          key: 'vendor_po_1',
+          kind: PendingWriteKind.vendorPo,
+          amount: 8000,
+          totalAmount: 8000,
+          paidAmount: 2000,
+        ),
+      ], 'po1');
+      expect(d.billed, 8000);
+      expect(d.paid, 2000);
+      final other = pendingVendorDelta([vendorItem()], 'po-other');
+      expect(other.billed, 0);
+      expect(other.paid, 0);
+    });
+
+    test('pending closing counts on its day only; counted pile never',
+        () {
+      final closing = PendingWrite(
+        key: 'closing_2026-12-12',
+        kind: PendingWriteKind.dailyClosing,
+        customerId: '',
+        customerName: '',
+        amount: 28330,
+        type: 'CLOSING',
+        timestampIso: '2026-12-12T23:00:00.000',
+        createdAtMs: 1000,
+        payload: {'dateKey': '2026-12-12'},
+      );
+      final pile = PendingWrite(
+        key: 'pile_2026-12-12',
+        kind: PendingWriteKind.countedPile,
+        customerId: '',
+        customerName: '',
+        amount: 6000,
+        type: 'PILE',
+        timestampIso: '2026-12-12T23:00:00.000',
+        createdAtMs: 1001,
+        payload: {'dateKey': '2026-12-12'},
+      );
+      expect(pendingClosingDelta([closing, pile], '2026-12-12'), 28330);
+      expect(pendingClosingDelta([closing], '2026-12-11'), 0);
     });
   });
 

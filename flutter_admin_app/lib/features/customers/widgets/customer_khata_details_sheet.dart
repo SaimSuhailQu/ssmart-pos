@@ -61,6 +61,14 @@ class _CustomerKhataDetailsSheetState
   List<Map<String, dynamic>>? _keptPhotoEntries;
   double? _keptPhotoBalance;
 
+  /// Pending outbox (v2.7.183): the balance card adds the pending
+  /// delta (a wasool deducts at once, marked Pending), so the sheet
+  /// rebuilds whenever the outbox changes — a queue, a flush, or a
+  /// discard moves the shown balance. The ledger stream is created
+  /// once and is not resubscribed by the rebuild.
+  late final ValueNotifier<int> _outboxVersion;
+  VoidCallback? _outboxListener;
+
   @override
   void initState() {
     super.initState();
@@ -71,6 +79,19 @@ class _CustomerKhataDetailsSheetState
     _khataStream = context
         .read<FirebaseService>()
         .getCustomerKhataStream(widget.customer.dbKey);
+    _outboxVersion = context.read<FirebaseService>().outboxVersion;
+    _outboxListener = () {
+      if (mounted) setState(() {});
+    };
+    _outboxVersion.addListener(_outboxListener!);
+  }
+
+  @override
+  void dispose() {
+    if (_outboxListener != null) {
+      _outboxVersion.removeListener(_outboxListener!);
+    }
+    super.dispose();
   }
 
   /// Photograph this customer's paper khata page (v2.7.155): pick
@@ -298,8 +319,36 @@ class _CustomerKhataDetailsSheetState
                 final double computedBalance =
                     khataBalanceFromEntries(entries);
 
-                final displayBalance = entries.isNotEmpty ? computedBalance : customer.balance;
+                // Confirmed balance: the ledger when it has entries,
+                // else the stored balance. The DISPLAYED balance adds
+                // the pending delta (v2.7.183: a pending wasool deducts
+                // at once, marked Pending — never "saved"). Same
+                // helper as the list screen, so the two can never
+                // disagree. A pending row whose key the server already
+                // holds (landed while its removal was in flight) is
+                // already inside the confirmed balance — its delta
+                // must not be added a second time.
+                final double baseBalance =
+                    entries.isNotEmpty ? computedBalance : customer.balance;
+                final pending = firebaseService
+                    .pendingForCustomer(customer.dbKey);
+                final serverKeys = <String>{
+                  for (final e in entries)
+                    e['key']?.toString() ??
+                        e['sync_id']?.toString() ??
+                        e['id']?.toString() ??
+                        '',
+                };
+                final livePending = pending
+                    .where((p) => !serverKeys.contains(p.key))
+                    .toList();
+                final pendingDelta = pendingKhataDelta(livePending);
+                final displayBalance = baseBalance + pendingDelta;
                 final bool hasCurrentDebt = displayBalance > 0;
+                final hasPending = livePending.isNotEmpty;
+                final pendingNote = pendingDelta == 0
+                    ? 'Includes pending entries not yet on the server'
+                    : 'Includes ${AppDateUtils.formatCurrency(pendingDelta.abs())} pending ${pendingDelta < 0 ? 'wasool' : 'udhaar'} — not yet on the server';
 
                 return Column(
                   children: [
@@ -362,6 +411,51 @@ class _CustomerKhataDetailsSheetState
                                       ],
                                     ),
                                   ),
+                                  // Pending-inclusive balance (v2.7.183):
+                                  // the figure above already counts
+                                  // pending entries — this marker says
+                                  // so, in plain words, until they land.
+                                  if (hasPending)
+                                    Padding(
+                                      padding: const EdgeInsets.only(top: 6),
+                                      child: Row(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 6, vertical: 2),
+                                            decoration: BoxDecoration(
+                                              color: AppTheme.warningOrange
+                                                  .withValues(alpha: 0.2),
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                              border: Border.all(
+                                                  color: AppTheme
+                                                      .warningOrange
+                                                      .withValues(alpha: 0.5)),
+                                            ),
+                                            child: const Text(
+                                              'PENDING',
+                                              style: TextStyle(
+                                                  color: AppTheme
+                                                      .warningOrange,
+                                                  fontSize: 10,
+                                                  fontWeight:
+                                                      FontWeight.bold),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Expanded(
+                                            child: Text(
+                                              pendingNote,
+                                              style: const TextStyle(
+                                                  color: AppTheme
+                                                      .warningOrange,
+                                                  fontSize: 11),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
                                 ],
                               ),
                             ),
@@ -493,7 +587,9 @@ class _CustomerKhataDetailsSheetState
 
                     // Entries List — pending outbox rows (v2.7.178)
                     // merge in for display only; the balance card above
-                    // counts server entries only, never pending money.
+                    // is confirmed + pending delta (v2.7.183), never a
+                    // sum over these merged rows — that would
+                    // double-count once an entry lands.
                     Expanded(
                       child: ValueListenableBuilder<int>(
                         valueListenable: context
@@ -760,10 +856,11 @@ class _CustomerKhataDetailsSheetState
                                                       ),
                                                     ),
                                                     // Pending outbox row:
-                                                    // amber chip, never
+                                                    // amber chip — it IS
                                                     // counted in the
-                                                    // balance until it
-                                                    // lands.
+                                                    // balance above,
+                                                    // marked Pending,
+                                                    // until it lands.
                                                     if (isPending)
                                                       Container(
                                                         padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
@@ -1044,8 +1141,8 @@ class _CustomerKhataDetailsSheetState
         ),
         content: Text(
           isDup
-              ? 'An entry just like this is already on the server — ${dupDetail ?? 'same day, same amount, same direction.'}\n\nIt may be the same entry typed on another device. Send it anyway only if it is a genuine repeat.\n\nIt is NOT counted in the balance above until it lands.'
-              : 'This ${isPayment ? 'Wasool' : 'Udhaar'} of ${AppDateUtils.formatCurrency(amount)} is saved on this phone but not yet on the server — it will send when you are back online.\n\nIt is NOT counted in the balance above until it lands.',
+              ? 'An entry just like this is already on the server — ${dupDetail ?? 'same day, same amount, same direction.'}\n\nIt may be the same entry typed on another device. Send it anyway only if it is a genuine repeat.\n\nIt IS counted in the balance above (marked Pending) until you decide — Discard takes it back off.'
+              : 'This ${isPayment ? 'Wasool' : 'Udhaar'} of ${AppDateUtils.formatCurrency(amount)} is saved on this phone but not yet on the server — it will send when you are back online.\n\nIt IS counted in the balance above (marked Pending) — the balance will stay the same once it lands.',
           style: const TextStyle(
               color: AppTheme.textSecondary, fontSize: 14, height: 1.4),
         ),
@@ -1082,9 +1179,9 @@ class _CustomerKhataDetailsSheetState
       svc.discardPending(key);
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content:
-              Text('Pending entry discarded — it was never on the server.'),
+        SnackBar(
+          content: Text(
+              'Pending ${isPayment ? 'wasool' : 'udhaar'} of ${AppDateUtils.formatCurrency(amount)} discarded — it came off the balance. It was never on the server.'),
           backgroundColor: AppTheme.warningOrange,
         ),
       );

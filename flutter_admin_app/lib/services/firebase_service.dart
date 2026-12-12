@@ -1172,6 +1172,13 @@ class FirebaseService {
   List<PendingWrite> pendingForCustomer(String customerId) =>
       _pendingOutbox.where((p) => p.customerId == customerId).toList();
 
+  /// Pending writes of one kind (v2.7.183): the expenses screen, the
+  /// Daily Cash movements card, the vendor sheets and the closings
+  /// log each merge their kind into their own list for display.
+  /// Oldest first, like [pendingOutbox].
+  List<PendingWrite> pendingForKind(PendingWriteKind kind) =>
+      _pendingOutbox.where((p) => p.kind == kind).toList();
+
   /// Load the durable outbox from the previous session, then flush
   /// if already online. Best-effort: a corrupt file loads empty.
   Future<void> _initOutbox() async {
@@ -1341,29 +1348,87 @@ class FirebaseService {
   }
 
   /// Server-side duplicate read for one flush item (v2.7.178,
-  /// multi-device): reads the customer's ledger from the server
-  /// (REST, never the SDK cache — the SDK can return this phone's
-  /// own queued copy) and applies the flush decision
-  /// ([findPendingFlushDuplicate]). Returns the hit, or null when the
-  /// item may send — including when the server could not be read
-  /// (fail-open: an unreadable server must never block the flush;
-  /// the write then verifies normally and its own guard still
-  /// protects it). Non-khata sales skip the read entirely.
+  /// multi-device; extended v2.7.183 to the expense / cash / vendor /
+  /// closing kinds): reads the server node that would hold a matching
+  /// record (REST, never the SDK cache — the SDK can return this
+  /// phone's own queued copy) and applies the flush decision
+  /// ([findPendingFlushDuplicate] for khata/sale,
+  /// [findPendingFlushDuplicateForNode] for the rest). Returns the
+  /// hit, or null when the item may send — including when the server
+  /// could not be read (fail-open: an unreadable server must never
+  /// block the flush; the write then verifies normally and its own
+  /// guard still protects it). Non-khata sales skip the read
+  /// entirely. For vendor kinds the PO is resolved to its child key
+  /// first (key lookup only) and the PO itself is read by REST, so a
+  /// locally-queued transaction can never pose as a landed row.
   Future<DuplicateHit?> _findFlushDuplicateHit(PendingWrite item) async {
     try {
-      if (item.customerId.isEmpty) return null;
-      if (item.kind == PendingWriteKind.sale) {
-        final method = item.payload['paymentMethod']?.toString() ?? '';
-        if (!isKhataPaymentMethod(method)) return null;
+      switch (item.kind) {
+        case PendingWriteKind.khataMoney:
+        case PendingWriteKind.khataSaleLeg:
+          if (item.customerId.isEmpty) return null;
+          final read = await _serverTruthReader.readJson(
+            FirebasePaths.khataByCustomer(item.customerId),
+            timeout: const Duration(seconds: 10),
+          );
+          if (!read.ok || read.value == null) return null;
+          final deletedKeys = await _deletedKhataKeys(item.customerId);
+          final rows = customerKhataEntriesFromData(read.value, deletedKeys);
+          return findPendingFlushDuplicate(item, rows);
+        case PendingWriteKind.sale:
+          final method = item.payload['paymentMethod']?.toString() ?? '';
+          if (!isKhataPaymentMethod(method)) return null;
+          if (item.customerId.isEmpty) return null;
+          final saleRead = await _serverTruthReader.readJson(
+            FirebasePaths.khataByCustomer(item.customerId),
+            timeout: const Duration(seconds: 10),
+          );
+          if (!saleRead.ok || saleRead.value == null) return null;
+          final saleDeletedKeys = await _deletedKhataKeys(item.customerId);
+          final saleRows =
+              customerKhataEntriesFromData(saleRead.value, saleDeletedKeys);
+          return findPendingFlushDuplicate(item, saleRows);
+        case PendingWriteKind.expense:
+          final expenseRead = await _serverTruthReader.readJson(
+            FirebasePaths.expenses,
+            timeout: const Duration(seconds: 10),
+          );
+          if (!expenseRead.ok || expenseRead.value == null) return null;
+          return findPendingFlushDuplicateForNode(item, expenseRead.value);
+        case PendingWriteKind.cashMovement:
+          final cashRead = await _serverTruthReader.readJson(
+            FirebasePaths.cashMovements,
+            timeout: const Duration(seconds: 10),
+          );
+          if (!cashRead.ok || cashRead.value == null) return null;
+          return findPendingFlushDuplicateForNode(item, cashRead.value);
+        case PendingWriteKind.vendorBill:
+        case PendingWriteKind.vendorPayment:
+        case PendingWriteKind.vendorPo:
+          final poId = item.payload['poId']?.toString() ?? '';
+          if (poId.isEmpty) return null;
+          final poRef = await _resolvePoRef(
+            poId,
+            deadline: DateTime.now().add(const Duration(seconds: 10)),
+          );
+          final poRead = await _serverTruthReader.readJson(
+            poRef.path,
+            timeout: const Duration(seconds: 10),
+          );
+          if (!poRead.ok || poRead.value == null) return null;
+          return findPendingFlushDuplicateForNode(item, poRead.value);
+        case PendingWriteKind.dailyClosing:
+          final closingRead = await _serverTruthReader.readJson(
+            FirebasePaths.dailyClosings,
+            timeout: const Duration(seconds: 10),
+          );
+          if (!closingRead.ok || closingRead.value == null) return null;
+          return findPendingFlushDuplicateForNode(item, closingRead.value);
+        case PendingWriteKind.countedPile:
+          // Same closing id + same value is idempotent by nature;
+          // no duplicate check.
+          return null;
       }
-      final read = await _serverTruthReader.readJson(
-        FirebasePaths.khataByCustomer(item.customerId),
-        timeout: const Duration(seconds: 10),
-      );
-      if (!read.ok || read.value == null) return null;
-      final deletedKeys = await _deletedKhataKeys(item.customerId);
-      final rows = customerKhataEntriesFromData(read.value, deletedKeys);
-      return findPendingFlushDuplicate(item, rows);
     } catch (_) {
       return null;
     }
@@ -1474,11 +1539,149 @@ class FirebaseService {
           // concern.
           _removePendingByKey(item.key);
           return true;
+        case PendingWriteKind.expense:
+          final ep = item.payload;
+          await addExpense(
+            amount: (ep['amount'] is num)
+                ? (ep['amount'] as num).toDouble()
+                : item.amount,
+            description: ep['description']?.toString() ?? '',
+            category: ep['category']?.toString() ?? 'Others',
+            loggedBy: ep['loggedBy']?.toString() ?? 'Mobile Admin',
+            paymentMethod: ep['paymentMethod']?.toString() ?? 'Cash',
+            expenseId: ep['expenseId']?.toString() ?? item.key,
+          );
+          _removePendingByKey(item.key);
+          return true;
+        case PendingWriteKind.cashMovement:
+          final cp = item.payload;
+          final cashKind = tryParseCashMovementKind(
+                  cp['kind']?.toString() ?? '') ??
+              CashMovementKind.deposit;
+          await addCashMovement(
+            day: cp['dayIso'] != null
+                ? DateTime.tryParse(cp['dayIso'].toString()) ??
+                    DateTime.now()
+                : DateTime.now(),
+            kind: cashKind,
+            sourcePool: cp['sourcePool']?.toString() ?? 'cash',
+            amount: (cp['amount'] is num)
+                ? (cp['amount'] as num).toDouble()
+                : item.amount,
+            note: cp['note']?.toString() ?? '',
+            cashSource: cp['cashSource']?.toString(),
+            movementId: cp['movementId']?.toString() ?? item.key,
+          );
+          _removePendingByKey(item.key);
+          return true;
+        case PendingWriteKind.vendorBill:
+          final vp = item.payload;
+          await addVendorOrderEntry(
+            poId: vp['poId']?.toString() ?? '',
+            amount: (vp['amount'] is num)
+                ? (vp['amount'] as num).toDouble()
+                : item.amount,
+            notes: vp['notes']?.toString(),
+            billUrl: vp['billUrl']?.toString(),
+            entryDate: vp['entryDateIso'] != null
+                ? DateTime.tryParse(vp['entryDateIso'].toString())
+                : null,
+            entryId: (vp['entryId'] is num)
+                ? (vp['entryId'] as num).toInt()
+                : int.tryParse(vp['entryId']?.toString() ?? ''),
+          );
+          _removePendingByKey(item.key);
+          return true;
+        case PendingWriteKind.vendorPayment:
+          final vpp = item.payload;
+          await recordVendorPayment(
+            poId: vpp['poId']?.toString() ?? '',
+            vendorId: (vpp['vendorId'] is num)
+                ? (vpp['vendorId'] as num).toInt()
+                : (int.tryParse(vpp['vendorId']?.toString() ?? '') ?? 0),
+            amount: (vpp['amount'] is num)
+                ? (vpp['amount'] as num).toDouble()
+                : item.amount,
+            paymentMethod: vpp['paymentMethod']?.toString() ?? 'Cash',
+            notes: vpp['notes']?.toString(),
+            receiptUrl: vpp['receiptUrl']?.toString(),
+            entryDate: vpp['entryDateIso'] != null
+                ? DateTime.tryParse(vpp['entryDateIso'].toString())
+                : null,
+            paymentId: (vpp['paymentId'] is num)
+                ? (vpp['paymentId'] as num).toInt()
+                : int.tryParse(vpp['paymentId']?.toString() ?? ''),
+          );
+          _removePendingByKey(item.key);
+          return true;
+        case PendingWriteKind.vendorPo:
+          final vpo = item.payload;
+          await saveVendorPurchaseOrder(
+            vendorId: (vpo['vendorId'] is num)
+                ? (vpo['vendorId'] as num).toInt()
+                : (int.tryParse(vpo['vendorId']?.toString() ?? '')),
+            vendorName: vpo['vendorName']?.toString() ?? '',
+            contactPerson: vpo['contactPerson']?.toString(),
+            phone: vpo['phone']?.toString(),
+            email: vpo['email']?.toString(),
+            totalAmount: (vpo['totalAmount'] is num)
+                ? (vpo['totalAmount'] as num).toDouble()
+                : item.amount,
+            paidAmount: _toDouble(vpo['paidAmount']),
+            status: vpo['status']?.toString(),
+            paymentStatus: vpo['paymentStatus']?.toString() ?? 'Unpaid',
+            notes: vpo['notes']?.toString(),
+            billUrl: vpo['billUrl']?.toString(),
+            items: vpo['items'] is List
+                ? List<dynamic>.from(vpo['items'] as List)
+                : null,
+            payments: vpo['payments'] is List
+                ? List<dynamic>.from(vpo['payments'] as List)
+                : null,
+            orderEntries: vpo['orderEntries'] is List
+                ? List<dynamic>.from(vpo['orderEntries'] as List)
+                : null,
+            entryDate: vpo['entryDateIso'] != null
+                ? DateTime.tryParse(vpo['entryDateIso'].toString())
+                : null,
+            entryId: (vpo['entryId'] is num)
+                ? (vpo['entryId'] as num).toInt()
+                : int.tryParse(vpo['entryId']?.toString() ?? ''),
+          );
+          _removePendingByKey(item.key);
+          return true;
+        case PendingWriteKind.dailyClosing:
+          final dp = item.payload;
+          await saveDailyClosing(
+            id: dp['closingId']?.toString() ?? item.key,
+            date: dp['dateIso'] != null
+                ? DateTime.tryParse(dp['dateIso'].toString()) ??
+                    DateTime.now()
+                : DateTime.now(),
+            total: (dp['total'] is num)
+                ? (dp['total'] as num).toDouble()
+                : item.amount,
+            cashAmount: _toDouble(dp['cashAmount']),
+            onlineAmount: _toDouble(dp['onlineAmount']),
+            notes: dp['notes']?.toString(),
+            loggedBy: dp['loggedBy']?.toString() ?? 'Admin',
+          );
+          _removePendingByKey(item.key);
+          return true;
+        case PendingWriteKind.countedPile:
+          final pp = item.payload;
+          await saveCountedPile(
+            closingId: pp['closingId']?.toString() ?? '',
+            amount: (pp['amount'] is num)
+                ? (pp['amount'] as num).toDouble()
+                : item.amount,
+          );
+          _removePendingByKey(item.key);
+          return true;
       }
-    } on KhataWritePendingException {
-      _bumpPendingAttempts(item);
-      return false;
-    } on SaleWritePendingException {
+    } on PendingWriteException {
+      // The re-issued write went pending again (still no usable
+      // connection): bump attempts and stay queued.
       _bumpPendingAttempts(item);
       return false;
     } catch (_) {
@@ -1725,6 +1928,321 @@ class FirebaseService {
         'khataNotes': khataNotes,
         'entryDateIso': entryDate?.toIso8601String(),
         if (ledgerRow != null) 'ledgerRow': ledgerRow,
+      },
+    );
+  }
+
+  /// Build the pending item for an expense that could not be
+  /// server-verified (v2.7.183). The key is 'expense_<expenseId>';
+  /// the display row is the stored row shape, so the expenses list
+  /// shows exactly what will land.
+  PendingWrite _expensePending({
+    required String expenseId,
+    required double amount,
+    required String description,
+    required String category,
+    required String loggedBy,
+    required String paymentMethod,
+    required String timestampIso,
+  }) {
+    return PendingWrite(
+      key: 'expense_$expenseId',
+      kind: PendingWriteKind.expense,
+      customerId: '',
+      customerName: '',
+      amount: amount,
+      type: 'EXPENSE',
+      timestampIso: timestampIso,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      payload: {
+        'expenseId': expenseId,
+        'amount': amount,
+        'description': description,
+        'category': category,
+        'loggedBy': loggedBy,
+        'paymentMethod': paymentMethod,
+        'displayRow': {
+          'id': int.tryParse(expenseId) ?? expenseId,
+          'amount': amount,
+          'description': description,
+          'category': category,
+          'logged_by': loggedBy,
+          'timestamp': timestampIso,
+          'payment_method': paymentMethod,
+        },
+      },
+    );
+  }
+
+  /// Build the pending item for a cash movement that could not be
+  /// server-verified (v2.7.183). The key is 'cash_<movementId>'.
+  PendingWrite _cashMovementPending({
+    required String movementId,
+    required CashMovementKind kind,
+    required String sourcePool,
+    required double amount,
+    required String note,
+    String? cashSource,
+    required String timestampIso,
+    required DateTime day,
+  }) {
+    return PendingWrite(
+      key: 'cash_$movementId',
+      kind: PendingWriteKind.cashMovement,
+      customerId: '',
+      customerName: '',
+      amount: amount,
+      type: kind.name,
+      timestampIso: timestampIso,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      payload: {
+        'movementId': movementId,
+        'kind': kind.name,
+        'sourcePool': sourcePool,
+        'amount': amount,
+        'note': note,
+        'cashSource': cashSource,
+        'dayIso': DateTime(day.year, day.month, day.day).toIso8601String(),
+        'displayRow': {
+          'id': movementId,
+          'kind': kind.name,
+          'source_pool': sourcePool,
+          'amount': amount,
+          'note': note,
+          'timestamp': timestampIso,
+          if (cashSource != null) 'cash_source': cashSource,
+        },
+      },
+    );
+  }
+
+  /// Build the pending item for a vendor bill (addVendorOrderEntry)
+  /// that could not be server-verified (v2.7.183). The key is
+  /// 'vendor_bill_<entryId>'.
+  PendingWrite _vendorBillPending({
+    required String poId,
+    required String vendorName,
+    required int entryId,
+    required double amount,
+    String? notes,
+    String? billUrl,
+    DateTime? entryDate,
+    required String stampIso,
+  }) {
+    return PendingWrite(
+      key: 'vendor_bill_$entryId',
+      kind: PendingWriteKind.vendorBill,
+      customerId: '',
+      customerName: vendorName,
+      amount: amount,
+      type: 'BILL',
+      timestampIso: stampIso,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      payload: {
+        'poId': poId,
+        'entryId': entryId,
+        'amount': amount,
+        'notes': notes,
+        'billUrl': billUrl,
+        'entryDateIso': entryDate?.toIso8601String(),
+        'poLabel': 'PO #$poId',
+        'displayRow': {
+          'id': entryId,
+          'po_id': int.tryParse(poId) ?? poId,
+          'amount': amount,
+          'notes': notes ?? 'Purchase order delivery / bill',
+          if (billUrl != null && billUrl.isNotEmpty) 'bill_url': billUrl,
+          'timestamp': stampIso,
+        },
+      },
+    );
+  }
+
+  /// Build the pending item for a vendor payment (recordVendorPayment)
+  /// that could not be server-verified (v2.7.183). The key is
+  /// 'vendor_payment_<paymentId>'.
+  PendingWrite _vendorPaymentPending({
+    required String poId,
+    required int vendorId,
+    required String vendorName,
+    required int paymentId,
+    required double amount,
+    required String paymentMethod,
+    String? notes,
+    String? receiptUrl,
+    DateTime? entryDate,
+    required String stampIso,
+  }) {
+    return PendingWrite(
+      key: 'vendor_payment_$paymentId',
+      kind: PendingWriteKind.vendorPayment,
+      customerId: '',
+      customerName: vendorName,
+      amount: amount,
+      type: 'PAYMENT',
+      timestampIso: stampIso,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      payload: {
+        'poId': poId,
+        'vendorId': vendorId,
+        'paymentId': paymentId,
+        'amount': amount,
+        'paymentMethod': paymentMethod,
+        'notes': notes,
+        'receiptUrl': receiptUrl,
+        'entryDateIso': entryDate?.toIso8601String(),
+        'poLabel': 'PO #$poId',
+        'displayRow': {
+          'id': paymentId,
+          'amount': amount,
+          'payment_method': paymentMethod,
+          'notes': notes ?? 'Payment recorded from mobile app',
+          if (receiptUrl != null && receiptUrl.isNotEmpty)
+            'receipt_url': receiptUrl,
+          'timestamp': stampIso,
+        },
+      },
+    );
+  }
+
+  /// Build the pending item for a vendor bill saved through
+  /// saveVendorPurchaseOrder (new PO, or a bill + payment merged
+  /// into the vendor's PO) that could not be server-verified
+  /// (v2.7.183). The key is 'vendor_po_<entryId>'; the flush re-calls
+  /// saveVendorPurchaseOrder with the same args and the same entry
+  /// id (and no explicit PO id, so the lookup runs again).
+  PendingWrite _vendorPoPending({
+    required String poId,
+    required int entryId,
+    int? vendorId,
+    required String vendorName,
+    String? contactPerson,
+    String? phone,
+    String? email,
+    required double totalAmount,
+    required double paidAmount,
+    String? status,
+    required String paymentStatus,
+    String? notes,
+    String? billUrl,
+    List<dynamic>? items,
+    List<dynamic>? payments,
+    List<dynamic>? orderEntries,
+    DateTime? entryDate,
+    required String stampIso,
+  }) {
+    return PendingWrite(
+      key: 'vendor_po_$entryId',
+      kind: PendingWriteKind.vendorPo,
+      customerId: '',
+      customerName: vendorName,
+      amount: totalAmount,
+      type: 'BILL',
+      timestampIso: stampIso,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      payload: {
+        'poId': poId,
+        'entryId': entryId,
+        'vendorId': vendorId,
+        'vendorName': vendorName,
+        'contactPerson': contactPerson,
+        'phone': phone,
+        'email': email,
+        'totalAmount': totalAmount,
+        'paidAmount': paidAmount,
+        'status': status,
+        'paymentStatus': paymentStatus,
+        'notes': notes,
+        'billUrl': billUrl,
+        'items': items,
+        'payments': payments,
+        'orderEntries': orderEntries,
+        'entryDateIso': entryDate?.toIso8601String(),
+        'poLabel': 'PO #$poId',
+        'displayRow': {
+          'id': entryId,
+          'po_id': int.tryParse(poId) ?? poId,
+          'amount': totalAmount,
+          'notes': notes ?? 'New order delivery / bill',
+          if (billUrl != null && billUrl.isNotEmpty) 'bill_url': billUrl,
+          'timestamp': stampIso,
+        },
+      },
+    );
+  }
+
+  /// Build the pending item for a daily closing that could not be
+  /// server-verified (v2.7.183). The key is 'closing_<closingId>'.
+  PendingWrite _dailyClosingPending({
+    required String closingId,
+    required DateTime date,
+    required double total,
+    required double cashAmount,
+    required double onlineAmount,
+    String? notes,
+    required String loggedBy,
+    required String timestampIso,
+  }) {
+    final dateKey =
+        '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+    return PendingWrite(
+      key: 'closing_$closingId',
+      kind: PendingWriteKind.dailyClosing,
+      customerId: '',
+      customerName: '',
+      amount: total,
+      type: 'CLOSING',
+      timestampIso: timestampIso,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      payload: {
+        'closingId': closingId,
+        'dateKey': dateKey,
+        'dateIso': date.toIso8601String(),
+        'total': total,
+        'cashAmount': cashAmount,
+        'onlineAmount': onlineAmount,
+        'notes': notes,
+        'loggedBy': loggedBy,
+        'displayRow': {
+          'id': closingId,
+          'date': dateKey,
+          'total': total,
+          'cash_amount': cashAmount,
+          'online_amount': onlineAmount,
+          'notes': notes ?? '',
+          'logged_by': loggedBy,
+          'timestamp': timestampIso,
+        },
+      },
+    );
+  }
+
+  /// Build the pending item for a counted-pile save that could not
+  /// be server-verified (v2.7.183). The key is 'pile_<closingId>'.
+  PendingWrite _countedPilePending({
+    required String closingId,
+    required double amount,
+    required String dateKey,
+  }) {
+    return PendingWrite(
+      key: 'pile_$closingId',
+      kind: PendingWriteKind.countedPile,
+      customerId: '',
+      customerName: '',
+      amount: amount,
+      type: 'PILE',
+      timestampIso: DateTime.now().toIso8601String(),
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      payload: {
+        'closingId': closingId,
+        'amount': amount,
+        'dateKey': dateKey,
+        'displayRow': {
+          'id': closingId,
+          'date': dateKey,
+          'counted_pile': amount,
+          'timestamp': DateTime.now().toIso8601String(),
+        },
       },
     );
   }
@@ -3695,6 +4213,11 @@ class FirebaseService {
     final ref = movementId != null
         ? _database.ref('${FirebasePaths.cashMovements}/$movementId')
         : _database.ref(FirebasePaths.cashMovements).push();
+    // The idempotency key is the caller-provided id when present, else
+    // the push key — push keys are minted client-side once, so
+    // re-issuing with the same key writes the same node and can never
+    // double-add the movement.
+    final String resolvedMovementId = movementId ?? ref.key ?? '';
     final payload = {
       'kind': kind.name,
       'source_pool': sourcePool,
@@ -3704,12 +4227,34 @@ class FirebaseService {
       'logged_by': 'Mobile Admin',
       if (cashSource != null) 'cash_source': cashSource,
     };
-    await runWriteWithVerify(
-      attempt: () =>
-          ref.set(payload).timeout(const Duration(seconds: 12)),
-      verify: () => _verifyNodeOnServer(ref),
-      what: 'cash movement',
-    );
+    Future<PendingWrite> queueCashPending() => enqueuePendingWrite(
+          _cashMovementPending(
+            movementId: resolvedMovementId,
+            kind: kind,
+            sourcePool: sourcePool,
+            amount: amount,
+            note: note,
+            cashSource: cashSource,
+            timestampIso: at.toIso8601String(),
+            day: day,
+          ),
+        );
+    try {
+      await runWriteWithVerify(
+        attempt: () =>
+            ref.set(payload).timeout(const Duration(seconds: 12)),
+        verify: () => _verifyNodeOnServer(ref),
+        what: 'cash movement',
+      );
+    } on WriteUnconfirmedException {
+      throw CashMovementWritePendingException(await queueCashPending());
+    } on StateError {
+      throw CashMovementWritePendingException(await queueCashPending());
+    } catch (e) {
+      if (isServerRefusedWrite(e)) rethrow;
+      throw CashMovementWritePendingException(await queueCashPending());
+    }
+    _removePendingByKey('cash_$resolvedMovementId');
   }
 
   /// One-shot snapshot of the business collections for a full-data
@@ -4923,15 +5468,43 @@ class FirebaseService {
     );
 
     final ref = _database.ref('${FirebasePaths.dailyClosings}/$closingId');
-    await runWriteWithVerify(
-      attempt: () =>
-          ref.set(model.toJson()).timeout(const Duration(seconds: 12)),
-      verify: () => _verifyNodeMatches(
-        ref,
-        (value) => closingRowMatches(value, total: total),
-      ),
-      what: 'daily closing',
-    );
+    Future<PendingWrite> queueClosingPending() => enqueuePendingWrite(
+          _dailyClosingPending(
+            closingId: closingId,
+            date: date,
+            total: total,
+            cashAmount: cashAmount,
+            onlineAmount: onlineAmount,
+            notes: notes,
+            loggedBy: loggedBy,
+            timestampIso: timestamp,
+          ),
+        );
+    try {
+      await runWriteWithVerify(
+        attempt: () =>
+            ref.set(model.toJson()).timeout(const Duration(seconds: 12)),
+        verify: () => _verifyNodeMatches(
+          ref,
+          (value) => closingRowMatches(value, total: total),
+        ),
+        what: 'daily closing',
+      );
+    } on WriteUnconfirmedException {
+      // No usable connection (or the verify read failed): queue the
+      // closing durably with the same id instead of losing it. The
+      // flush re-runs this same function; the id makes a retry
+      // overwrite the same node, never a second closing for the day.
+      throw ClosingWritePendingException(await queueClosingPending());
+    } on StateError {
+      throw ClosingWritePendingException(await queueClosingPending());
+    } catch (e) {
+      if (isServerRefusedWrite(e)) rethrow;
+      throw ClosingWritePendingException(await queueClosingPending());
+    }
+    // Landed: a pending closing item for this id (a manual retry of
+    // a pending closing, or the outbox flush) is done.
+    _removePendingByKey('closing_$closingId');
     // The closing is saved: announce it to the debounced auto-backup
     // scheduler (Phase 4). Never throws into the closing flow, and
     // the scheduler runs the backup fire-and-forget, so saving can
@@ -4960,14 +5533,34 @@ class FirebaseService {
   }) async {
     final ref = _database
         .ref('${FirebasePaths.dailyClosings}/$closingId/counted_pile');
-    await runWriteWithVerify(
-      attempt: () => ref.set(amount).timeout(const Duration(seconds: 12)),
-      verify: () => _verifyNodeMatches(
-        ref,
-        (value) => countedPileMatches(value, amount),
-      ),
-      what: 'counted pile',
-    );
+    Future<PendingWrite> queuePilePending() => enqueuePendingWrite(
+          _countedPilePending(
+            closingId: closingId,
+            amount: amount,
+            // No date known here; the closings screen matches the
+            // pending pile to its closing card by closing id.
+            dateKey: '',
+          ),
+        );
+
+    try {
+      await runWriteWithVerify(
+        attempt: () => ref.set(amount).timeout(const Duration(seconds: 12)),
+        verify: () => _verifyNodeMatches(
+          ref,
+          (value) => countedPileMatches(value, amount),
+        ),
+        what: 'counted pile',
+      );
+    } on WriteUnconfirmedException {
+      throw ClosingWritePendingException(await queuePilePending());
+    } on StateError {
+      throw ClosingWritePendingException(await queuePilePending());
+    } catch (e) {
+      if (isServerRefusedWrite(e)) rethrow;
+      throw ClosingWritePendingException(await queuePilePending());
+    }
+    _removePendingByKey('pile_$closingId');
   }
 
   /// Delete a Daily Closing record from Firebase Realtime Database.
@@ -5707,19 +6300,53 @@ class FirebaseService {
     final String expId =
         expenseId ?? DateTime.now().millisecondsSinceEpoch.toString();
     final expenseRef = _database.ref('${FirebasePaths.expenses}/$expId');
-    await runWriteWithVerify(
-      attempt: () => expenseRef.set({
-        'id': int.tryParse(expId) ?? expId,
-        'amount': amount,
-        'description': description,
-        'category': category,
-        'logged_by': loggedBy,
-        'timestamp': DateTime.now().toIso8601String(),
-        'payment_method': paymentMethod,
-      }).timeout(const Duration(seconds: 12)),
-      verify: () => _verifyNodeOnServer(expenseRef),
-      what: 'expense',
-    );
+    // Stamped once here so the pending row and the flushed write
+    // carry the same timestamp.
+    final String timestampIso = DateTime.now().toIso8601String();
+    Future<PendingWrite> queueExpensePending() => enqueuePendingWrite(
+          _expensePending(
+            expenseId: expId,
+            amount: amount,
+            description: description,
+            category: category,
+            loggedBy: loggedBy,
+            paymentMethod: paymentMethod,
+            timestampIso: timestampIso,
+          ),
+        );
+    try {
+      await runWriteWithVerify(
+        attempt: () => expenseRef.set({
+          'id': int.tryParse(expId) ?? expId,
+          'amount': amount,
+          'description': description,
+          'category': category,
+          'logged_by': loggedBy,
+          'timestamp': timestampIso,
+          'payment_method': paymentMethod,
+        }).timeout(const Duration(seconds: 12)),
+        verify: () => _verifyNodeOnServer(expenseRef),
+        what: 'expense',
+      );
+    } on WriteUnconfirmedException {
+      // No usable connection (or the verify read failed): queue the
+      // expense durably with the same id instead of losing it. The
+      // flush re-runs this same function; the id makes a retry a
+      // no-op when the row already landed.
+      throw ExpenseWritePendingException(await queueExpensePending());
+    } on StateError {
+      // The write returned but the server does not hold the row (the
+      // vanished-write case): queue it the same way.
+      throw ExpenseWritePendingException(await queueExpensePending());
+    } catch (e) {
+      // A write the server itself refused fails plainly and is never
+      // queued; anything else is a connection failure — queue it.
+      if (isServerRefusedWrite(e)) rethrow;
+      throw ExpenseWritePendingException(await queueExpensePending());
+    }
+    // Landed: a pending expense item for this id (a manual retry of
+    // a pending expense, or the outbox flush) is done.
+    _removePendingByKey('expense_$expId');
   }
 
   /// v2.7.154: server-verified — the row must be gone on a fresh
@@ -5979,6 +6606,14 @@ class FirebaseService {
     final String poId = targetPoId ?? DateTime.now().millisecondsSinceEpoch.toString();
     final poRef = _database.ref('${FirebasePaths.purchaseOrders}/$poId');
 
+    // One entry id per call (v2.7.183): hoisted so the offline-outbox
+    // pending item carries the same id the merge/create branches use.
+    // Was minted separately in each branch (same value either way);
+    // a flush re-call passes it back as [entryId], so a landed bill
+    // is a no-op instead of a second bill.
+    final int resolvedEntryId =
+        entryId ?? DateTime.now().millisecondsSinceEpoch;
+
     // Stamp for rows this call creates: the picked book date at noon
     // local time when backdating, otherwise right now. Row ids stay
     // now-based so backdated rows can never collide.
@@ -5987,6 +6622,42 @@ class FirebaseService {
         : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
             .toIso8601String();
 
+    // Queue helper for the offline outbox (v2.7.183): the pending
+    // item carries every arg, so the flush re-calls this same
+    // function with the same entry id and no explicit PO id — the
+    // lookup runs again, a merge that landed is a no-op by its entry
+    // id, and a fresh create that landed is found by vendor and
+    // merged the same way.
+    Future<PendingWrite> queuePoPending() => enqueuePendingWrite(
+          _vendorPoPending(
+            poId: poId,
+            entryId: resolvedEntryId,
+            vendorId: vendorId,
+            vendorName: vendorName,
+            contactPerson: contactPerson,
+            phone: phone,
+            email: email,
+            totalAmount: totalAmount,
+            paidAmount: paidAmount,
+            status: status,
+            paymentStatus: paymentStatus,
+            notes: notes,
+            billUrl: billUrl,
+            items: items,
+            payments: payments,
+            orderEntries: orderEntries,
+            entryDate: entryDate,
+            stampIso: entryStampIso,
+          ),
+        );
+
+    // Everything from here on — the existing-PO fetch, the merge
+    // transaction and the create set — is one guarded write (v2.7.183):
+    // a stall or an unreadable server queues the bill durably with
+    // the same entry id instead of losing it, and the flush re-calls
+    // this same function. A write the server itself refused is never
+    // queued.
+    try {
     // Fetch existing node data if targetPoId already existed and existingData not already loaded.
     // Bounded (5s): a stall here fails the call rather than hanging
     // it — proceeding with no existing data would overwrite the PO's
@@ -6015,8 +6686,6 @@ class FirebaseService {
     // amount is added twice — so a retried save with the same id can
     // never double-add the bill.
     if (id == null && existingData != null) {
-      final int mergeEntryId =
-          entryId ?? DateTime.now().millisecondsSinceEpoch;
       final String nowIso = entryStampIso;
       final String entryNotes =
           notes?.isNotEmpty == true ? notes! : 'New order delivery / bill';
@@ -6039,7 +6708,7 @@ class FirebaseService {
             // entry with this id is already recorded, so neither the
             // entry, its payment, nor its amount is added twice.
             final alreadyRecorded = currentEntries.any((e) =>
-                e is Map && e['id']?.toString() == mergeEntryId.toString());
+                e is Map && e['id']?.toString() == resolvedEntryId.toString());
             final double newTotalCost =
                 alreadyRecorded ? prevCost : prevCost + totalAmount;
             final double newPaidAmount =
@@ -6047,7 +6716,7 @@ class FirebaseService {
 
             if (!alreadyRecorded) {
               currentEntries.add({
-                'id': mergeEntryId,
+                'id': resolvedEntryId,
                 'po_id': int.tryParse(poId) ?? poId,
                 'vendor_id': poData['vendor_id'] ?? finalVendorId,
                 'amount': totalAmount,
@@ -6062,7 +6731,7 @@ class FirebaseService {
                 _poList(poData['payments']);
             if (!alreadyRecorded && paidAmount > 0) {
               currentPayments.add({
-                'id': mergeEntryId,
+                'id': resolvedEntryId,
                 'amount': paidAmount,
                 'payment_method': 'Cash',
                 'notes': payNotes,
@@ -6097,9 +6766,12 @@ class FirebaseService {
         readPo: () => _readPoFromServer(poId),
         reconcile: (key, data) => _reconcilePurchaseOrderFromServer(key, data),
         listField: 'order_entries',
-        recordId: mergeEntryId,
+        recordId: resolvedEntryId,
       );
 
+      // Landed: a pending PO item for this entry id (a manual retry
+      // of a pending bill, or the outbox flush) is done.
+      _removePendingByKey('vendor_po_$resolvedEntryId');
       return;
     }
 
@@ -6109,8 +6781,6 @@ class FirebaseService {
     // retried through the merge path, which finds the PO by vendor
     // and skips the already-recorded entry — the bill is never added
     // twice.
-    final int freshEntryId =
-        entryId ?? DateTime.now().millisecondsSinceEpoch;
     List<dynamic> poPayments = payments ?? [];
     if (poPayments.isEmpty && existingData != null && existingData['payments'] != null) {
       if (existingData['payments'] is List) {
@@ -6124,7 +6794,7 @@ class FirebaseService {
     if (poPayments.isEmpty && paidAmount > 0) {
       poPayments = [
         {
-          'id': freshEntryId,
+          'id': resolvedEntryId,
           'amount': paidAmount,
           'payment_method': 'Cash',
           'notes': 'Initial deposit / payment',
@@ -6137,7 +6807,7 @@ class FirebaseService {
     if (poEntries.isEmpty && totalAmount > 0) {
       poEntries = [
         {
-          'id': freshEntryId,
+          'id': resolvedEntryId,
           'po_id': int.tryParse(poId) ?? poId,
           'vendor_id': finalVendorId,
           'amount': totalAmount,
@@ -6217,6 +6887,28 @@ class FirebaseService {
       } catch (e) {
         print('Vendor auto-sync warning: $e');
       }
+    }
+    // Landed: a pending PO item for this entry id (a manual retry of
+    // a pending bill, or the outbox flush) is done.
+    _removePendingByKey('vendor_po_$resolvedEntryId');
+    } on VendorWriteUnconfirmedException {
+      // No usable connection (or the server could not be read): queue
+      // the bill durably with the same entry id instead of losing it.
+      // The flush re-calls this same function; the merge's retry guard
+      // makes a landed-but-unconfirmed bill a no-op.
+      throw VendorWritePendingException(await queuePoPending());
+    } on WriteUnconfirmedException {
+      throw VendorWritePendingException(await queuePoPending());
+    } on StateError {
+      // The write returned but the server does not hold the PO (the
+      // vanished-write case): queue it the same way.
+      throw VendorWritePendingException(await queuePoPending());
+    } catch (e) {
+      // A write the server itself refused fails plainly and is never
+      // queued; anything else (including a stalled existing-PO fetch)
+      // is a connection failure — queue it.
+      if (isServerRefusedWrite(e)) rethrow;
+      throw VendorWritePendingException(await queuePoPending());
     }
   }
 
@@ -6620,6 +7312,21 @@ class FirebaseService {
     }
   }
 
+  /// Vendor name for a PO id from the in-memory cache, for pending
+  /// row display labels (v2.7.183). Best-effort: '' when the PO is
+  /// not cached — the sheets render their own vendor name anyway.
+  String _vendorNameForPo(String poId) {
+    try {
+      final cached = _cachedPurchaseOrders;
+      final match = cached
+          ?.where((p) => p.key == poId || p.id.toString() == poId)
+          .firstOrNull;
+      return match?.vendorName ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// Add a new Bill / Delivery entry onto a Vendor's Purchase Order
   /// Add a bill/delivery line to a purchase order.
   ///
@@ -6651,25 +7358,53 @@ class FirebaseService {
     // failed, and the displayed PO is reconciled to server truth either
     // way. The whole call settles inside the 25s UI bound.
     final deadline = DateTime.now().add(_vendorWriteDeadline);
-    await runVendorWriteWithVerify(
-      attempt: () => _transactPurchaseOrder(
-        poId,
-        (poData) => applyVendorBillToPo(
-          poData,
-          poId: poId,
-          entryId: id,
-          amount: amount,
-          notes: notes,
-          billUrl: billUrl,
-          stampIso: stampIso,
+    Future<PendingWrite> queueBillPending() => enqueuePendingWrite(
+          _vendorBillPending(
+            poId: poId,
+            vendorName: _vendorNameForPo(poId),
+            entryId: id,
+            amount: amount,
+            notes: notes,
+            billUrl: billUrl,
+            entryDate: entryDate,
+            stampIso: stampIso,
+          ),
+        );
+    try {
+      await runVendorWriteWithVerify(
+        attempt: () => _transactPurchaseOrder(
+          poId,
+          (poData) => applyVendorBillToPo(
+            poData,
+            poId: poId,
+            entryId: id,
+            amount: amount,
+            notes: notes,
+            billUrl: billUrl,
+            stampIso: stampIso,
+          ),
+          deadline: deadline,
         ),
-        deadline: deadline,
-      ),
-      readPo: () => _readPoFromServer(poId),
-      reconcile: (key, data) => _reconcilePurchaseOrderFromServer(key, data),
-      listField: 'order_entries',
-      recordId: id,
-    );
+        readPo: () => _readPoFromServer(poId),
+        reconcile: (key, data) => _reconcilePurchaseOrderFromServer(key, data),
+        listField: 'order_entries',
+        recordId: id,
+      );
+    } on VendorWriteUnconfirmedException {
+      // No usable connection (or the server could not be read): queue
+      // the bill durably with the same entry id instead of losing it.
+      // The flush re-runs this same function; the transaction's retry
+      // guard makes a landed-but-unconfirmed bill a no-op.
+      throw VendorWritePendingException(await queueBillPending());
+    } catch (e) {
+      // A write the server itself refused fails plainly and is never
+      // queued; anything else is a connection failure — queue it.
+      if (isServerRefusedWrite(e)) rethrow;
+      throw VendorWritePendingException(await queueBillPending());
+    }
+    // Landed: a pending bill item for this entry id (a manual retry
+    // of a pending bill, or the outbox flush) is done.
+    _removePendingByKey('vendor_bill_$id');
   }
 
   /// Record Partial or Full Payment on a Purchase Order.
@@ -6702,26 +7437,57 @@ class FirebaseService {
     // failed, and the displayed PO is reconciled to server truth either
     // way. The whole call settles inside the 25s UI bound.
     final deadline = DateTime.now().add(_vendorWriteDeadline);
-    await runVendorWriteWithVerify(
-      attempt: () => _transactPurchaseOrder(
-        poId,
-        (poData) => applyVendorPaymentToPo(
-          poData,
-          paymentId: id,
-          amount: amount,
-          paymentMethod: paymentMethod,
-          notes: notes,
-          receiptUrl: receiptUrl,
-          stampIso: stampIso,
+    Future<PendingWrite> queuePaymentPending() => enqueuePendingWrite(
+          _vendorPaymentPending(
+            poId: poId,
+            vendorId: vendorId,
+            vendorName: _vendorNameForPo(poId),
+            paymentId: id,
+            amount: amount,
+            paymentMethod: paymentMethod,
+            notes: notes,
+            receiptUrl: receiptUrl,
+            entryDate: entryDate,
+            stampIso: stampIso,
+          ),
+        );
+    try {
+      await runVendorWriteWithVerify(
+        attempt: () => _transactPurchaseOrder(
+          poId,
+          (poData) => applyVendorPaymentToPo(
+            poData,
+            paymentId: id,
+            amount: amount,
+            paymentMethod: paymentMethod,
+            notes: notes,
+            receiptUrl: receiptUrl,
+            stampIso: stampIso,
+          ),
+          vendorId: vendorId,
+          deadline: deadline,
         ),
-        vendorId: vendorId,
-        deadline: deadline,
-      ),
-      readPo: () => _readPoFromServer(poId),
-      reconcile: (key, data) => _reconcilePurchaseOrderFromServer(key, data),
-      listField: 'payments',
-      recordId: id,
-    );
+        readPo: () => _readPoFromServer(poId),
+        reconcile: (key, data) => _reconcilePurchaseOrderFromServer(key, data),
+        listField: 'payments',
+        recordId: id,
+      );
+    } on VendorWriteUnconfirmedException {
+      // No usable connection (or the server could not be read): queue
+      // the payment durably with the same payment id instead of
+      // losing it. The flush re-runs this same function; the
+      // transaction's retry guard makes a landed-but-unconfirmed
+      // payment a no-op.
+      throw VendorWritePendingException(await queuePaymentPending());
+    } catch (e) {
+      // A write the server itself refused fails plainly and is never
+      // queued; anything else is a connection failure — queue it.
+      if (isServerRefusedWrite(e)) rethrow;
+      throw VendorWritePendingException(await queuePaymentPending());
+    }
+    // Landed: a pending payment item for this payment id (a manual
+    // retry of a pending payment, or the outbox flush) is done.
+    _removePendingByKey('vendor_payment_$id');
   }
 
   /// Delete a recorded vendor payment (Enforces 30-minute grace period unless bypassed)

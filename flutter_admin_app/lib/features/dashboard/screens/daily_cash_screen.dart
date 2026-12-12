@@ -7,6 +7,8 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_write_dialog.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/widgets/loading_indicator.dart';
@@ -68,6 +70,14 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
   /// previous month only changes at a month rollover.
   late Stream<MonthCashSummary?> _prevMonthStream;
 
+  /// Pending outbox (v2.7.183): the pool-transfer nets count pending
+  /// movements at once (marked Pending), so the screen rebuilds
+  /// whenever the outbox changes — a queue, a flush, or a discard
+  /// moves the nets. The cash stream is created once and is not
+  /// resubscribed by the rebuild.
+  late final ValueNotifier<int> _outboxVersion;
+  VoidCallback? _outboxListener;
+
   @override
   void initState() {
     super.initState();
@@ -80,10 +90,18 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
     _prevMonthStream = context
         .read<FirebaseService>()
         .getMonthCashStream(previousMonthOf(DateTime.now()));
+    _outboxVersion = context.read<FirebaseService>().outboxVersion;
+    _outboxListener = () {
+      if (mounted) setState(() {});
+    };
+    _outboxVersion.addListener(_outboxListener!);
   }
 
   @override
   void dispose() {
+    if (_outboxListener != null) {
+      _outboxVersion.removeListener(_outboxListener!);
+    }
     _loadTimer?.cancel();
     super.dispose();
   }
@@ -231,6 +249,12 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
     // by — recorded in plus unbilled sales from the count, minus
     // today's and saved outflows and corrections.
     final netToday = s.closingCash - s.openingCash;
+
+    // Pending cash movements for this day (v2.7.183): they show in
+    // the movements card below and count in its pool nets, marked
+    // Pending. The screen rebuilds on outbox changes (listener in
+    // initState), so this stays live.
+    final pendingMovements = _pendingMovementsForDay(s);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.all(AppTheme.spacingM),
@@ -556,9 +580,11 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
               ],
             ),
           ),
-          if (s.movementCount > 0 || s.refundsToday.isNotEmpty) ...[
+          if (s.movementCount > 0 ||
+              s.refundsToday.isNotEmpty ||
+              pendingMovements.isNotEmpty) ...[
             const SizedBox(height: AppTheme.spacingM),
-            _buildMovementsCard(s),
+            _buildMovementsCard(s, pendingMovements),
           ],
           if (s.countedClosing != null) ...[
             const SizedBox(height: AppTheme.spacingM),
@@ -664,14 +690,60 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
   /// (or out to the owner) and never change the day's Total Sale;
   /// refunds hand money back for bills sold on already-closed days
   /// without rewriting those days' counted closings.
-  Widget _buildMovementsCard(DailyCashSummary s) {
+  /// Pending cash movements booked onto the selected day (v2.7.183):
+  /// server-deduped, so a movement that landed while its removal was
+  /// in flight is not counted twice. The screen rebuilds on outbox
+  /// changes (listener in initState), so this stays live.
+  List<({CashMovement model, PendingWrite item})> _pendingMovementsForDay(
+    DailyCashSummary s,
+  ) {
+    final svc = context.read<FirebaseService>();
+    final pending = svc.pendingForKind(PendingWriteKind.cashMovement);
+    final serverIds = {
+      for (final m in s.movementsToday) m.id,
+    };
+    final rows = <({CashMovement model, PendingWrite item})>[];
+    for (final p in pending) {
+      final movementId = p.payload['movementId']?.toString() ?? '';
+      if (movementId.isEmpty || serverIds.contains(movementId)) {
+        continue;
+      }
+      // This card is one day: only movements booked onto the
+      // selected day show here.
+      final dayIso = p.payload['dayIso']?.toString();
+      final day = dayIso == null ? null : DateTime.tryParse(dayIso);
+      if (day == null ||
+          day.year != _selectedDate.year ||
+          day.month != _selectedDate.month ||
+          day.day != _selectedDate.day) {
+        continue;
+      }
+      final row = p.toDisplayRow();
+      if (row == null) continue;
+      final model = CashMovement.tryFromMap(movementId, row);
+      if (model == null) continue;
+      rows.add((model: model, item: p));
+    }
+    return rows;
+  }
+
+  Widget _buildMovementsCard(
+    DailyCashSummary s,
+    List<({CashMovement model, PendingWrite item})> pendingRows,
+  ) {
     String signed(double v) =>
         '${v >= 0 ? '+' : '−'}${_money(v.abs())}';
+    // Pending-inclusive nets (v2.7.183): a pending transfer counts
+    // in the pool nets at once, marked Pending — never reported as
+    // saved. The day's closing cash / expected till do NOT include
+    // pending transfers: the cash is still physically in the drawer
+    // until the transfer lands, so the count would read wrong.
+    final deltas = pendingCashDelta(pendingRows.map((r) => r.item));
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (s.movementCount > 0) ...[
+          if (s.movementCount > 0 || pendingRows.isNotEmpty) ...[
             Text(
               'POOL TRANSFERS · THIS DAY',
               style: GraphiteTheme.metricLabel,
@@ -751,8 +823,30 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
               );
             }),
             const Divider(color: GraphiteTheme.cardBorder),
-            _flowRow('Cash pool net', s.movementCashNet, signed: true),
-            _flowRow('Online pool net', s.movementOnlineNet, signed: true),
+            _flowRow(
+              'Cash pool net',
+              s.movementCashNet + deltas.cash,
+              signed: true,
+              pending: deltas.cash != 0,
+            ),
+            _flowRow(
+              'Online pool net',
+              s.movementOnlineNet + deltas.online,
+              signed: true,
+              pending: deltas.online != 0,
+            ),
+          ],
+          // Pending outbox rows (v2.7.183): cash movements saved
+          // offline merge in below, with their Pending chip.
+          if (pendingRows.isNotEmpty) ...[
+            if (s.movementCount > 0) const SizedBox(height: 12),
+            Text(
+              'PENDING · WILL SEND WHEN BACK ONLINE',
+              style: GraphiteTheme.metricLabel,
+            ),
+            const SizedBox(height: 8),
+            ...pendingRows.map(
+                (r) => _pendingMovementRow(context, r.model, r.item)),
           ],
           if (s.refundsToday.isNotEmpty) ...[
             if (s.movementCount > 0) const SizedBox(height: 12),
@@ -811,6 +905,110 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
             }),
           ],
         ],
+      ),
+    );
+  }
+
+  /// Pending outbox row (v2.7.183): same layout as a server movement
+  /// row, amber-bordered with a Pending chip — tap opens Retry /
+  /// Discard. Never counted in the pool nets above.
+  Widget _pendingMovementRow(
+    BuildContext context,
+    CashMovement m,
+    PendingWrite item,
+  ) {
+    String signed(double v) =>
+        '${v >= 0 ? '+' : '−'}${_money(v.abs())}';
+    final cashDelta = movementCashDelta(m);
+    final onlineDelta = movementOnlineDelta(m);
+    final note = m.note;
+    final time = cashFlowTimeLabel(m.timestamp);
+    final detail = [
+      if (time.isNotEmpty) time,
+      if (note.isNotEmpty) note,
+    ].join(' · ');
+    return GestureDetector(
+      onTap: () => showPendingWriteDialog(context, item),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 6),
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: AppTheme.cardBackground,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: AppTheme.warningOrange.withValues(alpha: 0.5),
+          ),
+        ),
+        child: Row(
+          children: [
+            const Icon(
+              CupertinoIcons.repeat,
+              color: AppTheme.primaryCyan,
+              size: 16,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${cashMovementDescription(m)}${m.cashSourceSuffix}',
+                          style: const TextStyle(
+                            color: GraphiteTheme.platinumLight,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      pendingChip(
+                        duplicateSuspected: item.duplicateSuspected,
+                      ),
+                    ],
+                  ),
+                  if (detail.isNotEmpty)
+                    Text(
+                      detail,
+                      style: const TextStyle(
+                        color: GraphiteTheme.slate,
+                        fontSize: 11,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (cashDelta != 0)
+                  Text(
+                    'Cash ${signed(cashDelta)}',
+                    style: TextStyle(
+                      color: cashDelta >= 0
+                          ? AppTheme.successGreen
+                          : GraphiteTheme.redAccent,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12.5,
+                    ),
+                  ),
+                if (onlineDelta != 0)
+                  Text(
+                    'Online ${signed(onlineDelta)}',
+                    style: TextStyle(
+                      color: onlineDelta >= 0
+                          ? AppTheme.successGreen
+                          : GraphiteTheme.redAccent,
+                      fontWeight: FontWeight.bold,
+                      fontSize: 12.5,
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1420,23 +1618,47 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                       movementId ??= DateTime.now()
                           .millisecondsSinceEpoch
                           .toString();
+                      // One attempt closure so the snackbar Retry
+                      // re-runs the same save with the same movement
+                      // id — a retry can never record it twice.
+                      Future<void> attempt() => context
+                          .read<FirebaseService>()
+                          .addCashMovement(
+                            day: _selectedDate,
+                            kind: kind,
+                            sourcePool: sourcePool,
+                            amount: amount,
+                            note: note,
+                            // v2.7.96: recorded, display only — the
+                            // pool booking is unchanged either way.
+                            cashSource: asksCashSource()
+                                ? cashSource.name
+                                : null,
+                            movementId: movementId,
+                          );
                       try {
-                        await context
-                            .read<FirebaseService>()
-                            .addCashMovement(
-                              day: _selectedDate,
-                              kind: kind,
-                              sourcePool: sourcePool,
-                              amount: amount,
-                              note: note,
-                              // v2.7.96: recorded, display only — the
-                              // pool booking is unchanged either way.
-                              cashSource: asksCashSource()
-                                  ? cashSource.name
-                                  : null,
-                              movementId: movementId,
-                            );
+                        await attempt();
                         if (ctx.mounted) Navigator.pop(ctx, true);
+                      } on CashMovementWritePendingException catch (e) {
+                        // Pending, not failure (v2.7.183): the movement
+                        // is durably queued and sends itself when back
+                        // online. Amber, never red.
+                        if (ctx.mounted) Navigator.pop(ctx, true);
+                        if (!context.mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(e.message),
+                            backgroundColor: AppTheme.warningOrange,
+                            duration: const Duration(seconds: 10),
+                            action: SnackBarAction(
+                              label: 'Retry',
+                              textColor: Colors.white,
+                              onPressed: () {
+                                unawaited(attempt());
+                              },
+                            ),
+                          ),
+                        );
                       } catch (e) {
                         if (!context.mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
@@ -1692,6 +1914,9 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
     bool neutral = false,
     bool signed = false,
     bool goodWhenZero = false,
+    // Pending-inclusive figure (v2.7.183): the amount already counts
+    // pending entries — the amber tag says so until they land.
+    bool pending = false,
   }) {
     final Color amountColor;
     if (neutral) {
@@ -1754,18 +1979,33 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
             ),
           ),
           Flexible(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerRight,
-              child: Text(
-                '$prefix${_money(amount.abs())}',
-                maxLines: 1,
-                style: TextStyle(
-                  color: amountColor,
-                  fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
-                  fontSize: 14.5,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(
+                    '$prefix${_money(amount.abs())}',
+                    maxLines: 1,
+                    style: TextStyle(
+                      color: amountColor,
+                      fontWeight: bold ? FontWeight.w800 : FontWeight.w700,
+                      fontSize: 14.5,
+                    ),
+                  ),
                 ),
-              ),
+                if (pending)
+                  const Text(
+                    'Pending',
+                    style: TextStyle(
+                      color: AppTheme.warningOrange,
+                      fontSize: 10,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+              ],
             ),
           ),
         ],

@@ -25,10 +25,20 @@ import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 ///
 /// The rule this file exists to enforce (verified_sync_writes skill):
 /// pending is pending, saved is server proof. A pending entry is
-/// NEVER counted as saved money — totals and balances are computed
-/// from server entries only; the pending row is shown separately with
-/// a "Pending" mark. A flush re-issues the write with its SAME key
-/// and the existing server verify, so it can never double-add.
+/// NEVER reported as saved — the save sheet and snackbar say Pending,
+/// never Saved — but it DOES count in the shown balance/total at once
+/// (v2.7.183, user 2026-12-12: "a wasool should deduct even before
+/// it gets online"). The stored/server balance is only ever moved by
+/// confirmed writes; the displayed figure is confirmed + pending,
+/// computed locally through the delta helpers below, and ALWAYS
+/// carries an amber "Pending" marker next to it while any pending
+/// item is inside it. A flush re-issues the write with its SAME key
+/// and the existing server verify, so it can never double-add — when
+/// it lands, the pending row is removed at the same moment the server
+/// ledger gains it, so the shown figure does not move. When the user
+/// discards a pending entry, the delta drops with it and the UI says
+/// the pending amount came off; it never silently stays deducted and
+/// never silently reverts.
 ///
 /// Storage: one JSON file in the app documents directory (the same
 /// pattern as BackupHistoryStore), written atomically (temp file +
@@ -56,6 +66,51 @@ enum PendingWriteKind {
   /// [FirebaseService.processMobileSale] with the same id, and the
   /// server-side claim dedups a sale that landed but never confirmed.
   sale,
+
+  /// An expense that never got server proof (v2.7.183). Key is
+  /// 'expense_<expenseId>'; the flush re-runs
+  /// [FirebaseService.addExpense] with the same id.
+  expense,
+
+  /// A cash movement (pool transfer / owner draw) that never got
+  /// server proof (v2.7.183). Key is 'cash_<movementId>'; the flush
+  /// re-runs [FirebaseService.addCashMovement] with the same id.
+  cashMovement,
+
+  /// A bill added to a vendor PO that never got server proof
+  /// (v2.7.183). Key is 'vendor_bill_<entryId>'; the flush re-runs
+  /// [FirebaseService.addVendorOrderEntry] with the same entry id,
+  /// and the transaction's retry guard makes a landed-but-unconfirmed
+  /// bill a no-op.
+  vendorBill,
+
+  /// A payment recorded on a vendor PO that never got server proof
+  /// (v2.7.183). Key is 'vendor_payment_<paymentId>'; the flush
+  /// re-runs [FirebaseService.recordVendorPayment] with the same
+  /// payment id.
+  vendorPayment,
+
+  /// A vendor bill saved through [FirebaseService.saveVendorPurchaseOrder]
+  /// (the vendors-screen Add Bill dialog: new PO, or a bill + payment
+  /// merged into the vendor's PO) that never got server proof
+  /// (v2.7.183). Key is 'vendor_po_<entryId>'; the flush re-calls
+  /// saveVendorPurchaseOrder with the same args and the same entry id
+  /// (and no explicit PO id, so the lookup runs again: a merge that
+  /// landed is a no-op by its entry id, a fresh create that landed is
+  /// found by vendor and merged the same way).
+  vendorPo,
+
+  /// A daily closing that never got server proof (v2.7.183). Key is
+  /// 'closing_<closingId>'; the flush re-runs
+  /// [FirebaseService.saveDailyClosing] with the same id.
+  dailyClosing,
+
+  /// A counted-pile save on a closing that never got server proof
+  /// (v2.7.183). Key is 'pile_<closingId>'; the flush re-runs
+  /// [FirebaseService.saveCountedPile] with the same closing id and
+  /// value — the write is idempotent by nature (same field, same
+  /// value), so it needs no duplicate check.
+  countedPile,
 }
 
 /// One pending write. Immutable; [copyWith] makes the attempts bump.
@@ -91,7 +146,10 @@ class PendingWrite {
   /// Amount in rupees, for the pending row display.
   final double amount;
 
-  /// 'LOAN' or 'PAYMENT', for the pending row display.
+  /// 'LOAN' or 'PAYMENT' for khata kinds; for the v2.7.183 kinds a
+  /// short label ('EXPENSE', 'BILL', 'PAYMENT', 'CLOSING', or the
+  /// cash-movement kind name) — the pending row display reads the
+  /// payload's display row, not this field.
   final String type;
 
   /// Book timestamp (ISO) of the write, for the pending row display
@@ -250,6 +308,31 @@ class PendingWrite {
     }
     return null;
   }
+
+  /// The row map a non-khata list merges into its server rows for
+  /// display (v2.7.183: expenses, cash movements, vendor bills /
+  /// payments, closings), or null when this pending write has no
+  /// display row. Same contract as [toLedgerRow]: the row carries
+  /// `'pending': true` so the list renders it distinctly and never
+  /// counts it in a total, and the duplicate flag when the flush set
+  /// it. The row is the stored row shape, so it shows exactly what
+  /// will land.
+  Map<String, dynamic>? toDisplayRow() {
+    final rowRaw = payload['displayRow'];
+    if (rowRaw is Map) {
+      final row = Map<String, dynamic>.from(rowRaw);
+      row['key'] = key;
+      row['pending'] = true;
+      if (duplicateSuspected) {
+        row['duplicateSuspected'] = true;
+        if (duplicateDetail != null) {
+          row['duplicateDetail'] = duplicateDetail;
+        }
+      }
+      return row;
+    }
+    return null;
+  }
 }
 
 /// Merge [pending] into [existing] by key: an item already queued
@@ -271,10 +354,11 @@ List<PendingWrite> mergePendingWrites(
 /// Merge pending rows into server ledger rows for display: server
 /// rows first by their own order, pending rows interleaved by
 /// timestamp (newest first, same as the ledger sort). Pending rows
-/// keep their `'pending': true` flag; callers must compute balances
-/// from the server rows only — this merge is display-only. A pending
-/// row whose key the server already holds (landed while its removal
-/// was in flight) shows once, as the server row.
+/// keep their `'pending': true` flag; this merge is display-only for
+/// the ROWS — the balance is confirmed + [pendingKhataDelta], never a
+/// sum over the merged rows (that would double-count once an entry
+/// lands). A pending row whose key the server already holds (landed
+/// while its removal was in flight) shows once, as the server row.
 List<Map<String, dynamic>> mergeLedgerRows(
   List<Map<String, dynamic>> serverRows,
   List<PendingWrite> pending,
@@ -299,6 +383,130 @@ List<Map<String, dynamic>> mergeLedgerRows(
     return tB.compareTo(tA);
   });
   return rows;
+}
+
+/// Pending-inclusive display deltas (v2.7.183): ONE place per kind
+/// that turns pending items into the signed amount they contribute
+/// to the shown balance/total, so list and detail can never disagree.
+/// A duplicate-flagged item still counts until the user decides —
+/// Discard drops its delta with it (and the UI says so), Send anyway
+/// keeps it once it lands. Non-matching kinds contribute zero, so
+/// callers can pass the whole outbox or a per-customer slice.
+
+/// Signed khata balance delta of [pending] items for one customer:
+/// LOAN adds, PAYMENT (wasool) subtracts. A khata sale leg adds its
+/// total; a whole sale adds its total only when its method is a khata
+/// method — a cash/online sale touches no ledger. A pending item the
+/// server already holds is NOT in [pending] (callers dedupe by key),
+/// so landing never double-counts.
+double pendingKhataDelta(Iterable<PendingWrite> pending) {
+  var delta = 0.0;
+  for (final p in pending) {
+    switch (p.kind) {
+      case PendingWriteKind.khataMoney:
+        delta += p.type.toUpperCase() == 'PAYMENT' ? -p.amount : p.amount;
+      case PendingWriteKind.khataSaleLeg:
+        delta += p.amount;
+      case PendingWriteKind.sale:
+        final method = p.payload['paymentMethod']?.toString() ?? '';
+        if (isKhataPaymentMethod(method)) delta += p.amount;
+      default:
+        break;
+    }
+  }
+  return delta;
+}
+
+/// Displayed khata balance: the confirmed ledger balance plus the
+/// pending delta. List and detail both call this one helper with
+/// their own confirmed figure.
+double displayedKhataBalance(
+  double confirmedBalance,
+  Iterable<PendingWrite> pending,
+) =>
+    confirmedBalance + pendingKhataDelta(pending);
+
+/// Total of pending expenses (all of them; callers filter first when
+/// the shown total is a filtered one).
+double pendingExpenseDelta(Iterable<PendingWrite> pending) =>
+    pending
+        .where((p) => p.kind == PendingWriteKind.expense)
+        .fold<double>(0.0, (sum, p) => sum + p.amount);
+
+/// Signed pool deltas of pending cash movements, mirroring
+/// [movementCashDelta]/[movementOnlineDelta] from the payload kind +
+/// source pool: a deposit moves cash -> online, a withdrawal the
+/// reverse, an owner draw leaves its source pool.
+({double cash, double online}) pendingCashDelta(
+  Iterable<PendingWrite> pending,
+) {
+  var cash = 0.0;
+  var online = 0.0;
+  for (final p in pending) {
+    if (p.kind != PendingWriteKind.cashMovement) continue;
+    final kind = p.payload['kind']?.toString() ?? '';
+    final pool = p.payload['sourcePool']?.toString() ?? 'cash';
+    switch (kind) {
+      case 'deposit':
+        cash -= p.amount;
+        online += p.amount;
+      case 'withdrawal':
+        cash += p.amount;
+        online -= p.amount;
+      case 'ownerDraw':
+        if (pool == 'online') {
+          online -= p.amount;
+        } else {
+          cash -= p.amount;
+        }
+    }
+  }
+  return (cash: cash, online: online);
+}
+
+/// Pending billed/paid deltas for one purchase order: a pending bill
+/// (or a pending whole-PO save) adds its total to billed; a pending
+/// payment adds to paid; a pending whole-PO save also adds its paid
+/// amount to paid. Only items whose payload poId matches [poId].
+({double billed, double paid}) pendingVendorDelta(
+  Iterable<PendingWrite> pending,
+  String poId,
+) {
+  var billed = 0.0;
+  var paid = 0.0;
+  for (final p in pending) {
+    if (p.payload['poId']?.toString() != poId) continue;
+    switch (p.kind) {
+      case PendingWriteKind.vendorBill:
+        billed += p.amount;
+      case PendingWriteKind.vendorPayment:
+        paid += p.amount;
+      case PendingWriteKind.vendorPo:
+        billed +=
+            (p.payload['totalAmount'] as num?)?.toDouble() ?? p.amount;
+        paid += (p.payload['paidAmount'] as num?)?.toDouble() ?? 0.0;
+      default:
+        break;
+    }
+  }
+  return (billed: billed, paid: paid);
+}
+
+/// Pending total of daily closings booked onto [dateKey]
+/// ('yyyy-MM-dd'): a pending closing counts in that day's shown
+/// total, marked Pending, until it lands. A counted pile is not a
+/// total — it carries no amount into the day's figures.
+double pendingClosingDelta(
+  Iterable<PendingWrite> pending,
+  String dateKey,
+) {
+  var delta = 0.0;
+  for (final p in pending) {
+    if (p.kind != PendingWriteKind.dailyClosing) continue;
+    if (p.payload['dateKey']?.toString() != dateKey) continue;
+    delta += p.amount;
+  }
+  return delta;
 }
 
 /// Flush-time duplicate decision (v2.7.178, multi-device case):
@@ -372,6 +580,144 @@ DuplicateHit? findPendingFlushDuplicate(
   );
 }
 
+/// Rows of one server node as plain maps (v2.7.183): a keyed map
+/// yields one row per child with `'_nodeKey'` set to the child key;
+/// a list yields one row per index. Non-map children are dropped.
+/// The `'_nodeKey'` is how the flush excludes the item's own row
+/// (cash movements and closings carry no id field of their own).
+List<Map<String, dynamic>> _nodeRows(dynamic value) {
+  final rows = <Map<String, dynamic>>[];
+  if (value is Map) {
+    for (final entry in value.entries) {
+      if (entry.value is Map) {
+        rows.add({
+          ...Map<String, dynamic>.from(entry.value as Map),
+          '_nodeKey': entry.key.toString(),
+        });
+      }
+    }
+  } else if (value is List) {
+    for (var i = 0; i < value.length; i++) {
+      if (value[i] is Map) {
+        rows.add({
+          ...Map<String, dynamic>.from(value[i] as Map),
+          '_nodeKey': i.toString(),
+        });
+      }
+    }
+  }
+  return rows;
+}
+
+/// Rows of one PO list field ('order_entries' or 'payments') as plain
+/// maps. The field may be a list or a keyed map; non-map rows drop.
+List<Map<String, dynamic>> _poListRows(dynamic value) {
+  final rows = <Map<String, dynamic>>[];
+  if (value is List) {
+    for (final raw in value) {
+      if (raw is Map) rows.add(Map<String, dynamic>.from(raw));
+    }
+  } else if (value is Map) {
+    for (final raw in value.values) {
+      if (raw is Map) rows.add(Map<String, dynamic>.from(raw));
+    }
+  }
+  return rows;
+}
+
+/// Flush-time duplicate decision for the v2.7.183 kinds (expense,
+/// cash movement, vendor bill / payment / PO, daily closing):
+/// given a pending item and the SERVER node value the flush read
+/// (REST, never the SDK cache), return the duplicate hit when the
+/// server already holds the same record — or null when the item may
+/// send. Same rule as [findPendingFlushDuplicate]: check, flag, NEVER
+/// just skip — the caller flags the item pending and asks the user.
+/// Khata kinds and sales are not handled here (they use
+/// [findPendingFlushDuplicate] with the customer ledger rows), and a
+/// counted pile needs no check (same closing id + same value is
+/// idempotent by nature). An undatable entry or an unreadable node
+/// returns null (fail-open).
+DuplicateHit? findPendingFlushDuplicateForNode(
+  PendingWrite item,
+  dynamic serverValue,
+) {
+  if (item.duplicateAllowed) return null;
+  if (serverValue == null) return null;
+  final when = DateTime.tryParse(item.timestampIso);
+  if (when == null) return null;
+  final date = DateTime(when.year, when.month, when.day);
+  final p = item.payload;
+  switch (item.kind) {
+    case PendingWriteKind.expense:
+      final expenseId = p['expenseId']?.toString() ?? '';
+      final rows = _nodeRows(serverValue).where((r) {
+        if (expenseId.isEmpty) return true;
+        return r['_nodeKey']?.toString() != expenseId &&
+            r['id']?.toString() != expenseId;
+      }).toList();
+      return findExpenseDuplicate(
+        expenses: rows,
+        amount: item.amount,
+        date: date,
+        label: p['description']?.toString() ?? '',
+      );
+    case PendingWriteKind.cashMovement:
+      final movementId = p['movementId']?.toString() ?? '';
+      final rows = _nodeRows(serverValue).where((r) {
+        if (movementId.isEmpty) return true;
+        return r['_nodeKey']?.toString() != movementId &&
+            r['id']?.toString() != movementId;
+      }).toList();
+      return findCashMovementDuplicate(
+        movements: rows,
+        amount: item.amount,
+        date: date,
+        kind: p['kind']?.toString() ?? '',
+        sourcePool: p['sourcePool']?.toString() ?? 'cash',
+      );
+    case PendingWriteKind.vendorBill:
+    case PendingWriteKind.vendorPo:
+      if (serverValue is! Map) return null;
+      final entryId = p['entryId']?.toString();
+      final entries = _poListRows(serverValue['order_entries']).where((r) {
+        if (entryId == null || entryId.isEmpty) return true;
+        return r['id']?.toString() != entryId;
+      }).toList();
+      return findVendorBillDuplicate(
+        entries: entries,
+        amount: item.amount,
+        date: date,
+        poLabel: p['poLabel']?.toString(),
+      );
+    case PendingWriteKind.vendorPayment:
+      if (serverValue is! Map) return null;
+      final paymentId = p['paymentId']?.toString();
+      final payments = _poListRows(serverValue['payments']).where((r) {
+        if (paymentId == null || paymentId.isEmpty) return true;
+        return r['id']?.toString() != paymentId;
+      }).toList();
+      return findVendorPaymentDuplicate(
+        payments: payments,
+        amount: item.amount,
+        date: date,
+        method: p['paymentMethod']?.toString() ?? 'Cash',
+        poLabel: p['poLabel']?.toString(),
+      );
+    case PendingWriteKind.dailyClosing:
+      final rows = _nodeRows(serverValue);
+      return findClosingDuplicate(
+        closings: rows,
+        dateKey: p['dateKey']?.toString() ?? '',
+        excludeKey: p['closingId']?.toString(),
+      );
+    case PendingWriteKind.countedPile:
+    case PendingWriteKind.khataMoney:
+    case PendingWriteKind.khataSaleLeg:
+    case PendingWriteKind.sale:
+      return null;
+  }
+}
+
 /// True when [error] is a write the server itself refused (e.g. a
 /// rules denial): such a write must fail plainly and is NEVER queued
 /// as pending — re-issuing it would fail the same way forever. Every
@@ -382,15 +728,26 @@ bool isServerRefusedWrite(Object error) {
   return error is FirebaseException && error.code == 'permission-denied';
 }
 
+/// What every pending exception carries: the queued write (its key
+/// is the idempotency key for retries) and the plain-words message
+/// for snackbars — pending, never saved. [runSaveWithFeedback] checks
+/// this interface, so a new pending kind only needs a class below;
+/// no call-site change.
+abstract interface class PendingWriteException implements Exception {
+  PendingWrite get item;
+  String get message;
+}
+
 /// Thrown when a khata entry could not be server-verified because
 /// there was no usable connection — but it is now durably queued in
 /// the outbox instead of lost. NOT a failure: the entry will send
 /// itself when the connection is back, with the same key. Callers
 /// show this as "Pending", never as a red failure.
-class KhataWritePendingException implements Exception {
+class KhataWritePendingException implements PendingWriteException {
   KhataWritePendingException(this.item, {this.note});
 
   /// The queued write (its key is the idempotency key for retries).
+  @override
   final PendingWrite item;
 
   /// Optional caller message (e.g. the photo sheet's "N of M
@@ -398,6 +755,7 @@ class KhataWritePendingException implements Exception {
   final String? note;
 
   /// Plain-words message for snackbars: pending, never saved.
+  @override
   String get message => toString();
 
   @override
@@ -410,19 +768,105 @@ class KhataWritePendingException implements Exception {
 /// Thrown when a sale could not be server-verified because there was
 /// no usable connection — but it is now durably queued in the outbox
 /// instead of lost. Same contract as [KhataWritePendingException].
-class SaleWritePendingException implements Exception {
+class SaleWritePendingException implements PendingWriteException {
   SaleWritePendingException(this.item, {this.note});
 
+  @override
   final PendingWrite item;
   final String? note;
 
   /// Plain-words message for snackbars: pending, never saved.
+  @override
   String get message => toString();
 
   @override
   String toString() =>
       note ??
       'Sale pending — it will send when you\u2019re back online. '
+          'It is NOT on the server yet.';
+}
+
+/// Thrown when an expense could not be server-verified because there
+/// was no usable connection — but it is now durably queued in the
+/// outbox instead of lost (v2.7.183). Same contract as
+/// [KhataWritePendingException].
+class ExpenseWritePendingException implements PendingWriteException {
+  ExpenseWritePendingException(this.item, {this.note});
+
+  @override
+  final PendingWrite item;
+  final String? note;
+
+  @override
+  String get message => toString();
+
+  @override
+  String toString() =>
+      note ??
+      'Expense pending — it will send when you\u2019re back online. '
+          'It is NOT on the server yet.';
+}
+
+/// Thrown when a cash movement could not be server-verified because
+/// there was no usable connection — but it is now durably queued in
+/// the outbox instead of lost (v2.7.183). Same contract as
+/// [KhataWritePendingException].
+class CashMovementWritePendingException implements PendingWriteException {
+  CashMovementWritePendingException(this.item, {this.note});
+
+  @override
+  final PendingWrite item;
+  final String? note;
+
+  @override
+  String get message => toString();
+
+  @override
+  String toString() =>
+      note ??
+      'Cash movement pending — it will send when you\u2019re back online. '
+          'It is NOT on the server yet.';
+}
+
+/// Thrown when a vendor bill or payment could not be server-verified
+/// because there was no usable connection — but it is now durably
+/// queued in the outbox instead of lost (v2.7.183). Same contract as
+/// [KhataWritePendingException].
+class VendorWritePendingException implements PendingWriteException {
+  VendorWritePendingException(this.item, {this.note});
+
+  @override
+  final PendingWrite item;
+  final String? note;
+
+  @override
+  String get message => toString();
+
+  @override
+  String toString() =>
+      note ??
+      'Vendor bill/payment pending — it will send when you\u2019re back '
+          'online. It is NOT on the server yet.';
+}
+
+/// Thrown when a daily closing (or its counted pile) could not be
+/// server-verified because there was no usable connection — but it is
+/// now durably queued in the outbox instead of lost (v2.7.183). Same
+/// contract as [KhataWritePendingException].
+class ClosingWritePendingException implements PendingWriteException {
+  ClosingWritePendingException(this.item, {this.note});
+
+  @override
+  final PendingWrite item;
+  final String? note;
+
+  @override
+  String get message => toString();
+
+  @override
+  String toString() =>
+      note ??
+      'Daily closing pending — it will send when you\u2019re back online. '
           'It is NOT on the server yet.';
 }
 
