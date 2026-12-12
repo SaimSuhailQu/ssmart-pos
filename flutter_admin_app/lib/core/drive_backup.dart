@@ -229,6 +229,30 @@ String extractDriveErrorDetail(String body, {int maxLength = 200}) {
   }
 }
 
+/// True when a Drive HTTP failure is a scope/permission 403 that a
+/// fresh sign-in could fix, so a read may retry once with a prompting
+/// token. Conservative by design: any 403 counts except
+/// `accessNotConfigured`, which is a Cloud-project config problem
+/// (the Drive API is disabled) that no sign-in can fix — retrying it
+/// would only show the user a pointless sign-in prompt. A
+/// storage-full or rate-limit 403 also retries once; the retry is
+/// harmless there (one prompt at most, on a user-initiated read) and
+/// the final error still names the real reason. Pure, so it is
+/// unit-testable without the Drive client.
+bool isDriveScopeError(int statusCode, String body) {
+  if (statusCode != 403) return false;
+  if (body.contains('accessNotConfigured')) return false;
+  return true;
+}
+
+/// True when a Drive error body carries the scope wording Google
+/// returns when the token lacks the requested space ("The granted
+/// scopes do not give access to all of the requested spaces.").
+/// Used for the final plain-words error, so a storage or rate-limit
+/// 403 still reports its own reason instead. Pure.
+bool isDriveScopeWording(String body) =>
+    body.toLowerCase().contains('granted scopes do not give access');
+
 class DriveBackupService {
   /// The only Drive scope used: the hidden app-only folder. It cannot
   /// read or change any other file in the account's Drive.
@@ -318,25 +342,52 @@ class DriveBackupService {
 
   /// Lists the backup snapshots in appDataFolder, newest first
   /// (Drive's `createdTime desc` order, newest 30). Tries the silent
-  /// grant first so listing can start without a prompt; falls back
-  /// to prompting sign-in. Throws [DriveBackupException] with a
-  /// plain-words message on failure.
+  /// grant first so listing can start without a prompt; on a
+  /// scope/permission 403 it asks Google again once through the
+  /// prompting token instead of trusting the saved login. Throws
+  /// [DriveBackupException] with a plain-words message on failure.
   static Future<List<DriveBackupFile>> listDriveSnapshots() async {
-    final token = await _readAccessToken();
+    return listDriveSnapshotsWith(
+      silentToken: _silentAccessToken,
+      promptToken: _driveAccessToken,
+      get: http.get,
+    );
+  }
+
+  /// Injectable form of [listDriveSnapshots]: the token providers
+  /// and the HTTP fetch are parameters, so the scope-403 retry is
+  /// unit-testable without Google sign-in or the network. The
+  /// production call passes the real providers and `http.get`.
+  @visibleForTesting
+  static Future<List<DriveBackupFile>> listDriveSnapshotsWith({
+    required Future<String?> Function() silentToken,
+    required Future<String> Function() promptToken,
+    required Future<http.Response> Function(Uri uri,
+            {Map<String, String>? headers})
+        get,
+  }) async {
     final query = Uri.encodeQueryComponent(
       "'appDataFolder' in parents and "
       "name contains 'ssmart-pos-backup-' and trashed = false",
     );
+    final uri = Uri.parse(
+      'https://www.googleapis.com/drive/v3/files?q=$query'
+      '&orderBy=createdTime desc'
+      '&fields=files(id,name,createdTime)&pageSize=30',
+    );
     late final http.Response response;
     try {
-      response = await http.get(
-        Uri.parse(
-          'https://www.googleapis.com/drive/v3/files?q=$query'
-          '&orderBy=createdTime desc'
-          '&fields=files(id,name,createdTime)&pageSize=30',
-        ),
-        headers: {'Authorization': 'Bearer $token'},
+      response = await driveGetWithScopeRetry(
+        uri: uri,
+        silentToken: silentToken,
+        promptToken: promptToken,
+        get: get,
       );
+    } on DriveBackupException {
+      // A token failure (cancelled sign-in, declined permission,
+      // wrong account) is already plain-words — never reword it as
+      // "unreachable".
+      rethrow;
     } catch (_) {
       throw const DriveBackupException(
         'Could not reach Google Drive. Check the connection and try again.',
@@ -359,6 +410,10 @@ class DriveBackupService {
           'Google Drive API), then try again.',
           code: 'drive-api-disabled',
         );
+      }
+      if (response.statusCode == 403 &&
+          isDriveScopeWording(response.body)) {
+        throw _driveScopeDeniedException();
       }
       throw DriveBackupException(
         'Could not list the Drive backups (${response.statusCode})'
@@ -389,7 +444,8 @@ class DriveBackupService {
   }
 
   /// Downloads one snapshot file and validates it. Same token
-  /// strategy as [listDriveSnapshots]. Returns the parsed snapshot;
+  /// strategy as [listDriveSnapshots] (silent first, one prompting
+  /// retry on a scope/permission 403). Returns the parsed snapshot;
   /// throws [DriveBackupException] with a plain-words message when
   /// the download fails, the file is not a valid SSmart POS backup,
   /// or the pre-restore gate refuses it (unsupported format, or no
@@ -399,15 +455,40 @@ class DriveBackupService {
   static Future<ParsedBackupSnapshot> downloadDriveSnapshot(
     String fileId,
   ) async {
-    final token = await _readAccessToken();
+    return downloadDriveSnapshotWith(
+      fileId: fileId,
+      silentToken: _silentAccessToken,
+      promptToken: _driveAccessToken,
+      get: http.get,
+    );
+  }
+
+  /// Injectable form of [downloadDriveSnapshot] — see
+  /// [listDriveSnapshotsWith].
+  @visibleForTesting
+  static Future<ParsedBackupSnapshot> downloadDriveSnapshotWith({
+    required String fileId,
+    required Future<String?> Function() silentToken,
+    required Future<String> Function() promptToken,
+    required Future<http.Response> Function(Uri uri,
+            {Map<String, String>? headers})
+        get,
+  }) async {
+    final uri = Uri.parse(
+      'https://www.googleapis.com/drive/v3/files/$fileId?alt=media',
+    );
     late final http.Response response;
     try {
-      response = await http.get(
-        Uri.parse(
-          'https://www.googleapis.com/drive/v3/files/$fileId?alt=media',
-        ),
-        headers: {'Authorization': 'Bearer $token'},
+      response = await driveGetWithScopeRetry(
+        uri: uri,
+        silentToken: silentToken,
+        promptToken: promptToken,
+        get: get,
       );
+    } on DriveBackupException {
+      // A token failure is already plain-words — never reword it as
+      // "unreachable".
+      rethrow;
     } catch (_) {
       throw const DriveBackupException(
         'Could not reach Google Drive. Check the connection and try again.',
@@ -428,6 +509,10 @@ class DriveBackupService {
           code: 'drive-api-disabled',
         );
       }
+      if (response.statusCode == 403 &&
+          isDriveScopeWording(response.body)) {
+        throw _driveScopeDeniedException();
+      }
       throw DriveBackupException(
         'Could not download that backup (${response.statusCode})'
         '${detail.isEmpty ? '' : '. Google Drive says: $detail'}. It may '
@@ -440,15 +525,78 @@ class DriveBackupService {
     return parsed;
   }
 
-  /// Token for read-only Drive flows (list/download): prefer the
-  /// silent grant from an earlier manual backup, fall back to
-  /// prompting sign-in. The prompting path throws
-  /// [DriveBackupException] when no token can be had.
-  static Future<String> _readAccessToken() async {
-    final silent = await _silentAccessToken();
-    if (silent != null) return silent;
-    return _driveAccessToken();
+  /// Performs one Drive GET for the read flows (list/download),
+  /// retrying ONCE with a freshly prompted token when the first
+  /// attempt fails with a scope/permission 403. One retry only,
+  /// never a loop.
+  ///
+  /// Why this exists (2026-12-12, user device): "Back up now"
+  /// succeeded — its token carried the `drive.appdata` scope — yet
+  /// the list kept failing with "The granted scopes do not give
+  /// access to all of the requested spaces", even after the user
+  /// removed the app from the Google account's third-party access.
+  /// The read path trusted a saved login that lacked the scope and
+  /// never reached the prompting path that would re-grant it, so a
+  /// scope 403 now asks Google again once instead of failing on the
+  /// stale token.
+  ///
+  /// The first attempt uses the silent grant when there is one (no
+  /// prompt) and the prompting token otherwise; when the first
+  /// attempt already prompted, a scope failure is returned as-is —
+  /// prompting again cannot grant a scope the user just granted.
+  /// A token failure (cancelled sign-in, declined permission, wrong
+  /// account) propagates unchanged, and a network failure
+  /// propagates for the caller to report as unreachable — neither
+  /// is retried. Injectable providers + fetcher so the retry is
+  /// unit-testable without Google sign-in or the network. No token
+  /// value is ever logged or exposed.
+  @visibleForTesting
+  static Future<http.Response> driveGetWithScopeRetry({
+    required Uri uri,
+    required Future<String?> Function() silentToken,
+    required Future<String> Function() promptToken,
+    required Future<http.Response> Function(Uri uri,
+            {Map<String, String>? headers})
+        get,
+  }) async {
+    String? silent;
+    try {
+      silent = await silentToken();
+    } catch (_) {
+      // A silent failure just means "prompt" — never surface it.
+      silent = null;
+    }
+    var prompted = false;
+    String token;
+    if (silent != null && silent.isNotEmpty) {
+      token = silent;
+    } else {
+      token = await promptToken();
+      prompted = true;
+    }
+    var response =
+        await get(uri, headers: {'Authorization': 'Bearer $token'});
+    if (!isDriveScopeError(response.statusCode, response.body)) {
+      return response;
+    }
+    if (prompted) return response;
+    token = await promptToken();
+    return get(uri, headers: {'Authorization': 'Bearer $token'});
   }
+
+  /// Plain-words error when Drive still refuses the backup folder
+  /// after the app asked Google again: the permission was not
+  /// granted, and the next step is on the Google account, not in
+  /// the app. Shared by the list and download paths.
+  static DriveBackupException _driveScopeDeniedException() =>
+      DriveBackupException(
+        'Google Drive still did not give this app permission to open '
+        'its backup folder, even after signing in again. Make sure the '
+        'owner account (${OwnerConfig.ownerEmail}) is the one signed '
+        'in, and that Drive permission is allowed for this app in the '
+        'Google account, then try again.',
+        code: 'drive-scope-denied',
+      );
 
   /// Token for manual backups: prefer the saved sign-in from an
   /// earlier backup (no prompt); fall back to prompting sign-in only

@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 import 'package:ssmart_pos_admin/core/backup_history.dart';
 import 'package:ssmart_pos_admin/core/drive_backup.dart';
 
@@ -89,6 +92,451 @@ void main() {
         ),
         throwsA(isA<DriveBackupException>()),
       );
+    });
+  });
+
+  group('isDriveScopeError', () {
+    test('a scope-wording 403 retries', () {
+      expect(
+        isDriveScopeError(
+          403,
+          '{"error": {"message": "The granted scopes do not give access to all of the requested spaces."}}',
+        ),
+        isTrue,
+      );
+    });
+
+    test('any other 403 retries, conservatively', () {
+      expect(isDriveScopeError(403, '{"error": {"message": "Forbidden"}}'),
+          isTrue);
+      expect(
+        isDriveScopeError(
+          403,
+          '{"error": {"message": "The user has exceeded their storage quota."}}',
+        ),
+        isTrue,
+      );
+    });
+
+    test('accessNotConfigured never retries — no sign-in can fix it', () {
+      expect(
+        isDriveScopeError(
+          403,
+          '{"error": {"message": "Access Not Configured. Drive API has not been used before."}}',
+        ),
+        isFalse,
+      );
+    });
+
+    test('non-403 statuses never retry', () {
+      expect(isDriveScopeError(500, 'boom'), isFalse);
+      expect(isDriveScopeError(200, ''), isFalse);
+      expect(isDriveScopeError(401, 'unauthorized'), isFalse);
+    });
+  });
+
+  group('isDriveScopeWording', () {
+    test('matches the scope wording case-insensitively', () {
+      expect(
+        isDriveScopeWording(
+          'The granted scopes do not give access to all of the requested spaces.',
+        ),
+        isTrue,
+      );
+      expect(
+        isDriveScopeWording('THE GRANTED SCOPES DO NOT GIVE ACCESS.'),
+        isTrue,
+      );
+    });
+
+    test('does not match other reasons', () {
+      expect(isDriveScopeWording('The user has exceeded their storage quota.'),
+          isFalse);
+      expect(isDriveScopeWording(''), isFalse);
+    });
+  });
+
+  group('driveGetWithScopeRetry', () {
+    late List<String> tokensUsed;
+    late int promptCalls;
+
+    Future<http.Response> Function(Uri uri, {Map<String, String>? headers})
+        getFor(Map<String, http.Response> byToken) {
+      return (Uri uri, {Map<String, String>? headers}) async {
+        final auth = headers?['Authorization'] ?? '';
+        final token = auth.replaceFirst('Bearer ', '');
+        tokensUsed.add(token);
+        return byToken[token] ?? http.Response('unexpected token', 500);
+      };
+    }
+
+    http.Response scope403() => http.Response(
+          jsonEncode({
+            'error': {
+              'code': 403,
+              'message':
+                  'The granted scopes do not give access to all of the requested spaces.',
+            }
+          }),
+          403,
+        );
+
+    setUp(() {
+      tokensUsed = <String>[];
+      promptCalls = 0;
+    });
+
+    Future<String> promptToken() async {
+      promptCalls++;
+      return 'prompt-token';
+    }
+
+    test('silent token succeeds — never prompts', () async {
+      final response = await DriveBackupService.driveGetWithScopeRetry(
+        uri: Uri.parse('https://example.test/files'),
+        silentToken: () async => 'silent-token',
+        promptToken: promptToken,
+        get: getFor({'silent-token': http.Response('ok', 200)}),
+      );
+      expect(response.statusCode, 200);
+      expect(promptCalls, 0);
+      expect(tokensUsed, ['silent-token']);
+    });
+
+    test('silent token scope-403s — prompts once and retries', () async {
+      final response = await DriveBackupService.driveGetWithScopeRetry(
+        uri: Uri.parse('https://example.test/files'),
+        silentToken: () async => 'silent-token',
+        promptToken: promptToken,
+        get: getFor({
+          'silent-token': scope403(),
+          'prompt-token': http.Response('ok', 200),
+        }),
+      );
+      expect(response.statusCode, 200);
+      expect(promptCalls, 1);
+      expect(tokensUsed, ['silent-token', 'prompt-token']);
+    });
+
+    test('prompted token also scope-403s — exactly one prompt, failure returned',
+        () async {
+      final response = await DriveBackupService.driveGetWithScopeRetry(
+        uri: Uri.parse('https://example.test/files'),
+        silentToken: () async => 'silent-token',
+        promptToken: promptToken,
+        get: getFor({
+          'silent-token': scope403(),
+          'prompt-token': scope403(),
+        }),
+      );
+      expect(response.statusCode, 403);
+      expect(promptCalls, 1);
+      expect(tokensUsed, ['silent-token', 'prompt-token']);
+    });
+
+    test('no silent token — prompts once; a scope failure after prompting is not prompted again',
+        () async {
+      final response = await DriveBackupService.driveGetWithScopeRetry(
+        uri: Uri.parse('https://example.test/files'),
+        silentToken: () async => null,
+        promptToken: promptToken,
+        get: getFor({'prompt-token': scope403()}),
+      );
+      expect(response.statusCode, 403);
+      expect(promptCalls, 1);
+      expect(tokensUsed, ['prompt-token']);
+    });
+
+    test('a silent-token failure falls back to prompting', () async {
+      final response = await DriveBackupService.driveGetWithScopeRetry(
+        uri: Uri.parse('https://example.test/files'),
+        silentToken: () async => throw StateError('no session'),
+        promptToken: promptToken,
+        get: getFor({'prompt-token': http.Response('ok', 200)}),
+      );
+      expect(response.statusCode, 200);
+      expect(promptCalls, 1);
+      expect(tokensUsed, ['prompt-token']);
+    });
+
+    test('a non-scope failure is NOT retried through prompting', () async {
+      final serverError = await DriveBackupService.driveGetWithScopeRetry(
+        uri: Uri.parse('https://example.test/files'),
+        silentToken: () async => 'silent-token',
+        promptToken: promptToken,
+        get: getFor({'silent-token': http.Response('boom', 500)}),
+      );
+      expect(serverError.statusCode, 500);
+      expect(promptCalls, 0);
+      expect(tokensUsed, ['silent-token']);
+
+      tokensUsed.clear();
+      final notConfigured =
+          await DriveBackupService.driveGetWithScopeRetry(
+        uri: Uri.parse('https://example.test/files'),
+        silentToken: () async => 'silent-token',
+        promptToken: promptToken,
+        get: getFor({
+          'silent-token': http.Response(
+            '{"error": {"message": "Access Not Configured."}}',
+            403,
+          ),
+        }),
+      );
+      expect(notConfigured.statusCode, 403);
+      expect(promptCalls, 0);
+      expect(tokensUsed, ['silent-token']);
+    });
+
+    test('a network failure is NOT retried through prompting', () async {
+      await expectLater(
+        DriveBackupService.driveGetWithScopeRetry(
+          uri: Uri.parse('https://example.test/files'),
+          silentToken: () async => 'silent-token',
+          promptToken: promptToken,
+          get: (Uri uri, {Map<String, String>? headers}) async =>
+              throw StateError('offline'),
+        ),
+        throwsA(isA<StateError>()),
+      );
+      expect(promptCalls, 0);
+    });
+
+    test('a prompting failure propagates unchanged', () async {
+      var promptCalls = 0;
+      await expectLater(
+        DriveBackupService.driveGetWithScopeRetry(
+          uri: Uri.parse('https://example.test/files'),
+          silentToken: () async => 'silent-token',
+          promptToken: () async {
+            promptCalls++;
+            throw const DriveBackupException(
+              'Drive permission was declined.',
+              code: 'canceled',
+            );
+          },
+          get: getFor({'silent-token': scope403()}),
+        ),
+        throwsA(
+          isA<DriveBackupException>()
+              .having((e) => e.code, 'code', 'canceled'),
+        ),
+      );
+      expect(promptCalls, 1);
+    });
+  });
+
+  group('listDriveSnapshotsWith', () {
+    http.Response scope403() => http.Response(
+          jsonEncode({
+            'error': {
+              'code': 403,
+              'message':
+                  'The granted scopes do not give access to all of the requested spaces.',
+            }
+          }),
+          403,
+        );
+
+    http.Response files200() => http.Response(
+          jsonEncode({
+            'files': [
+              {
+                'id': 'f1',
+                'name': 'ssmart-pos-backup-20261208-1229-phone.json',
+                'createdTime': '2026-12-08T12:29:00.000Z',
+              },
+            ],
+          }),
+          200,
+        );
+
+    test('silent scope-403 retries once with the prompt and lists', () async {
+      var promptCalls = 0;
+      final files = await DriveBackupService.listDriveSnapshotsWith(
+        silentToken: () async => 'silent-token',
+        promptToken: () async {
+          promptCalls++;
+          return 'prompt-token';
+        },
+        get: (Uri uri, {Map<String, String>? headers}) async {
+          final token =
+              (headers?['Authorization'] ?? '').replaceFirst('Bearer ', '');
+          return token == 'silent-token' ? scope403() : files200();
+        },
+      );
+      expect(files.map((f) => f.id).toList(), ['f1']);
+      expect(promptCalls, 1);
+    });
+
+    test('prompted token also scope-403s — plain-words error, exactly one prompt',
+        () async {
+      var promptCalls = 0;
+      await expectLater(
+        DriveBackupService.listDriveSnapshotsWith(
+          silentToken: () async => 'silent-token',
+          promptToken: () async {
+            promptCalls++;
+            return 'prompt-token';
+          },
+          get: (Uri uri, {Map<String, String>? headers}) async => scope403(),
+        ),
+        throwsA(
+          isA<DriveBackupException>()
+              .having((e) => e.code, 'code', 'drive-scope-denied')
+              .having(
+                (e) => e.message,
+                'message',
+                contains('still did not give this app permission'),
+              ),
+        ),
+      );
+      expect(promptCalls, 1);
+    });
+
+    test('accessNotConfigured is not retried and names the API', () async {
+      var promptCalls = 0;
+      await expectLater(
+        DriveBackupService.listDriveSnapshotsWith(
+          silentToken: () async => 'silent-token',
+          promptToken: () async {
+            promptCalls++;
+            return 'prompt-token';
+          },
+          get: (Uri uri, {Map<String, String>? headers}) async =>
+              http.Response(
+            '{"error": {"message": "Access Not Configured. Drive API has not been used before."}}',
+            403,
+          ),
+        ),
+        throwsA(
+          isA<DriveBackupException>()
+              .having((e) => e.code, 'code', 'drive-api-disabled'),
+        ),
+      );
+      expect(promptCalls, 0);
+    });
+
+    test('a server error is not retried through prompting', () async {
+      var promptCalls = 0;
+      await expectLater(
+        DriveBackupService.listDriveSnapshotsWith(
+          silentToken: () async => 'silent-token',
+          promptToken: () async {
+            promptCalls++;
+            return 'prompt-token';
+          },
+          get: (Uri uri, {Map<String, String>? headers}) async =>
+              http.Response('boom', 500),
+        ),
+        throwsA(
+          isA<DriveBackupException>()
+              .having((e) => e.code, 'code', 'drive-list-failed'),
+        ),
+      );
+      expect(promptCalls, 0);
+    });
+
+    test('unreachable stays unreachable and is not retried', () async {
+      var promptCalls = 0;
+      await expectLater(
+        DriveBackupService.listDriveSnapshotsWith(
+          silentToken: () async => 'silent-token',
+          promptToken: () async {
+            promptCalls++;
+            return 'prompt-token';
+          },
+          get: (Uri uri, {Map<String, String>? headers}) async =>
+              throw StateError('offline'),
+        ),
+        throwsA(
+          isA<DriveBackupException>()
+              .having((e) => e.code, 'code', 'drive-unreachable'),
+        ),
+      );
+      expect(promptCalls, 0);
+    });
+  });
+
+  group('downloadDriveSnapshotWith', () {
+    http.Response scope403() => http.Response(
+          jsonEncode({
+            'error': {
+              'code': 403,
+              'message':
+                  'The granted scopes do not give access to all of the requested spaces.',
+            }
+          }),
+          403,
+        );
+
+    String validSnapshotJson() => jsonEncode({
+          'app': 'SSmart POS',
+          'format': 1,
+          'source': 'phone',
+          'trigger': 'manual',
+          'exported_at': '2026-12-08T12:29:00.000Z',
+          'data': {
+            'sales': {
+              's1': {'total': 100},
+            },
+            'customers': {
+              'c1': {'name': 'Nayar'},
+            },
+            'customer_khata': {
+              'c1': {
+                'e1': {'amount': 640},
+              },
+            },
+          },
+        });
+
+    test('silent scope-403 retries once with the prompt and downloads',
+        () async {
+      var promptCalls = 0;
+      final parsed = await DriveBackupService.downloadDriveSnapshotWith(
+        fileId: 'f1',
+        silentToken: () async => 'silent-token',
+        promptToken: () async {
+          promptCalls++;
+          return 'prompt-token';
+        },
+        get: (Uri uri, {Map<String, String>? headers}) async {
+          final token =
+              (headers?['Authorization'] ?? '').replaceFirst('Bearer ', '');
+          return token == 'silent-token'
+              ? scope403()
+              : http.Response(validSnapshotJson(), 200);
+        },
+      );
+      expect(parsed.recordCount, 3);
+      expect(promptCalls, 1);
+    });
+
+    test('prompted token also scope-403s — plain-words error, exactly one prompt',
+        () async {
+      var promptCalls = 0;
+      await expectLater(
+        DriveBackupService.downloadDriveSnapshotWith(
+          fileId: 'f1',
+          silentToken: () async => 'silent-token',
+          promptToken: () async {
+            promptCalls++;
+            return 'prompt-token';
+          },
+          get: (Uri uri, {Map<String, String>? headers}) async => scope403(),
+        ),
+        throwsA(
+          isA<DriveBackupException>()
+              .having((e) => e.code, 'code', 'drive-scope-denied')
+              .having(
+                (e) => e.message,
+                'message',
+                contains('still did not give this app permission'),
+              ),
+        ),
+      );
+      expect(promptCalls, 1);
     });
   });
 }
