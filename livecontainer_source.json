@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.175",
+      "version": "2.7.176",
       "versionDate": "2026-12-12",
-      "versionDescription": "SSmart POS v2.7.175 — the Drive backup list failed even after allowing everything, because the list never told Google which folder space to search: it now passes spaces=appDataFolder, so the list opens with the permission you already gave. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.175/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.176 — Ramzan restore: the repair cleanup was blocked by a copy of a copy, which the sheet can now recognise, and the restore step is built — pick the Dec 8 backup, check the preview, confirm. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.176/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.176 Released!",
+      "identifier": "release-v2.7.176",
+      "caption": "SSmart POS v2.7.176 Update — Ramzan restore: the repair cleanup was blocked by a copy of a copy, which the sheet can now recognise, and the restore step is built — pick the Dec 8 backup, check the preview, confirm. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-12",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.175 Released!",
       "identifier": "release-v2.7.175",

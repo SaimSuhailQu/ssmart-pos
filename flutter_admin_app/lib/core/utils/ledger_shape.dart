@@ -61,15 +61,34 @@ bool isEntryShaped(Map value) {
 /// LEDGER, not one entry: a Map that is not entry-shaped and either
 /// carries the key of a customer (`quick_...`) or holds entry-shaped
 /// children of its own. Non-maps and empty maps are never ledger-shaped.
-bool isLedgerShapedChild(String key, dynamic value) {
+///
+/// Recursive (v2.7.176): a copy of a copy counts too. The 2026-12-12
+/// Ramzan plan was blocked by child `1797010256957` (Naji's new key) —
+/// a node whose children are themselves whole ledgers, not entries —
+/// so the one-level check called it "neither a real entry nor a wrong
+/// copy" and the cleanup refused to run. A node is ledger-shaped when
+/// any descendant at any depth is entry-shaped (or carries a customer
+/// key), so nested copies of any depth are garbage. The depth bound
+/// ([_maxLedgerNestingDepth]) keeps a pathological nest from recursing
+/// without end; past it the node is not ledger-shaped, so it stays
+/// unclassifiable and the guard still refuses — fail closed, never
+/// forced. A node that is itself entry-shaped is never ledger-shaped.
+const int _maxLedgerNestingDepth = 8;
+
+bool isLedgerShapedChild(String key, dynamic value, {int depth = 0}) {
   if (value is! Map) return false;
   final map = Map<String, dynamic>.from(value);
   if (map.isEmpty) return false;
   if (isEntryShaped(map)) return false;
   if (QuickKhata.isQuickKey(key)) return true;
-  for (final child in map.values) {
-    if (child is Map &&
-        isEntryShaped(Map<String, dynamic>.from(child))) {
+  if (depth >= _maxLedgerNestingDepth) return false;
+  for (final child in map.entries) {
+    final childValue = child.value;
+    if (childValue is! Map) continue;
+    final childMap = Map<String, dynamic>.from(childValue);
+    if (isEntryShaped(childMap)) return true;
+    if (isLedgerShapedChild(child.key.toString(), childMap,
+        depth: depth + 1)) {
       return true;
     }
   }

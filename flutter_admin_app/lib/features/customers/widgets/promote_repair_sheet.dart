@@ -1,9 +1,11 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/drive_backup.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/ledger_shape.dart';
+import 'package:ssmart_pos_admin/core/utils/promote_restore.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 /// Repair sheet for the 2026-12-11 promote disaster (v2.7.168).
@@ -22,11 +24,13 @@ import 'package:ssmart_pos_admin/services/firebase_service.dart';
 ///    dialog. It deletes ONLY the wrong copies and junk markers, leaves
 ///    the four customer records in place, and every delete is
 ///    server-verified before it is reported cleaned.
-/// 3. It does NOT restore the victims' original entries — those are gone
-///    from the server and come back only through
-///    [FirebaseService.restoreKhataEntries] with Dec 8 backup / paper
-///    book data. The sheet says that plainly so the cleanup is never
-///    mistaken for a recovery.
+/// 3. After a victim's cleanup succeeds, "Restore entries" brings
+///    their original entries back (v2.7.176): pick a Drive backup
+///    (the Dec 8 file by default), see the entries it holds for that
+///    victim plus the paper-book rows as a read-only preview, and
+///    confirm. Nothing is written until Confirm. Restore refuses when
+///    the victim has no customer record — that is the Waleed/Naji/Imam
+///    situation, out of scope here.
 ///
 /// The sheet never runs anything on open and never runs on launch.
 class PromoteRepairSheet extends StatefulWidget {
@@ -41,6 +45,18 @@ class _PromoteRepairSheetState extends State<PromoteRepairSheet> {
   List<PromoteRepairOutcome>? _outcomes;
   String? _loadError;
   bool _running = false;
+
+  /// Restore flow (v2.7.176): per victim, after that victim's
+  /// cleanup succeeds. [_restorePreview] rows are built once and kept
+  /// in state — the paper rows' minted keys must survive a retry
+  /// unchanged, so the preview is never rebuilt mid-flow.
+  PromoteVictim? _restoreVictim;
+  List<DriveBackupFile>? _restoreFiles;
+  DriveBackupFile? _restoreSelectedFile;
+  List<RestorePreviewRow>? _restorePreview;
+  RestoreKhataEntriesResult? _restoreResult;
+  String? _restoreError;
+  bool _restoreBusy = false;
 
   @override
   void initState() {
@@ -100,6 +116,7 @@ class _PromoteRepairSheetState extends State<PromoteRepairSheet> {
       setState(() {
         _outcomes = outcomes;
         _running = false;
+        _resetRestore();
       });
     } catch (e) {
       if (!mounted) return;
@@ -109,6 +126,188 @@ class _PromoteRepairSheetState extends State<PromoteRepairSheet> {
       });
     }
   }
+
+  void _resetRestore() {
+    _restoreVictim = null;
+    _restoreFiles = null;
+    _restoreSelectedFile = null;
+    _restorePreview = null;
+    _restoreResult = null;
+    _restoreError = null;
+    _restoreBusy = false;
+  }
+
+  /// Start the restore flow for one victim: only after that victim's
+  /// cleanup succeeded, and only when their customer record exists.
+  /// Loads the Drive backup list (defaulting to the Dec 8 file) and
+  /// then the read-only preview. Nothing is written here.
+  Future<void> _startRestore(PromoteVictim victim) async {
+    final svc = context.read<FirebaseService>();
+    setState(() {
+      _resetRestore();
+      _restoreVictim = victim;
+      _restoreBusy = true;
+    });
+    try {
+      final exists = await svc.customerRecordExists(victim.newKey);
+      if (!exists) {
+        if (!mounted) return;
+        setState(() {
+          _restoreBusy = false;
+          _restoreError =
+              'No customer record for ${victim.displayName} — their '
+              'entries cannot be restored under a missing record. '
+              'Nothing was changed.';
+        });
+        return;
+      }
+      final files = await DriveBackupService.listDriveSnapshots();
+      if (!mounted) return;
+      if (files.isEmpty) {
+        setState(() {
+          _restoreBusy = false;
+          _restoreError =
+              'No Drive backups were found — the Dec 8 backup is not '
+              'reachable. Nothing was changed.';
+        });
+        return;
+      }
+      final preferred = files.where(
+        (f) => f.name == promoteRestoreDec8BackupFileName,
+      );
+      setState(() {
+        _restoreFiles = files;
+        _restoreSelectedFile =
+            preferred.isNotEmpty ? preferred.first : files.first;
+      });
+      await _loadRestorePreview();
+    } on DriveBackupException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _restoreBusy = false;
+        _restoreError = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _restoreBusy = false;
+        _restoreError = 'Could not reach the backups — $e';
+      });
+    }
+  }
+
+  /// Download the selected backup and build the read-only preview:
+  /// the victim's entries from the backup (original keys, tombstoned
+  /// rows excluded) plus the paper-book rows (keys minted once here
+  /// and kept in state, so a retry reuses them). Read-only.
+  Future<void> _loadRestorePreview() async {
+    final victim = _restoreVictim;
+    final file = _restoreSelectedFile;
+    if (victim == null || file == null) return;
+    setState(() {
+      _restoreBusy = true;
+      _restorePreview = null;
+      _restoreResult = null;
+      _restoreError = null;
+    });
+    try {
+      final snapshot =
+          await DriveBackupService.downloadDriveSnapshot(file.id);
+      if (!mounted) return;
+      final backupRows = extractVictimBackupEntries(
+        snapshotData: snapshot.data,
+        victim: victim,
+      );
+      // Minted once, kept in state: a retry must reuse these keys.
+      final paperRows = paperBookEntriesForVictim(victim);
+      setState(() {
+        _restorePreview = buildRestorePreview(
+          backupRows: backupRows,
+          paperRows: paperRows,
+        );
+        _restoreBusy = false;
+      });
+    } on DriveBackupException catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _restoreBusy = false;
+        _restoreError = e.message;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _restoreBusy = false;
+        _restoreError = 'Could not read that backup — $e';
+      });
+    }
+  }
+
+  /// Confirm-and-restore the previewed rows through
+  /// `restoreKhataEntries` (original keys, presence-checked first,
+  /// server-verified per row). Then reload the plan so the shown
+  /// balance is the fresh stored balance.
+  Future<void> _runRestore() async {
+    final victim = _restoreVictim;
+    final preview = _restorePreview;
+    if (victim == null || preview == null || preview.isEmpty) return;
+    final total = preview.fold<double>(0, (n, r) => n + r.amount);
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: AppTheme.surfaceDark,
+        title: Text('Restore ${preview.length} entries for '
+            '${victim.displayName}?'),
+        content: Text(
+          'This writes the previewed rows back to '
+          '${victim.displayName}\u2019s ledger — ${preview.length} rows, '
+          'Rs. ${_rs(total)} in total. Rows already on the server are '
+          'left untouched, never added twice.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, false),
+            child: const Text('Go back'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primaryTeal),
+            onPressed: () => Navigator.pop(dialogCtx, true),
+            child: const Text('Restore'),
+          ),
+        ],
+      ),
+    );
+    if (confirm != true || !mounted) return;
+    final svc = context.read<FirebaseService>();
+    setState(() => _restoreBusy = true);
+    try {
+      final result = await svc.restoreKhataEntries(
+        customerKey: victim.newKey,
+        entries: preview.map((r) => r.entry).toList(),
+      );
+      if (!mounted) return;
+      setState(() {
+        _restoreResult = result;
+        _restoreBusy = false;
+      });
+      await _loadPlan();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _restoreBusy = false;
+        _restoreError = 'The restore failed — $e';
+      });
+    }
+  }
+
+  static String _rs(double amount) =>
+      amount == amount.truncateToDouble()
+          ? amount.toInt().toString()
+          : amount.toStringAsFixed(2);
+
+  static String _dateLabel(DateTime? date) => date == null
+      ? '—'
+      : '${date.day}/${date.month}/${date.year}';
 
   @override
   Widget build(BuildContext context) {
@@ -162,9 +361,8 @@ class _PromoteRepairSheetState extends State<PromoteRepairSheet> {
               'customers copied other people\'s ledgers under their names '
               'instead of moving their own entries. This cleanup deletes '
               'only those wrong copies and the junk markers left behind. '
-              'Their original entries are still missing afterwards — they '
-              'come back from the Dec 8 backup or the paper book, not '
-              'from this cleanup.',
+              'After a cleanup, their original entries can be restored '
+              'from the Dec 8 backup and the paper book, below.',
               style: TextStyle(color: GraphiteTheme.slate, fontSize: 13),
             ),
             const SizedBox(height: 16),
@@ -198,6 +396,32 @@ class _PromoteRepairSheetState extends State<PromoteRepairSheet> {
                 'the paper book.',
                 style: TextStyle(color: GraphiteTheme.slate, fontSize: 13),
               ),
+              const SizedBox(height: 16),
+              const Text(
+                'Restore original entries',
+                style: TextStyle(
+                  color: GraphiteTheme.ink,
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'After a cleanup, bring a customer\u2019s own entries '
+                'back from the Dec 8 backup plus the paper book. You '
+                'see every row first — nothing is written until you '
+                'confirm the preview.',
+                style: TextStyle(color: GraphiteTheme.slate, fontSize: 13),
+              ),
+              const SizedBox(height: 12),
+              for (final outcome in outcomes)
+                if (outcome.status == PromoteRepairStatus.cleaned ||
+                    outcome.status == PromoteRepairStatus.alreadyClean)
+                  _restoreVictimRow(outcome.victim),
+              if (_restoreVictim != null) ...[
+                const SizedBox(height: 12),
+                _restorePanel(),
+              ],
             ] else if (plans != null) ...[
               for (final plan in plans) _planRow(plan),
               const SizedBox(height: 12),
@@ -342,6 +566,259 @@ class _PromoteRepairSheetState extends State<PromoteRepairSheet> {
           Text(
             outcome.detail,
             style: const TextStyle(color: GraphiteTheme.slate, fontSize: 13),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// One cleaned victim's restore entry point. The button stays
+  /// usable while another victim's restore is open — tapping it
+  /// switches the panel to that victim.
+  Widget _restoreVictimRow(PromoteVictim victim) {
+    final selected = _restoreVictim?.newKey == victim.newKey;
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: GraphiteTheme.cardSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: selected
+              ? AppTheme.primaryTeal
+              : GraphiteTheme.cardBorder,
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              victim.displayName,
+              style: const TextStyle(
+                color: GraphiteTheme.ink,
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: _restoreBusy ? null : () => _startRestore(victim),
+            child: Text(selected ? 'Reload preview' : 'Restore entries'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// The restore panel for [_restoreVictim]: backup picker, read-only
+  /// preview, Confirm, and per-row outcomes. Nothing here writes
+  /// until the Confirm button's dialog is accepted.
+  Widget _restorePanel() {
+    final victim = _restoreVictim!;
+    final preview = _restorePreview;
+    final result = _restoreResult;
+    final total = preview?.fold<double>(0, (n, r) => n + r.amount) ?? 0;
+    final storedBalance = _plans
+        ?.where((p) => p.victim.newKey == victim.newKey)
+        .map((p) => p.storedBalance)
+        .firstOrNull;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: GraphiteTheme.cardSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: GraphiteTheme.cardBorder),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Restore — ${victim.displayName}',
+            style: const TextStyle(
+              color: GraphiteTheme.ink,
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 8),
+          if (_restoreError != null)
+            Text(
+              _restoreError!,
+              style: const TextStyle(color: GraphiteTheme.errorRed),
+            ),
+          if (_restoreFiles != null) ...[
+            DropdownButton<DriveBackupFile>(
+              value: _restoreSelectedFile,
+              isExpanded: true,
+              dropdownColor: GraphiteTheme.cardSurface,
+              style: const TextStyle(
+                color: GraphiteTheme.ink,
+                fontSize: 13,
+              ),
+              items: _restoreFiles!
+                  .map(
+                    (f) => DropdownMenuItem(
+                      value: f,
+                      child: Text(f.name),
+                    ),
+                  )
+                  .toList(),
+              onChanged: _restoreBusy
+                  ? null
+                  : (f) {
+                      if (f == null) return;
+                      setState(() => _restoreSelectedFile = f);
+                      _loadRestorePreview();
+                    },
+            ),
+            const SizedBox(height: 8),
+          ],
+          if (_restoreBusy)
+            const Row(
+              children: [
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: 10),
+                Text(
+                  'Reading the backup…',
+                  style: TextStyle(color: GraphiteTheme.slate),
+                ),
+              ],
+            ),
+          if (preview != null) ...[
+            if (preview.isEmpty)
+              const Text(
+                'This backup holds no entries for this customer, and '
+                'there are no paper-book rows either. Nothing to restore.',
+                style: TextStyle(color: GraphiteTheme.slate, fontSize: 13),
+              )
+            else ...[
+              for (final row in preview) _restorePreviewRow(row),
+              const SizedBox(height: 8),
+              Text(
+                '${preview.length} rows · Rs. ${_rs(total)} in total',
+                style: const TextStyle(
+                  color: GraphiteTheme.ink,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: AppTheme.primaryTeal,
+                    foregroundColor: Colors.black,
+                  ),
+                  icon:
+                      const Icon(CupertinoIcons.checkmark_alt_circle),
+                  label: Text(
+                    'Restore these ${preview.length} entries',
+                    style: const TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  onPressed: _restoreBusy ? null : _runRestore,
+                ),
+              ),
+            ],
+          ],
+          if (result != null) ...[
+            const SizedBox(height: 12),
+            for (final outcome in result.outcomes)
+              _restoreOutcomeRow(outcome, preview),
+            if (storedBalance != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'Balance now: Rs. ${_rs(storedBalance)}',
+                  style: const TextStyle(
+                    color: GraphiteTheme.ink,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _restorePreviewRow(RestorePreviewRow row) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              '${_dateLabel(row.date)} · '
+              '${row.isLoan ? 'Udhaar' : 'Wasool'} Rs. ${_rs(row.amount)}',
+              style: const TextStyle(
+                color: GraphiteTheme.ink,
+                fontSize: 13,
+              ),
+            ),
+          ),
+          Text(
+            row.sourceLabel,
+            style: const TextStyle(
+              color: GraphiteTheme.slate,
+              fontSize: 12,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _restoreOutcomeRow(
+    RestoreKhataEntryOutcome outcome,
+    List<RestorePreviewRow>? preview,
+  ) {
+    final match = preview?.where((r) => r.key == outcome.entryKey).firstOrNull;
+    final label = match == null
+        ? outcome.entryKey
+        : '${_dateLabel(match.date)} · '
+            '${match.isLoan ? 'Udhaar' : 'Wasool'} '
+            'Rs. ${_rs(match.amount)}';
+    final ok = outcome.status == RestoreEntryStatus.restored ||
+        outcome.status == RestoreEntryStatus.alreadyPresent;
+    final statusText = switch (outcome.status) {
+      RestoreEntryStatus.restored => 'Restored',
+      RestoreEntryStatus.alreadyPresent => 'Already there',
+      RestoreEntryStatus.refused => 'Refused',
+      RestoreEntryStatus.unknown => 'Unknown — not written',
+      RestoreEntryStatus.failed => 'Failed',
+    };
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        children: [
+          Icon(
+            ok
+                ? CupertinoIcons.checkmark_circle_fill
+                : CupertinoIcons.exclamationmark_circle_fill,
+            color: ok ? GraphiteTheme.success : GraphiteTheme.errorRed,
+            size: 16,
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              style: const TextStyle(
+                color: GraphiteTheme.ink,
+                fontSize: 13,
+              ),
+            ),
+          ),
+          Text(
+            statusText,
+            style: TextStyle(
+              color: ok ? GraphiteTheme.success : GraphiteTheme.errorRed,
+              fontSize: 12,
+            ),
           ),
         ],
       ),

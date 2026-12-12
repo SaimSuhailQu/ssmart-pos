@@ -1697,6 +1697,19 @@ class FirebaseService {
   /// tombstones) and what it would keep (real entries added after the
   /// promote, if any). Read-only — no writes. The execution step
   /// re-plans fresh before writing, so a shown plan can never go stale.
+  /// True when the customer record `customers/<customerKey>` exists.
+  /// The promote repair's restore step refuses without one (v2.7.176):
+  /// entries restored under a missing record would be orphaned — the
+  /// Waleed/Naji/Imam situation, where the records are gone and no
+  /// restore runs. Read-only; never creates anything.
+  Future<bool> customerRecordExists(String customerKey) async {
+    final snap = await _database
+        .ref('${FirebasePaths.customers}/$customerKey')
+        .get()
+        .timeout(const Duration(seconds: 10));
+    return snap.exists;
+  }
+
   Future<List<PromoteRepairPlan>> planPromoteRepair() async {
     final plans = <PromoteRepairPlan>[];
     for (final victim in promoteDisasterVictims) {

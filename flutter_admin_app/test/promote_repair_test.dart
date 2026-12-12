@@ -111,8 +111,7 @@ void main() {
       expect(plan.hasWork, isTrue);
     });
 
-    test('a clean ledger plans no work', () {
-      const victim = PromoteVictim(
+    test('a clean ledger plans no work', () {      const victim = PromoteVictim(
         newKey: '1797010264433',
         quickKey: 'quick_148fbf0bcf2415a0',
         displayName: 'Ramzan',
@@ -156,6 +155,113 @@ void main() {
       expect(plan.garbageChildKeys, ['quick_34061d6a166e5e94']);
       expect(plan.unclassifiableChildKeys, ['mystery_row']);
       expect(plan.isSafeToExecute, isFalse);
+    });
+  });
+
+  group('isLedgerShapedChild recursion (v2.7.176)', () {
+    test('a double-nested copy is garbage, not unclassifiable', () {
+      // Ramzan's live 2026-12-12 blocker, verbatim shape: child
+      // '1797010256957' (Naji's new key) holds whole ledgers, whose
+      // children are entries — a copy of a copy.
+      const victim = PromoteVictim(
+        newKey: '1797010264433',
+        quickKey: 'quick_148fbf0bcf2415a0',
+        displayName: 'Ramzan',
+      );
+      final plan = buildPromoteRepairPlan(
+        victim: victim,
+        ledgerSnapshot: {
+          '1797010256957': {
+            '2': {
+              'khata_1789026260720_6971': _entry(
+                key: 'khata_1789026260720_6971',
+                amount: 10,
+                type: 'LOAN',
+              ),
+            },
+            '1788531578929': {
+              'khata_1788531592266_5782': _entry(
+                key: 'khata_1788531592266_5782',
+                amount: 60,
+                type: 'LOAN',
+              ),
+            },
+          },
+        },
+        tombstoneKeys: <String>{},
+      );
+      expect(plan.garbageChildKeys, ['1797010256957']);
+      expect(plan.unclassifiableChildKeys, isEmpty);
+      expect(plan.isSafeToExecute, isTrue);
+    });
+
+    test('a triple-nested copy is garbage', () {
+      expect(
+        isLedgerShapedChild('1797010256957', {
+          'outer': {
+            'middle': {
+              'khata_1789026260720_6971': _entry(
+                key: 'khata_1789026260720_6971',
+                amount: 10,
+                type: 'LOAN',
+              ),
+            },
+          },
+        }),
+        isTrue,
+      );
+    });
+
+    test('a nest of maps with no entry anywhere stays unclassifiable',
+        () {
+      const victim = PromoteVictim(
+        newKey: '1797010264433',
+        quickKey: 'quick_148fbf0bcf2415a0',
+        displayName: 'Ramzan',
+      );
+      final plan = buildPromoteRepairPlan(
+        victim: victim,
+        ledgerSnapshot: {
+          'weird': {
+            'deeper': {'foo': 'bar'},
+          },
+        },
+        tombstoneKeys: <String>{},
+      );
+      expect(plan.garbageChildKeys, isEmpty);
+      expect(plan.unclassifiableChildKeys, ['weird']);
+      expect(plan.isSafeToExecute, isFalse);
+    });
+
+    test('a nest deeper than the bound stays unclassifiable', () {
+      // 20 levels of maps, an entry at the very bottom: the bound
+      // stops the recursion, so the guard refuses rather than
+      // trusting a shape it cannot see through.
+      dynamic deep = {
+        'khata_1789026260720_6971': _entry(
+          key: 'khata_1789026260720_6971',
+          amount: 10,
+          type: 'LOAN',
+        ),
+      };
+      for (var i = 0; i < 20; i++) {
+        deep = {'level$i': deep};
+      }
+      expect(isLedgerShapedChild('nested', deep), isFalse);
+    });
+
+    test('an entry-shaped node is never ledger-shaped', () {
+      expect(
+        isLedgerShapedChild(
+          'khata_1797010300000_1234',
+          _entry(
+            key: 'khata_1797010300000_1234',
+            amount: 70,
+            type: 'LOAN',
+          ),
+        ),
+        isFalse,
+      );
     });
   });
 
