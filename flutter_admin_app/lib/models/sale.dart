@@ -259,6 +259,19 @@ class Sale {
     }
     return best;
   }
+
+  /// True when this Sale holds no figures at all: a zero stored total
+  /// with no items and no payments. A real sale always carries at
+  /// least one figure — a discounted bill can total 0 but still has
+  /// items. Used where a one-shot SDK re-read must not be trusted:
+  /// on 2026-12-12 such a re-read returned an all-zero sale for a bill
+  /// the server held in full, and callers that believed it skipped the
+  /// khata leg or cached a zero sale as the retry result. An empty
+  /// read is treated as "not found", never as a real sale.
+  bool get isEmptyRead =>
+      total <= 0.005 &&
+      (items == null || items!.isEmpty) &&
+      (payments == null || payments!.isEmpty);
 }
 
 /// Individual item in a sale

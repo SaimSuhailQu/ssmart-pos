@@ -625,9 +625,17 @@ class FirebaseService {
     double? floor,
   }) async {
     try {
-      final deletedKeys = await _deletedKhataKeys(customerId);
+      // The tombstone read and the ledger read are independent: start
+      // both before awaiting either, so two serial round trips on
+      // every khata save become one (v2.7.197 perf). Either failing
+      // keeps the old behaviour — the tombstone read already returns
+      // {} on failure, and a failed ledger read still yields null
+      // from the outer catch.
       final ref = _database.ref(FirebasePaths.khataByCustomer(customerId));
-      var snap = await ref.get().timeout(const Duration(seconds: 10));
+      final deletedKeysFuture = _deletedKhataKeys(customerId);
+      final snapFuture = ref.get().timeout(const Duration(seconds: 10));
+      final deletedKeys = await deletedKeysFuture;
+      var snap = await snapFuture;
       var value = snap.value;
       if (mustContainKey != null &&
           value is Map &&
@@ -888,18 +896,26 @@ class FirebaseService {
       // recompute (SDK read) persisted a 0 stored balance against a
       // 330 ledger. With REST reads the repair sees true server state,
       // so it raises that 0 back to 330 on the next launch.
-      final customersRead = await _serverTruthReader.readJson(
+      // The three bulk reads are independent: start all three before
+      // awaiting any, so three serial REST round trips on the launch
+      // repair become one (v2.7.197 perf). readJson never throws — an
+      // unreadable read reports ok:false — so the checks below behave
+      // exactly as before.
+      final customersFuture = _serverTruthReader.readJson(
         FirebasePaths.customers,
         timeout: const Duration(seconds: 10),
       );
-      final khataRead = await _serverTruthReader.readJson(
+      final khataFuture = _serverTruthReader.readJson(
         FirebasePaths.khata,
         timeout: const Duration(seconds: 10),
       );
-      final deletedRead = await _serverTruthReader.readJson(
+      final deletedFuture = _serverTruthReader.readJson(
         FirebasePaths.deletedKhataEntries,
         timeout: const Duration(seconds: 10),
       );
+      final customersRead = await customersFuture;
+      final khataRead = await khataFuture;
+      final deletedRead = await deletedFuture;
       if (!customersRead.ok || customersRead.value == null) return 0;
       if (!khataRead.ok || !deletedRead.ok) return 0;
       final customers = restBodyAsMap(customersRead.value);
@@ -3327,46 +3343,58 @@ class FirebaseService {
   }
 
   /// True when a customer's ledger snapshot already holds a
-  /// sale-linked entry for [saleId]: an entry key starting with
-  /// `khata_sale_<saleId>_` or the 'Khata Bill #<saleId>' method
-  /// marker. The [moveSaleToKhata] guard — a second entry for one
-  /// sale would double the debt, so it fails closed on any match.
-  static bool hasLinkedKhataEntry(dynamic entries, String saleId) {
-    if (entries is! Map) return false;
-    final keyPrefix = 'khata_sale_${saleId}_'.toLowerCase();
-    final marker = 'khata bill #$saleId';
-    for (final entry in entries.entries) {
-      final key = entry.key?.toString().toLowerCase() ?? '';
-      if (key.startsWith(keyPrefix)) return true;
-      final value = entry.value;
-      if (value is Map) {
-        final method = value['payment_method']?.toString().toLowerCase() ?? '';
-        if (method == marker) return true;
-      }
-    }
-    return false;
-  }
+  /// sale-linked entry for [saleId]. Delegates to the single
+  /// implementation in khata_utils ([hasSaleLinkedEntry]) — the
+  /// service, the link repair and the tests all read the same
+  /// matcher. (v2.7.197: moved, not copied.)
+  static bool hasLinkedKhataEntry(dynamic entries, String saleId) =>
+      hasSaleLinkedEntry(entries, saleId);
 
   /// The key of the sale-linked entry for [saleId] in a ledger
-  /// snapshot, if any — the same match as [hasLinkedKhataEntry]
-  /// (key prefix `khata_sale_<saleId>_` or the 'Khata Bill #<saleId>'
-  /// method marker). The retry guard needs the key, not just a
-  /// boolean: the server check verifies that exact node, and a
-  /// re-write re-issues set() on it (idempotent) instead of minting
-  /// a fresh key, which would risk a second row for the same sale
-  /// when the queued first write later flushes.
-  static String? linkedKhataEntryKey(dynamic entries, String saleId) {
-    if (entries is! Map) return null;
-    final keyPrefix = 'khata_sale_${saleId}_'.toLowerCase();
-    final marker = 'khata bill #$saleId';
-    for (final entry in entries.entries) {
-      final key = entry.key?.toString() ?? '';
-      if (key.toLowerCase().startsWith(keyPrefix)) return key;
-      final value = entry.value;
-      if (value is Map) {
-        final method = value['payment_method']?.toString().toLowerCase() ?? '';
-        if (method == marker) return key;
+  /// snapshot, if any. Delegates to [linkedSaleEntryKey] in
+  /// khata_utils (v2.7.197: moved, not copied).
+  static String? linkedKhataEntryKey(dynamic entries, String saleId) =>
+      linkedSaleEntryKey(entries, saleId);
+
+  /// Key of the sale-linked entry for [saleId] in [customerId]'s
+  /// ledger, from server truth first (REST): an SDK `get()` can
+  /// return a stale snapshot that hides a leg the server holds —
+  /// proven 2026-12-12, when a one-shot re-read returned an
+  /// all-zero sale for a bill the server held in full — and a
+  /// missed leg here mints a fresh key, a second leg for one sale,
+  /// double debt. Unreadable REST falls back to the SDK read (the
+  /// pre-v2.7.197 behaviour), never to skipping the guard; a failed
+  /// SDK read also yields null, and the caller proceeds to its own
+  /// guard/verify. Null means no leg found.
+  Future<String?> _linkedEntryKeyForSale(
+    String customerId,
+    String saleId,
+  ) async {
+    try {
+      final read = await _serverTruthReader.readJson(
+        FirebasePaths.khataByCustomer(customerId),
+        timeout: const Duration(seconds: 5),
+      );
+      if (read.ok) {
+        // A 200 holding null means the server holds no ledger: no leg.
+        if (read.value == null) return null;
+        return linkedSaleEntryKey(read.value, saleId);
       }
+    } catch (_) {
+      // Fall through to the SDK read below.
+    }
+    try {
+      final ledgerSnap = await _database
+          .ref(FirebasePaths.khataByCustomer(customerId))
+          .get()
+          .timeout(const Duration(seconds: 10));
+      if (ledgerSnap.exists) {
+        return linkedKhataEntryKey(ledgerSnap.value, saleId);
+      }
+    } catch (_) {
+      // Best-effort guard read: a failed read must not block the write
+      // below — the entry key is unique, so a duplicate write cannot
+      // collide; the guard only saves a re-write.
     }
     return null;
   }
@@ -3416,21 +3444,11 @@ class FirebaseService {
     // SAME key (idempotent — a fresh key here would risk a second
     // row for the same sale when the queued first write later
     // flushes); unknown → unconfirmed, never success.
-    String? existingLinkedKey;
-    try {
-      final ledgerSnap = await _database
-          .ref(FirebasePaths.khataByCustomer(customerId))
-          .get()
-          .timeout(const Duration(seconds: 10));
-      if (ledgerSnap.exists) {
-        existingLinkedKey =
-            linkedKhataEntryKey(ledgerSnap.value, sale.id);
-      }
-    } catch (_) {
-      // Best-effort guard read: a failed read must not block the
-      // write below — the entry key is unique, so a duplicate write
-      // cannot collide; the guard only saves a re-write.
-    }
+    // Server-truth guard read (REST first, SDK fallback): a stale SDK
+    // snapshot hiding a leg mints a fresh key — a second leg for one
+    // sale. See [_linkedEntryKeyForSale].
+    final existingLinkedKey =
+        await _linkedEntryKeyForSale(customerId, sale.id);
     if (existingLinkedKey != null) {
       final guardCheck = await _verifyKhataEntryOnServer(
           customerId, existingLinkedKey);
@@ -3684,7 +3702,13 @@ class FirebaseService {
       if (!isOffline) {
         final existingId = await _txStore.claim(txId, saleId);
         if (existingId != null) {
-          final existing = await getSaleById(existingId);
+          final fetched = await getSaleById(existingId);
+          // An all-zero read is a stale re-read, not a real sale:
+          // never cache it, never trust its (default-Cash) method —
+          // fall through and finish the write under the claimed id,
+          // exactly as for a missing sale (v2.7.197 review).
+          final existing =
+              (fetched != null && !fetched.isEmptyRead) ? fetched : null;
           if (existing != null) {
             _completedTxSales[txId] = existing;
             // The sale is on the server (claimed + read back): a
@@ -3948,7 +3972,11 @@ class FirebaseService {
     String? customerPhone,
   }) async {
     final sale = await getSaleById(saleId);
-    if (sale == null) {
+    // An all-zero read is a stale re-read, not a real sale (2026-12-12:
+    // a one-shot re-read returned total 0, no items, no payments for a
+    // bill the server held in full) — refuse it as "not found" instead
+    // of flipping the sale's method and writing a Rs. 0 leg for it.
+    if (sale == null || sale.isEmptyRead) {
       throw StateError('Sale $saleId was not found.');
     }
     if (isKhataPaymentMethod(sale.paymentMethod)) {
@@ -3966,13 +3994,10 @@ class FirebaseService {
         'Sale $saleId has an inconsistent payment record; refusing to move it.',
       );
     }
-    // Bounded (v2.7.158): a stalled ledger read must fail the move
-    // plainly instead of holding it.
-    final existing = await _database
-        .ref(FirebasePaths.khataByCustomer(customerId))
-        .get()
-        .timeout(const Duration(seconds: 5));
-    if (existing.exists && hasLinkedKhataEntry(existing.value, saleId)) {
+    // Server-truth already-linked check (REST first, SDK fallback):
+    // a stale SDK snapshot hiding a leg would write a second leg for
+    // one sale. See [_linkedEntryKeyForSale].
+    if (await _linkedEntryKeyForSale(customerId, saleId) != null) {
       throw StateError(
         'Sale $saleId already has a khata ledger entry for this customer.',
       );
@@ -4160,13 +4185,10 @@ class FirebaseService {
     if (refusal != null) {
       throw StateError(refusal);
     }
-    // Bounded (v2.7.158 pattern): a stalled ledger read must fail the
-    // link plainly instead of holding it.
-    final existing = await _database
-        .ref(FirebasePaths.khataByCustomer(customerId))
-        .get()
-        .timeout(const Duration(seconds: 5));
-    if (existing.exists && hasLinkedKhataEntry(existing.value, saleId)) {
+    // Server-truth already-linked check (REST first, SDK fallback):
+    // a stale SDK snapshot hiding a leg would write a second leg for
+    // one sale. See [_linkedEntryKeyForSale].
+    if (await _linkedEntryKeyForSale(customerId, saleId) != null) {
       throw StateError(
         'Sale $saleId already has a khata ledger entry for this customer.',
       );

@@ -752,4 +752,89 @@ void main() {
       );
     });
   });
+
+  group('Sale.isEmptyRead (v2.7.197)', () {
+    test('an all-zero read is empty: zero total, no items, no payments', () {
+      final sale = _sale(id: 's1', total: 0, timestamp: '2026-12-12T10:00:00');
+      expect(sale.isEmptyRead, isTrue);
+    });
+
+    test('Bablo bill with a stale zero total is NOT empty (items + payments)', () {
+      expect(_babloBill().isEmptyRead, isFalse);
+    });
+
+    test('a normal bill is not empty', () {
+      expect(_babloBill(staleTotal: 2310).isEmptyRead, isFalse);
+    });
+
+    test('a fully discounted bill is not empty: it still has items', () {
+      final sale = _sale(
+        id: 's1',
+        total: 0,
+        timestamp: '2026-12-12T10:00:00',
+        items: [SaleItem(productId: 1, productName: 'Soap', quantity: 1, price: 100)],
+      );
+      expect(sale.isEmptyRead, isFalse);
+    });
+
+    test('a zero-total sale with payments only is not empty', () {
+      final sale = _sale(
+        id: 's1',
+        total: 0,
+        timestamp: '2026-12-12T10:00:00',
+        payments: [PaymentDetail(method: 'Cash', amount: 0)],
+      );
+      expect(sale.isEmptyRead, isFalse);
+    });
+  });
+
+  group('hasSaleLinkedEntry / linkedSaleEntryKey (v2.7.197)', () {
+    test('key-prefix match finds the leg', () {
+      final entries = {
+        'khata_sale_1797090829616_1797072058256': {'amount': 30},
+      };
+      expect(hasSaleLinkedEntry(entries, '1797090829616'), isTrue);
+      expect(
+        linkedSaleEntryKey(entries, '1797090829616'),
+        'khata_sale_1797090829616_1797072058256',
+      );
+    });
+
+    test('method-marker match finds the leg', () {
+      final entries = {
+        'khata_1797072058256_1': {
+          'payment_method': 'Khata Bill #1797090829616',
+          'amount': 2310,
+        },
+      };
+      expect(hasSaleLinkedEntry(entries, '1797090829616'), isTrue);
+      expect(
+        linkedSaleEntryKey(entries, '1797090829616'),
+        'khata_1797072058256_1',
+      );
+    });
+
+    test('no match for another sale', () {
+      final entries = {
+        'khata_sale_1797090829616_1797072058256': {'amount': 30},
+      };
+      expect(hasSaleLinkedEntry(entries, '1797090829617'), isFalse);
+      expect(linkedSaleEntryKey(entries, '1797090829617'), isNull);
+    });
+
+    test('key match is case-insensitive', () {
+      final entries = {
+        'KHATA_SALE_1797090829616_1': {'amount': 30},
+      };
+      expect(hasSaleLinkedEntry(entries, '1797090829616'), isTrue);
+    });
+
+    test('null, empty and non-map ledgers hold no leg', () {
+      expect(hasSaleLinkedEntry(null, 's9'), isFalse);
+      expect(hasSaleLinkedEntry({}, 's9'), isFalse);
+      expect(hasSaleLinkedEntry('nope', 's9'), isFalse);
+      expect(linkedSaleEntryKey(null, 's9'), isNull);
+      expect(linkedSaleEntryKey({}, 's9'), isNull);
+    });
+  });
 }

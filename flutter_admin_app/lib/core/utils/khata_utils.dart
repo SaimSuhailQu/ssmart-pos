@@ -139,6 +139,53 @@ String? linkAmountRefusal(Sale sale, double amount) {
   return null;
 }
 
+/// True when a customer's ledger snapshot already holds a sale-linked
+/// entry for [saleId]: an entry key starting with
+/// `khata_sale_<saleId>_` or the 'Khata Bill #<saleId>' method
+/// marker. A second entry for one sale would double the debt, so
+/// guards fail closed on any match. Pure, so the guard is
+/// unit-testable without Firebase. (Moved here from FirebaseService
+/// in v2.7.197: the service, the link repair and the tests all read
+/// the same matcher — one implementation, not three copies.)
+bool hasSaleLinkedEntry(dynamic entries, String saleId) {
+  if (entries is! Map) return false;
+  final keyPrefix = 'khata_sale_${saleId}_'.toLowerCase();
+  final marker = 'khata bill #$saleId';
+  for (final entry in entries.entries) {
+    final key = entry.key?.toString().toLowerCase() ?? '';
+    if (key.startsWith(keyPrefix)) return true;
+    final value = entry.value;
+    if (value is Map) {
+      final method = value['payment_method']?.toString().toLowerCase() ?? '';
+      if (method == marker) return true;
+    }
+  }
+  return false;
+}
+
+/// The key of the sale-linked entry for [saleId] in a ledger
+/// snapshot, if any — the same match as [hasSaleLinkedEntry]. The
+/// retry guard needs the key, not just a boolean: the server check
+/// verifies that exact node, and a re-write re-issues set() on it
+/// (idempotent) instead of minting a fresh key, which would risk a
+/// second row for the same sale when the queued first write later
+/// flushes.
+String? linkedSaleEntryKey(dynamic entries, String saleId) {
+  if (entries is! Map) return null;
+  final keyPrefix = 'khata_sale_${saleId}_'.toLowerCase();
+  final marker = 'khata bill #$saleId';
+  for (final entry in entries.entries) {
+    final key = entry.key?.toString() ?? '';
+    if (key.toLowerCase().startsWith(keyPrefix)) return key;
+    final value = entry.value;
+    if (value is Map) {
+      final method = value['payment_method']?.toString().toLowerCase() ?? '';
+      if (method == marker) return key;
+    }
+  }
+  return null;
+}
+
 /// True when a ledger snapshot holds the entry named by [key] — by raw
 /// node key, or by the `sync_id`/`id` field inside an entry row.
 bool ledgerContainsEntry(dynamic entries, String key) {

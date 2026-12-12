@@ -4,6 +4,18 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.197] - 2026-12-12
+
+### Fixed
+
+- **Refinement pass from the new skills (adversarial review of the link, outbox, money-math and auth paths — verdict: CONCERNS). The stale-read hole that could double a debt is closed.** The "already linked?" checks trusted the phone's own SDK read — the same read that returned an all-zero sale for Bablo's Rs. 2,310 bill on Dec 12. A stale snapshot hiding an existing leg would let the link, the move-to-khata, or a khata save mint a second leg for the same sale. All three checks now read server truth first (a direct REST read, the same proof the app already trusts for "saved") and fall back to the SDK read only when REST is unreadable — never to skipping the check. The leg-matching logic also moved into one shared place (`khata_utils`) instead of living in three copies, so the service, the link repair and the tests all read the same matcher. No money rule changed; Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+- **A stale all-zero sale re-read can no longer skip the khata leg or write a Rs. 0 leg.** The same bad read could be cached by the checkout retry (its method defaults to Cash, so the leg step was skipped) or make "move to khata" flip the sale and write a Rs. 0 leg. An empty re-read — zero total, no items, no payments — is now treated as "not found": the retry finishes the write under the claimed id exactly as for a missing sale, and the move refuses plainly. A real bill always carries at least one figure (a fully discounted bill still has items), so no real sale is affected.
+- **Khata saves are faster with no verification weakened.** The two reads on every khata save (deleted-entry tombstones + the ledger) and the three reads on the launch repair (customers, khata, deleted) ran one after another; they now run in parallel. Every write still needs its REST server proof before it reports saved — nothing about verification changed.
+
+### Tests
+
+- 10 new tests in `test/link_sale_to_customer_test.dart`: the empty-read detector (all-zero, Bablo stale-total, normal, discounted and payments-only bills) and the shared leg matcher (key-prefix, method-marker, no match, case-insensitive, null/empty/non-map ledgers). The review also checked the daily-cash money math for correctness and found no figure or rule error, and checked the auth/allowed-admins paths and found no secret or access-control issue.
+
 ## [2.7.196] - 2026-12-12
 
 ### Fixed
