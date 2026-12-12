@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.195] - 2026-12-12
+
+### Fixed
+
+- **"Link to customer" refused Bablo's Rs. 2,310 bill on the phone: "Could not link: Bad state: Cannot link Rs. 2310 to a bill of Rs. 0."** The server holds that sale (1797090829616) at total 2,310 and the Day Udhaar row itself shows Rs. 2,310 — but the link guard trusted only the re-read stored total, and the phone's SDK re-read returned a Sale with total 0. The guard now validates the amount against the sale as corroborated by its own data: the stored total, the items sum (price × qty) and the payments sum, whichever is largest. A link is refused only when the amount exceeds every corroborating figure; a non-positive amount is still refused, a missing sale is still "not found", and a second link for the same sale is still refused. The leg itself is unchanged (key `khata_sale_<saleId>_<ms>`, LOAN, the sale's date, no cash moves, the sale never rewritten). New tests: the exact 1797090829616 shape (11 items summing to 2,310, one Khata payment of 2,310, stored total 0) links; stale-total, payments-only, discounted-bill and all-zero corroboration cases; over-bill and non-positive refusals. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.194] - 2026-12-12
 
 ### Fixed

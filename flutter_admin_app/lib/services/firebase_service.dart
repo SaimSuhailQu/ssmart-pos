@@ -4109,7 +4109,11 @@ class FirebaseService {
   /// [amount] is the credit leg to record — the Day Udhaar row's
   /// amount (the sale total minus its cash/online legs); for a
   /// full-khata bill that is the sale total. Refused when the amount
-  /// is not positive or exceeds the sale total.
+  /// is not positive or exceeds the bill as corroborated by the
+  /// sale's own data ([linkAmountRefusal]): the stored total alone
+  /// never refuses a link, because an SDK re-read can return a
+  /// zero/stale total for a sale the server holds in full — the
+  /// items and payments sums corroborate it instead.
   ///
   /// Fail-closed idempotency: a sale that already has a linked khata
   /// entry for the customer is refused (a second entry would double
@@ -4135,16 +4139,13 @@ class FirebaseService {
     if (sale == null) {
       throw StateError('Sale $saleId was not found.');
     }
-    if (amount <= 0) {
-      throw StateError(
-        'Nothing to link: the bill amount must be more than Rs. 0.',
-      );
-    }
-    if (amount > sale.total + 0.005) {
-      throw StateError(
-        'Cannot link Rs. ${amount.toStringAsFixed(0)} to a bill of '
-        'Rs. ${sale.total.toStringAsFixed(0)}.',
-      );
+    // The Day Udhaar row amount is computed from this same sale and
+    // is trustworthy input — it is the amount to link, not a reason
+    // to re-read and refuse. The guard only ever refuses an amount
+    // no figure in the fetched sale corroborates.
+    final refusal = linkAmountRefusal(sale, amount);
+    if (refusal != null) {
+      throw StateError(refusal);
     }
     // Bounded (v2.7.158 pattern): a stalled ledger read must fail the
     // link plainly instead of holding it.

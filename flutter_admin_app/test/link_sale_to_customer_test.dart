@@ -23,6 +23,7 @@ Sale _sale({
   String? customerId,
   String? customerName,
   String paymentMethod = 'Khata (Udhaar)',
+  List<SaleItem>? items,
   List<PaymentDetail>? payments,
 }) {
   return Sale(
@@ -37,7 +38,46 @@ Sale _sale({
     timestamp: timestamp,
     customerId: customerId,
     customerName: customerName,
+    items: items,
     payments: payments,
+  );
+}
+
+/// Bablo's Rs. 2,310 bill exactly as the server holds it (sale
+/// 1797090829616, 2026-12-12 20:53:50): 11 items summing to 2,310 and
+/// one Khata payment of 2,310. [staleTotal] mimics the phone's
+/// 2026-12-12 re-read, which returned a Sale with total 0.
+Sale _babloBill({double staleTotal = 0}) {
+  return _sale(
+    id: '1797090829616',
+    total: staleTotal,
+    timestamp: '2026-12-12T20:53:50',
+    items: [
+      SaleItem(productId: 0, productName: 'Zaib', quantity: 2, price: 500),
+      SaleItem(
+        productId: 27,
+        productName: 'Lemon Max Soap (Medium)',
+        quantity: 1,
+        price: 60,
+      ),
+      SaleItem(productId: 0, productName: 'Sabat Moong', quantity: 1, price: 85),
+      SaleItem(productId: 0, productName: 'Eggs', quantity: 1, price: 175),
+      SaleItem(productId: 0, productName: 'Masoor', quantity: 1, price: 85),
+      SaleItem(productId: 0, productName: 'Sugar', quantity: 2, price: 140),
+      SaleItem(productId: 0, productName: 'Maash', quantity: 1, price: 120),
+      SaleItem(
+        productId: 0,
+        productName: 'Lays And Bisc',
+        quantity: 1,
+        price: 160,
+      ),
+      SaleItem(productId: 0, productName: 'Channa', quantity: 1, price: 85),
+      SaleItem(productId: 0, productName: 'Pati', quantity: 1, price: 240),
+      SaleItem(productId: 0, productName: 'Misc', quantity: 1, price: 20),
+    ],
+    payments: [
+      PaymentDetail(method: 'Khata (Udhaar)', amount: 2310),
+    ],
   );
 }
 
@@ -521,6 +561,120 @@ void main() {
       await openPickerAndPickBablo(tester);
       expect(find.textContaining('Link pending'), findsOneWidget);
       expect(find.text('Link to customer'), findsOneWidget);
+    });
+  });
+
+  group('Sale.corroboratedTotal (v2.7.195)', () {
+    test('the exact 1797090829616 shape corroborates 2310', () {
+      final sale = _babloBill();
+      expect(sale.total, 0);
+      expect(sale.corroboratedTotal, 2310);
+    });
+
+    test('a stored total that reads 0 is corroborated by its items', () {
+      final sale = _sale(
+        id: 's1',
+        total: 0,
+        timestamp: '2026-12-12T15:39:21',
+        items: [
+          SaleItem(productId: 0, productName: 'misc', quantity: 1, price: 30),
+        ],
+      );
+      expect(sale.corroboratedTotal, 30);
+    });
+
+    test('payments corroborate when items are absent', () {
+      final sale = _sale(
+        id: 's1',
+        total: 0,
+        timestamp: '2026-12-12T15:39:21',
+        payments: [
+          PaymentDetail(method: 'Cash', amount: 500),
+          PaymentDetail(method: 'Khata (Udhaar)', amount: 400),
+        ],
+      );
+      expect(sale.corroboratedTotal, 900);
+    });
+
+    test('an intact stored total needs no corroboration', () {
+      expect(_babloBill(staleTotal: 2310).corroboratedTotal, 2310);
+    });
+
+    test('a discounted bill is capped by its pre-discount items sum', () {
+      final sale = Sale(
+        id: 's1',
+        subtotal: 1000,
+        tax: 0,
+        discount: 200,
+        total: 800,
+        paymentMethod: 'Khata (Udhaar)',
+        amountTendered: 800,
+        changeGiven: 0,
+        timestamp: '2026-12-12T10:00:00',
+        items: [
+          SaleItem(productId: 0, productName: 'goods', quantity: 1, price: 1000),
+        ],
+        payments: [
+          PaymentDetail(method: 'Khata (Udhaar)', amount: 800),
+        ],
+      );
+      expect(sale.corroboratedTotal, 1000);
+    });
+
+    test('a sale with no figure at all corroborates 0', () {
+      final sale = _sale(id: 's1', total: 0, timestamp: '2026-12-12T10:00:00');
+      expect(sale.corroboratedTotal, 0);
+    });
+  });
+
+  group('linkAmountRefusal (v2.7.195)', () {
+    test('links Bablo Rs. 2310 when the stored total reads 0', () {
+      expect(linkAmountRefusal(_babloBill(), 2310), isNull);
+    });
+
+    test('links when the stored total is intact', () {
+      expect(linkAmountRefusal(_babloBill(staleTotal: 2310), 2310), isNull);
+    });
+
+    test('links a partial khata share below the bill', () {
+      final sale = _sale(
+        id: 's1',
+        total: 1000,
+        timestamp: '2026-12-12T10:00:00',
+        payments: [PaymentDetail(method: 'Khata (Udhaar)', amount: 1000)],
+      );
+      expect(linkAmountRefusal(sale, 600), isNull);
+    });
+
+    test('links exactly at the corroborated ceiling', () {
+      expect(linkAmountRefusal(_babloBill(), 2310), isNull);
+    });
+
+    test('refuses an amount above every corroborating figure', () {
+      expect(
+        linkAmountRefusal(_babloBill(), 2311),
+        'Cannot link Rs. 2311 to a bill of Rs. 2310.',
+      );
+    });
+
+    test('refuses any amount for a sale with no corroborating figure', () {
+      final sale = _sale(id: 's1', total: 0, timestamp: '2026-12-12T10:00:00');
+      expect(
+        linkAmountRefusal(sale, 100),
+        'Cannot link Rs. 100 to a bill of Rs. 0.',
+      );
+    });
+
+    test('refuses a non-positive amount', () {
+      final sale = _babloBill(staleTotal: 2310);
+      expect(
+        linkAmountRefusal(sale, 0),
+        'Nothing to link: the bill amount must be more than Rs. 0.',
+      );
+      expect(
+        linkAmountRefusal(sale, -50),
+        'Nothing to link: the bill amount must be more than Rs. 0.',
+      );
     });
   });
 }

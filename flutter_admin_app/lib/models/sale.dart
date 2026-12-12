@@ -227,6 +227,38 @@ class Sale {
       clientTxId: clientTxId ?? this.clientTxId,
     );
   }
+
+  /// Bill total corroborated by the sale's own data: the stored total,
+  /// the items sum (price × qty) and the payments sum, whichever is
+  /// largest. The stored total can read 0 from a stale SDK snapshot
+  /// for a sale the server holds in full (2026-12-12: linking Bablo's
+  /// Rs. 2,310 bill was refused as "a bill of Rs. 0"), so a link
+  /// guard must not trust the stored total alone — any figure that
+  /// covers the amount corroborates it. A sale with no figure at all
+  /// corroborates 0. The items sum is the pre-discount subtotal, so
+  /// on a discounted bill it can sit above the stored total; the
+  /// amount itself always comes from the Day Udhaar row computation,
+  /// never from this ceiling.
+  double get corroboratedTotal {
+    var best = total;
+    final itemList = items;
+    if (itemList != null) {
+      var sum = 0.0;
+      for (final item in itemList) {
+        sum += item.total;
+      }
+      if (sum > best) best = sum;
+    }
+    final paymentList = payments;
+    if (paymentList != null) {
+      var sum = 0.0;
+      for (final payment in paymentList) {
+        sum += payment.amount;
+      }
+      if (sum > best) best = sum;
+    }
+    return best;
+  }
 }
 
 /// Individual item in a sale

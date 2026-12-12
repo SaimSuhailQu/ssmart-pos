@@ -5,6 +5,8 @@
 
 import 'dart:math';
 
+import 'package:ssmart_pos_admin/models/sale.dart';
+
 /// Fresh Money-mode entry key: `khata_<epochMs>_<random>`. The recording
 /// moment rides in the key (see [khataEntryRecordedAt]), and the key is
 /// the idempotency token for a retried save: a retry reuses the same key,
@@ -107,6 +109,32 @@ String? saleIdFromKhataSaleKey(String entryKey, String? method) {
   if (at >= 0) {
     final id = m.substring(at + marker.length).trim();
     if (id.isNotEmpty) return id;
+  }
+  return null;
+}
+
+/// Refusal message when [amount] cannot be linked to [sale], or null
+/// when the link may proceed. Pure, so the guard is unit-testable
+/// without Firebase.
+///
+/// The amount is validated against the sale as corroborated by its own
+/// data ([Sale.corroboratedTotal]): the stored total, the items sum and
+/// the payments sum. A link is refused only when the amount exceeds
+/// EVERY corroborating figure — the stored total alone must never
+/// refuse a link, because an SDK re-read can return a zero/stale total
+/// for a sale the server holds in full (2026-12-12: Bablo's Rs. 2,310
+/// bill, sale 1797090829616, was refused as "a bill of Rs. 0" while
+/// its items and payments both summed to 2,310). A non-positive amount
+/// is always refused; a missing sale is the caller's refusal, not
+/// this helper's — pass only a sale that was found.
+String? linkAmountRefusal(Sale sale, double amount) {
+  if (amount <= 0) {
+    return 'Nothing to link: the bill amount must be more than Rs. 0.';
+  }
+  final billTotal = sale.corroboratedTotal;
+  if (amount > billTotal + 0.005) {
+    return 'Cannot link Rs. ${amount.toStringAsFixed(0)} to a bill of '
+        'Rs. ${billTotal.toStringAsFixed(0)}.';
   }
   return null;
 }
