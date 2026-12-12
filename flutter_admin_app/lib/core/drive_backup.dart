@@ -373,7 +373,13 @@ class DriveBackupService {
     final uri = Uri.parse(
       'https://www.googleapis.com/drive/v3/files?q=$query'
       '&orderBy=createdTime desc'
-      '&fields=files(id,name,createdTime)&pageSize=30',
+      '&fields=files(id,name,createdTime)&pageSize=30'
+      // spaces is required: without it the request defaults to the
+      // drive space, which a drive.appdata-only token cannot query —
+      // Google answers 403 "The granted scopes do not give access to
+      // all of the requested spaces." The upload works without it
+      // because creating a file never queries a space.
+      '&spaces=appDataFolder',
     );
     late final http.Response response;
     try {
@@ -949,7 +955,11 @@ class DriveBackupService {
         Uri.parse(
           'https://www.googleapis.com/drive/v3/files?q=$query'
           '&orderBy=createdTime desc'
-          '&fields=files(id,name,createdTime)&pageSize=35',
+          '&fields=files(id,name,createdTime)&pageSize=35'
+          // Same spaces requirement as the list above: without it the
+          // request defaults to the drive space and a
+          // drive.appdata-only token gets a scope 403.
+          '&spaces=appDataFolder',
         ),
         headers: {'Authorization': 'Bearer $token'},
       );

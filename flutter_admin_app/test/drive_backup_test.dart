@@ -354,6 +354,26 @@ void main() {
           200,
         );
 
+    test('list request targets the appDataFolder space', () async {
+      Uri? requestedUri;
+      final files = await DriveBackupService.listDriveSnapshotsWith(
+        silentToken: () async => 'silent-token',
+        promptToken: () async => 'prompt-token',
+        get: (Uri uri, {Map<String, String>? headers}) async {
+          requestedUri = uri;
+          return files200();
+        },
+      );
+      expect(files.map((f) => f.id).toList(), ['f1']);
+      // v2.7.175: without spaces=appDataFolder the request defaults
+      // to the drive space, which a drive.appdata-only token cannot
+      // query — Google answers 403 "The granted scopes do not give
+      // access to all of the requested spaces." That was the whole
+      // bug: the token was never the problem.
+      expect(requestedUri?.queryParameters['spaces'], 'appDataFolder');
+      expect(requestedUri?.queryParameters['q'], contains('appDataFolder'));
+    });
+
     test('silent scope-403 retries once with the prompt and lists', () async {
       var promptCalls = 0;
       final files = await DriveBackupService.listDriveSnapshotsWith(

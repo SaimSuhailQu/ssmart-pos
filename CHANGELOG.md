@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.175] - 2026-12-12
+
+### Fixed
+
+- **Drive backup list still fails after allowing everything (user, 2026-12-12: "I allowed everything" on v2.7.174): the cause was never the permission — it was the missing `spaces` parameter.** The `files.list` calls in `listDriveSnapshotsWith` and `_prune` built the URL as `drive/v3/files?q='appDataFolder' in parents and ...` and never passed `spaces`, so the request defaulted to the `drive` space — and a token carrying only `drive.appdata` has no access to that space, so Google answered exactly "The granted scopes do not give access to all of the requested spaces." That is why the upload worked (creating a file with `parents: ['appDataFolder']` never queries a space), why removing the app's third-party access changed nothing, and why the .174 freshly-prompted-token retry still failed. Both list URLs now pass `spaces=appDataFolder` (the `q` filter is unchanged — it narrows within the space). The .174 `driveGetWithScopeRetry` retry is kept as-is as a safety net; no auth redesign — the sign-in initialisation and `authorizeScopes` flow were checked in .174 and are correct. The download path (`files/<id>?alt=media`, fetches by ID, no space query) and the upload path are untouched. Vendor payment edit/delete paths untouched (closed chapter). No dashboard redesign; the TOTAL SALE hero, the 4 PERFORMANCE tiles and the histogram widget are untouched. Firebase rules NOT deployed. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. Tests: 1 new (list request carries `spaces=appDataFolder`); the prune URI is not reachable in tests (`_prune` is private and calls `http.get` directly).
+
 ## [2.7.174] - 2026-12-12
 
 ### Fixed
