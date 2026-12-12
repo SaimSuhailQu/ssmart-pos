@@ -2507,6 +2507,22 @@ String _udhaarEntrySource(KhataCashEntry entry) {
   return 'Khata entry';
 }
 
+/// The sale id embedded in a `khata_sale_<saleId>_<ms>` ledger-entry
+/// key, or null when the key is not shaped that way. Phone sale
+/// entries carry no `sale_id` field, so the key is the only link they
+/// carry — the sale id is the segment between the prefix and the
+/// final `_`-separated millisecond suffix.
+String? saleIdFromKhataSaleKey(String key) {
+  const prefix = 'khata_sale_';
+  final trimmed = key.trim().toLowerCase();
+  if (!trimmed.startsWith(prefix)) return null;
+  final rest = key.trim().substring(prefix.length);
+  final sep = rest.lastIndexOf('_');
+  if (sep <= 0) return null;
+  final saleId = rest.substring(0, sep);
+  return saleId.isEmpty ? null : saleId;
+}
+
 /// Sale-linked udhaar for one day (v2.7.43, preserved verbatim in
 /// v2.7.44): goods sold on credit, counted exactly once. Entries the
 /// shared predicate recognises directly consume their sale first, so
@@ -2569,6 +2585,13 @@ DayUdhaarBreakdown dayUdhaarBreakdown({
       if (saleId != null && saleId.toString().isNotEmpty) {
         claimedSaleIds.add(saleId.toString());
       }
+      // Phone sale entries carry no `sale_id` field — the entry key
+      // is the only link they carry. Claim the sale by the key too,
+      // so a linked leg whose amount is only the credit share of a
+      // split bill still releases the sale's credit leg instead of
+      // counting it a second time (v2.7.189 link repair).
+      final keySaleId = saleIdFromKhataSaleKey(k.key);
+      if (keySaleId != null) claimedSaleIds.add(keySaleId);
       if (!consumeMatchingSale(k)) {
         // Linked, but no sale matched on customer + amount: claim
         // the first unmatched sale of the same total (the entry

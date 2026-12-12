@@ -359,6 +359,24 @@ List<PendingWrite> mergePendingWrites(
   return merged;
 }
 
+/// Remove the pending write with [key] from [list], never throwing:
+/// cleanup must never fail the operation it cleans up after. On
+/// v2.7.185 the same `removeWhere` threw "Cannot remove from an
+/// unmodifiable list" after a sale had landed, and the throw aborted
+/// `processMobileSale` before step 3 — the khata leg — so khata bills
+/// saved as walk-in with no ledger entry (v2.7.189 repair). Returns
+/// true when an entry was removed, false when the key was absent or
+/// the list could not be mutated.
+bool removePendingWriteByKey(List<PendingWrite> list, String key) {
+  try {
+    final before = list.length;
+    list.removeWhere((p) => p.key == key);
+    return list.length != before;
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Merge pending rows into server ledger rows for display: server
 /// rows first by their own order, pending rows interleaved by
 /// timestamp (newest first, same as the ledger sort). Pending rows

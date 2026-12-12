@@ -1,9 +1,12 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_corrections.dart';
+import 'package:ssmart_pos_admin/core/brain/brain_khata_photo.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/widgets/graphite_page_route.dart';
 import 'package:ssmart_pos_admin/features/customers/screens/customers_khata_screen.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
@@ -12,8 +15,7 @@ import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
 /// Day udhaar verification list (v2.7.54): every component of the
 /// hero's "of which Udhaar" line for one day, itemised, summing
-/// exactly to the header total. Read-only — no writes, no edits. The
-/// list is [DayUdhaarBreakdown], the SAME computation behind
+/// exactly to the header total. The list is [DayUdhaarBreakdown], the SAME computation behind
 /// [saleLinkedUdhaarForDay]: the hero, the history rows, and this
 /// screen can never disagree. Direct money loans never appear: this
 /// is goods sold on credit only, per the locked spec.
@@ -22,6 +24,12 @@ import 'package:ssmart_pos_admin/services/firebase_service.dart';
 /// tap on a Total Sale History row. Tapping a row opens that
 /// customer's khata ledger (the khata screen, pre-filtered to the
 /// customer); rows with no identifiable customer are not tappable.
+///
+/// v2.7.189: a "Bill, no khata entry" row offers "Link to customer"
+/// — the shopkeeper picks who the bill was for and the missing
+/// sale-linked leg is written for that customer. The sale itself is
+/// never rewritten and the day total never moves: the leg amount
+/// equals the row amount it replaces.
 class DayUdhaarScreen extends StatefulWidget {
   final DateTime day;
   final DayUdhaarBreakdown breakdown;
@@ -42,11 +50,125 @@ class _DayUdhaarScreenState extends State<DayUdhaarScreen> {
   /// customer list — on every rebuild.
   late final Stream<List<CustomerModel>> _customersStream;
 
+  /// Quick ledgers ride a second stream (the Khata page's pattern),
+  /// so the link picker shows merged rows: full customers plus
+  /// name-only quick ledgers under their real typed names.
+  late final Stream<List<QuickKhataLedger>> _quickLedgersStream;
+
+  /// Sale ids linked to a customer in this session (sale id -> picked
+  /// name). The breakdown prop is fixed when the screen is pushed,
+  /// so a link done here is reflected locally until the screen is
+  /// reopened — the header total never moves, because the leg amount
+  /// equals the row amount it replaces.
+  final Map<String, String> _linkedNames = {};
+
   @override
   void initState() {
     super.initState();
-    _customersStream =
-        context.read<FirebaseService>().getCustomersStream();
+    final service = context.read<FirebaseService>();
+    _customersStream = service.getCustomersStream();
+    _quickLedgersStream = service.getQuickKhataLedgersStream();
+  }
+
+  /// Link one "Bill, no khata entry" row to its customer: pick the
+  /// person, confirm, write the missing leg. The sale itself is
+  /// never rewritten and no cash moves — the leg only records who
+  /// owes the goods. A leg that is already on the server is refused
+  /// plainly by the service (never double-added); an unconfirmed
+  /// write is reported as pending, never as saved.
+  Future<void> _onLinkPressed(UdhaarBreakdownEntry entry) async {
+    final service = context.read<FirebaseService>();
+    // Alias memory for the picker's name matching (the photo flow's
+    // resolver): a failed load never blocks the picker.
+    Map<String, String> aliases = {};
+    try {
+      aliases = await BrainCorrections().aliases();
+    } catch (_) {}
+    if (!mounted) return;
+    final picked = await showModalBottomSheet<CustomerModel>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppTheme.surfaceDark,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => _LinkCustomerSheet(
+        amount: entry.amount,
+        customersStream: _customersStream,
+        quickLedgersStream: _quickLedgersStream,
+        aliases: aliases,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Link this bill?'),
+        content: Text(
+          'Link ${AppDateUtils.formatCurrency(entry.amount)} to '
+          '${picked.name}?\n\n'
+          '• A ledger entry of the bill amount is created for this customer.\n'
+          '• The day’s totals do not change; the sale is not rewritten.\n'
+          '• No cash moves — this is goods on credit, not a cash loan.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Link'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      final result = await service.linkSaleToCustomer(
+        saleId: entry.entryKey,
+        customerId: picked.dbKey,
+        customerName: picked.name,
+        amount: entry.amount,
+      );
+      if (!mounted) return;
+      if (result.error != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not link: ${result.error}'),
+            backgroundColor: AppTheme.errorRed,
+          ),
+        );
+        return;
+      }
+      if (result.unconfirmed) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Link pending for ${picked.name} — it will send when back online.',
+            ),
+          ),
+        );
+        return;
+      }
+      setState(() => _linkedNames[entry.entryKey] = picked.name);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            '${AppDateUtils.formatCurrency(entry.amount)} linked to ${picked.name}.',
+          ),
+          backgroundColor: AppTheme.successGreen,
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Could not link: $e'),
+          backgroundColor: AppTheme.errorRed,
+        ),
+      );
+    }
   }
 
   @override
@@ -63,6 +185,8 @@ class _DayUdhaarScreenState extends State<DayUdhaarScreen> {
           day: widget.day,
           breakdown: widget.breakdown,
           customerNames: names,
+          linkedNames: _linkedNames,
+          onLinkPressed: _onLinkPressed,
         );
       },
     );
@@ -78,17 +202,33 @@ class DayUdhaarView extends StatelessWidget {
   final DayUdhaarBreakdown breakdown;
   final Map<String, String> customerNames;
 
+  /// Called when the shopkeeper taps "Link to customer" on a "Bill,
+  /// no khata entry" row. Null when the screen is shown read-only.
+  final ValueChanged<UdhaarBreakdownEntry>? onLinkPressed;
+
+  /// Sale ids linked to a customer in this session (sale id -> picked
+  /// name), so a linked row renders with its customer instead of
+  /// offering the link again.
+  final Map<String, String> linkedNames;
+
   const DayUdhaarView({
     super.key,
     required this.day,
     required this.breakdown,
     this.customerNames = const {},
+    this.onLinkPressed,
+    this.linkedNames = const {},
   });
 
   /// The display name for a row, plus whether it names a real ledger
   /// that can be opened. Unknown customers show a plain label and
-  /// are not tappable.
+  /// are not tappable. A row linked in this session names its picked
+  /// customer and opens that ledger.
   ({String name, bool canOpen}) _resolve(UdhaarBreakdownEntry entry) {
+    final linked = linkedNames[entry.entryKey];
+    if (linked != null && linked.isNotEmpty) {
+      return (name: linked, canOpen: true);
+    }
     if (entry.quickName.isNotEmpty) {
       return (name: entry.quickName, canOpen: true);
     }
@@ -230,6 +370,12 @@ class DayUdhaarView extends StatelessWidget {
 
   Widget _row(BuildContext context, UdhaarBreakdownEntry entry) {
     final resolved = _resolve(entry);
+    final isLinked = linkedNames.containsKey(entry.entryKey);
+    // A "Bill, no khata entry" row that is not linked yet offers the
+    // repair: pick who the bill was for and write the missing leg.
+    final isLinkable = entry.kind == UdhaarBreakdownKind.unmatchedSaleLeg &&
+        !isLinked &&
+        onLinkPressed != null;
     final content = Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: GraphiteTheme.cardDecoration,
@@ -253,7 +399,9 @@ class DayUdhaarView extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '${entry.source} · ${_timeLabel(entry.timestamp)}',
+                  isLinked
+                      ? 'Linked · ${_timeLabel(entry.timestamp)}'
+                      : '${entry.source} · ${_timeLabel(entry.timestamp)}',
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,
@@ -277,6 +425,26 @@ class DayUdhaarView extends StatelessWidget {
               ),
             ),
           ),
+          if (isLinkable) ...[
+            const SizedBox(width: 4),
+            TextButton(
+              onPressed: () => onLinkPressed!(entry),
+              style: TextButton.styleFrom(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                minimumSize: Size.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              child: const Text(
+                'Link to customer',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: AppTheme.primaryCyan,
+                ),
+              ),
+            ),
+          ],
           if (resolved.canOpen) ...[
             const SizedBox(width: 4),
             const Icon(
@@ -309,5 +477,225 @@ class DayUdhaarView extends StatelessWidget {
       'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
     ];
     return '${weekdays[day.weekday - 1]} ${day.day} ${months[day.month - 1]} ${day.year}';
+  }
+}
+
+/// Customer picker for linking a "Bill, no khata entry" row to its
+/// customer (v2.7.189). Same merged rows as the checkout picker
+/// (full customers plus quick ledgers via [QuickKhata.mergeRows]),
+/// a free-text quick-khata name, and the photo flow's alias/fuzzy
+/// matching on the typed text: a resolved name ("mamu" -> Jamshad
+/// Mamu) is offered first as a one-tap pick, close rivals next.
+/// Returns the picked [CustomerModel], or null when dismissed.
+class _LinkCustomerSheet extends StatefulWidget {
+  final double amount;
+  final Stream<List<CustomerModel>> customersStream;
+  final Stream<List<QuickKhataLedger>> quickLedgersStream;
+  final Map<String, String> aliases;
+
+  const _LinkCustomerSheet({
+    required this.amount,
+    required this.customersStream,
+    required this.quickLedgersStream,
+    required this.aliases,
+  });
+
+  @override
+  State<_LinkCustomerSheet> createState() => _LinkCustomerSheetState();
+}
+
+class _LinkCustomerSheetState extends State<_LinkCustomerSheet> {
+  String _query = '';
+  String _quickName = '';
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: MediaQuery.of(context).size.height * 0.7,
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Expanded(
+                child: Text(
+                  'Link ${AppDateUtils.formatCurrency(widget.amount)} to…',
+                  style: const TextStyle(
+                    color: AppTheme.textPrimary,
+                    fontWeight: FontWeight.bold,
+                    fontSize: 16,
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(CupertinoIcons.xmark_circle),
+                onPressed: () => Navigator.pop(context),
+              ),
+            ],
+          ),
+          const Divider(),
+          TextField(
+            style: const TextStyle(color: AppTheme.textPrimary),
+            decoration: InputDecoration(
+              hintText: 'Search by name or phone…',
+              prefixIcon: const Icon(
+                CupertinoIcons.search,
+                color: AppTheme.textSecondary,
+              ),
+              suffixIcon: _query.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(
+                        CupertinoIcons.xmark_circle_fill,
+                        color: AppTheme.textSecondary,
+                      ),
+                      onPressed: () => setState(() => _query = ''),
+                    )
+                  : null,
+            ),
+            onChanged: (val) => setState(() => _query = val),
+          ),
+          const SizedBox(height: 8),
+          // Quick khata: name only, no customer record. The typed
+          // name becomes a quick ledger; the debt is tracked under
+          // just this name and can be made a full customer later
+          // from the Khata screen.
+          TextField(
+            style: const TextStyle(color: AppTheme.textPrimary),
+            decoration: const InputDecoration(
+              hintText: 'Quick khata name (no customer needed)…',
+              prefixIcon: Icon(
+                CupertinoIcons.bolt,
+                color: AppTheme.textSecondary,
+              ),
+            ),
+            onChanged: (val) => setState(() => _quickName = val),
+          ),
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton(
+              onPressed: QuickKhata.normalizeName(_quickName).isEmpty
+                  ? null
+                  : () {
+                      final displayName =
+                          QuickKhata.normalizeName(_quickName);
+                      Navigator.pop(
+                        context,
+                        QuickKhata.asCustomer(
+                          key: QuickKhata.keyForName(displayName),
+                          displayName: displayName,
+                        ),
+                      );
+                    },
+              child: Text(
+                _quickName.trim().isEmpty
+                    ? 'Type a name for quick khata'
+                    : 'Use "$_quickName" for Quick Khata',
+                style: const TextStyle(
+                  color: AppTheme.primaryCyan,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ),
+          const Divider(),
+          Expanded(
+            child: StreamBuilder<List<CustomerModel>>(
+              stream: widget.customersStream,
+              builder: (context, snap) {
+                return StreamBuilder<List<QuickKhataLedger>>(
+                  stream: widget.quickLedgersStream,
+                  builder: (context, quickSnap) {
+                    final allCustomers = QuickKhata.mergeRows(
+                      customers: snap.data ?? const [],
+                      ledgers: quickSnap.data ?? const [],
+                    );
+                    // Alias/fuzzy match on the typed text (the photo
+                    // flow's resolver): a clear match is offered
+                    // first; close rivals are offered as picks.
+                    final match = _query.trim().isEmpty
+                        ? const KhataPhotoPersonMatch()
+                        : resolveKhataPhotoPerson(
+                            writtenName: _query.trim(),
+                            aliases: widget.aliases,
+                            customers: allCustomers,
+                          );
+                    final q = _query.trim().toLowerCase();
+                    final filtered = q.isEmpty
+                        ? allCustomers
+                        : allCustomers
+                            .where(
+                              (c) =>
+                                  c.name.toLowerCase().contains(q) ||
+                                  c.phone.toLowerCase().contains(q),
+                            )
+                            .toList();
+                    final pinned = <CustomerModel>[
+                      if (match.customer != null) match.customer!,
+                      ...match.candidates,
+                    ];
+                    final pinnedKeys =
+                        pinned.map((c) => c.dbKey).toSet();
+                    final rest = filtered
+                        .where((c) => !pinnedKeys.contains(c.dbKey))
+                        .toList();
+                    final rows = [...pinned, ...rest];
+                    if (rows.isEmpty) {
+                      return Center(
+                        child: Text(
+                          q.isEmpty
+                              ? 'No customers yet.'
+                              : 'No customer matches "$_query".',
+                          style: const TextStyle(
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                      );
+                    }
+                    return ListView.builder(
+                      itemCount: rows.length,
+                      itemBuilder: (context, i) {
+                        final c = rows[i];
+                        final isMatch = pinnedKeys.contains(c.dbKey);
+                        return ListTile(
+                          leading: Icon(
+                            isMatch
+                                ? CupertinoIcons.checkmark_seal_fill
+                                : CupertinoIcons.person_fill,
+                            color: isMatch
+                                ? AppTheme.primaryCyan
+                                : AppTheme.textPrimary,
+                          ),
+                          title: Text(
+                            c.name,
+                            style: const TextStyle(
+                              color: AppTheme.textPrimary,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          subtitle: Text(
+                            c.phone.isEmpty
+                                ? 'Udhaar: ${AppDateUtils.formatCurrency(c.balance)}'
+                                : '${c.phone} • Udhaar: ${AppDateUtils.formatCurrency(c.balance)}',
+                            style: const TextStyle(
+                              color: AppTheme.textSecondary,
+                              fontSize: 12,
+                            ),
+                          ),
+                          onTap: () => Navigator.pop(context, c),
+                        );
+                      },
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

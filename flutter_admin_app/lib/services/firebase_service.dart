@@ -1214,10 +1214,14 @@ class FirebaseService {
 
   /// Drop the pending item with [key] (it landed through another
   /// path — a manual retry, or the flush itself). No-op when absent.
+  /// Never throws: cleanup must never fail the operation it cleans
+  /// up after — on v2.7.185 this `removeWhere` threw after a sale
+  /// had landed and aborted `processMobileSale` before the khata
+  /// leg, so khata bills saved as walk-in (v2.7.189 repair).
   void _removePendingByKey(String key) {
-    final before = _pendingOutbox.length;
-    _pendingOutbox.removeWhere((p) => p.key == key);
-    if (_pendingOutbox.length != before) _notifyOutboxChanged();
+    if (removePendingWriteByKey(_pendingOutbox, key)) {
+      _notifyOutboxChanged();
+    }
   }
 
   /// Remove a pending write the user explicitly discards (a
@@ -4085,6 +4089,93 @@ class FirebaseService {
       BackupTriggerBus.onSaleSaved?.call();
     } catch (_) {}
     return entryKey;
+  }
+
+  /// Link an already-Khata sale that has no ledger entry to a
+  /// customer: write the missing sale-linked leg for [customerId]
+  /// without touching the sale record itself.
+  ///
+  /// Built for the v2.7.185 consequence (2026-12-12): on .185,
+  /// `_removePendingByKey` threw after the sale landed and aborted
+  /// `processMobileSale` before step 3, so khata bills saved as
+  /// walk-in with no ledger entry — and the sale carries no customer
+  /// fields, so only the shopkeeper can say who the bill was for.
+  /// The leg is goods on credit, NOT a Money loan: it moves no cash,
+  /// no drawer, no pile — the sale already counts in Bills, the leg
+  /// only records who owes it. The entry carries the sale's own
+  /// timestamp, so it counts on the sale's day (a backdated bill
+  /// links onto its backdated day).
+  ///
+  /// [amount] is the credit leg to record — the Day Udhaar row's
+  /// amount (the sale total minus its cash/online legs); for a
+  /// full-khata bill that is the sale total. Refused when the amount
+  /// is not positive or exceeds the sale total.
+  ///
+  /// Fail-closed idempotency: a sale that already has a linked khata
+  /// entry for the customer is refused (a second entry would double
+  /// the debt), which also makes a double-tap safe — the second
+  /// attempt finds the first attempt's entry and refuses. The write
+  /// itself reuses `_recordKhataSaleEntry`, whose guard + server
+  /// verify is the second layer: a leg already on the server is
+  /// never written twice. Returns the created ledger entry key
+  /// together with the write outcome (`error` / `unconfirmed` /
+  /// `pending`, same meanings as `_recordKhataSaleEntry`).
+  Future<({
+    String? error,
+    bool unconfirmed,
+    PendingWrite? pending,
+    String? entryKey,
+  })> linkSaleToCustomer({
+    required String saleId,
+    required String customerId,
+    String? customerName,
+    required double amount,
+  }) async {
+    final sale = await getSaleById(saleId);
+    if (sale == null) {
+      throw StateError('Sale $saleId was not found.');
+    }
+    if (amount <= 0) {
+      throw StateError(
+        'Nothing to link: the bill amount must be more than Rs. 0.',
+      );
+    }
+    if (amount > sale.total + 0.005) {
+      throw StateError(
+        'Cannot link Rs. ${amount.toStringAsFixed(0)} to a bill of '
+        'Rs. ${sale.total.toStringAsFixed(0)}.',
+      );
+    }
+    // Bounded (v2.7.158 pattern): a stalled ledger read must fail the
+    // link plainly instead of holding it.
+    final existing = await _database
+        .ref(FirebasePaths.khataByCustomer(customerId))
+        .get()
+        .timeout(const Duration(seconds: 5));
+    if (existing.exists && hasLinkedKhataEntry(existing.value, saleId)) {
+      throw StateError(
+        'Sale $saleId already has a khata ledger entry for this customer.',
+      );
+    }
+    final entryKey = _pendingLegKeyFor(saleId) ??
+        'khata_sale_${saleId}_${DateTime.now().millisecondsSinceEpoch}';
+    final leg = await _recordKhataSaleEntry(
+      // The leg records the credit portion only: a full-khata bill's
+      // total, a split bill's khata share. The copied sale keeps the
+      // sale's id, timestamp and items, so the entry, the balance
+      // math and a later outbox replay all see the same amount.
+      sale: sale.copyWith(total: amount),
+      customerId: customerId,
+      customerName: customerName,
+      khataNotes: 'Linked from Day Udhaar',
+      entryKey: entryKey,
+    );
+    return (
+      error: leg.error,
+      unconfirmed: leg.unconfirmed,
+      pending: leg.pending,
+      entryKey: entryKey,
+    );
   }
 
   /// Get real-time stream of dedicated Daily Closings
