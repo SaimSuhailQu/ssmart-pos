@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.185] - 2026-12-12
+
+### Fixed
+
+- **Fix-forward of v2.7.184 (tag Android failed, tag not moved): the two scroll-test fakes of FirebaseService did not stub the outbox surface the .183 screens now subscribe to.** `VendorsScreen`, `CustomersKhataScreen` and `VendorPODetailsSheet` listen to `outboxVersion` and read `pendingOutbox` while building, so pumping them against the old fakes threw `NoSuchMethodError` in `_FakeFirebaseService.noSuchMethod` and the screens rendered nothing (11 widget tests failed: 6 in `vendor_khata_scroll_test.dart`, 5 in `vendor_po_details_sheet_scroll_test.dart`). Both fakes now answer `outboxVersion` (a `ValueNotifier<int>` at 0) and `pendingOutbox` (empty) — these scroll tests cover layout, not pending rows. No app behaviour change from .184 otherwise: the offline outbox extension and the pending-counts rule are exactly as built in .183. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. Tests: 1,583 (42 new in .183: 13 pending-inclusive display-delta tests in `test/pending_outbox_test.dart`, 29 in new `test/pending_outbox_ext_test.dart`).
+
 ## [2.7.184] - 2026-12-12
 
 ### Fixed

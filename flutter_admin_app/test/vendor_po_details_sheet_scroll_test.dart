@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/features/vendors/widgets/vendor_po_details_sheet.dart';
 import 'package:ssmart_pos_admin/models/daily_closing.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
@@ -13,6 +15,16 @@ import 'package:ssmart_pos_admin/services/firebase_service.dart';
 /// with no closings; every other member falls through to
 /// noSuchMethod and is never called by this sheet.
 class _FakeFirebaseService implements FirebaseService {
+  // Outbox surface the sheet subscribes to since v2.7.183: it
+  // listens to the version notifier and reads the pending list
+  // while building. Empty here — these scroll tests cover layout,
+  // not pending rows.
+  @override
+  final ValueNotifier<int> outboxVersion = ValueNotifier<int>(0);
+
+  @override
+  List<PendingWrite> get pendingOutbox => const [];
+
   @override
   // ignore: no_such_method_forbidden
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);

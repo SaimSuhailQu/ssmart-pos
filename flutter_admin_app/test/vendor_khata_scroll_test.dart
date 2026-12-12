@@ -1,7 +1,9 @@
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/features/customers/screens/customers_khata_screen.dart';
 import 'package:ssmart_pos_admin/features/vendors/screens/vendors_screen.dart';
@@ -21,6 +23,16 @@ class _FakeFirebaseService implements FirebaseService {
   List<PurchaseOrderModel> purchaseOrders = [];
   List<VendorModel> vendors = [];
   List<CustomerModel> customers = [];
+
+  // Outbox surface the screens subscribe to since v2.7.183: the
+  // khata/vendors screens listen to the version notifier and read
+  // the pending list while building. Empty here — these scroll tests
+  // cover layout, not pending rows.
+  @override
+  final ValueNotifier<int> outboxVersion = ValueNotifier<int>(0);
+
+  @override
+  List<PendingWrite> get pendingOutbox => const [];
 
   @override
   // ignore: no_such_method_forbidden
