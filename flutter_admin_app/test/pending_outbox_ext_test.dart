@@ -283,7 +283,8 @@ void main() {
       final hit = findPendingFlushDuplicateForNode(_cash(), serverNode());
       expect(hit, isNotNull);
       expect(hit!.kind, 'cash');
-      expect(hit.describe(), contains('cash deposit already recorded'));
+      expect(hit.describe(), contains('cash deposit'));
+      expect(hit.describe(), contains('already recorded'));
     });
 
     test('different pool → no hit', () {
@@ -345,7 +346,9 @@ void main() {
       final po = {
         'order_entries': [
           {
-            'id': 9,
+            // A different id from the pending item's own entry id
+            // (9): the same id would be excluded as its own entry.
+            'id': 10,
             'amount': 8000,
             'timestamp': '2026-12-12T10:00:00.000',
           },

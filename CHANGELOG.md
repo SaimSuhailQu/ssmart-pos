@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.184] - 2026-12-12
+
+### Fixed
+
+- **Fix-forward of v2.7.183 (tag Android failed, tag iOS failed, tag not moved): one real compile error of mine in the .183 vendor PO sheet, plus two of my own new-test bugs.** (1) In `VendorPODetailsSheet.build`, the local `final po` (the pending-inclusive display PO) shadows the widget field `po` for the whole builder body, so the earlier `final serverPo = po;` was "referenced before it is declared" — it now reads `this.po`, and the local shadow below it is unchanged. This one error broke the Android unit-test compilation and the iOS build. (2) The cash-movement duplicate test expected the describe wording 'cash deposit already recorded', but the real wording is 'Rs 5000 cash deposit · cash already recorded (12 Dec 2026).' — the test was wrong, the wording was right. (3) The whole-PO duplicate test gave the server entry the same id (9) as the pending item's own entry id, so own-key exclusion correctly returned null — the server entry now carries id 10. No behaviour change from .183 otherwise: the offline outbox extension and the pending-counts rule are exactly as built there. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. Tests: 1,583 (42 new in .183: 13 pending-inclusive display-delta tests in `test/pending_outbox_test.dart`, 29 in new `test/pending_outbox_ext_test.dart`).
+
 ## [2.7.183] - 2026-12-12
 
 ### Fixed

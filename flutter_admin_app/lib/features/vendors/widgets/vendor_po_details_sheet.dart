@@ -1891,7 +1891,10 @@ class VendorPODetailsSheet extends StatelessWidget {
       valueListenable: context.read<FirebaseService>().outboxVersion,
       builder: (context, _, __) {
         final svc = context.read<FirebaseService>();
-        final serverPo = po;
+        // `this.po` — the local `po` declared just below shadows the
+        // field for the whole builder body, so a bare `po` here would
+        // be "referenced before it is declared".
+        final serverPo = this.po;
         final deltas = _pendingDeltas(svc.pendingOutbox);
         // Local `po` shadows the field for the whole sheet body, so
         // every shown figure is the pending-inclusive one; serverPo
