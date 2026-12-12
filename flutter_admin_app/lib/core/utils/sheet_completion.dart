@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/core/widgets/success_overlay.dart';
 
 /// One close discipline for every sheet and dialog in the app
@@ -90,6 +91,12 @@ Future<void> dismissSheetPromptly(BuildContext sheetContext) async {
 ///   - slow save (>600ms): a "Saving…" snackbar while it runs;
 ///   - success: [onSaved] with the result (defaults to the success
 ///     overlay with [savedMessage]);
+///   - pending (v2.7.178, offline outbox): the save could not be
+///     server-verified because there is no usable connection, so the
+///     write is queued durably on this phone — an amber "Pending"
+///     snackbar with a Retry action, never a failure frame, and
+///     [onPending] with the queued item so the caller can clear its
+///     form exactly as on a save;
 ///   - failure or timeout: an error snackbar with a Retry action that
 ///     re-runs [save] and reports the same way.
 /// The save is bounded by [timeout] (default 25s): a stalled write
@@ -102,6 +109,7 @@ Future<void> runSaveWithFeedback<T>({
   required BuildContext screenContext,
   required Future<T> Function() save,
   Future<void> Function(T result)? onSaved,
+  Future<void> Function(PendingWrite item)? onPending,
   Duration timeout = const Duration(seconds: 25),
   String savingMessage = 'Saving…',
   String savedMessage = 'Saved',
@@ -163,6 +171,38 @@ Future<void> runSaveWithFeedback<T>({
       indicatorTimer.cancel();
       if (!screenContext.mounted) return;
       indicatorController?.close();
+      // Pending, not failure (v2.7.178): the write is durably queued
+      // on this phone and the outbox sends it when back online. Amber,
+      // never red — the old red "may already have landed" banner is
+      // what told the user offline was broken. Retry re-runs the same
+      // save with the same idempotency key, so it can never
+      // double-write; the flush will send it anyway on reconnect.
+      if (e is KhataWritePendingException || e is SaleWritePendingException) {
+        final item = e is KhataWritePendingException
+            ? e.item
+            : (e as SaleWritePendingException).item;
+        if (onPending != null) {
+          await onPending(item);
+          if (!screenContext.mounted) return;
+        }
+        messenger.showSnackBar(
+          SnackBar(
+            content: Text(
+              e is KhataWritePendingException ? e.message : (e as SaleWritePendingException).message,
+            ),
+            backgroundColor: AppTheme.warningOrange,
+            duration: const Duration(seconds: 10),
+            action: SnackBarAction(
+              label: 'Retry',
+              textColor: Colors.white,
+              onPressed: () {
+                unawaited(attempt());
+              },
+            ),
+          ),
+        );
+        return;
+      }
       messenger.showSnackBar(
         SnackBar(
           content: Text('$failedMessage: $e'),
@@ -194,6 +234,7 @@ Future<void> completeSheetSave<T>({
   required BuildContext screenContext,
   required Future<T> Function() save,
   Future<void> Function(T result)? onSaved,
+  Future<void> Function(PendingWrite item)? onPending,
   Duration timeout = const Duration(seconds: 25),
   String savingMessage = 'Saving…',
   String savedMessage = 'Saved',
@@ -204,6 +245,7 @@ Future<void> completeSheetSave<T>({
     screenContext: screenContext,
     save: save,
     onSaved: onSaved,
+    onPending: onPending,
     timeout: timeout,
     savingMessage: savingMessage,
     savedMessage: savedMessage,

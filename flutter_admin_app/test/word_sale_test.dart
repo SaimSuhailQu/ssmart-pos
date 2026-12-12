@@ -7,6 +7,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ssmart_pos_admin/core/commands/command_execution.dart';
 import 'package:ssmart_pos_admin/core/commands/command_parser.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
@@ -16,13 +17,24 @@ class _FakeFirebaseService implements FirebaseService {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
-  ({Sale sale, String? khataError})? nextResult;
+  ({
+    Sale sale,
+    String? khataError,
+    bool khataPending,
+    PendingWrite? khataPendingItem,
+  })? nextResult;
   String? nextKhataError;
   Map<String, dynamic>? lastSaleCall;
   int saleCalls = 0;
 
   @override
-  Future<({Sale sale, String? khataError})> processMobileSale({
+  Future<
+      ({
+        Sale sale,
+        String? khataError,
+        bool khataPending,
+        PendingWrite? khataPendingItem,
+      })> processMobileSale({
     required List<SaleItem> items,
     required double subtotal,
     required double discount,
@@ -69,7 +81,12 @@ class _FakeFirebaseService implements FirebaseService {
       items: items,
       clientTxId: clientTxId,
     );
-    return (sale: sale, khataError: nextKhataError);
+    return (
+      sale: sale,
+      khataError: nextKhataError,
+      khataPending: false,
+      khataPendingItem: null,
+    );
   }
 }
 

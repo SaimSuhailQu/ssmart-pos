@@ -293,6 +293,14 @@ Future<bool> executeParsedCommand({
         throw Exception(
             'Sale recorded, but the Khata entry failed: ${result.khataError} Add it from the customer\'s Khata screen.');
       }
+      if (result.khataPending) {
+        // Sale landed, ledger leg queued: the debt is NOT on the
+        // books yet. Say so plainly instead of the success the card
+        // would otherwise show — the outbox sends it when back
+        // online.
+        throw Exception(
+            'Sale recorded, but the Khata entry is pending — it will send when you are back online.');
+      }
       break;
 
     case CommandAction.expense:

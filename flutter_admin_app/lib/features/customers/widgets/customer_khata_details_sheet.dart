@@ -8,6 +8,7 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
@@ -490,10 +491,77 @@ class _CustomerKhataDetailsSheetState
                     ),
                     const SizedBox(height: 8),
 
-                    // Entries List
+                    // Entries List — pending outbox rows (v2.7.178)
+                    // merge in for display only; the balance card above
+                    // counts server entries only, never pending money.
                     Expanded(
-                      child: entries.isEmpty
-                          ? Center(
+                      child: ValueListenableBuilder<int>(
+                        valueListenable: context
+                            .read<FirebaseService>()
+                            .outboxVersion,
+                        builder: (context, _, __) {
+                          final pending = context
+                              .read<FirebaseService>()
+                              .pendingForCustomer(customer.dbKey);
+                          final dupCount = pending
+                              .where((p) => p.duplicateSuspected)
+                              .length;
+                          final shownEntries = mergeLedgerRows(
+                            entries,
+                            pending,
+                          );
+                          return Column(
+                            children: [
+                              if (pending.isNotEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                      20, 0, 20, 8),
+                                  child: InkWell(
+                                    onTap: () =>
+                                        _retryPendingNow(context, pending),
+                                    child: Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 12, vertical: 10),
+                                      decoration: BoxDecoration(
+                                        color: AppTheme.warningOrange
+                                            .withValues(alpha: 0.15),
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(
+                                            color: AppTheme.warningOrange
+                                                .withValues(alpha: 0.4)),
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          const Icon(CupertinoIcons.clock,
+                                              size: 16,
+                                              color: AppTheme.warningOrange),
+                                          const SizedBox(width: 8),
+                                          Expanded(
+                                            child: Text(
+                                              pending.length == 1
+                                                  ? (dupCount > 0
+                                                      ? '1 entry pending — possible duplicate. Tap the row to check before sending.'
+                                                      : '1 entry pending — will send when you are back online. Tap to retry now.')
+                                                  : (dupCount > 0
+                                                      ? '${pending.length} entries pending — $dupCount possible duplicate${dupCount == 1 ? '' : 's'}. Tap a row to check before sending.'
+                                                      : '${pending.length} entries pending — will send when you are back online. Tap to retry now.'),
+                                              style: const TextStyle(
+                                                  color:
+                                                      AppTheme.warningOrange,
+                                                  fontSize: 12,
+                                                  fontWeight:
+                                                      FontWeight.bold),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              Expanded(
+                                child: shownEntries.isEmpty
+                                    ? Center(
                               child: Column(
                                 mainAxisAlignment: MainAxisAlignment.center,
                                 children: [
@@ -508,10 +576,10 @@ class _CustomerKhataDetailsSheetState
                             )
                           : ListView.separated(
                               padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-                              itemCount: entries.length,
+                              itemCount: shownEntries.length,
                               separatorBuilder: (_, __) => const SizedBox(height: 8),
                               itemBuilder: (context, index) {
-                                final e = entries[index];
+                                final e = shownEntries[index];
                                 final entryKey = e['key']?.toString() ?? e['sync_id']?.toString() ?? e['id']?.toString() ?? 'entry_$index';
                                 final isPayment = (e['type']?.toString().toUpperCase() ?? 'LOAN') == 'PAYMENT';
                                 final double amount = (e['amount'] is num)
@@ -530,12 +598,26 @@ class _CustomerKhataDetailsSheetState
                                 // parsedTime (the entry date).
                                 final recordedTime = khataEntryRecordedAt(e, entryKey: entryKey) ?? parsedTime;
 
-                                final bool isEditable = DateTime.now().difference(recordedTime.isUtc ? recordedTime.toLocal() : recordedTime).inMinutes <= 30;
+                                // Pending outbox row (v2.7.178): not on
+                                // the server yet — no swipe-delete, no
+                                // edit, tap opens Retry / Discard.
+                                final bool isPending = e['pending'] == true;
+                                final bool isEditable = DateTime.now().difference(recordedTime.isUtc ? recordedTime.toLocal() : recordedTime).inMinutes <= 30 && !isPending;
                                 final int minsRemaining = (30 - DateTime.now().difference(recordedTime.isUtc ? recordedTime.toLocal() : recordedTime).inMinutes).clamp(0, 30);
 
-                                return Dismissible(
+                                return GestureDetector(
+                                  // Pending row: tap opens Retry /
+                                  // Discard; a saved row passes the tap
+                                  // through (no-op handler).
+                                  onTap: isPending
+                                      ? () =>
+                                          _showPendingEntryDialog(context, e)
+                                      : null,
+                                  child: Dismissible(
                                   key: ValueKey('khata_${entryKey}_$index'),
-                                  direction: DismissDirection.endToStart,
+                                  direction: isPending
+                                      ? DismissDirection.none
+                                      : DismissDirection.endToStart,
                                   confirmDismiss: (direction) async {
                                     HapticFeedback.mediumImpact();
                                     final bool? confirmed = await showDialog<bool>(
@@ -638,7 +720,11 @@ class _CustomerKhataDetailsSheetState
                                       color: AppTheme.cardBackground,
                                       borderRadius: BorderRadius.circular(12),
                                       border: Border.all(
-                                        color: isPayment ? AppTheme.successGreen.withValues(alpha: 0.2) : GraphiteTheme.redAccent.withValues(alpha: 0.2),
+                                        color: isPending
+                                            ? AppTheme.warningOrange.withValues(alpha: 0.4)
+                                            : isPayment
+                                                ? AppTheme.successGreen.withValues(alpha: 0.2)
+                                                : GraphiteTheme.redAccent.withValues(alpha: 0.2),
                                       ),
                                     ),
                                     child: Row(
@@ -673,6 +759,45 @@ class _CustomerKhataDetailsSheetState
                                                         fontSize: 13,
                                                       ),
                                                     ),
+                                                    // Pending outbox row:
+                                                    // amber chip, never
+                                                    // counted in the
+                                                    // balance until it
+                                                    // lands.
+                                                    if (isPending)
+                                                      Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                                        decoration: BoxDecoration(
+                                                          color: AppTheme.warningOrange.withValues(alpha: 0.15),
+                                                          borderRadius: BorderRadius.circular(4),
+                                                          border: Border.all(color: AppTheme.warningOrange.withValues(alpha: 0.4), width: 0.5),
+                                                        ),
+                                                        child: const Text(
+                                                          'Pending',
+                                                          style: TextStyle(color: AppTheme.warningOrange, fontSize: 9, fontWeight: FontWeight.bold),
+                                                        ),
+                                                      ),
+                                                    // Flush-time duplicate
+                                                    // flag (v2.7.178):
+                                                    // another device may
+                                                    // have entered the
+                                                    // same entry — red,
+                                                    // so it stands out
+                                                    // from plain pending.
+                                                    if (isPending &&
+                                                        e['duplicateSuspected'] == true)
+                                                      Container(
+                                                        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
+                                                        decoration: BoxDecoration(
+                                                          color: AppTheme.errorRed.withValues(alpha: 0.15),
+                                                          borderRadius: BorderRadius.circular(4),
+                                                          border: Border.all(color: AppTheme.errorRed.withValues(alpha: 0.4), width: 0.5),
+                                                        ),
+                                                        child: const Text(
+                                                          'Possible duplicate',
+                                                          style: TextStyle(color: AppTheme.errorRed, fontSize: 9, fontWeight: FontWeight.bold),
+                                                        ),
+                                                      ),
                                                     // Payment method shown as a
                                                     // compact chip so the title
                                                     // stays on a single line.
@@ -806,9 +931,15 @@ class _CustomerKhataDetailsSheetState
                                       ],
                                     ),
                                   ),
+                                ),
                                 );
                               },
                             ),
+                          ),
+                        ],
+                      );
+                    },
+                      ),
                     ),
                   ],
                 );
@@ -843,6 +974,141 @@ class _CustomerKhataDetailsSheetState
         icon: icon,
         tooltip: tooltip,
         onPressed: () => onPressed(btnContext),
+      ),
+    );
+  }
+
+  /// Pending banner tap (v2.7.178): try to send the queued entries
+  /// now instead of waiting for the reconnect flush.
+  Future<void> _retryPendingNow(
+      BuildContext context, List<PendingWrite> pending) async {
+    final svc = context.read<FirebaseService>();
+    final (sent, stillPending) = await svc.flushOutbox();
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          stillPending == 0
+              ? (sent == 1
+                  ? 'Pending entry sent and confirmed on the server.'
+                  : '$sent pending entries sent and confirmed on the server.')
+              : '$sent sent, $stillPending still pending — will retry when back online.',
+        ),
+        backgroundColor: stillPending == 0
+            ? AppTheme.successGreen
+            : AppTheme.warningOrange,
+      ),
+    );
+  }
+
+  /// Tap on a pending row (v2.7.178): Retry now (flushes just this
+  /// entry), Discard (drops it from the outbox — it never landed, so
+  /// nothing is lost from the server), or Close. When the flush
+  /// flagged the entry as a possible duplicate (same entry entered
+  /// on another device while this phone was offline), the dialog
+  /// leads with that and the primary action is "Send anyway" — a
+  /// genuine repeat — instead of Retry.
+  Future<void> _showPendingEntryDialog(
+      BuildContext context, Map<String, dynamic> entry) async {
+    final key = entry['key']?.toString() ??
+        entry['sync_id']?.toString() ??
+        entry['id']?.toString() ??
+        '';
+    final isPayment =
+        (entry['type']?.toString().toUpperCase() ?? 'LOAN') == 'PAYMENT';
+    final amount = (entry['amount'] is num)
+        ? (entry['amount'] as num).toDouble()
+        : (double.tryParse(entry['amount']?.toString() ?? '0') ?? 0.0);
+    final svc = context.read<FirebaseService>();
+    final pendingItem =
+        svc.pendingOutbox.where((p) => p.key == key).firstOrNull;
+    final isDup = pendingItem?.duplicateSuspected == true;
+    final dupDetail = pendingItem?.duplicateDetail;
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: AppTheme.cardBackground,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Icon(CupertinoIcons.clock,
+                color: isDup ? AppTheme.errorRed : AppTheme.warningOrange,
+                size: 28),
+            const SizedBox(width: 10),
+            Text(isDup ? 'Possible duplicate' : 'Pending entry',
+                style: const TextStyle(
+                    color: GraphiteTheme.ink,
+                    fontSize: 18,
+                    fontWeight: FontWeight.bold)),
+          ],
+        ),
+        content: Text(
+          isDup
+              ? 'An entry just like this is already on the server — ${dupDetail ?? 'same day, same amount, same direction.'}\n\nIt may be the same entry typed on another device. Send it anyway only if it is a genuine repeat.\n\nIt is NOT counted in the balance above until it lands.'
+              : 'This ${isPayment ? 'Wasool' : 'Udhaar'} of ${AppDateUtils.formatCurrency(amount)} is saved on this phone but not yet on the server — it will send when you are back online.\n\nIt is NOT counted in the balance above until it lands.',
+          style: const TextStyle(
+              color: AppTheme.textSecondary, fontSize: 14, height: 1.4),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, 'close'),
+            child: const Text('Close',
+                style: TextStyle(color: GraphiteTheme.slate)),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, 'discard'),
+            child: const Text('Discard',
+                style: TextStyle(color: AppTheme.errorRed)),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: isDup
+                  ? AppTheme.errorRed
+                  : AppTheme.warningOrange,
+              foregroundColor: Colors.black,
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8)),
+            ),
+            onPressed: () =>
+                Navigator.pop(dialogCtx, isDup ? 'sendAnyway' : 'retry'),
+            child: Text(isDup ? 'Send anyway' : 'Retry now',
+                style: const TextStyle(fontWeight: FontWeight.bold)),
+          ),
+        ],
+      ),
+    );
+    if (action == null || action == 'close' || !context.mounted) return;
+    if (action == 'discard') {
+      await svc.discardPending(key);
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content:
+              Text('Pending entry discarded — it was never on the server.'),
+          backgroundColor: AppTheme.warningOrange,
+        ),
+      );
+      return;
+    }
+    // Send-anyway and Retry both flush just this entry; the result
+    // is judged on whether THIS entry is still pending afterwards,
+    // not on the outbox total (other entries may still be queued).
+    if (action == 'sendAnyway') {
+      await svc.sendPendingAnyway(key);
+    } else {
+      await svc.retryPending(key);
+    }
+    if (!context.mounted) return;
+    final stillThere = svc.pendingOutbox.any((p) => p.key == key);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          stillThere
+              ? 'Still pending — will send when you are back online.'
+              : 'Pending entry sent and confirmed on the server.',
+        ),
+        backgroundColor:
+            stillThere ? AppTheme.warningOrange : AppTheme.successGreen,
       ),
     );
   }

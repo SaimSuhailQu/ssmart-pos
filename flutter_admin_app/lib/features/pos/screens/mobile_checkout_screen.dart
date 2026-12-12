@@ -10,6 +10,7 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/receipt_printer_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
@@ -946,7 +947,13 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
     // the same clientTxId makes a retry idempotent (it returns the
     // sale the first attempt wrote, and finishes a missing ledger leg
     // instead of reporting success without one).
-    Future<({Sale sale, String? khataError})> saveSale() =>
+    Future<
+        ({
+          Sale sale,
+          String? khataError,
+          bool khataPending,
+          PendingWrite? khataPendingItem,
+        })> saveSale() =>
         firebaseService.processMobileSale(
           items: saleItems,
           subtotal: _subtotal,
@@ -963,8 +970,29 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
           clientTxId: clientTxId,
         );
 
+    // Fresh bill after a save — pending or saved: the cart, discount,
+    // tax, customer and method are done, so the next checkout starts
+    // clean instead of re-selling the same bill.
+    void clearBill() {
+      setState(() {
+        _cart.clear();
+        _discount = 0.0;
+        _tax = 0.0;
+        _selectedCustomer = null;
+        // Fresh bill, fresh method: the next checkout defaults to
+        // Cash instead of inheriting this bill's Khata selection.
+        _selectedMethod = 'Cash';
+      });
+    }
+
     try {
-      await runSaveWithFeedback<({Sale sale, String? khataError})>(
+      await runSaveWithFeedback<
+          ({
+            Sale sale,
+            String? khataError,
+            bool khataPending,
+            PendingWrite? khataPendingItem,
+          })>(
         screenContext: context,
         savingMessage: 'Saving sale…',
         failedMessage: 'Error saving sale',
@@ -972,15 +1000,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
         onSaved: (result) async {
           final sale = result.sale;
 
-          setState(() {
-            _cart.clear();
-            _discount = 0.0;
-            _tax = 0.0;
-            _selectedCustomer = null;
-            // Fresh bill, fresh method: the next checkout defaults to
-            // Cash instead of inheriting this bill's Khata selection.
-            _selectedMethod = 'Cash';
-          });
+          clearBill();
 
           if (!context.mounted) return;
 
@@ -999,7 +1019,12 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                   textColor: Colors.white,
                   onPressed: () {
                     unawaited(runSaveWithFeedback<
-                        ({Sale sale, String? khataError})>(
+                        ({
+                          Sale sale,
+                          String? khataError,
+                          bool khataPending,
+                          PendingWrite? khataPendingItem,
+                        })>(
                       screenContext: context,
                       savingMessage: 'Saving khata entry…',
                       failedMessage: 'Khata entry failed',
@@ -1018,17 +1043,24 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                 ),
               ),
             );
-          } else {
-            // Offline, the sale is recorded locally and syncs later — say
-            // so, instead of the plain "recorded" that reads as synced.
-            final offline = context.read<FirebaseService>().isOffline;
+          } else if (result.khataPending) {
+            // Sale landed, ledger leg queued: the debt is NOT on the
+            // books yet — say so in amber, never as saved. The outbox
+            // sends it when the connection is back.
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(offline
-                    ? 'Sale recorded on this phone — it will sync when you are back online.'
-                    : 'Sale successfully recorded & stock updated!'),
-                backgroundColor:
-                    offline ? AppTheme.warningOrange : AppTheme.successGreen,
+              const SnackBar(
+                content: Text(
+                    'Sale recorded — the Khata entry is pending and will send when you are back online.'),
+                backgroundColor: AppTheme.warningOrange,
+                duration: Duration(seconds: 8),
+              ),
+            );
+          } else {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content:
+                    Text('Sale successfully recorded & stock updated!'),
+                backgroundColor: AppTheme.successGreen,
               ),
             );
           }
@@ -1041,6 +1073,14 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
 
           // Open printable visual receipt sheet with WhatsApp & Print options
           ReceiptPrinterHelper.showReceiptDialog(context, sale: sale);
+        },
+        // The sale itself could not be verified (no connection): it is
+        // queued as pending, not lost and not saved. Clear the bill
+        // exactly like a saved sale — the outbox sends it when back
+        // online — and open no receipt for a sale that has not landed.
+        onPending: (item) async {
+          if (!context.mounted) return;
+          clearBill();
         },
       );
     } finally {

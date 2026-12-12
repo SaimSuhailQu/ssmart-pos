@@ -10,6 +10,7 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
@@ -317,6 +318,8 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
           : 'Khata photo saved — $count ${count == 1 ? 'entry' : 'entries'}',
       failedMessage: 'Khata photo save failed',
       save: () async {
+        var saved = 0;
+        PendingWrite? firstPending;
         for (var i = 0; i < items.length; i++) {
           final group = items[i].group;
           final review = items[i].review;
@@ -328,22 +331,42 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
           final method = isLoan
               ? 'Khata (Udhaar)'
               : (review.channel == 'cash' ? 'Cash' : review.onlineMethod!);
-          balances[customer.dbKey] =
-              await svc.recordKhataTransaction(
-            customerId: customer.dbKey,
-            customerName: customer.name,
-            currentBalance: balances[customer.dbKey]!,
-            amount: line.amount!,
-            type: line.type!,
-            paymentMethod: method,
-            notes: line.note.isEmpty
-                ? 'Khata photo'
-                : 'Khata photo: ${line.note}',
-            // Null = today (the page gave no readable date, stamped
-            // now); a read date goes through as the book date.
-            entryDate: line.date,
-            wasoolFor: isLoan ? null : review.wasoolFor,
-            entryKey: keys[i],
+          try {
+            balances[customer.dbKey] =
+                await svc.recordKhataTransaction(
+              customerId: customer.dbKey,
+              customerName: customer.name,
+              currentBalance: balances[customer.dbKey]!,
+              amount: line.amount!,
+              type: line.type!,
+              paymentMethod: method,
+              notes: line.note.isEmpty
+                  ? 'Khata photo'
+                  : 'Khata photo: ${line.note}',
+              // Null = today (the page gave no readable date, stamped
+              // now); a read date goes through as the book date.
+              entryDate: line.date,
+              wasoolFor: isLoan ? null : review.wasoolFor,
+              entryKey: keys[i],
+            );
+            saved++;
+          } on KhataWritePendingException catch (e) {
+            // No connection for this line: it is queued durably in
+            // the outbox — keep going with the remaining lines
+            // instead of aborting the page (v2.7.178). The balance
+            // chain for this person does not advance for a line that
+            // did not land.
+            firstPending ??= e.item;
+          }
+        }
+        // Some lines saved, some pending: report pending, never the
+        // plain success — the outbox sends the rest when back online.
+        if (firstPending != null) {
+          final pendingCount = items.length - saved;
+          throw KhataWritePendingException(
+            firstPending!,
+            note:
+                '$saved of ${items.length} saved; $pendingCount pending — will send when back online.',
           );
         }
         return items.length;

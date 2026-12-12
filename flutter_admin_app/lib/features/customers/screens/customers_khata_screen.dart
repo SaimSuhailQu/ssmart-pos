@@ -9,6 +9,7 @@ import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
@@ -2070,10 +2071,17 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                             );
                             // The sale is recorded; a failed ledger leg
                             // must surface as a failure with retry, not
-                            // as a silent success.
+                            // as a silent success. A pending leg (no
+                            // connection) surfaces as pending instead —
+                            // the outbox sends it when back online.
                             if (result.khataError != null) {
                               throw Exception(
                                   'Sale recorded, but the Khata entry failed: ${result.khataError}');
+                            }
+                            if (result.khataPending &&
+                                result.khataPendingItem != null) {
+                              throw KhataWritePendingException(
+                                  result.khataPendingItem!);
                             }
                             return result;
                           },

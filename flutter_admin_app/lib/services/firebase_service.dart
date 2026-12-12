@@ -3,12 +3,15 @@ import 'dart:math';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_database/firebase_database.dart';
+import 'package:flutter/foundation.dart';
 import 'package:ssmart_pos_admin/core/backup_trigger_bus.dart';
+import 'package:ssmart_pos_admin/core/commands/duplicate_check.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_write_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/ledger_shape.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_stream_builders.dart';
 import 'package:ssmart_pos_admin/core/utils/read_bounds.dart';
 import 'package:ssmart_pos_admin/core/utils/rtdb_rest_read.dart';
@@ -362,6 +365,9 @@ class FirebaseService {
     _initializeConnectionListener();
     _applyOfflineSyncing(DemoMode.isDemo, true);
     _initializeKhataBalanceCache();
+    // Offline outbox (v2.7.178): load any pending writes queued in a
+    // previous session and flush them if already online.
+    unawaited(_initOutbox());
   }
 
   /// Keep an always-fresh in-memory map of customer khata balances.
@@ -1097,11 +1103,17 @@ class FirebaseService {
   void _initializeConnectionListener() {
     final connectedRef = _database.ref(FirebasePaths.connectionInfo);
     connectedRef.onValue.listen((event) {
+      final wasOnline = _currentStatus == ConnectionStatus.online;
       final isConnected = event.snapshot.value as bool? ?? false;
       _currentStatus = isConnected ? ConnectionStatus.online : ConnectionStatus.offline;
       if (isConnected) _lastOnlineAt = DateTime.now();
       if (!_connectionStatusController.isClosed) {
         _connectionStatusController.add(_currentStatus);
+      }
+      // Offline outbox (v2.7.178): the moment the connection is back,
+      // send whatever was queued while offline — in order, same keys.
+      if (isConnected && !wasOnline) {
+        unawaited(flushOutbox());
       }
     });
   }
@@ -1113,6 +1125,577 @@ class FirebaseService {
   Stream<ConnectionStatus> get connectionStatusStream async* {
     yield _currentStatus;
     yield* _connectionStatusController.stream;
+  }
+
+  // ------------------------------------------------------------------
+  // Offline outbox (v2.7.178): pending is a real state, saved is
+  // server proof.
+  //
+  // A write that cannot be server-verified because there is no
+  // connection is stored durably (JSON file, survives force-close
+  // and restart) instead of being lost with the red banner, and
+  // flushed with its SAME key when the connection is back. The
+  // flush re-issues through the normal verified write paths, so the
+  // existing guard + REST verify decides whether it landed — a
+  // queued SDK write flushing late can never double-add, because
+  // every path is keyed (khata entry key, linked leg key, checkout
+  // clientTxId). Pending entries are NEVER counted as saved money:
+  // balances and totals are computed from server entries only; the
+  // UI shows pending rows separately with a "Pending" mark.
+  // ------------------------------------------------------------------
+
+  final PendingOutboxStore _outboxStore = PendingOutboxStore();
+  List<PendingWrite> _pendingOutbox = [];
+  bool _outboxLoaded = false;
+  bool _outboxFlushing = false;
+
+  /// A flush was requested while one was running (e.g. a save failed
+  /// verification mid-flush and queued a new item): the running flush
+  /// holds a snapshot taken before the enqueue, so without this the
+  /// new item would sit pending with no further trigger while the
+  /// phone stays online. Set by the early return, consumed once at
+  /// the end of the running flush.
+  bool _outboxFlushRequested = false;
+
+  /// Bumps on every outbox change (enqueue, flush, discard, retry).
+  /// UI that merges pending rows (the khata detail sheet) listens
+  /// to this and rebuilds; the service itself is not a ChangeNotifier.
+  final ValueNotifier<int> outboxVersion = ValueNotifier<int>(0);
+
+  /// Pending writes, oldest first. Read-only view of the in-memory
+  /// list (which mirrors the durable file).
+  List<PendingWrite> get pendingOutbox =>
+      List<PendingWrite>.unmodifiable(_pendingOutbox);
+
+  /// Pending writes for one customer (khata kinds + khata-method
+  /// sales). Cash sales carry no customer and never appear here.
+  List<PendingWrite> pendingForCustomer(String customerId) =>
+      _pendingOutbox.where((p) => p.customerId == customerId).toList();
+
+  /// Load the durable outbox from the previous session, then flush
+  /// if already online. Best-effort: a corrupt file loads empty.
+  Future<void> _initOutbox() async {
+    _pendingOutbox = await _outboxStore.load();
+    _outboxLoaded = true;
+    _notifyOutboxChanged(persist: false);
+    if (_pendingOutbox.isNotEmpty && !isOffline) {
+      unawaited(flushOutbox());
+    }
+  }
+
+  void _notifyOutboxChanged({bool persist = true}) {
+    if (persist) unawaited(_outboxStore.save(_pendingOutbox));
+    outboxVersion.value++;
+  }
+
+  /// Queue [item] durably (dedupe by key: a re-enqueue after a
+  /// stalled first attempt keeps the original item, never a second
+  /// row for the same write). Persists, notifies the UI, and — when
+  /// online — tries to flush at once, so a write that vanished
+  /// while online (the 2026-12-11 case) recovers without waiting
+  /// for a reconnect. Returns the queued item (the existing one on
+  /// a duplicate key).
+  Future<PendingWrite> enqueuePendingWrite(PendingWrite item) async {
+    final existing =
+        _pendingOutbox.where((p) => p.key == item.key).firstOrNull;
+    if (existing != null) return existing;
+    _pendingOutbox = mergePendingWrites(_pendingOutbox, item);
+    _notifyOutboxChanged();
+    if (!isOffline) unawaited(flushOutbox());
+    return item;
+  }
+
+  /// Drop the pending item with [key] (it landed through another
+  /// path — a manual retry, or the flush itself). No-op when absent.
+  void _removePendingByKey(String key) {
+    final before = _pendingOutbox.length;
+    _pendingOutbox.removeWhere((p) => p.key == key);
+    if (_pendingOutbox.length != before) _notifyOutboxChanged();
+  }
+
+  /// Remove a pending write the user explicitly discards (a
+  /// mistyped offline entry should not sit pending forever). The
+  /// entry never lands; the caller confirms first.
+  void discardPending(String key) {
+    _removePendingByKey(key);
+  }
+
+  /// Flush the outbox, oldest first. One flush at a time; a flush
+  /// already running returns without doing anything (the running
+  /// one covers the same items). Each item is re-issued through its
+  /// normal verified write path with its SAME key. A failed item
+  /// stays pending with its attempts bumped; after two consecutive
+  /// failures the loop stops (the connection is likely still down —
+  /// the next reconnect retries). Items at the attempt cap are
+  /// skipped by the automatic flush (a manual [retryPending] resets
+  /// them). Returns how many landed and how many are still pending.
+  Future<({int sent, int stillPending})> flushOutbox(
+      {String? onlyKey}) async {
+    if (_outboxFlushing || !_outboxLoaded) {
+      // A flush already running covers the same items — but a new
+      // item queued mid-flush is NOT in its snapshot, so remember
+      // to run once more when it finishes (see _outboxFlushRequested).
+      if (_outboxFlushing) _outboxFlushRequested = true;
+      return (sent: 0, stillPending: _pendingOutbox.length);
+    }
+    if (isOffline) {
+      return (sent: 0, stillPending: _pendingOutbox.length);
+    }
+    _outboxFlushing = true;
+    var sent = 0;
+    var consecutiveFailures = 0;
+    try {
+      final items = _pendingOutbox
+          .where((p) => onlyKey == null || p.key == onlyKey)
+          .toList()
+        ..sort((a, b) => a.createdAtMs.compareTo(b.createdAtMs));
+      for (final item in items) {
+        if (isOffline) break;
+        // Poison guard: an item that failed 5 automatic attempts is
+        // left alone until the user retries it by hand.
+        if (onlyKey == null &&
+            item.attempts >= PendingOutboxStore.maxAttempts) {
+          continue;
+        }
+        // Multi-device duplicate check (v2.7.178): another device
+        // may have entered the same entry while this phone was
+        // offline. A hit flags the item and the loop moves on — it
+        // is NOT sent, NOT dropped, and NOT a connection failure, so
+        // the consecutive-failure count resets. When the server
+        // entry that looked like a duplicate is gone, an old flag
+        // clears and the item sends normally.
+        if (!item.duplicateAllowed) {
+          final hit = await _findFlushDuplicateHit(item);
+          if (hit != null) {
+            final index =
+                _pendingOutbox.indexWhere((p) => p.key == item.key);
+            if (index >= 0) {
+              _pendingOutbox[index] = item.copyWith(
+                duplicateSuspected: true,
+                duplicateDetail: hit.describe(),
+              );
+            }
+            _notifyOutboxChanged();
+            consecutiveFailures = 0;
+            continue;
+          }
+          if (item.duplicateSuspected) {
+            final index =
+                _pendingOutbox.indexWhere((p) => p.key == item.key);
+            if (index >= 0) {
+              _pendingOutbox[index] = item.copyWith(
+                duplicateSuspected: false,
+                duplicateDetail: null,
+              );
+            }
+            _notifyOutboxChanged();
+          }
+        }
+        final ok = await _flushOne(item);
+        if (ok) {
+          sent++;
+          consecutiveFailures = 0;
+        } else {
+          consecutiveFailures++;
+          if (consecutiveFailures >= 2) break;
+        }
+      }
+    } finally {
+      _outboxFlushing = false;
+      // A flush was requested while this one ran: run once more so
+      // the items queued mid-flush get their turn. Bounded: the flag
+      // is only set by a NEW request during a pass, never by a pass
+      // itself.
+      if (_outboxFlushRequested && !isOffline) {
+        _outboxFlushRequested = false;
+        unawaited(flushOutbox());
+      }
+    }
+    return (sent: sent, stillPending: _pendingOutbox.length);
+  }
+
+  /// Retry one pending item now (the detail sheet's per-row Retry).
+  /// Resets the attempt cap so a poison-guarded item can go again.
+  /// Returns how many landed and how many are still pending, like
+  /// [flushOutbox].
+  Future<({int sent, int stillPending})> retryPending(String key) async {
+    final index = _pendingOutbox.indexWhere((p) => p.key == key);
+    if (index < 0) return (sent: 0, stillPending: _pendingOutbox.length);
+    _pendingOutbox[index] = _pendingOutbox[index].copyWith(attempts: 0);
+    _notifyOutboxChanged();
+    return flushOutbox(onlyKey: key);
+  }
+
+  /// The user's "send anyway" for a duplicate-flagged item: the
+  /// entry is a genuine repeat (two Rs. 500 loans to the same person
+  /// on the same day do happen). Marks the item allowed and flushes
+  /// just it, with its ORIGINAL key — the send is still once, and the
+  /// write path's own server verify still applies.
+  Future<({int sent, int stillPending})> sendPendingAnyway(String key) async {
+    final index = _pendingOutbox.indexWhere((p) => p.key == key);
+    if (index < 0) return (sent: 0, stillPending: _pendingOutbox.length);
+    _pendingOutbox[index] =
+        _pendingOutbox[index].copyWith(duplicateAllowed: true);
+    _notifyOutboxChanged();
+    return flushOutbox(onlyKey: key);
+  }
+
+  /// Server-side duplicate read for one flush item (v2.7.178,
+  /// multi-device): reads the customer's ledger from the server
+  /// (REST, never the SDK cache — the SDK can return this phone's
+  /// own queued copy) and applies the flush decision
+  /// ([findPendingFlushDuplicate]). Returns the hit, or null when the
+  /// item may send — including when the server could not be read
+  /// (fail-open: an unreadable server must never block the flush;
+  /// the write then verifies normally and its own guard still
+  /// protects it). Non-khata sales skip the read entirely.
+  Future<DuplicateHit?> _findFlushDuplicateHit(PendingWrite item) async {
+    try {
+      if (item.customerId.isEmpty) return null;
+      if (item.kind == PendingWriteKind.sale) {
+        final method = item.payload['paymentMethod']?.toString() ?? '';
+        if (!isKhataPaymentMethod(method)) return null;
+      }
+      final read = await _serverTruthReader.readJson(
+        FirebasePaths.khataByCustomer(item.customerId),
+        timeout: const Duration(seconds: 10),
+      );
+      if (!read.ok || read.value == null) return null;
+      final deletedKeys = await _deletedKhataKeys(item.customerId);
+      final rows = customerKhataEntriesFromData(read.value, deletedKeys);
+      return findPendingFlushDuplicate(item, rows);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _bumpPendingAttempts(PendingWrite item) {
+    final index = _pendingOutbox.indexWhere((p) => p.key == item.key);
+    if (index < 0) return;
+    _pendingOutbox[index] =
+        _pendingOutbox[index].copyWith(attempts: item.attempts + 1);
+    _notifyOutboxChanged();
+  }
+
+  /// Key of an already-pending leg for [saleId], if any: a retry of
+  /// a sale whose leg is queued must re-issue with THAT key, never
+  /// mint fresh — otherwise two pending legs queue for one sale and
+  /// two flushes could write it twice under two keys.
+  String? _pendingLegKeyFor(String saleId) => _pendingOutbox
+      .where((p) =>
+          p.kind == PendingWriteKind.khataSaleLeg &&
+          p.payload['saleId']?.toString() == saleId)
+      .firstOrNull
+      ?.key;
+
+  /// Re-issue one pending write through its normal verified path.
+  /// True when it landed (the item is removed); false when it stays
+  /// pending (attempts bumped). Never throws: a flush failure is
+  /// data, not a crash.
+  Future<bool> _flushOne(PendingWrite item) async {
+    try {
+      switch (item.kind) {
+        case PendingWriteKind.khataMoney:
+          final p = item.payload;
+          await recordKhataTransaction(
+            customerId: p['customerId']?.toString() ?? item.customerId,
+            customerName: p['customerName']?.toString() ?? item.customerName,
+            currentBalance: await _flushKhataBase(item),
+            amount: (p['amount'] is num)
+                ? (p['amount'] as num).toDouble()
+                : item.amount,
+            type: p['type']?.toString() ?? item.type,
+            paymentMethod: p['paymentMethod']?.toString() ?? 'Cash',
+            notes: p['notes']?.toString(),
+            entryDate: p['entryDateIso'] != null
+                ? DateTime.tryParse(p['entryDateIso'].toString())
+                : null,
+            wasoolFor: p['wasoolFor']?.toString(),
+            entryKey: item.key,
+          );
+          // recordKhataTransaction clears the item on success too;
+          // this covers it by the outbox key in any case.
+          _removePendingByKey(item.key);
+          return true;
+        case PendingWriteKind.khataSaleLeg:
+          final sale = _saleFromPendingPayload(item.payload);
+          if (sale == null) {
+            // Corrupt payload (cannot happen from our own builder,
+            // but the file is user data): count it toward the cap so
+            // it stops being retried on every reconnect.
+            _bumpPendingAttempts(item);
+            return false;
+          }
+          final leg = await _recordKhataSaleEntry(
+            sale: sale,
+            customerId: item.customerId,
+            customerName:
+                item.payload['customerName']?.toString() ?? item.customerName,
+            khataNotes: item.payload['khataNotes']?.toString(),
+            // The flush re-issues with the pending item's OWN key:
+            // minting fresh here would leave the item uncleared and
+            // let a later flush write the leg again under a new key.
+            entryKey: item.key,
+          );
+          if (leg.error == null && !leg.unconfirmed) {
+            _removePendingByKey(item.key);
+            return true;
+          }
+          _bumpPendingAttempts(item);
+          return false;
+        case PendingWriteKind.sale:
+          final p = item.payload;
+          final result = await processMobileSale(
+            items: _saleItemsFromPendingPayload(p),
+            subtotal: _toDouble(p['subtotal']),
+            discount: _toDouble(p['discount']),
+            tax: _toDouble(p['tax']),
+            total: _toDouble(p['total']),
+            paymentMethod: p['paymentMethod']?.toString() ?? 'Cash',
+            amountTendered: _toDouble(p['amountTendered']),
+            changeGiven: _toDouble(p['changeGiven']),
+            cashierName: p['cashierName']?.toString(),
+            customerId: p['customerId']?.toString(),
+            customerName: p['customerName']?.toString(),
+            customerPhone: p['customerPhone']?.toString(),
+            khataNotes: p['khataNotes']?.toString(),
+            entryDate: p['entryDateIso'] != null
+                ? DateTime.tryParse(p['entryDateIso'].toString())
+                : null,
+            clientTxId: p['clientTxId']?.toString(),
+          );
+          // The sale landed (processMobileSale only returns normally
+          // then) — the sale item is done by its outbox key, which
+          // is the attempt id, NOT the fresh sale id minted inside
+          // the re-run (a null-txId retry mints a new sale id, so
+          // removing by the re-run's key would miss it). A pending
+          // leg is its own outbox item already; a plain leg failure
+          // is a server refusal, reported at save time, not a flush
+          // concern.
+          _removePendingByKey(item.key);
+          return true;
+      }
+    } on KhataWritePendingException {
+      _bumpPendingAttempts(item);
+      return false;
+    } on SaleWritePendingException {
+      _bumpPendingAttempts(item);
+      return false;
+    } catch (_) {
+      _bumpPendingAttempts(item);
+      return false;
+    }
+  }
+
+  /// Fresh balance base for a flushed khata entry: the live cache
+  /// first, then one bounded stored-balance read, then the value
+  /// recorded when the entry was queued. The authoritative recompute
+  /// inside recordKhataTransaction still decides from the ledger.
+  Future<double> _flushKhataBase(PendingWrite item) async {
+    final cached = _khataBalanceCache[item.customerId];
+    if (cached != null) return cached;
+    final stored = await _storedKhataBalance(item.customerId);
+    if (stored != null) return stored;
+    final payload = item.payload['currentBalance'];
+    if (payload is num) return payload.toDouble();
+    return 0;
+  }
+
+  Sale? _saleFromPendingPayload(Map<String, dynamic> payload) {
+    try {
+      final saleRaw = payload['sale'];
+      final saleId = payload['saleId']?.toString() ??
+          (saleRaw is Map ? saleRaw['id']?.toString() : null) ??
+          '';
+      if (saleRaw is! Map || saleId.isEmpty) return null;
+      return Sale.fromJson(saleId, Map<dynamic, dynamic>.from(saleRaw));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  List<SaleItem> _saleItemsFromPendingPayload(Map<String, dynamic> p) {
+    final raw = p['items'];
+    if (raw is! List) return const <SaleItem>[];
+    final items = <SaleItem>[];
+    for (final entry in raw) {
+      if (entry is! Map) continue;
+      try {
+        items.add(SaleItem.fromJson(Map<dynamic, dynamic>.from(entry)));
+      } catch (_) {}
+    }
+    return items;
+  }
+
+  static double _toDouble(dynamic value) =>
+      value is num ? value.toDouble() : 0.0;
+
+  /// Build the pending item for a Money-mode khata entry that could
+  /// not be server-verified. The entry JSON rides in the payload so
+  /// the detail sheet can show the pending row exactly as it will
+  /// land (same key, same book date, same method).
+  PendingWrite _khataMoneyPending({
+    required String customerId,
+    required String customerName,
+    required double currentBalance,
+    required double amount,
+    required String type,
+    required String paymentMethod,
+    String? notes,
+    DateTime? entryDate,
+    String? wasoolFor,
+    required String entryKey,
+    required Map<String, dynamic> entryJson,
+  }) {
+    return PendingWrite(
+      key: entryKey,
+      kind: PendingWriteKind.khataMoney,
+      customerId: customerId,
+      customerName: customerName,
+      amount: amount,
+      type: type,
+      timestampIso: entryJson['timestamp']?.toString() ??
+          DateTime.now().toIso8601String(),
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      payload: {
+        'customerId': customerId,
+        'customerName': customerName,
+        'currentBalance': currentBalance,
+        'amount': amount,
+        'type': type,
+        'paymentMethod': paymentMethod,
+        'notes': notes,
+        'entryDateIso': entryDate?.toIso8601String(),
+        'wasoolFor': wasoolFor,
+        'entryKey': entryKey,
+        'entryJson': entryJson,
+        'ledgerRow': {
+          ...entryJson,
+          'key': entryKey,
+        },
+      },
+    );
+  }
+
+  /// Build the pending item for a khata sale leg that could not be
+  /// server-verified. The sale JSON rides in the payload so the
+  /// flush can re-run the leg with the same sale.
+  PendingWrite _khataLegPending({
+    required Sale sale,
+    required String customerId,
+    String? customerName,
+    String? khataNotes,
+    required String entryKey,
+  }) {
+    final notes =
+        'Mobile POS Checkout: ${sale.items?.map((i) => '${i.quantity}x ${i.productName}').join(', ') ?? ''}${khataNotes != null && khataNotes.isNotEmpty ? ' — $khataNotes' : ''}';
+    return PendingWrite(
+      key: entryKey,
+      kind: PendingWriteKind.khataSaleLeg,
+      customerId: customerId,
+      customerName: customerName ?? '',
+      amount: sale.total,
+      type: 'LOAN',
+      timestampIso: sale.timestamp,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      payload: {
+        'sale': sale.toJson(),
+        'saleId': sale.id,
+        'customerId': customerId,
+        'customerName': customerName,
+        'khataNotes': khataNotes,
+        'ledgerRow': khataSaleEntryJson(
+          entryKey: entryKey,
+          saleId: sale.id,
+          customerId: customerId,
+          amount: sale.total,
+          notes: notes,
+          timestamp: sale.timestamp,
+          createdAt: DateTime.now().toIso8601String(),
+          customerName: customerName,
+        ),
+      },
+    );
+  }
+
+  /// Build the pending item for a whole sale that could not be
+  /// server-verified. The key is the checkout-attempt id when the
+  /// caller passed one (the idempotency token), else the sale id.
+  PendingWrite _salePending({
+    required String saleId,
+    required String? clientTxId,
+    required List<SaleItem> items,
+    required double subtotal,
+    required double discount,
+    required double tax,
+    required double total,
+    required String paymentMethod,
+    required double amountTendered,
+    required double changeGiven,
+    String? cashierName,
+    String? customerId,
+    String? customerName,
+    String? customerPhone,
+    String? khataNotes,
+    DateTime? entryDate,
+    required String timestampIso,
+  }) {
+    final key = (clientTxId != null && clientTxId.isNotEmpty)
+        ? clientTxId
+        : saleId;
+    Map<String, dynamic>? ledgerRow;
+    if (isKhataPaymentMethod(paymentMethod) &&
+        customerId != null &&
+        customerId.isNotEmpty) {
+      // Display-only row for the khata leg this sale will create
+      // when it lands. It carries NO id/sync_id: the leg key is
+      // minted when the flush actually runs the leg helper, so a
+      // key stamped here would be a fake. toLedgerRow() sets the
+      // row's key to this pending item's key (the clientTxId).
+      final isQuick = QuickKhata.isQuickKey(customerId);
+      ledgerRow = {
+        'type': 'LOAN',
+        'amount': total,
+        'payment_method': 'Khata Bill #$saleId',
+        'notes': 'Mobile POS Checkout: '
+            '${items.map((i) => '${i.quantity}x ${i.productName}').join(', ')}'
+            '${khataNotes != null && khataNotes.isNotEmpty ? ' — $khataNotes' : ''}',
+        'timestamp': timestampIso,
+        'created_at': DateTime.now().toIso8601String(),
+        if (isQuick) 'quick': true,
+        if (isQuick && QuickKhata.isUsableQuickName(customerName))
+          'quick_name': customerName,
+      };
+    }
+    return PendingWrite(
+      key: key,
+      kind: PendingWriteKind.sale,
+      customerId: customerId ?? '',
+      customerName: customerName ?? '',
+      amount: total,
+      type: 'LOAN',
+      timestampIso: timestampIso,
+      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      payload: {
+        'saleId': saleId,
+        'clientTxId': clientTxId,
+        'items': items.map((i) => i.toJson()).toList(),
+        'subtotal': subtotal,
+        'discount': discount,
+        'tax': tax,
+        'total': total,
+        'paymentMethod': paymentMethod,
+        'amountTendered': amountTendered,
+        'changeGiven': changeGiven,
+        'cashierName': cashierName,
+        'customerId': customerId,
+        'customerName': customerName,
+        'customerPhone': customerPhone,
+        'khataNotes': khataNotes,
+        'entryDateIso': entryDate?.toIso8601String(),
+        if (ledgerRow != null) 'ledgerRow': ledgerRow,
+      },
+    );
   }
 
   /// Get real-time stream of all sales
@@ -2245,11 +2828,27 @@ class FirebaseService {
   /// the debt — it finishes the missing leg instead. Returns an error
   /// string when the entry could not be created, null on success.
   /// The sale itself is never touched here.
-  Future<String?> _recordKhataSaleEntry({
+  ///
+  /// Result: `error` is a plain failure message (the leg genuinely
+  /// failed and was NOT queued); `unconfirmed` means the leg could
+  /// not be server-verified because there was no usable connection —
+  /// it is durably queued in the outbox ([pending]) instead of lost,
+  /// and the flush re-issues it with the same key. Callers report
+  /// `unconfirmed` as "pending", never as failure.
+  ///
+  /// [entryKey]: when the outbox flush (or a retry of a sale whose
+  /// leg is already pending) re-issues this leg, the SAME key as the
+  /// pending item — minting fresh here would queue a second pending
+  /// leg for one sale and let two flushes write it twice under two
+  /// keys. Null on a normal call: the key is minted fresh (or taken
+  /// from an existing linked entry).
+  Future<({String? error, bool unconfirmed, PendingWrite? pending})>
+      _recordKhataSaleEntry({
     required Sale sale,
     required String customerId,
     String? customerName,
     String? khataNotes,
+    String? entryKey,
   }) async {
     final skipCustomerWrite = await _isUnpromotedQuickKey(customerId);
     // A retry (or another path) may already hold a linked entry for
@@ -2287,27 +2886,39 @@ class FirebaseService {
           final calc = await _authoritativeKhataBalance(customerId);
           await _persistKhataBalance(customerId, calc,
               skipCustomerWrite: skipCustomerWrite);
-          return null;
+          // The leg is on the server — including a manual retry of a
+          // pending leg, or the outbox flush: clear its pending item.
+          _removePendingByKey(existingLinkedKey);
+          return (error: null, unconfirmed: false, pending: null);
         case AlreadyWrittenAction.rewriteAndVerify:
           break; // Fall through: re-issue set() with the same key below.
         case AlreadyWrittenAction.unconfirmed:
-          return KhataWriteUnconfirmedException(
-            'retry guard read for sale ${sale.id} could not confirm '
-            'the entry on the server',
-          ).toString();
+          // Offline/stalled guard read: queue the leg durably with
+          // the SAME key instead of failing. The flush's server check
+          // decides (landed -> skip, missing -> re-issue), so this
+          // can never double-add.
+          final pending = await enqueuePendingWrite(_khataLegPending(
+            sale: sale,
+            customerId: customerId,
+            customerName: customerName,
+            khataNotes: khataNotes,
+            entryKey: existingLinkedKey,
+          ));
+          return (error: null, unconfirmed: true, pending: pending);
       }
     }
 
-    final String entryKey = existingLinkedKey ??
+    final String resolvedEntryKey = entryKey ??
+        existingLinkedKey ??
         'khata_sale_${sale.id}_${DateTime.now().millisecondsSinceEpoch}';
     final notes =
         'Mobile POS Checkout: ${sale.items?.map((i) => '${i.quantity}x ${i.productName}').join(', ') ?? ''}${khataNotes != null && khataNotes.isNotEmpty ? ' — $khataNotes' : ''}';
     try {
       final khataRef =
-          _database.ref(FirebasePaths.khataEntry(customerId, entryKey));
+          _database.ref(FirebasePaths.khataEntry(customerId, resolvedEntryKey));
       await khataRef
           .set(khataSaleEntryJson(
-            entryKey: entryKey,
+            entryKey: resolvedEntryKey,
             saleId: sale.id,
             customerId: customerId,
             amount: sale.total,
@@ -2319,7 +2930,20 @@ class FirebaseService {
           .timeout(const Duration(seconds: 10));
     } catch (e) {
       print('Khata credit sale update warning: $e');
-      return 'Khata ledger write failed: $e';
+      // A write the server itself refused fails plainly and is never
+      // queued; anything else is a connection failure — queue the leg
+      // durably with the same key instead of losing it.
+      if (isServerRefusedWrite(e)) {
+        return (error: 'Khata ledger write failed: $e', unconfirmed: false, pending: null);
+      }
+      final pending = await enqueuePendingWrite(_khataLegPending(
+        sale: sale,
+        customerId: customerId,
+        customerName: customerName,
+        khataNotes: khataNotes,
+        entryKey: resolvedEntryKey,
+      ));
+      return (error: null, unconfirmed: true, pending: pending);
     }
 
     // Verify on the server before any optimistic write or persist,
@@ -2329,15 +2953,20 @@ class FirebaseService {
     // the sheet reports failure with retry: the sale itself is
     // already recorded, and the retry (same clientTxId) finishes the
     // missing ledger leg instead of double-writing it.
-    final verified = await _verifyKhataEntryOnServer(customerId, entryKey);
+    final verified = await _verifyKhataEntryOnServer(customerId, resolvedEntryKey);
     if (verified != KhataVerifyOutcome.landed) {
-      if (verified == KhataVerifyOutcome.unknown) {
-        return KhataWriteUnconfirmedException(
-          'server verify read failed for $entryKey',
-        ).toString();
-      }
-      return 'Khata ledger write did not land on the server. Please '
-          'retry — the retry cannot add it twice.';
+      // Unknown (server unreadable) or not landed (the write
+      // resolved but the server does not hold it): queue the leg
+      // durably with the same key instead of failing. The flush
+      // re-issues and the server check decides.
+      final pending = await enqueuePendingWrite(_khataLegPending(
+        sale: sale,
+        customerId: customerId,
+        customerName: customerName,
+        khataNotes: khataNotes,
+        entryKey: resolvedEntryKey,
+      ));
+      return (error: null, unconfirmed: true, pending: pending);
     }
 
     // Optimistic balance, same as Money mode (recordKhataTransaction
@@ -2373,7 +3002,10 @@ class FirebaseService {
       calc ?? (base != null ? base + sale.total : null),
       skipCustomerWrite: skipCustomerWrite,
     );
-    return null;
+    // Landed — including a manual retry of a pending leg, or the
+    // outbox flush: clear its pending item.
+    _removePendingByKey(resolvedEntryKey);
+    return (error: null, unconfirmed: false, pending: null);
   }
 
   /// Mirror rows for [customerId]: `customers` rows (other than the
@@ -2435,7 +3067,13 @@ class FirebaseService {
   /// before the ledger write, so a ledger failure is reported, never
   /// swallowed: the caller must tell the cashier the sale is recorded
   /// but the debt has no ledger trace yet.
-  Future<({Sale sale, String? khataError})> processMobileSale({
+  Future<
+      ({
+        Sale sale,
+        String? khataError,
+        bool khataPending,
+        PendingWrite? khataPendingItem,
+      })> processMobileSale({
     required List<SaleItem> items,
     required double subtotal,
     required double discount,
@@ -2482,28 +3120,52 @@ class FirebaseService {
     final String? txId = isClientTxId(clientTxId) ? clientTxId : null;
     if (txId != null) {
       final cached = _completedTxSales[txId];
-      if (cached != null) return (sale: cached, khataError: null);
+      if (cached != null) {
+        return (
+          sale: cached,
+          khataError: null,
+          khataPending: false,
+          khataPendingItem: null,
+        );
+      }
       if (!isOffline) {
         final existingId = await _txStore.claim(txId, saleId);
         if (existingId != null) {
           final existing = await getSaleById(existingId);
           if (existing != null) {
             _completedTxSales[txId] = existing;
+            // The sale is on the server (claimed + read back): a
+            // pending sale item for this attempt is done.
+            _removePendingByKey(txId);
             // A first attempt may have died after the sale landed but
             // before its ledger entry: a retry must not report success
             // while the debt is missing. Finish the khata leg instead.
             String? retryError;
+            var retryPending = false;
+            PendingWrite? retryPendingItem;
             if (isKhataPaymentMethod(existing.paymentMethod) &&
                 customerId != null &&
                 customerId.isNotEmpty) {
-              retryError = await _recordKhataSaleEntry(
+              final leg = await _recordKhataSaleEntry(
                 sale: existing,
                 customerId: customerId,
                 customerName: customerName,
                 khataNotes: khataNotes,
+                // A retry of a sale whose leg is already pending
+                // re-issues with THAT key, never fresh (see
+                // _pendingLegKeyFor).
+                entryKey: _pendingLegKeyFor(existing.id),
               );
+              retryError = leg.error;
+              retryPending = leg.unconfirmed;
+              retryPendingItem = leg.pending;
             }
-            return (sale: existing, khataError: retryError);
+            return (
+              sale: existing,
+              khataError: retryError,
+              khataPending: retryPending,
+              khataPendingItem: retryPendingItem,
+            );
           }
           saleId = existingId;
         }
@@ -2547,16 +3209,61 @@ class FirebaseService {
     // only success; a failed attempt whose sale IS on the server also
     // returns normally (landed — report saved, not failed); an
     // unreadable verify reports the outcome as unknown, never success.
-    await runWriteWithVerify(
-      what: 'sale',
-      attempt: () => _database
-          .ref('${FirebasePaths.sales}/$saleId')
-          .set(sale.toJson())
-          .timeout(const Duration(seconds: 12)),
-      verify: () =>
-          _verifyNodeOnServer(_database.ref(FirebasePaths.saleById(saleId))),
-    );
+    // The pending key for this sale: the checkout-attempt id when the
+    // caller passed one (the idempotency token), else the sale id.
+    final pendingKey = txId ?? saleId;
+    Future<PendingWrite> queueSalePending() => enqueuePendingWrite(
+          _salePending(
+            saleId: saleId,
+            clientTxId: txId,
+            items: items,
+            subtotal: subtotal,
+            discount: discount,
+            tax: tax,
+            total: total,
+            paymentMethod: paymentMethod,
+            amountTendered: amountTendered,
+            changeGiven: changeGiven,
+            cashierName: cashierName,
+            customerId: customerId,
+            customerName: customerName,
+            customerPhone: customerPhone,
+            khataNotes: khataNotes,
+            entryDate: entryDate,
+            timestampIso: timestamp,
+          ),
+        );
+    try {
+      await runWriteWithVerify(
+        what: 'sale',
+        attempt: () => _database
+            .ref('${FirebasePaths.sales}/$saleId')
+            .set(sale.toJson())
+            .timeout(const Duration(seconds: 12)),
+        verify: () =>
+            _verifyNodeOnServer(_database.ref(FirebasePaths.saleById(saleId))),
+      );
+    } on WriteUnconfirmedException {
+      // No usable connection (or the verify read failed): queue the
+      // whole sale durably with the same attempt id instead of
+      // losing it. The flush re-runs this same function; the
+      // server-side claim dedups a sale that landed but never
+      // confirmed.
+      throw SaleWritePendingException(await queueSalePending());
+    } on StateError {
+      // The write returned but the server does not hold the sale
+      // (the vanished-write case): queue it the same way.
+      throw SaleWritePendingException(await queueSalePending());
+    } catch (e) {
+      // A write the server itself refused fails plainly and is never
+      // queued; anything else is a connection failure — queue it.
+      if (isServerRefusedWrite(e)) rethrow;
+      throw SaleWritePendingException(await queueSalePending());
+    }
     if (txId != null) _completedTxSales[txId] = sale;
+    // Landed: a pending sale item for this attempt (a manual retry
+    // of a pending sale, or the outbox flush) is done.
+    _removePendingByKey(pendingKey);
 
     // 2. Decrement inventory for catalog items — atomic transactions prevent
     // lost updates when desktop POS and mobile sell the same item concurrently.
@@ -2617,17 +3324,25 @@ class FirebaseService {
     // call twice for one sale (a retry finishes a missing leg instead
     // of doubling the debt).
     String? khataError;
+    var khataPending = false;
+    PendingWrite? khataPendingItem;
     if (isKhataPaymentMethod(paymentMethod)) {
       if (customerId == null || customerId.isEmpty) {
         khataError =
             'No customer was picked for this Khata sale, so no ledger entry was created.';
       } else {
-        khataError = await _recordKhataSaleEntry(
+        final leg = await _recordKhataSaleEntry(
           sale: sale,
           customerId: customerId,
           customerName: customerName,
           khataNotes: khataNotes,
+          // A retry of a sale whose leg is already pending re-issues
+          // with THAT key, never fresh (see _pendingLegKeyFor).
+          entryKey: _pendingLegKeyFor(sale.id),
         );
+        khataError = leg.error;
+        khataPending = leg.unconfirmed;
+        khataPendingItem = leg.pending;
       }
     }
 
@@ -2636,7 +3351,12 @@ class FirebaseService {
     try {
       BackupTriggerBus.onSaleSaved?.call();
     } catch (_) {}
-    return (sale: sale, khataError: khataError);
+    return (
+      sale: sale,
+      khataError: khataError,
+      khataPending: khataPending,
+      khataPendingItem: khataPendingItem,
+    );
   }
 
   /// Delete a transaction/sale from Firebase Realtime Database
@@ -4417,13 +5137,17 @@ class FirebaseService {
   /// key ([_verifyKhataEntryOnServer]), and nothing optimistic is
   /// written or persisted before that — the list showed 6,843 for a
   /// wasool the server never got, then snapped back to 6,903 on
-  /// reopen. On verify failure the call throws (not landed: plain
-  /// failure, retry is safe because the idempotency key is reused;
-  /// unreadable: [KhataWriteUnconfirmedException]) and the receipt
-  /// dialog is never shown. Returns the post-save balance computed
-  /// from the verified ledger, so the receipt can never show a stale
-  /// stream `.first` figure (the old receipt said Rs. 6,903, the
-  /// pre-save balance, instead of 6,843).
+  /// reopen. On verify failure the call throws: a write the server
+  /// itself refused fails plainly (never queued), while a write that
+  /// could not be verified because there is no usable connection
+  /// (guard unreadable, set stalled, verify unreadable or not
+  /// landed) is queued durably in the offline outbox and throws
+  /// [KhataWritePendingException] (v2.7.178) — pending, never saved,
+  /// sent with the same key when the connection is back. The receipt
+  /// dialog is never shown on either throw. Returns the post-save
+  /// balance computed from the verified ledger, so the receipt can
+  /// never show a stale stream `.first` figure (the old receipt said
+  /// Rs. 6,903, the pre-save balance, instead of 6,843).
   Future<double> recordKhataTransaction({
     required String customerId,
     required String customerName,
@@ -4464,6 +5188,36 @@ class FirebaseService {
         ? DateTime.now().toIso8601String()
         : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
             .toIso8601String();
+    // The entry payload, built once: the set() below writes it, and
+    // the outbox (v2.7.178) stores it so a pending row shows exactly
+    // what will land and the flush re-issues the same entry.
+    final entryJson = <String, dynamic>{
+      'id': key,
+      'sync_id': key,
+      'customer_id': int.tryParse(customerId) ?? customerId,
+      'type': type,
+      'amount': amount,
+      'payment_method': paymentMethod,
+      'notes': notes ?? (type == 'LOAN' ? 'Mobile App Udhaar Entry' : 'Mobile App Loan Repayment'),
+      'timestamp': entryStampIso,
+      // Which credit this Wasool repays (v2.7.97): 'today' counts
+      // in today's sale, 'older' is old-debt recovery. Written on
+      // PAYMENT entries only; LOAN entries carry none.
+      if (type == 'PAYMENT' && wasoolFor != null) 'wasool_for': wasoolFor,
+      // Recording moment for the 30-minute edit lock: see
+      // khataEntryRecordedAt. Always written, backdated or not.
+      'created_at': DateTime.now().toIso8601String(),
+      // Quick ledgers carry their typed name on every entry so the
+      // ledger list and Daily Cash can label them with no customer
+      // record. Manual cash Udhaar/Wasool entries move drawer cash
+      // exactly like normal khata (khataEntryMovesCash).
+      if (isQuickLedger) 'quick': true,
+      // Same guard as khataSaleEntryJson: never stamp the 'Customer'
+      // fallback — an entry with no usable name inherits its display
+      // from older entries instead of poisoning the derivation.
+      if (isQuickLedger && QuickKhata.isUsableQuickName(customerName))
+        'quick_name': customerName,
+    };
     // Retry guard: an entry with this key already exists when the
     // first attempt landed but never confirmed. The guard read alone
     // is NEVER proof: it can return the locally-queued copy of an
@@ -4493,39 +5247,51 @@ class FirebaseService {
         case AlreadyWrittenAction.rewriteAndVerify:
           needsWrite = true;
         case AlreadyWrittenAction.unconfirmed:
-          throw KhataWriteUnconfirmedException(
-            'retry guard read for $key could not confirm the entry on the server',
+          // Offline/stalled guard read: queue durably instead of
+          // failing. The entry may or may not be on the server; the
+          // flush's server check decides (landed -> skip the write,
+          // missing -> re-issue with the SAME key), so this can never
+          // double-add.
+          final pending = await _enqueueKhataMoneyPending(
+            customerId: customerId,
+            customerName: customerName,
+            currentBalance: currentBalance,
+            amount: amount,
+            type: type,
+            paymentMethod: paymentMethod,
+            notes: notes,
+            entryDate: entryDate,
+            wasoolFor: wasoolFor,
+            entryKey: key,
+            entryJson: entryJson,
           );
+          throw KhataWritePendingException(pending);
       }
     }
     if (needsWrite) {
-      await entryRef.set({
-      'id': key,
-      'sync_id': key,
-      'customer_id': int.tryParse(customerId) ?? customerId,
-      'type': type,
-      'amount': amount,
-      'payment_method': paymentMethod,
-      'notes': notes ?? (type == 'LOAN' ? 'Mobile App Udhaar Entry' : 'Mobile App Loan Repayment'),
-      'timestamp': entryStampIso,
-      // Which credit this Wasool repays (v2.7.97): 'today' counts
-      // in today's sale, 'older' is old-debt recovery. Written on
-      // PAYMENT entries only; LOAN entries carry none.
-      if (type == 'PAYMENT' && wasoolFor != null) 'wasool_for': wasoolFor,
-      // Recording moment for the 30-minute edit lock: see
-      // khataEntryRecordedAt. Always written, backdated or not.
-      'created_at': DateTime.now().toIso8601String(),
-      // Quick ledgers carry their typed name on every entry so the
-      // ledger list and Daily Cash can label them with no customer
-      // record. Manual cash Udhaar/Wasool entries move drawer cash
-      // exactly like normal khata (khataEntryMovesCash).
-      if (isQuickLedger) 'quick': true,
-      // Same guard as khataSaleEntryJson: never stamp the 'Customer'
-      // fallback — an entry with no usable name inherits its display
-      // from older entries instead of poisoning the derivation.
-      if (isQuickLedger && QuickKhata.isUsableQuickName(customerName))
-        'quick_name': customerName,
-      }).timeout(const Duration(seconds: 15));
+      try {
+        await entryRef.set(entryJson).timeout(const Duration(seconds: 15));
+      } catch (e) {
+        // A write the server itself refused (e.g. rules) fails
+        // plainly and is never queued; anything else (stall,
+        // timeout, dropped connection) is a connection failure —
+        // queue it and let the flush re-issue with the same key.
+        if (isServerRefusedWrite(e)) rethrow;
+        final pending = await _enqueueKhataMoneyPending(
+          customerId: customerId,
+          customerName: customerName,
+          currentBalance: currentBalance,
+          amount: amount,
+          type: type,
+          paymentMethod: paymentMethod,
+          notes: notes,
+          entryDate: entryDate,
+          wasoolFor: wasoolFor,
+          entryKey: key,
+          entryJson: entryJson,
+        );
+        throw KhataWritePendingException(pending);
+      }
 
       // Verify on the server BEFORE any optimistic write or persist,
       // and before reporting success. A set() that resolves is not
@@ -4533,15 +5299,25 @@ class FirebaseService {
       // resolved, the receipt showed, and the server never got it).
       final verified = await _verifyKhataEntryOnServer(customerId, key);
       if (verified != KhataVerifyOutcome.landed) {
-        if (verified == KhataVerifyOutcome.unknown) {
-          throw KhataWriteUnconfirmedException(
-            'server verify read failed for $key',
-          );
-        }
-        throw Exception(
-          'Khata entry did not land on the server. Please retry — the '
-          'retry cannot add it twice.',
+        // Unknown: the server could not be read (offline/stalled).
+        // Not landed: the write resolved but the server does not
+        // hold it (the 2026-12-11 vanished-write case). Both queue
+        // durably with the same key instead of failing: the flush
+        // re-issues and the server check decides.
+        final pending = await _enqueueKhataMoneyPending(
+          customerId: customerId,
+          customerName: customerName,
+          currentBalance: currentBalance,
+          amount: amount,
+          type: type,
+          paymentMethod: paymentMethod,
+          notes: notes,
+          entryDate: entryDate,
+          wasoolFor: wasoolFor,
+          entryKey: key,
+          entryJson: entryJson,
         );
+        throw KhataWritePendingException(pending);
       }
     }
 
@@ -4609,6 +5385,11 @@ class FirebaseService {
         }
       } catch (_) {}
     }
+    // Landed through this call — including a manual retry of a
+    // pending entry, or the outbox flush: the pending item for this
+    // key is done. (The flush calls this same function, so this one
+    // line clears the item whichever path landed it.)
+    _removePendingByKey(key);
     // The verified post-save balance (ledger recompute, or the
     // optimistic figure when the ledger could not be re-read): the
     // receipt dialog shows this, never a stale stream `.first`.
