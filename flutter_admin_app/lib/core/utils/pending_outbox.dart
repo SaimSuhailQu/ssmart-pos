@@ -183,6 +183,16 @@ class PendingWrite {
           .where((k) => k.name == kindName)
           .firstOrNull;
       if (key.isEmpty || kind == null) return null;
+      // A present-but-unparseable amount is corrupt data, not a
+      // zero: drop the row. A missing amount defaults to 0.0 (the
+      // 'missing optional fields' case below).
+      final amountRaw = value['amount'];
+      final double? amount = amountRaw == null
+          ? 0.0
+          : amountRaw is num
+              ? amountRaw.toDouble()
+              : double.tryParse(amountRaw.toString());
+      if (amount == null) return null;
       final payloadRaw = value['payload'];
       final payload = payloadRaw is Map
           ? Map<String, dynamic>.from(payloadRaw)
@@ -192,9 +202,7 @@ class PendingWrite {
         kind: kind,
         customerId: value['customerId']?.toString() ?? '',
         customerName: value['customerName']?.toString() ?? '',
-        amount: (value['amount'] is num)
-            ? (value['amount'] as num).toDouble()
-            : (double.tryParse(value['amount']?.toString() ?? '') ?? 0.0),
+        amount: amount,
         type: value['type']?.toString() ?? 'LOAN',
         timestampIso: value['timestampIso']?.toString() ?? '',
         createdAtMs: (value['createdAtMs'] is num)
