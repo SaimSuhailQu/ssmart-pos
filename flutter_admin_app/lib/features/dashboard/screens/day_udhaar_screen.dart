@@ -50,11 +50,6 @@ class _DayUdhaarScreenState extends State<DayUdhaarScreen> {
   /// customer list — on every rebuild.
   late final Stream<List<CustomerModel>> _customersStream;
 
-  /// Quick ledgers ride a second stream (the Khata page's pattern),
-  /// so the link picker shows merged rows: full customers plus
-  /// name-only quick ledgers under their real typed names.
-  late final Stream<List<QuickKhataLedger>> _quickLedgersStream;
-
   /// Sale ids linked to a customer in this session (sale id -> picked
   /// name). The breakdown prop is fixed when the screen is pushed,
   /// so a link done here is reflected locally until the screen is
@@ -67,7 +62,6 @@ class _DayUdhaarScreenState extends State<DayUdhaarScreen> {
     super.initState();
     final service = context.read<FirebaseService>();
     _customersStream = service.getCustomersStream();
-    _quickLedgersStream = service.getQuickKhataLedgersStream();
   }
 
   /// Link one "Bill, no khata entry" row to its customer: pick the
@@ -85,6 +79,10 @@ class _DayUdhaarScreenState extends State<DayUdhaarScreen> {
       aliases = await BrainCorrections().aliases();
     } catch (_) {}
     if (!mounted) return;
+    // Fresh streams for the picker (the checkout picker's pattern):
+    // the screen's own streams are already listened to by its
+    // StreamBuilder, and a single-subscription stream cannot be
+    // listened to twice — the picker must subscribe to its own.
     final picked = await showModalBottomSheet<CustomerModel>(
       context: context,
       isScrollControlled: true,
@@ -94,8 +92,8 @@ class _DayUdhaarScreenState extends State<DayUdhaarScreen> {
       ),
       builder: (ctx) => _LinkCustomerSheet(
         amount: entry.amount,
-        customersStream: _customersStream,
-        quickLedgersStream: _quickLedgersStream,
+        customersStream: service.getCustomersStream(),
+        quickLedgersStream: service.getQuickKhataLedgersStream(),
         aliases: aliases,
       ),
     );

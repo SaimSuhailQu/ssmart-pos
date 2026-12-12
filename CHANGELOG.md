@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.193] - 2026-12-12
+
+### Fixed
+
+- **Fix-forward of v2.7.192 (tag Android failed, 1,619 passed / 3 failed, tag not moved): the same three link-flow tests, now fixed at the root, plus the app bug they exposed.** (1) The picker reused the screen's already-listened customer/quick-ledger streams — a single-subscription stream cannot be listened to twice, so the picker's list could never populate. The picker now subscribes to fresh streams from the service when it opens (the checkout picker's pattern); the screen keeps its own streams for its list. (2) The tests also waited wrong: the handler loads alias memory through a platform-channel read that completes without scheduling a frame, so `pumpAndSettle` alone returns before the picker opens — the tests now poll until the customer is on screen. No behaviour change from .192 otherwise: the link-a-khata-bill repair and the cleanup hardening are exactly as built in .189. Tests: 1,622 (15 new in `test/link_sale_to_customer_test.dart`). Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.192] - 2026-12-12
 
 ### Fixed
