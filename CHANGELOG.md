@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.190] - 2026-12-12
+
+### Fixed
+
+- **Fix-forward of v2.7.189 (tag Android failed, 1,416 passed / 24 failed, tag not moved): two of my own compile errors, not app behaviour.** (1) I defined `saleIdFromKhataSaleKey` in `lib/models/daily_cash.dart`, but the helper already existed in `lib/core/utils/khata_utils.dart` — same key parsing, plus a 'Khata Bill #<saleId>' method-marker fallback — so `firebase_service.dart`, which imports both files, failed with an ambiguous import and 23 test files would not load. The duplicate is deleted; `dayUdhaarBreakdown` now reuses the shared helper (key + method), which also claims method-marked entries. (2) The new test file built `DayUdhaarBreakdown` with `const`, which does not compile there — now plain constructions, like the existing Day Udhaar tests. No behaviour change from .189 otherwise: the link-a-khata-bill repair and the cleanup hardening are exactly as built there. The .189 changelog's stated 1,621 tests was never achieved (the tag build failed at compile); .190 carries 15 new tests in `test/link_sale_to_customer_test.dart` (one more than .189's 14: the method-marker fallback case), 1,622 total. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.189] - 2026-12-12
 
 ### Added

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/day_udhaar_screen.dart';
@@ -63,7 +64,7 @@ KhataCashEntry _entry({
 }
 
 DayUdhaarBreakdown _unmatchedBreakdown() {
-  return const DayUdhaarBreakdown(
+  return DayUdhaarBreakdown(
     day: DateTime(2026, 12, 12),
     entries: [
       UdhaarBreakdownEntry(
@@ -146,15 +147,31 @@ void main() {
   group('saleIdFromKhataSaleKey', () {
     test('parses the sale id from a khata_sale_ key', () {
       expect(
-        saleIdFromKhataSaleKey('khata_sale_1797090829616_1797090830275'),
+        saleIdFromKhataSaleKey(
+          'khata_sale_1797090829616_1797090830275',
+          null,
+        ),
+        '1797090829616',
+      );
+    });
+
+    test('falls back to the Khata Bill method marker', () {
+      expect(
+        saleIdFromKhataSaleKey(
+          'khata_1797090829616_1',
+          'Khata Bill #1797090829616',
+        ),
         '1797090829616',
       );
     });
 
     test('returns null for non-sale keys', () {
-      expect(saleIdFromKhataSaleKey('khata_1797090829616_1'), isNull);
-      expect(saleIdFromKhataSaleKey('khata_sale_1797090829616'), isNull);
-      expect(saleIdFromKhataSaleKey(''), isNull);
+      expect(saleIdFromKhataSaleKey('khata_1797090829616_1', 'Cash'), isNull);
+      expect(
+        saleIdFromKhataSaleKey('khata_sale_1797090829616', null),
+        isNull,
+      );
+      expect(saleIdFromKhataSaleKey('', null), isNull);
     });
   });
 
@@ -373,7 +390,7 @@ void main() {
     });
 
     testWidgets('a sale-linked entry row offers no link', (tester) async {
-      const breakdown = DayUdhaarBreakdown(
+      final breakdown = DayUdhaarBreakdown(
         day: DateTime(2026, 12, 12),
         entries: [
           UdhaarBreakdownEntry(
