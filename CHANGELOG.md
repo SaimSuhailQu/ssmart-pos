@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.198] - 2026-12-12
+
+### Fixed
+
+- **Fix-forward of v2.7.197 (tag iOS run failed, tag not moved): the release commit bumped pubspec.yaml and package.json but not `livecontainer_source.json`, so the iOS version guard refused the tag ("feed version is 2.7.196 but the tag is 2.7.197"). My release-process miss, not app code — no app change in this version beyond the feed bump.** The .197 fixes ship here: the stale-read hole that could double a debt is closed (already-linked checks in the link, the move-to-khata and the khata save guard now read server truth first via REST, SDK fallback, never skipping the check; the leg matcher lives in one shared place in `khata_utils`); an empty sale re-read (zero total, no items, no payments) is treated as "not found", so the checkout retry can no longer cache it and skip the khata leg and the move can no longer write a Rs. 0 leg; khata saves run their two reads (tombstones + ledger) and the launch repair its three reads in parallel instead of one after another, with server verification unchanged. 10 new tests in `test/link_sale_to_customer_test.dart` (1,648 total, all passing on the .197 tag Android run — the only .197 failure was the iOS guard above). The review also checked the daily-cash money math (no figure or rule error found) and the auth/allowed-admins paths (no secret or access-control issue). Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.197] - 2026-12-12
 
 ### Fixed
