@@ -114,6 +114,9 @@ DayUdhaarBreakdown _unmatchedBreakdown() {
         timestamp: '2026-12-12T20:53:50',
         source: 'Bill, no khata entry',
         entryKey: '1797090829616',
+        // The sale as the stream holds it (v2.7.196): the screen
+        // passes this to the link call, never a re-read.
+        sale: _babloBill(staleTotal: 2310),
       ),
     ],
   );
@@ -137,12 +140,17 @@ class _FakeLinkService implements FirebaseService {
   final List<({String saleId, String customerId, double amount})> links =
       [];
 
+  /// The Sale the last link call carried (v2.7.196): the screen must
+  /// pass the already-loaded sale, never leave it to a re-read.
+  Sale? lastLinkedSale;
+
   /// When set, the link call runs this instead of recording success.
   Future<({String? error, bool unconfirmed, PendingWrite? pending, String? entryKey})> Function({
     required String saleId,
     required String customerId,
     String? customerName,
     required double amount,
+    Sale? sale,
   })? linkBehavior;
 
   @override
@@ -164,6 +172,7 @@ class _FakeLinkService implements FirebaseService {
     required String customerId,
     String? customerName,
     required double amount,
+    Sale? sale,
   }) async {
     if (linkBehavior != null) {
       return linkBehavior!(
@@ -171,8 +180,10 @@ class _FakeLinkService implements FirebaseService {
         customerId: customerId,
         customerName: customerName,
         amount: amount,
+        sale: sale,
       );
     }
+    lastLinkedSale = sale;
     links.add((saleId: saleId, customerId: customerId, amount: amount));
     return (
       error: null,
@@ -320,6 +331,51 @@ void main() {
       );
       expect(dec12.total, 0);
       expect(dec12.entries, isEmpty);
+    });
+  });
+
+  group('dayUdhaarBreakdown carries the sale (v2.7.196)', () {
+    test('an unmatched row carries the stream-parsed sale', () {
+      // The .194/.195 refusal: the one-shot re-read returned an
+      // all-zero sale for 1797090829616 while the stream holds it in
+      // full. The breakdown must hand the screen the stream sale, so
+      // the link never depends on the re-read.
+      final breakdown = dayUdhaarBreakdown(
+        day: DateTime(2026, 12, 12),
+        sales: [_babloBill(staleTotal: 2310)],
+        khata: const [],
+      );
+      expect(breakdown.entries.length, 1);
+      final entry = breakdown.entries.first;
+      expect(entry.kind, UdhaarBreakdownKind.unmatchedSaleLeg);
+      expect(entry.entryKey, '1797090829616');
+      expect(entry.sale?.id, '1797090829616');
+      expect(entry.sale?.corroboratedTotal, 2310);
+      expect(entry.sale?.items?.length, 11);
+      expect(entry.sale?.payments?.length, 1);
+    });
+
+    test('linked rows carry no sale: only unmatched rows link', () {
+      // A sale-linked entry row never offers a link, so it must not
+      // carry a sale into the link call.
+      final breakdown = dayUdhaarBreakdown(
+        day: DateTime(2026, 12, 12),
+        sales: [_babloBill(staleTotal: 2310)],
+        khata: [
+          _entry(
+            key: 'khata_sale_1797090829616_1797090830275',
+            amount: 2310,
+            timestamp: '2026-12-12T20:53:50',
+            paymentMethod: 'Khata Bill #1797090829616',
+          ),
+        ],
+      );
+      expect(breakdown.entries.length, 1);
+      expect(
+        breakdown.entries.first.kind,
+        UdhaarBreakdownKind.saleLinkedEntry,
+      );
+      expect(breakdown.entries.first.sale, isNull);
     });
   });
 
@@ -512,6 +568,23 @@ void main() {
       expect(find.text('Link to customer'), findsNothing);
     });
 
+    testWidgets('the link call carries the screen sale, not a re-read',
+        (tester) async {
+      // v2.7.196: the one-shot re-read returned an all-zero sale
+      // for this bill on .194 and .195, so the screen must hand the
+      // link the sale it already holds from the stream.
+      final fake = _FakeLinkService(
+        customers: [_bablo()],
+        quickLedgers: const [],
+      );
+      await pumpScreen(tester, fake);
+      await openPickerAndPickBablo(tester);
+      expect(fake.links, hasLength(1));
+      expect(fake.lastLinkedSale?.id, '1797090829616');
+      expect(fake.lastLinkedSale?.corroboratedTotal, 2310);
+      expect(fake.lastLinkedSale?.items?.length, 11);
+    });
+
     testWidgets('a refused link is reported plainly and stays linkable',
         (tester) async {
       final fake = _FakeLinkService(
@@ -523,6 +596,7 @@ void main() {
         required String customerId,
         String? customerName,
         required double amount,
+        Sale? sale,
       }) async {
         throw StateError(
           'Sale $saleId already has a khata ledger entry for this customer.',
@@ -549,6 +623,7 @@ void main() {
         required String customerId,
         String? customerName,
         required double amount,
+        Sale? sale,
       }) async {
         return (
           error: null,

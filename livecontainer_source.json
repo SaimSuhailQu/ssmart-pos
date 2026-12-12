@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.195",
+      "version": "2.7.196",
       "versionDate": "2026-12-12",
-      "versionDescription": "SSmart POS v2.7.195 — Link to customer no longer refuses a bill whose re-read total comes back 0: the link amount is validated against the sale's items and payments sums too, so Bablo's Rs. 2,310 bill links. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.195/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.196 — Link to customer no longer depends on the sale re-read: the Day Udhaar row now carries the sale as the stream parsed it, so Bablo's Rs. 2,310 bill links instead of refusing as a bill of Rs. 0. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.196/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.196 Released!",
+      "identifier": "release-v2.7.196",
+      "caption": "SSmart POS v2.7.196 Update — Link to customer no longer depends on the sale re-read: the Day Udhaar row now carries the sale as the stream parsed it, so Bablo's Rs. 2,310 bill links instead of refusing as a bill of Rs. 0. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-12",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.195 Released!",
       "identifier": "release-v2.7.195",

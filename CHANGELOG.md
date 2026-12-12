@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.196] - 2026-12-12
+
+### Fixed
+
+- **"Link to customer" still refused Bablo's Rs. 2,310 bill on .195, installed and confirmed: "Could not link: Bad state: Cannot link Rs. 2310 to a bill of Rs. 0."** The .195 guard corroborated the bill from items and payments, but it still trusted the one-shot SDK re-read in `getSaleById` — and that re-read returns an all-zero sale (total 0, no items, no payments) for 1797090829616, while the server holds the sale in full and the app's own sales stream parses it correctly (the Day Udhaar row itself shows Rs. 2,310). The link no longer depends on the re-read at all: the Day Udhaar row now carries the Sale as the stream parsed it (`UdhaarBreakdownEntry.sale`, set for unmatched-sale legs only), the screen passes it into `linkSaleToCustomer`, and the guard and the leg write use that sale. The re-read survives only as a fallback when no Sale is supplied. Guard logic unchanged (`linkAmountRefusal` + `Sale.corroboratedTotal`): still refuses a non-positive amount, an amount above the bill, a missing sale ("not found") and a second link for the same sale. The leg itself is unchanged (key `khata_sale_<saleId>_<ms>`, LOAN, the sale's date, no cash moves, the sale never rewritten). New tests: the breakdown carries the stream-parsed sale on unmatched rows (id, corroborated total 2,310, 11 items, 1 payment) and none on linked rows; the screen's link call carries the sale. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.195] - 2026-12-12
 
 ### Fixed

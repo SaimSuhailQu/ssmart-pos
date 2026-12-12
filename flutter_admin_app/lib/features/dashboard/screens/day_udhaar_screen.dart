@@ -131,6 +131,10 @@ class _DayUdhaarScreenState extends State<DayUdhaarScreen> {
         customerId: picked.dbKey,
         customerName: picked.name,
         amount: entry.amount,
+        // The sale as the stream parsed it (v2.7.196): the link
+        // never depends on a one-shot re-read, which returned an
+        // all-zero sale for this bill on .194 and .195 alike.
+        sale: entry.sale,
       );
       if (!mounted) return;
       if (result.error != null) {

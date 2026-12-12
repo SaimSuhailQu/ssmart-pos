@@ -2458,6 +2458,15 @@ class UdhaarBreakdownEntry {
   /// Khata entry key (entries) or sale id (legs), for widget keys.
   final String entryKey;
 
+  /// The Sale this row is built from, for unmatched-sale legs only
+  /// (v2.7.196): the sale as the sales stream parsed it. The Day
+  /// Udhaar screen passes it to the link call, so the link never
+  /// depends on a one-shot SDK re-read of the sale — that re-read
+  /// returned an all-zero sale (total 0, no items, no payments) for
+  /// 1797090829616 on .194 and .195 alike, while the stream holds
+  /// the same sale in full. Null for every other row kind.
+  final Sale? sale;
+
   const UdhaarBreakdownEntry({
     required this.kind,
     required this.amount,
@@ -2467,6 +2476,7 @@ class UdhaarBreakdownEntry {
     required this.entryKey,
     this.quickName = '',
     this.fallbackName = '',
+    this.sale,
   });
 }
 
@@ -2662,6 +2672,7 @@ DayUdhaarBreakdown dayUdhaarBreakdown({
           timestamp: s.timestamp,
           source: 'Bill, no khata entry',
           entryKey: s.id,
+          sale: s,
         ),
       );
     }

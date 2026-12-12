@@ -4110,10 +4110,18 @@ class FirebaseService {
   /// amount (the sale total minus its cash/online legs); for a
   /// full-khata bill that is the sale total. Refused when the amount
   /// is not positive or exceeds the bill as corroborated by the
-  /// sale's own data ([linkAmountRefusal]): the stored total alone
-  /// never refuses a link, because an SDK re-read can return a
-  /// zero/stale total for a sale the server holds in full — the
-  /// items and payments sums corroborate it instead.
+  /// sale's own data ([linkAmountRefusal]).
+  ///
+  /// [sale] is the already-loaded Sale the Day Udhaar screen holds
+  /// (v2.7.196): the screen's sales list comes from the stream,
+  /// which parses the sale correctly, so the supplied sale is the
+  /// trustworthy source for the guard and the leg. The one-shot SDK
+  /// re-read in [getSaleById] returned an all-zero sale (total 0, no
+  /// items, no payments) for 1797090829616 on .194 AND .195 while the
+  /// server holds the sale in full and the stream parses it — both
+  /// releases trusted that re-read, so both refused the link. The
+  /// re-read is now only a fallback when no Sale is supplied; the
+  /// link never depends on it.
   ///
   /// Fail-closed idempotency: a sale that already has a linked khata
   /// entry for the customer is refused (a second entry would double
@@ -4134,16 +4142,21 @@ class FirebaseService {
     required String customerId,
     String? customerName,
     required double amount,
+    Sale? sale,
   }) async {
-    final sale = await getSaleById(saleId);
-    if (sale == null) {
+    // Prefer the already-loaded Sale: it comes from the sales stream,
+    // which parses the bill correctly. The one-shot re-read is only
+    // a fallback, and a fallback that returns an all-zero sale is
+    // still refused by the guard below — never silently linked.
+    final loadedSale = sale ?? await getSaleById(saleId);
+    if (loadedSale == null) {
       throw StateError('Sale $saleId was not found.');
     }
     // The Day Udhaar row amount is computed from this same sale and
     // is trustworthy input — it is the amount to link, not a reason
     // to re-read and refuse. The guard only ever refuses an amount
-    // no figure in the fetched sale corroborates.
-    final refusal = linkAmountRefusal(sale, amount);
+    // no figure in the sale corroborates.
+    final refusal = linkAmountRefusal(loadedSale, amount);
     if (refusal != null) {
       throw StateError(refusal);
     }
@@ -4165,7 +4178,7 @@ class FirebaseService {
       // total, a split bill's khata share. The copied sale keeps the
       // sale's id, timestamp and items, so the entry, the balance
       // math and a later outbox replay all see the same amount.
-      sale: sale.copyWith(total: amount),
+      sale: loadedSale.copyWith(total: amount),
       customerId: customerId,
       customerName: customerName,
       khataNotes: 'Linked from Day Udhaar',
