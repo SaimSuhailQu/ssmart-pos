@@ -73,11 +73,14 @@ class _DayUdhaarScreenState extends State<DayUdhaarScreen> {
   Future<void> _onLinkPressed(UdhaarBreakdownEntry entry) async {
     final service = context.read<FirebaseService>();
     // Alias memory for the picker's name matching (the photo flow's
-    // resolver): a failed load never blocks the picker.
-    Map<String, String> aliases = {};
-    try {
-      aliases = await BrainCorrections().aliases();
-    } catch (_) {}
+    // resolver). It loads in the background and the picker opens at
+    // once — the read is a secure-storage platform call, and waiting
+    // for it before opening the sheet can hold the sheet closed
+    // indefinitely when the read never lands. A failed or slow read
+    // just means no alias suggestions; fuzzy matching still works.
+    final aliasesFuture = BrainCorrections()
+        .aliases()
+        .catchError((_) => <String, String>{});
     if (!mounted) return;
     // Fresh streams for the picker (the checkout picker's pattern):
     // the screen's own streams are already listened to by its
@@ -94,7 +97,7 @@ class _DayUdhaarScreenState extends State<DayUdhaarScreen> {
         amount: entry.amount,
         customersStream: service.getCustomersStream(),
         quickLedgersStream: service.getQuickKhataLedgersStream(),
-        aliases: aliases,
+        aliasesFuture: aliasesFuture,
       ),
     );
     if (picked == null || !mounted) return;
@@ -489,13 +492,17 @@ class _LinkCustomerSheet extends StatefulWidget {
   final double amount;
   final Stream<List<CustomerModel>> customersStream;
   final Stream<List<QuickKhataLedger>> quickLedgersStream;
-  final Map<String, String> aliases;
+
+  /// Alias memory for name matching, loaded in the background: the
+  /// sheet opens at once and the suggestions appear when the read
+  /// lands. A read that never lands just means no alias suggestions.
+  final Future<Map<String, String>> aliasesFuture;
 
   const _LinkCustomerSheet({
     required this.amount,
     required this.customersStream,
     required this.quickLedgersStream,
-    required this.aliases,
+    required this.aliasesFuture,
   });
 
   @override
@@ -505,6 +512,18 @@ class _LinkCustomerSheet extends StatefulWidget {
 class _LinkCustomerSheetState extends State<_LinkCustomerSheet> {
   String _query = '';
   String _quickName = '';
+
+  /// Alias memory once loaded (empty until then — matching still
+  /// works, via the fuzzy scorer, without it).
+  Map<String, String> _aliases = {};
+
+  @override
+  void initState() {
+    super.initState();
+    widget.aliasesFuture.then((loaded) {
+      if (mounted) setState(() => _aliases = loaded);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -618,7 +637,7 @@ class _LinkCustomerSheetState extends State<_LinkCustomerSheet> {
                         ? const KhataPhotoPersonMatch()
                         : resolveKhataPhotoPerson(
                             writtenName: _query.trim(),
-                            aliases: widget.aliases,
+                            aliases: _aliases,
                             customers: allCustomers,
                           );
                     final q = _query.trim().toLowerCase();

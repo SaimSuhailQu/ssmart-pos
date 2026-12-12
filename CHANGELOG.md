@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.194] - 2026-12-12
+
+### Fixed
+
+- **Fix-forward of v2.7.193 (tag Android failed, 1,619 passed / 3 failed, tag not moved): the same three link-flow tests — and the app bug they exposed is real this time.** The handler awaited the alias-memory read (secure storage, a platform-channel call) BEFORE opening the picker; in the test environment that read never completes, so the picker never opened even after thirty poll pumps — the sheet was never the problem, the wait before it was. The picker now opens at once and the alias suggestions load into it when the read lands (a failed or slow read just means no alias suggestions; fuzzy matching still works). On the phone the read lands in milliseconds, so the picker behaves exactly as before, only it can no longer be held closed by a slow read. No behaviour change from .193 otherwise: the link-a-khata-bill repair and the cleanup hardening are exactly as built in .189. Tests: 1,622 (15 new in `test/link_sale_to_customer_test.dart`). Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.193] - 2026-12-12
 
 ### Fixed
