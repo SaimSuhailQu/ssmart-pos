@@ -1530,6 +1530,37 @@ class FirebaseService {
   static double _toDouble(dynamic value) =>
       value is num ? value.toDouble() : 0.0;
 
+  /// Enqueue a Money-mode pending item and return it (the queued
+  /// item — the existing one on a duplicate key). Thin wrapper over
+  /// [enqueuePendingWrite] so the three pending paths in
+  /// [recordKhataTransaction] share one call shape.
+  Future<PendingWrite> _enqueueKhataMoneyPending({
+    required String customerId,
+    required String customerName,
+    required double currentBalance,
+    required double amount,
+    required String type,
+    required String paymentMethod,
+    String? notes,
+    DateTime? entryDate,
+    String? wasoolFor,
+    required String entryKey,
+    required Map<String, dynamic> entryJson,
+  }) =>
+      enqueuePendingWrite(_khataMoneyPending(
+        customerId: customerId,
+        customerName: customerName,
+        currentBalance: currentBalance,
+        amount: amount,
+        type: type,
+        paymentMethod: paymentMethod,
+        notes: notes,
+        entryDate: entryDate,
+        wasoolFor: wasoolFor,
+        entryKey: entryKey,
+        entryJson: entryJson,
+      ));
+
   /// Build the pending item for a Money-mode khata entry that could
   /// not be server-verified. The entry JSON rides in the payload so
   /// the detail sheet can show the pending row exactly as it will

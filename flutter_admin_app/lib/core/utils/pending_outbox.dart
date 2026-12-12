@@ -376,10 +376,10 @@ bool isServerRefusedWrite(Object error) {
 /// itself when the connection is back, with the same key. Callers
 /// show this as "Pending", never as a red failure.
 class KhataWritePendingException implements Exception {
-  KhataWritePendingException(this.pending, {this.note});
+  KhataWritePendingException(this.item, {this.note});
 
   /// The queued write (its key is the idempotency key for retries).
-  final PendingWrite pending;
+  final PendingWrite item;
 
   /// Optional caller message (e.g. the photo sheet's "N of M
   /// pending"); defaults to the single-entry wording below.
@@ -399,9 +399,9 @@ class KhataWritePendingException implements Exception {
 /// no usable connection — but it is now durably queued in the outbox
 /// instead of lost. Same contract as [KhataWritePendingException].
 class SaleWritePendingException implements Exception {
-  SaleWritePendingException(this.pending, {this.note});
+  SaleWritePendingException(this.item, {this.note});
 
-  final PendingWrite pending;
+  final PendingWrite item;
   final String? note;
 
   /// Plain-words message for snackbars: pending, never saved.
