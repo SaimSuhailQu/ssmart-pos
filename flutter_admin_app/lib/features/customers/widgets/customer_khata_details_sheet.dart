@@ -983,7 +983,7 @@ class _CustomerKhataDetailsSheetState
   Future<void> _retryPendingNow(
       BuildContext context, List<PendingWrite> pending) async {
     final svc = context.read<FirebaseService>();
-    final (sent, stillPending) = await svc.flushOutbox();
+    final (:sent, :stillPending) = await svc.flushOutbox();
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -1079,7 +1079,7 @@ class _CustomerKhataDetailsSheetState
     );
     if (action == null || action == 'close' || !context.mounted) return;
     if (action == 'discard') {
-      await svc.discardPending(key);
+      svc.discardPending(key);
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(

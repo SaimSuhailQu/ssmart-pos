@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.180] - 2026-12-12
+
+### Fixed
+
+- **Fix-forward of v2.7.179 (tag Android failed, tag not moved): four more of my own compile errors in the .178 code, not app behaviour.** (1) The detail sheet destructured the named flush record positionally — `final (sent, stillPending)` — which Dart rejects for named records; now `final (:sent, :stillPending)`. (2) `await` on the synchronous `discardPending` (returns void) — the await is dropped. (3) One test `PendingWrite` was missing the required `createdAtMs`. (4) `const FirebaseException(...)` in three tests — that constructor is not const. No behaviour change from .178: the offline outbox, the flush-time duplicate check and the pending UI are exactly as built there. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online. Tests: 1,541 passed (38 new in .178).
+
 ## [2.7.179] - 2026-12-12
 
 ### Fixed

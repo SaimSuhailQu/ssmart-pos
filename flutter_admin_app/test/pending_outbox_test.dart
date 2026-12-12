@@ -242,6 +242,7 @@ void main() {
         amount: 100,
         type: 'LOAN',
         timestampIso: '2026-12-12T11:05:00.000',
+        createdAtMs: 4000,
         payload: {'saleId': 's2'},
       );
       expect(cashSale.toLedgerRow(), isNull);
@@ -439,7 +440,7 @@ void main() {
   group('isServerRefusedWrite', () {
     test('permission-denied is a refusal — never queued', () {
       expect(
-          isServerRefusedWrite(const FirebaseException(
+          isServerRefusedWrite(FirebaseException(
               plugin: 'firebase_database', code: 'permission-denied')),
           true);
     });
@@ -447,13 +448,13 @@ void main() {
     test('timeouts, sockets and other failures may queue', () {
       expect(
           isServerRefusedWrite(
-              const FirebaseException(plugin: 'x', code: 'timeout')),
+              FirebaseException(plugin: 'x', code: 'timeout')),
           false);
       expect(isServerRefusedWrite(Exception('socket closed')), false);
       expect(isServerRefusedWrite(StateError('did not land')), false);
       expect(
           isServerRefusedWrite(
-              const FirebaseException(plugin: 'x', code: 'unavailable')),
+              FirebaseException(plugin: 'x', code: 'unavailable')),
           false);
     });
   });
