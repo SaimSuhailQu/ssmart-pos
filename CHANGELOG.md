@@ -4,6 +4,14 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.200] - 2026-12-13
+
+### Fixed
+
+- **A correction can now target yesterday's saved cash (the pile), not only the drawer (your message: "Implement the feature for yesterday saved cash as well", after picking option A).** The correction dialog has a target picker — Drawer (the old behaviour, still the default) or Yesterday's saved cash. The confirm screen names the target ("Add Rs. 1,200 to yesterday's saved cash on Sunday, 13 Dec 2026"), the corrections list shows the bucket on every row, and the undo posts the opposite correction to the same bucket. A saved correction moves the pile by the same amount a drawer correction moves the drawer — the closing moves by the same amount either way, it carries forward into every later day, and the drawer and the sale never move: pile money is never in the counted drawer take, so it cannot enter the unbilled-sale inference, and it never pairs with a drawer deposit. The roll-forward on the closing section and the pile-availability guard both count the saved half, so they still reconcile exactly. Old corrections without a bucket still read as drawer corrections — no figure changes. Desktop parity is a follow-up: the desktop still folds every correction into the drawer (totals agree; the deposit cap and the label there will follow).
+- **A correction save is now proven on the server before it reports saved.** The correction write used a bare save that could resolve from the phone's local copy while the server never got it — the same hole the khata and cash-movement writes had. It now uses the same server-verified guard (fresh server read proves the correction landed), and a retry after a stalled save reuses the same record so it can never add the correction twice; the undo does the same. No new Firebase rules were needed (the corrections node has no field whitelist — one new `bucket` field on the same node, nothing deployed).
+- 10 new tests: saved correction moves pile not drawer, closing identical either way, carry-forward to the next day on open and closed days, saved correction never pairs with a drawer deposit, undo keeps the bucket, legacy no-bucket records read as drawer, the bucket rides into the list, confirm copy per target, and the undo dialog naming the pile. The adversarial review verdict is CONCERNS (no BLOCK): no on-device proof yet — the Rs. 1,200 Dec 13 correction still needs saving on the phone with "Yesterday's saved cash" picked; desktop parity is queued as a follow-up. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.199] - 2026-12-13
 
 ### Fixed

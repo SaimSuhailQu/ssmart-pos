@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.199",
+      "version": "2.7.200",
       "versionDate": "2026-12-13",
-      "versionDescription": "SSmart POS v2.7.199 — Full complete sweep: checkout stock updates run in parallel (big bills cost ~one round trip, not one per line); Drive calls time out instead of hanging; the server-truth verify retries once on 429/5xx; sign-in errors no longer reveal whether an email has an account; the Gemini key travels in a header, not the URL; the dashboard records its own slowest steps; the release process cannot repeat the .197 feed miss (version-check script + Android guard) and Electron releases are tag-only (the floating latest-build release hit GitHub's 1000-asset cap). Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.199/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.200 — The correction dialog can now target yesterday's saved cash (the pile) as well as the drawer: pick the bucket, the confirm names it, the pile moves and the drawer and the sale stay untouched, and the undo keeps the same bucket. A correction save is now server-verified before it reports saved. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.200/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.200 Released!",
+      "identifier": "release-v2.7.200",
+      "caption": "SSmart POS v2.7.200 Update — The correction dialog can now target yesterday's saved cash (the pile) as well as the drawer: pick the bucket, the confirm names it, the pile moves and the drawer and the sale stay untouched, and the undo keeps the same bucket. A correction save is now server-verified before it reports saved. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-13",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.199 Released!",
       "identifier": "release-v2.7.199",

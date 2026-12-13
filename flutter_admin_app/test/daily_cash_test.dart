@@ -1902,6 +1902,265 @@ void main() {
     });
   });
 
+  group('saved-cash correction target (v2.7.200)', () {
+    final day1 = DateTime(2026, 12, 13);
+    final day2 = DateTime(2026, 12, 14);
+
+    CashFlowEvent savedCorrection(double amount, {DateTime? day}) =>
+        CashFlowEvent(
+          kind: CashFlowKind.adjustment,
+          day: day ?? day1,
+          amount: amount,
+          label: 'Correction using previous money',
+          timestamp: DateTime(2026, 12, 13, 12),
+          adjustmentBucket: CorrectionBucket.saved,
+        );
+
+    CashFlowEvent drawerCorrection(double amount, {DateTime? day}) =>
+        CashFlowEvent(
+          kind: CashFlowKind.adjustment,
+          day: day ?? day1,
+          amount: amount,
+          label: 'Drawer correction',
+          timestamp: DateTime(2026, 12, 13, 12),
+        );
+
+    test('a saved correction moves the pile, never the drawer', () {
+      final base = summarizeDailyCash(day1, [
+        _event(CashFlowKind.cashSale, day1, 5000,
+            timestamp: DateTime(2026, 12, 13, 10)),
+      ]);
+      final s = summarizeDailyCash(day1, [
+        _event(CashFlowKind.cashSale, day1, 5000,
+            timestamp: DateTime(2026, 12, 13, 10)),
+        savedCorrection(1200),
+      ]);
+      expect(s.savedAdjustmentsIn, 1200);
+      expect(s.savedAdjustmentInCount, 1);
+      expect(s.adjustmentsIn, 0);
+      expect(s.adjustmentInCount, 0);
+      // The closing moves by exactly the correction…
+      expect(s.closingCash, base.closingCash + 1200);
+      // …but today's drawer take and today's cash in do not.
+      expect(s.closingCashTake, base.closingCashTake);
+      expect(s.totalIn, base.totalIn);
+      expect(s.effectiveCashIn, base.effectiveCashIn);
+    });
+
+    test('closing total is identical whichever bucket the correction picks',
+        () {
+      final drawer = summarizeDailyCash(day1, [
+        _event(CashFlowKind.cashSale, day1, 5000,
+            timestamp: DateTime(2026, 12, 13, 10)),
+        drawerCorrection(1200),
+      ]);
+      final saved = summarizeDailyCash(day1, [
+        _event(CashFlowKind.cashSale, day1, 5000,
+            timestamp: DateTime(2026, 12, 13, 10)),
+        savedCorrection(1200),
+      ]);
+      expect(saved.closingCash, drawer.closingCash);
+      expect(saved.closingCashBalance, drawer.closingCashBalance);
+      // Only the bucket split differs.
+      expect(saved.savedAdjustmentsIn, 1200);
+      expect(drawer.adjustmentsIn, 1200);
+      expect(saved.adjustmentsIn, 0);
+      expect(drawer.savedAdjustmentsIn, 0);
+    });
+
+    test('a saved correction on an earlier day carries into later openings',
+        () {
+      final s = summarizeDailyCash(day2, [savedCorrection(1200, day: day1)]);
+      expect(s.openingCash, 1200);
+      expect(s.hasHistory, isTrue);
+      expect(s.closingCash, 1200);
+    });
+
+    test('a saved correction on a closed day opens the next day whole',
+        () {
+      final closings = latestClosingsByDay([
+        DailyClosingModel(
+          id: 'c-2026-12-13',
+          date: '2026-12-13',
+          total: 5000,
+          cashAmount: 5000,
+          onlineAmount: 0,
+          timestamp: '2026-12-13T21:00:00',
+        ),
+      ]);
+      final events = [
+        _event(CashFlowKind.cashSale, day1, 5000,
+            timestamp: DateTime(2026, 12, 13, 10)),
+        savedCorrection(1200, day: day1),
+      ];
+      final s1 = summarizeDailyCash(day1, events, closingRecordsByDay: closings);
+      final s2 = summarizeDailyCash(day2, events, closingRecordsByDay: closings);
+      // Day 1: the drawer take is 5,000 — the sales. The 1,200 is
+      // pile money, never in the drawer count, so the take holds
+      // none of it and the correction adds it once: closing 6,200,
+      // pile 1,200, drawer 5,000.
+      expect(s1.closingCashTake, 5000);
+      expect(s1.closingCash, 6200);
+      expect(s1.closingCash - s1.closingCashTake, 1200);
+      // The chain must agree exactly: no 1,200 vanishes overnight.
+      expect(s2.openingCash, s1.closingCashBalance);
+      expect(s2.openingCash, s1.tomorrowOpeningCash);
+    });
+
+    test('a saved correction never pairs with a drawer deposit', () {
+      const deposit = CashMovement(
+        id: 'm1',
+        kind: CashMovementKind.deposit,
+        sourcePool: '',
+        amount: 1200,
+        note: '',
+        timestamp: '2026-12-13T16:00:00',
+      );
+      // The cap is drawer corrections only: a saved +1,200 pairs
+      // with nothing, so the whole deposit stays operating out.
+      expect(
+        operatingDepositOut(
+          [deposit],
+          positiveCorrectionsOnDay(
+            const [
+              DailyCashAdjustment(
+                id: 'a1',
+                amount: 1200,
+                reason: 'Correction using previous money',
+                timestamp: '2026-12-13T12:00:00',
+                bucket: CorrectionBucket.saved,
+              ),
+            ],
+            day1,
+          ),
+        ),
+        1200,
+      );
+      // The same amount as a drawer correction pairs fully.
+      expect(
+        operatingDepositOut(
+          [deposit],
+          positiveCorrectionsOnDay(
+            const [
+              DailyCashAdjustment(
+                id: 'a2',
+                amount: 1200,
+                reason: 'Float',
+                timestamp: '2026-12-13T12:00:00',
+              ),
+            ],
+            day1,
+          ),
+        ),
+        0,
+      );
+    });
+
+    test('undo keeps the saved bucket', () {
+      final undo = undoCorrectionFor(
+        day: day1,
+        originalAmount: 1200,
+        originalReason: 'Correction using previous money',
+        originalBucket: CorrectionBucket.saved,
+      );
+      expect(undo.bucket, CorrectionBucket.saved);
+      expect(undo.amount, -1200);
+      expect(1200 + undo.amount, 0);
+    });
+
+    test('legacy records without a bucket read as drawer', () {
+      final legacy = DailyCashAdjustment.fromMap('k1', {
+        'amount': 1200,
+        'reason': 'Float',
+        'timestamp': '2026-12-13T12:00:00',
+      });
+      expect(legacy.bucket, CorrectionBucket.drawer);
+      final unknown = DailyCashAdjustment.fromMap('k2', {
+        'amount': 1200,
+        'reason': 'Float',
+        'timestamp': '2026-12-13T12:00:00',
+        'bucket': 'pile',
+      });
+      expect(unknown.bucket, CorrectionBucket.drawer);
+      final saved = DailyCashAdjustment.fromMap('k3', {
+        'amount': 1200,
+        'reason': 'Correction using previous money',
+        'timestamp': '2026-12-13T12:00:00',
+        'bucket': 'saved',
+      });
+      expect(saved.bucket, CorrectionBucket.saved);
+    });
+
+    test('adjustment events carry the bucket into the list', () {
+      final events = buildCashFlowEvents(
+        sales: const [],
+        expenses: const [],
+        orders: const [],
+        khata: const [],
+        customerNames: const {},
+        adjustments: const [
+          DailyCashAdjustment(
+            id: 'a1',
+            amount: 1200,
+            reason: 'Correction using previous money',
+            timestamp: '2026-12-13T12:00:00',
+            bucket: CorrectionBucket.saved,
+          ),
+          DailyCashAdjustment(
+            id: 'a2',
+            amount: -500,
+            reason: 'Cash taken home',
+            timestamp: '2026-12-13T12:00:00',
+          ),
+        ],
+      );
+      final savedEvent =
+          events.singleWhere((e) => e.adjustmentId == 'a1');
+      expect(savedEvent.adjustmentBucket, CorrectionBucket.saved);
+      final drawerEvent =
+          events.singleWhere((e) => e.adjustmentId == 'a2');
+      expect(drawerEvent.adjustmentBucket, CorrectionBucket.drawer);
+    });
+
+    test('confirm text names the target bucket', () {
+      final saved = correctionConfirmText(
+        added: true,
+        amountText: 'Rs. 1,200',
+        bucket: CorrectionBucket.saved,
+        dayLabel: 'Sunday, 13 Dec 2026',
+        reason: 'Correction using previous money',
+      );
+      expect(
+        saved,
+        contains("Add Rs. 1,200 to yesterday's saved cash on "
+            'Sunday, 13 Dec 2026.'),
+      );
+      final drawer = correctionConfirmText(
+        added: true,
+        amountText: 'Rs. 1,200',
+        bucket: CorrectionBucket.drawer,
+        dayLabel: 'Sunday, 13 Dec 2026',
+        reason: 'Float',
+      );
+      expect(
+        drawer,
+        contains('Add Rs. 1,200 to the drawer on Sunday, 13 Dec 2026.'),
+      );
+      final removed = correctionConfirmText(
+        added: false,
+        amountText: 'Rs. 500',
+        bucket: CorrectionBucket.saved,
+        dayLabel: 'Sunday, 13 Dec 2026',
+        reason: 'Cash taken home',
+      );
+      expect(
+        removed,
+        contains("Remove Rs. 500 from yesterday's saved cash on "
+            'Sunday, 13 Dec 2026.'),
+      );
+    });
+  });
+
   group('wasool previous/today cash bucketing (v2.7.113)', () {
     final dec8 = DateTime(2026, 12, 8);
 

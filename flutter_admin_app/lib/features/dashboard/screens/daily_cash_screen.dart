@@ -590,8 +590,8 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
             const SizedBox(height: AppTheme.spacingM),
             _buildCountedCard(s),
           ],
-          // Drawer corrections, listed individually and read-only: each
-          // correction's reason, time and signed amount. No edit or
+          // Corrections, listed individually and read-only: each
+          // correction's reason, time, bucket and signed amount. No edit or
           // delete here — a wrong correction is fixed by adding a
           // counter-correction, so the audit trail stays intact.
           if (s.todaysEvents
@@ -1056,13 +1056,20 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'DRAWER CORRECTIONS · THIS DAY',
+            'CORRECTIONS · THIS DAY',
             style: GraphiteTheme.metricLabel,
           ),
           const SizedBox(height: 8),
           ...adjustments.map((e) {
             final added = e.amount >= 0;
             final detail = e.detail;
+            // The bucket rides on the detail line (v2.7.200): every
+            // correction shows which cash it belongs to, so a
+            // saved-cash correction can never be read as a drawer one.
+            final bucketDetail = [
+              if (detail != null && detail.isNotEmpty) detail,
+              correctionBucketLabel(e.adjustmentBucket),
+            ].join(' · ');
             return Padding(
               padding: const EdgeInsets.symmetric(vertical: 6),
               child: Row(
@@ -1089,9 +1096,9 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
-                        if (detail != null && detail.isNotEmpty)
+                        if (bucketDetail.isNotEmpty)
                           Text(
-                            detail,
+                            bucketDetail,
                             style: const TextStyle(
                               color: GraphiteTheme.slate,
                               fontSize: 11,
@@ -1146,6 +1153,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
       day: e.day,
       originalAmount: e.amount,
       originalReason: e.label,
+      originalBucket: e.adjustmentBucket,
     );
     final confirmed = await showDialog<bool>(
       context: context,
@@ -1157,17 +1165,26 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
     if (confirmed != true || !mounted) return;
     setState(() => _undoingAdjustmentIds.add(id));
     try {
+      // The undo keeps the original's bucket (v2.7.200) and writes
+      // under a key derived from the original, so a retry after an
+      // unconfirmed write — or a second tap — posts the same node
+      // and can never undo the correction twice.
       await context.read<FirebaseService>().addDailyCashAdjustment(
             day: undo.day,
             amount: undo.amount,
             reason: undo.reason,
+            bucket: undo.bucket,
+            adjustmentId: 'undo_$id',
           );
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
             'Correction undone: ${undo.amount >= 0 ? 'Cash added' : 'Cash removed'} '
-            '${_money(undo.amount.abs())} on ${_dateLabel(undo.day)}. '
+            '${_money(undo.amount.abs())} '
+            '${undo.amount >= 0 ? 'to' : 'from'} '
+            '${correctionBucketLabel(undo.bucket).toLowerCase()} '
+            'on ${_dateLabel(undo.day)}. '
             'The original stays in history.',
           ),
           backgroundColor: AppTheme.successGreen,
@@ -1696,14 +1713,26 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
     }
   }
 
-  /// Manual drawer correction: trues the computed cash up when the
-  /// drawer held float before records began, or cash was taken home
-  /// unrecorded. The correction lands on the selected day and flows
-  /// through the opening chain like any other movement.
+  /// Manual correction: trues the computed cash up when the
+  /// counted cash does not match the computed cash — e.g. float from
+  /// before records began, or cash taken home. The correction lands
+  /// on the selected day and flows through the opening chain like any
+  /// other movement. The target picker (v2.7.200) chooses which cash
+  /// the correction belongs to: today's drawer (the old behaviour)
+  /// or yesterday's saved cash (the pile) — the money the user asked
+  /// about on 2026-12-13, when a Rs. 1,200 correction "using
+  /// previous money" could only land in the drawer.
   Future<void> _showAdjustDialog() async {
     final amountCtrl = TextEditingController();
     final reasonCtrl = TextEditingController();
     var added = true;
+    var targetSaved = false;
+    // Minted once per sheet, reused on every retry: a retry after an
+    // unconfirmed write writes the same node and can never
+    // double-add the correction.
+    String? adjustmentId;
+    // The bucket of the correction that was saved, for the snackbar.
+    CorrectionBucket? savedBucket;
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -1729,7 +1758,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
                     Text(
-                      'Adjust drawer cash · ${_dateLabel(_selectedDate)}',
+                      'Adjust ${targetSaved ? "yesterday's saved cash" : 'drawer cash'} · ${_dateLabel(_selectedDate)}',
                       style: GraphiteTheme.bodyStrong.copyWith(fontSize: 16),
                     ),
                     IconButton(
@@ -1740,11 +1769,41 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                   ],
                 ),
                 const SizedBox(height: 8),
-                const Text(
-                  'Use this when the counted drawer does not match the computed cash — e.g. float from before records began, or cash taken home. The correction applies to this day and carries forward into every later day.',
-                  style: TextStyle(color: GraphiteTheme.slate, fontSize: 12.5),
+                Text(
+                  targetSaved
+                      ? 'Use this when the counted previous saved cash does not match the books — e.g. float from before records began. It moves the pile, never today\'s drawer, and never today\'s sale. The correction applies to this day and carries forward into every later day.'
+                      : 'Use this when the counted drawer does not match the computed cash — e.g. float from before records began, or cash taken home. The correction applies to this day and carries forward into every later day.',
+                  style:
+                      const TextStyle(color: GraphiteTheme.slate, fontSize: 12.5),
                 ),
                 const SizedBox(height: 16),
+                const Text(
+                  'Where does the cash belong?',
+                  style: TextStyle(color: GraphiteTheme.slate, fontSize: 12.5),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Drawer'),
+                      selected: !targetSaved,
+                      selectedColor:
+                          AppTheme.primaryCyan.withValues(alpha: 0.3),
+                      onSelected: (_) =>
+                          setSheetState(() => targetSaved = false),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text("Yesterday's saved cash"),
+                      selected: targetSaved,
+                      selectedColor:
+                          AppTheme.primaryCyan.withValues(alpha: 0.3),
+                      onSelected: (_) =>
+                          setSheetState(() => targetSaved = true),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     ChoiceChip(
@@ -1809,22 +1868,30 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                         );
                         return;
                       }
+                      final bucket = targetSaved
+                          ? CorrectionBucket.saved
+                          : CorrectionBucket.drawer;
                       final reason = reasonCtrl.text.trim().isEmpty
-                          ? 'Drawer correction'
+                          ? (targetSaved
+                              ? 'Saved cash correction'
+                              : 'Drawer correction')
                           : reasonCtrl.text.trim();
                       // Corrections carry forward into every later day,
-                      // so confirm before writing one.
+                      // so confirm before writing one. The confirm
+                      // names the target bucket (v2.7.200).
                       final confirmed = await showDialog<bool>(
                         context: context,
                         builder: (dialogCtx) => AlertDialog(
                           backgroundColor: AppTheme.surfaceDark,
                           title: const Text('Save this correction?'),
                           content: Text(
-                            '${added ? 'Add' : 'Remove'} ${_money(amount)} '
-                            '${added ? 'to' : 'from'} the drawer on '
-                            '${_dateLabel(_selectedDate)}.\n\n'
-                            'Reason: $reason\n\n'
-                            'The correction applies to this day and carries forward into every later day.',
+                            correctionConfirmText(
+                              added: added,
+                              amountText: _money(amount),
+                              bucket: bucket,
+                              dayLabel: _dateLabel(_selectedDate),
+                              reason: reason,
+                            ),
                           ),
                           actions: [
                             TextButton(
@@ -1845,6 +1912,9 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                         ),
                       );
                       if (confirmed != true) return;
+                      adjustmentId ??= context
+                          .read<FirebaseService>()
+                          .mintDailyCashAdjustmentId();
                       try {
                         await context
                             .read<FirebaseService>()
@@ -1852,7 +1922,10 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                               day: _selectedDate,
                               amount: added ? amount : -amount,
                               reason: reason,
+                              bucket: bucket,
+                              adjustmentId: adjustmentId,
                             );
+                        savedBucket = bucket;
                         if (ctx.mounted) Navigator.pop(ctx, true);
                       } catch (e) {
                         if (!context.mounted) return;
@@ -1883,8 +1956,10 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
 
     if (saved == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Drawer correction saved.'),
+        SnackBar(
+          content: Text(savedBucket == CorrectionBucket.saved
+              ? "Yesterday's saved cash correction saved."
+              : 'Drawer correction saved.'),
           backgroundColor: AppTheme.successGreen,
         ),
       );
@@ -2042,7 +2117,8 @@ class UndoCorrectionConfirmDialog extends StatelessWidget {
       content: Text(
         'This posts the opposite correction: '
         '${adds ? 'Cash added' : 'Cash removed'} '
-        '${money(undo.amount.abs())} on '
+        '${money(undo.amount.abs())} ${adds ? 'to' : 'from'} '
+        '${correctionBucketLabel(undo.bucket).toLowerCase()} on '
         '${DateFormat('EEEE, d MMM yyyy').format(undo.day)}.\n\n'
         'Reason: ${undo.reason}\n\n'
         'The original stays in history.\n\n'

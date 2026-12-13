@@ -205,16 +205,20 @@ class CashDetailView extends StatelessWidget {
           if (_adjustmentEvents.isNotEmpty) ...[
             const ClosingDivider(),
             _workingsColumn(
-              head: 'DRAWER CORRECTIONS',
+              head: 'CORRECTIONS',
               rows: [
                 for (final e in _adjustmentEvents)
                   (
-                    '${e.label}${e.detail != null && e.detail!.isNotEmpty ? ' · ${e.detail}' : ''}',
+                    // The bucket rides on every row (v2.7.200): a
+                    // saved-cash correction is never read as a drawer
+                    // one. The net below is both buckets together.
+                    '${e.label} · ${correctionBucketLabel(e.adjustmentBucket)}${e.detail != null && e.detail!.isNotEmpty ? ' · ${e.detail}' : ''}',
                     e.amount,
                   ),
               ],
               totalLabel: 'Net corrections',
-              total: summary.adjustmentsIn - summary.adjustmentsOut,
+              total: (summary.adjustmentsIn - summary.adjustmentsOut) +
+                  (summary.savedAdjustmentsIn - summary.savedAdjustmentsOut),
             ),
           ],
           // Refund itemisation: a breakdown of the 'Refunds' row in

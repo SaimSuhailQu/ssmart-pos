@@ -909,7 +909,8 @@ List<BrainSearchResult> brainSearch(
     );
   }
 
-  // Drawer corrections — the reason names them.
+  // Corrections — the reason names them; an empty reason falls back
+  // to the bucket (v2.7.200), never the drawer by default.
   if (_kindWanted(query, BrainSearchKind.correction)) {
     for (final adjustment in input.adjustments) {
       final day = _recordDay(adjustment.timestamp);
@@ -930,7 +931,9 @@ List<BrainSearchResult> brainSearch(
         BrainSearchResult(
           kind: BrainSearchKind.correction,
           title: adjustment.reason.trim().isEmpty
-              ? 'Drawer correction'
+              ? (adjustment.bucket == CorrectionBucket.saved
+                  ? 'Saved cash correction'
+                  : 'Drawer correction')
               : adjustment.reason.trim(),
           detail: detail.toString(),
           target: BrainSearchTarget(

@@ -265,7 +265,12 @@ class ClosingCashSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final s = summary;
     final drawerCash = s.effectiveCashIn - s.todayCashOut;
-    final correctionNet = s.adjustmentsIn - s.adjustmentsOut;
+    // Net of BOTH buckets (v2.7.200): the roll-forward must reconcile
+    // exactly with the closing balance, and the balance carries the
+    // saved half too. The CASH IN column above stays drawer-only —
+    // a saved correction is previous cash, never today's cash in.
+    final correctionNet = (s.adjustmentsIn - s.adjustmentsOut) +
+        (s.savedAdjustmentsIn - s.savedAdjustmentsOut);
     return _sectionContainer(
       head: 'CASH',
       trailing: IconButton(
@@ -360,7 +365,7 @@ class ClosingCashSection extends StatelessWidget {
         ],
         if (correctionNet != 0) ...[
           const SizedBox(height: 8),
-          _rollRow('Drawer corrections', correctionNet),
+          _rollRow('Corrections', correctionNet),
         ],
         if (s.movementCashNet != 0) ...[
           const SizedBox(height: 8),

@@ -102,11 +102,13 @@ class CashSourceSelector extends StatelessWidget {
 }
 
 /// The saved-cash pile available to fund a yesterday's-cash payment on
-/// this day: the cash carried into the day, plus drawer corrections,
-/// plus the day's pool transfers (deposits and owner draws already
-/// taken out), minus the saved-cash outflows already recorded. A
-/// payment larger than this drives the pile negative — the entry
-/// dialogs warn instead of saving silently (v2.7.96 guard).
+/// this day: the cash carried into the day, plus corrections (drawer
+/// and yesterday's saved cash — a saved correction dated today IS
+/// pile money, v2.7.200), plus the day's pool transfers (deposits and
+/// owner draws already taken out), minus the saved-cash outflows
+/// already recorded. A payment larger than this drives the pile
+/// negative — the entry dialogs warn instead of saving silently
+/// (v2.7.96 guard).
 ///
 /// Dec 7 proof: opening 9,694 + net corrections 6,386 + pool
 /// transfers −9,590 − saved out 2,000 = 4,490 available; the 6,000
@@ -114,6 +116,7 @@ class CashSourceSelector extends StatelessWidget {
 double availableSavedCashPile(DailyCashSummary summary) =>
     summary.openingCash +
     (summary.adjustmentsIn - summary.adjustmentsOut) +
+    (summary.savedAdjustmentsIn - summary.savedAdjustmentsOut) +
     summary.movementCashNet -
     summary.savedCashOut;
 
@@ -134,6 +137,8 @@ Future<double?> loadAvailableSavedCashPile(
         summary.openingCash == 0 &&
         summary.adjustmentsIn == 0 &&
         summary.adjustmentsOut == 0 &&
+        summary.savedAdjustmentsIn == 0 &&
+        summary.savedAdjustmentsOut == 0 &&
         summary.movementCashNet == 0 &&
         summary.savedCashOut == 0) {
       return null;

@@ -4283,24 +4283,61 @@ class FirebaseService {
     });
   }
 
-  /// Save a manual drawer correction for [day]. [amount] is signed:
-  /// positive adds cash to the drawer, negative removes it. The
-  /// timestamp is noon local on [day], so the correction buckets to
-  /// that day under the UTC-to-local rule every other writer uses.
-  /// Throws when the write is refused (e.g. the database rules for
-  /// the new node have not been deployed yet) — the caller surfaces it.
+  /// Mints a push key under `daily_cash_adjustments` without writing:
+  /// the correction dialog keeps it for the sheet's lifetime, and an
+  /// undo keeps its `undo_<originalId>` key, so a retry after an
+  /// unconfirmed write reuses the same node and can never double-add
+  /// the correction. Push keys are minted client-side; minting alone
+  /// writes nothing.
+  String mintDailyCashAdjustmentId() =>
+      _database.ref(FirebasePaths.dailyCashAdjustments).push().key ?? '';
+
+  /// Save a manual correction for [day]. [amount] is signed:
+  /// positive adds cash, negative removes it. [bucket] is which cash
+  /// the correction targets (v2.7.200): the drawer (the default, and
+  /// what every record written before the bucket existed means) or
+  /// yesterday's saved cash (the pile). The timestamp is noon local
+  /// on [day], so the correction buckets to that day under the
+  /// UTC-to-local rule every other writer uses.
+  ///
+  /// Server-verified (v2.7.200): the write is only reported saved
+  /// once a fresh REST read holds the node ([runWriteWithVerify],
+  /// the same guard the cash-movement write uses) — the bare
+  /// `push().set()` it replaced could resolve from the local copy
+  /// while the server never got the correction. A refused write
+  /// (e.g. the database rules for the node have not been deployed
+  /// yet) throws and the caller surfaces it; an outcome that cannot
+  /// be established throws [WriteUnconfirmedException] and the
+  /// caller retries with the SAME [adjustmentId], so the retry
+  /// writes the same node and can never double-add. No new rules
+  /// are needed for the `bucket` field: the node has no field
+  /// whitelist, only read/write.
   Future<void> addDailyCashAdjustment({
     required DateTime day,
     required double amount,
     required String reason,
+    CorrectionBucket bucket = CorrectionBucket.drawer,
+    String? adjustmentId,
   }) async {
     final at = DateTime(day.year, day.month, day.day, 12);
-    await _database.ref(FirebasePaths.dailyCashAdjustments).push().set({
-      'amount': amount,
-      'reason': reason,
-      'timestamp': at.toIso8601String(),
-      'logged_by': 'Mobile Admin',
-    });
+    final id = (adjustmentId ?? '').trim();
+    final ref = id.isEmpty
+        ? _database.ref(FirebasePaths.dailyCashAdjustments).push()
+        : _database.ref('${FirebasePaths.dailyCashAdjustments}/$id');
+    final what = bucket == CorrectionBucket.saved
+        ? 'saved cash correction'
+        : 'drawer correction';
+    await runWriteWithVerify(
+      attempt: () => ref.set({
+        'amount': amount,
+        'reason': reason,
+        'timestamp': at.toIso8601String(),
+        'logged_by': 'Mobile Admin',
+        'bucket': bucket.name,
+      }).timeout(const Duration(seconds: 12)),
+      verify: () => _verifyNodeOnServer(ref),
+      what: what,
+    );
   }
 
   /// Live stream of pool transfers / owner draws (see daily_cash.dart).

@@ -119,6 +119,12 @@ class CashFlowEvent {
   /// deletes the original record. Null for every other kind.
   final String? adjustmentId;
 
+  /// Which cash bucket this adjustment event targets, for
+  /// [CashFlowKind.adjustment] events only (v2.7.200): the drawer or
+  /// yesterday's saved cash. The list and the undo flow read it from
+  /// here, never from a second lookup. Drawer for every other kind.
+  final CorrectionBucket adjustmentBucket;
+
   const CashFlowEvent({
     required this.kind,
     required this.day,
@@ -129,6 +135,7 @@ class CashFlowEvent {
     this.isSavedCash = false,
     this.isSameDayWasool = false,
     this.adjustmentId,
+    this.adjustmentBucket = CorrectionBucket.drawer,
   });
 }
 
@@ -178,19 +185,71 @@ extension CashFlowKindX on CashFlowKind {
       this == CashFlowKind.onlineExpense;
 }
 
+/// Which cash bucket a manual correction targets (v2.7.200).
+/// - [CorrectionBucket.drawer]: today's drawer — the counted cash for
+///   the day. The behaviour every correction had before v2.7.200, and
+///   what every legacy record (no `bucket` field) reads as.
+/// - [CorrectionBucket.saved]: yesterday's saved cash (the pile /
+///   previous saved cash). The correction moves the pile, never the
+///   drawer; the closing total moves by the same amount either way.
+///   Pile money is never in the counted drawer take, so a saved
+///   correction can never enter the unbilled-sale inference — the
+///   sale stays untouched by construction, not by convention.
+enum CorrectionBucket { drawer, saved }
+
+/// Parses the stored `bucket` field: 'saved' reads as saved, anything
+/// else — including a missing field — reads as drawer, so legacy
+/// records keep their old meaning and never change a figure.
+CorrectionBucket correctionBucketFromStored(String? raw) =>
+    raw?.trim().toLowerCase() == 'saved'
+        ? CorrectionBucket.saved
+        : CorrectionBucket.drawer;
+
+/// Plain-words bucket label for the correction dialog, the confirm
+/// screen and the corrections list. Lowercase it when it follows
+/// 'to'/'from' in a sentence.
+String correctionBucketLabel(CorrectionBucket bucket) => switch (bucket) {
+      CorrectionBucket.drawer => 'Drawer',
+      CorrectionBucket.saved => "Yesterday's saved cash",
+    };
+
+/// The confirm text for saving a correction (v2.7.200): names the
+/// target bucket, the direction and the amount, so a saved-cash
+/// correction can never be mistaken for a drawer one. Pure, so tests
+/// can assert the copy per target without pumping the dialog.
+/// [amountText] is the already-formatted amount (e.g. 'Rs. 1,200').
+String correctionConfirmText({
+  required bool added,
+  required String amountText,
+  required CorrectionBucket bucket,
+  required String dayLabel,
+  required String reason,
+}) =>
+    '${added ? 'Add' : 'Remove'} $amountText '
+    '${added ? 'to' : 'from'} '
+    '${correctionBucketLabel(bucket).toLowerCase()} on '
+    '$dayLabel.\n\n'
+    'Reason: $reason\n\n'
+    'The correction applies to this day and carries forward into every later day.';
+
 /// One manual drawer correction, as stored under
 /// `daily_cash_adjustments`. [amount] is signed: + adds cash, − removes.
+/// [bucket] is which cash the correction targets (v2.7.200): drawer
+/// (the default, and what every legacy record without the field
+/// means) or yesterday's saved cash (the pile).
 class DailyCashAdjustment {
   final String id;
   final double amount;
   final String reason;
   final String timestamp;
+  final CorrectionBucket bucket;
 
   const DailyCashAdjustment({
     required this.id,
     required this.amount,
     required this.reason,
     required this.timestamp,
+    this.bucket = CorrectionBucket.drawer,
   });
 
   factory DailyCashAdjustment.fromMap(String id, Map<dynamic, dynamic> json) {
@@ -202,6 +261,7 @@ class DailyCashAdjustment {
           : (double.tryParse(raw?.toString() ?? '') ?? 0.0),
       reason: json['reason']?.toString() ?? '',
       timestamp: json['timestamp']?.toString() ?? '',
+      bucket: correctionBucketFromStored(json['bucket']?.toString()),
     );
   }
 }
@@ -210,16 +270,20 @@ class DailyCashAdjustment {
 /// correction. It is a NEW record under `daily_cash_adjustments`, posted
 /// for the same day as the original: the original is never edited or
 /// deleted, so history always shows both. [amount] is always the
-/// negation of the original's amount.
+/// negation of the original's amount, and [bucket] is always the
+/// original's bucket — an undo never moves the correction to the
+/// other bucket.
 class UndoDrawerCorrection {
   final DateTime day;
   final double amount;
   final String reason;
+  final CorrectionBucket bucket;
 
   const UndoDrawerCorrection({
     required this.day,
     required this.amount,
     required this.reason,
+    this.bucket = CorrectionBucket.drawer,
   });
 }
 
@@ -233,15 +297,19 @@ String undoCorrectionReason(String originalReason) {
 /// Builds the undo for a correction of [originalAmount] saved with
 /// [originalReason] on [day]. Pure: the original's values are only read,
 /// never changed, and the returned correction nets the pair to zero.
+/// [originalBucket] defaults to drawer for callers that predate the
+/// bucket (v2.7.200); the screen always passes the entry's bucket.
 UndoDrawerCorrection undoCorrectionFor({
   required DateTime day,
   required double originalAmount,
   required String originalReason,
+  CorrectionBucket originalBucket = CorrectionBucket.drawer,
 }) =>
     UndoDrawerCorrection(
       day: day,
       amount: -originalAmount,
       reason: undoCorrectionReason(originalReason),
+      bucket: originalBucket,
     );
 
 /// A pool transfer or owner draw (Phase 2): money moving BETWEEN the
@@ -428,7 +496,12 @@ double operatingDepositOut(
 /// Positive drawer corrections for one day, from the adjustments
 /// list: the cap behind [operatingDepositOut]. Only positive
 /// amounts pair with a deposit (a re-baseline INTO the drawer);
-/// negative corrections are cash removals and never pair.
+/// negative corrections are cash removals and never pair. Only
+/// DRAWER corrections count (v2.7.200): a saved-cash correction is
+/// pile money that was never in the drawer, so a deposit out of the
+/// drawer can never be moving it — counting it would wrongly keep
+/// the deposit out of the sale. Legacy records read as drawer, so
+/// their pairing is unchanged.
 double positiveCorrectionsOnDay(
   List<DailyCashAdjustment> adjustments,
   DateTime day,
@@ -437,6 +510,7 @@ double positiveCorrectionsOnDay(
   var total = 0.0;
   for (final a in adjustments) {
     if (cashFlowDay(a.timestamp) != dayKey) continue;
+    if (a.bucket != CorrectionBucket.drawer) continue;
     if (a.amount > 0) total += a.amount;
   }
   return total;
@@ -691,6 +765,23 @@ class DailyCashSummary {
   final double adjustmentsOut;
   final int adjustmentOutCount;
 
+  /// Today's YESTERDAY'S-SAVED-CASH corrections (v2.7.200): the
+  /// saved-bucket half of the day's corrections. Pile money, never
+  /// today's drawer — so they are NOT in [totalIn]/[totalOut], the
+  /// day's cash-in card, or the sale (older Wasool is the precedent:
+  /// previous cash rides the balance, never the day's in). They fold
+  /// into [closingCashBalance] and [tomorrowOpeningCash] exactly like
+  /// the drawer half, and into the pool chain via the same
+  /// [adjustmentNetByDay] walk — a saved correction dated on a
+  /// closed day rides on top of that day's take into every later
+  /// opening, and on an unclosed day it is already inside the day's
+  /// computed net. Drawer-only readers ([adjustmentsIn],
+  /// [adjustmentsOut], the deposit cap) never see them.
+  final double savedAdjustmentsIn;
+  final int savedAdjustmentInCount;
+  final double savedAdjustmentsOut;
+  final int savedAdjustmentOutCount;
+
   /// Today's ONLINE movements (v2.7.25), from the separate online
   /// event list — see [buildOnlineFlowEvents]. Zero when the caller
   /// did not pass online events (the Daily Cash drawer view, which
@@ -813,6 +904,10 @@ class DailyCashSummary {
     required this.adjustmentInCount,
     required this.adjustmentsOut,
     required this.adjustmentOutCount,
+    this.savedAdjustmentsIn = 0.0,
+    this.savedAdjustmentInCount = 0,
+    this.savedAdjustmentsOut = 0.0,
+    this.savedAdjustmentOutCount = 0,
     this.onlineSales = 0.0,
     this.onlineSaleCount = 0,
     this.onlineKhataReceived = 0.0,
@@ -923,6 +1018,7 @@ class DailyCashSummary {
           closingCashTake -
           savedCashOut +
           (adjustmentsIn - adjustmentsOut) +
+          (savedAdjustmentsIn - savedAdjustmentsOut) +
           movementCashNet -
           refundCashOut
       : closingCashBalance;
@@ -1299,6 +1395,13 @@ DailyCashSummary summarizeDailyCash(
   var adjustmentInCount = 0;
   var adjustmentsOut = 0.0;
   var adjustmentOutCount = 0;
+  // Saved-bucket corrections for today (v2.7.200): pile money, kept
+  // apart from the drawer half above so no drawer-only reader (the
+  // deposit cap, the cash-in card, totalIn) ever sees them.
+  var savedAdjustmentsIn = 0.0;
+  var savedAdjustmentInCount = 0;
+  var savedAdjustmentsOut = 0.0;
+  var savedAdjustmentOutCount = 0;
   var onlineSales = 0.0;
   var onlineSaleCount = 0;
   var onlineKhataReceived = 0.0;
@@ -1335,11 +1438,14 @@ DailyCashSummary summarizeDailyCash(
   // but vanishes from every later opening (Dec 8 closed 22,320 and
   // Dec 9 opened 16,220, 6,100 short).
   final olderWasoolCashByDay = <DateTime, double>{};
-  // Net drawer corrections per earlier day, for the pool chain: a
+  // Net corrections per earlier day, for the pool chain: a
   // correction is a count adjustment recorded apart from the typed
   // take, so on a CLOSED day it must ride on top of the take exactly
   // like a movement or refund — the take anchors the day's sales,
-  // not post-count corrections. Unclosed days already carry
+  // not post-count corrections. Both buckets ride this one map
+  // (v2.7.200): a drawer correction and a saved-cash correction move
+  // the carried-forward balance by the same amount, so the chain
+  // cannot tell them apart and must not. Unclosed days already carry
   // corrections inside netsByDay (signed amounts), so only the
   // closed-day branch reads this map; adding it there too would
   // double-count.
@@ -1394,12 +1500,25 @@ DailyCashSummary summarizeDailyCash(
         vendorPayments += e.amount;
         vendorPaymentCount++;
       } else if (e.kind == CashFlowKind.adjustment) {
-        if (e.amount >= 0) {
-          adjustmentsIn += e.amount;
-          adjustmentInCount++;
+        // Split by bucket (v2.7.200): a saved correction moves the
+        // pile, never the drawer — and never the day's cash-in card,
+        // totalIn, or the deposit cap, which all stay drawer-only.
+        if (e.adjustmentBucket == CorrectionBucket.saved) {
+          if (e.amount >= 0) {
+            savedAdjustmentsIn += e.amount;
+            savedAdjustmentInCount++;
+          } else {
+            savedAdjustmentsOut += -e.amount;
+            savedAdjustmentOutCount++;
+          }
         } else {
-          adjustmentsOut += -e.amount;
-          adjustmentOutCount++;
+          if (e.amount >= 0) {
+            adjustmentsIn += e.amount;
+            adjustmentInCount++;
+          } else {
+            adjustmentsOut += -e.amount;
+            adjustmentOutCount++;
+          }
         }
       } else {
         expenses += e.amount;
@@ -1615,10 +1734,10 @@ DailyCashSummary summarizeDailyCash(
     final refundDelta = refundCashByDay[d] ?? 0.0;
     if (take != null) {
       // Closed day: typed take, minus saved-cash outflows (pool
-      // money, never drawer money), PLUS net drawer corrections
-      // (they are counted in this day's closing balance and would
-      // otherwise vanish from every later opening), plus movement
-      // and refund deltas on top. From 2026-12-08 the take never
+      // money, never drawer money), PLUS net corrections (they are
+      // counted in this day's closing balance and would otherwise
+      // vanish from every later opening), plus movement and refund
+      // deltas on top. From 2026-12-08 the take never
       // holds older Wasool (v2.7.115: it goes straight to the pile),
       // so the day's older Wasool is added back here too — without
       // it the money is in the closing balance but vanishes from
@@ -1749,6 +1868,10 @@ DailyCashSummary summarizeDailyCash(
     adjustmentInCount: adjustmentInCount,
     adjustmentsOut: adjustmentsOut,
     adjustmentOutCount: adjustmentOutCount,
+    savedAdjustmentsIn: savedAdjustmentsIn,
+    savedAdjustmentInCount: savedAdjustmentInCount,
+    savedAdjustmentsOut: savedAdjustmentsOut,
+    savedAdjustmentOutCount: savedAdjustmentOutCount,
     onlineSales: onlineSales,
     onlineSaleCount: onlineSaleCount,
     onlineKhataReceived: onlineKhataReceivedSameDay,
@@ -1790,13 +1913,18 @@ DailyCashSummary summarizeDailyCash(
     expectedTillOnline: accounting.expectedTillOnline,
     // Drawer corrections are count adjustments, not flows: they move
     // the carried-forward balance but never the till check or the
-    // pool identity. Pool movements and closed-day refunds are the
-    // same kind of post-model balance movement: they move the pools
-    // without ever entering [DayAccounting], so totalSale and the
+    // pool identity. Saved-bucket corrections are the same kind of
+    // movement on the pile (v2.7.200): they move the balance by the
+    // same amount, never the till check, the sale, or the deposit
+    // cap. Pool movements and closed-day refunds are the same kind
+    // of post-model balance movement: they move the pools without
+    // ever entering [DayAccounting], so totalSale and the
     // extra-sales recovery cannot move.
     closingCashBalance: accounting.closingCashBalance +
         adjustmentsIn -
         adjustmentsOut +
+        savedAdjustmentsIn -
+        savedAdjustmentsOut +
         movementCashNet -
         refundCashOut,
     closingOnlineBalance:
@@ -2030,10 +2158,15 @@ List<CashFlowEvent> buildCashFlowEvents({
       kind: CashFlowKind.adjustment,
       day: d,
       amount: a.amount,
-      label: a.reason.isEmpty ? 'Drawer correction' : a.reason,
+      label: a.reason.isEmpty
+          ? (a.bucket == CorrectionBucket.saved
+              ? 'Saved cash correction'
+              : 'Drawer correction')
+          : a.reason,
       detail: cashFlowTimeLabel(a.timestamp),
       timestamp: AppDateUtils.parseDateTime(a.timestamp),
       adjustmentId: a.id,
+      adjustmentBucket: a.bucket,
     ));
   }
   return events;

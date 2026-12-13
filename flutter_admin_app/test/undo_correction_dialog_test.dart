@@ -57,7 +57,9 @@ void main() {
 
     expect(find.text('Undo this correction?'), findsOneWidget);
     expect(
-      find.textContaining('Cash added Rs. 5,960 on Saturday, 5 Dec 2026'),
+      find.textContaining(
+        'Cash added Rs. 5,960 to the drawer on Saturday, 5 Dec 2026',
+      ),
       findsOneWidget,
     );
     expect(
@@ -94,9 +96,12 @@ void main() {
     );
 
     expect(
-      find.textContaining('Cash removed Rs. 1,000 on Saturday, 5 Dec 2026'),
+      find.textContaining(
+        'Cash removed Rs. 1,000 from the drawer on Saturday, 5 Dec 2026',
+      ),
       findsOneWidget,
     );
+
     expect(
       find.textContaining(
         'Closing balance for this day: Rs. 10,000 → Rs. 9,000.',
@@ -107,5 +112,38 @@ void main() {
     await tester.tap(find.text('Go back'));
     await tester.pumpAndSettle();
     expect(await shown, isFalse);
+  });
+
+  testWidgets('undo of a saved-cash correction names the pile',
+      (tester) async {
+    final undo = undoCorrectionFor(
+      day: day,
+      originalAmount: 1200,
+      originalReason: 'Correction using previous money',
+      originalBucket: CorrectionBucket.saved,
+    );
+    final shown = await _showUndoDialog(
+      tester,
+      undo: undo,
+      currentClosingBalance: 10000,
+    );
+
+    expect(
+      find.textContaining(
+        'Cash removed Rs. 1,200 from yesterday\'s saved cash on '
+        'Saturday, 5 Dec 2026',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining(
+        'Closing balance for this day: Rs. 10,000 → Rs. 8,800.',
+      ),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('Post undo'));
+    await tester.pumpAndSettle();
+    expect(await shown, isTrue);
   });
 }

@@ -358,8 +358,8 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Total saved-cash out'), findsOneWidget);
-      expect(find.text('DRAWER CORRECTIONS'), findsOneWidget);
-      expect(find.text('Found cash · 17:00'), findsOneWidget);
+      expect(find.text('CORRECTIONS'), findsOneWidget);
+      expect(find.text('Found cash · Drawer · 17:00'), findsOneWidget);
       expect(find.text('CLOSED-DAY REFUNDS'), findsOneWidget);
       expect(find.text('Refund — sale #s-9 · 19:00'), findsOneWidget);
       // The Refunds label appears twice: the CASH OUT column row
