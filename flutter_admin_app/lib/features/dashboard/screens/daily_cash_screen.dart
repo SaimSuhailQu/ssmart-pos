@@ -1183,7 +1183,7 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
             'Correction undone: ${undo.amount >= 0 ? 'Cash added' : 'Cash removed'} '
             '${_money(undo.amount.abs())} '
             '${undo.amount >= 0 ? 'to' : 'from'} '
-            '${correctionBucketLabel(undo.bucket).toLowerCase()} '
+            '${correctionBucketSentence(undo.bucket)} '
             'on ${_dateLabel(undo.day)}. '
             'The original stays in history.',
           ),
@@ -2118,7 +2118,7 @@ class UndoCorrectionConfirmDialog extends StatelessWidget {
         'This posts the opposite correction: '
         '${adds ? 'Cash added' : 'Cash removed'} '
         '${money(undo.amount.abs())} ${adds ? 'to' : 'from'} '
-        '${correctionBucketLabel(undo.bucket).toLowerCase()} on '
+        '${correctionBucketSentence(undo.bucket)} on '
         '${DateFormat('EEEE, d MMM yyyy').format(undo.day)}.\n\n'
         'Reason: ${undo.reason}\n\n'
         'The original stays in history.\n\n'

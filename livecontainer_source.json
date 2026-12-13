@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.200",
+      "version": "2.7.201",
       "versionDate": "2026-12-13",
-      "versionDescription": "SSmart POS v2.7.200 — The correction dialog can now target yesterday's saved cash (the pile) as well as the drawer: pick the bucket, the confirm names it, the pile moves and the drawer and the sale stay untouched, and the undo keeps the same bucket. A correction save is now server-verified before it reports saved. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.200/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.201 — Fix-forward of v2.7.200 (its Android tag run failed on 3 of the new tests: the confirm/undo copy read \"to drawer\" without the article — the tests caught it, and the copy now reads \"to the drawer\"). The v2.7.200 fixes ship here: the correction dialog can target yesterday's saved cash (the pile) as well as the drawer, and a correction save is server-verified before it reports saved. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.201/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.201 Released!",
+      "identifier": "release-v2.7.201",
+      "caption": "SSmart POS v2.7.201 Update — Fix-forward of v2.7.200 (its Android tag run failed on 3 of the new tests: the confirm/undo copy read \"to drawer\" without the article — the tests caught it, and the copy now reads \"to the drawer\"). The v2.7.200 fixes ship here: the correction dialog can target yesterday's saved cash (the pile) as well as the drawer, and a correction save is server-verified before it reports saved. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-13",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.200 Released!",
       "identifier": "release-v2.7.200",

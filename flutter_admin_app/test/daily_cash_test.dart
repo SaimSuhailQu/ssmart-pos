@@ -2122,6 +2122,22 @@ void main() {
       expect(drawerEvent.adjustmentBucket, CorrectionBucket.drawer);
     });
 
+    test('sentence form carries the article the drawer needs', () {
+      expect(
+        correctionBucketSentence(CorrectionBucket.drawer),
+        'the drawer',
+      );
+      expect(
+        correctionBucketSentence(CorrectionBucket.saved),
+        "yesterday's saved cash",
+      );
+      expect(correctionBucketLabel(CorrectionBucket.drawer), 'Drawer');
+      expect(
+        correctionBucketLabel(CorrectionBucket.saved),
+        "Yesterday's saved cash",
+      );
+    });
+
     test('confirm text names the target bucket', () {
       final saved = correctionConfirmText(
         added: true,

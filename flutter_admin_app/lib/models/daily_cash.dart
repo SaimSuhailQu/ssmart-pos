@@ -213,6 +213,15 @@ String correctionBucketLabel(CorrectionBucket bucket) => switch (bucket) {
       CorrectionBucket.saved => "Yesterday's saved cash",
     };
 
+/// Sentence form of the bucket label, for copy that follows 'to' or
+/// 'from': 'the drawer' / "yesterday's saved cash". The display label
+/// ([correctionBucketLabel]) has no article and is for lists; using it
+/// in a sentence reads "to drawer", which is wrong.
+String correctionBucketSentence(CorrectionBucket bucket) => switch (bucket) {
+      CorrectionBucket.drawer => 'the drawer',
+      CorrectionBucket.saved => "yesterday's saved cash",
+    };
+
 /// The confirm text for saving a correction (v2.7.200): names the
 /// target bucket, the direction and the amount, so a saved-cash
 /// correction can never be mistaken for a drawer one. Pure, so tests
@@ -227,7 +236,7 @@ String correctionConfirmText({
 }) =>
     '${added ? 'Add' : 'Remove'} $amountText '
     '${added ? 'to' : 'from'} '
-    '${correctionBucketLabel(bucket).toLowerCase()} on '
+    '${correctionBucketSentence(bucket)} on '
     '$dayLabel.\n\n'
     'Reason: $reason\n\n'
     'The correction applies to this day and carries forward into every later day.';

@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.201] - 2026-12-13
+
+### Fixed
+
+- **Fix-forward of v2.7.200 (Android tag run 49104270828 failed, tag not moved): 3 of the new tests failed on the confirm/undo copy — it read "Add Rs. 1,200 to drawer" without the article. My copy bug, not app logic — the tests caught it.** The copy now uses a sentence-form bucket label ("to the drawer" / "from yesterday's saved cash"), with a regression test pinning the article. The v2.7.200 fixes ship here unchanged: the correction dialog targets yesterday's saved cash (the pile) as well as the drawer, and a correction save is server-verified before it reports saved. 11 new tests in total (10 from .200 + 1 regression test). Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.200] - 2026-12-13
 
 ### Fixed
