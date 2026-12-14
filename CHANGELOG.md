@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.202] - 2026-12-14
+
+### Fixed
+
+- **The Offline/Online Cash sheet now labels wasool so its rows reconcile with the total (your message: "Why is it showing 14510?").** On Dec 14 the counted drawer was Rs. 8,850 and the sheet showed Unbilled cash Rs. 14,510, Cash Khata Wasool Rs. 1,155 and Total Offline In Rs. 14,510 — correct money (8,850 counted + 5,660 paid out of today's drawer added back; the 1,155 was same-day wasool already inside the count), but the rows read as if they should add to 15,665. The wasool row is now split by the credit it repaid: same-day wasool reads "Cash wasool (today's credit — already counted in unbilled cash)" once the day is counted (before a count it is a plain recorded inflow in the total, so the label says only "today's credit"), and older wasool — which the sheet never showed before — reads "Cash wasool (older credit — to previous cash, not in total)". The online side mirrors it ("already counted in unbilled online" / "to previous online, not in total"). A leg shows only when non-zero; with no wasool the plain zero row stays. The column captions say the same in plain words. Display only — no figure, total, sale or balance changes anywhere. Desktop parity is a follow-up: the desktop Daily Cash view has the same unlabelled wasool rows beside its totals. 10 new widget tests (same-day only, older only, both legs, neither, and the before-a-count label, on both sides; totals pinned unchanged). The adversarial review verdict is CONCERNS (no BLOCK): no on-device proof yet, and the desktop labels follow. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.201] - 2026-12-13
 
 ### Fixed

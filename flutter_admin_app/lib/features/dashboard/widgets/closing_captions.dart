@@ -61,13 +61,18 @@ const String openingOnlineCaption =
     'online taken in, minus online paid out.';
 
 const String cashColumnsCaption =
-    'Cash in: cash bills, unbilled cash from the closing count, and '
-    'wasool. Cash out: vendors, expenses, udhaar given — today\'s '
-    'drawer plus saved-cash payouts.';
+    'Cash in: cash bills and unbilled cash from the closing count. '
+    'Wasool for today\'s credit is already in the unbilled cash '
+    'once the drawer is counted; older wasool goes to previous '
+    'cash, not today\'s total. Cash out: vendors, expenses, udhaar '
+    'given — today\'s drawer plus saved-cash payouts.';
 
 const String onlineColumnsCaption =
-    'Online in: online bills, unbilled online from the closing count, '
-    'and wasool. Online out: vendors, expenses, udhaar given.';
+    'Online in: online bills and unbilled online from the closing '
+    'count. Wasool for today\'s credit is already in the unbilled '
+    'online once the take is typed; older wasool goes to previous '
+    'online, not today\'s total. Online out: vendors, expenses, '
+    'udhaar given.';
 
 /// The today's-till-check formula: the counted/typed take is compared
 /// against TODAY's recorded flows only — never against opening +

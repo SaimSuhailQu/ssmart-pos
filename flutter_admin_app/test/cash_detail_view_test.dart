@@ -15,6 +15,8 @@ DailyCashSummary _summary({
   double openingOnline = 0,
   double cashSales = 0,
   double khataReceived = 0,
+  double? khataReceivedSameDay,
+  double khataReceivedOlder = 0,
   double khataLoans = 0,
   double vendorPayments = 0,
   double expenses = 0,
@@ -33,6 +35,8 @@ DailyCashSummary _summary({
   double? countedClosing,
   double onlineSales = 0,
   double onlineKhataReceived = 0,
+  double? onlineKhataReceivedSameDay,
+  double onlineKhataReceivedOlder = 0,
   double onlineKhataLoans = 0,
   double onlineVendorPayments = 0,
   double onlineExpenses = 0,
@@ -59,6 +63,8 @@ DailyCashSummary _summary({
     cashSaleCount: 1,
     khataReceived: khataReceived,
     khataReceivedCount: 1,
+    khataReceivedSameDay: khataReceivedSameDay ?? khataReceived,
+    khataReceivedOlder: khataReceivedOlder,
     khataLoans: khataLoans,
     khataLoanCount: 1,
     vendorPayments: vendorPayments,
@@ -73,6 +79,9 @@ DailyCashSummary _summary({
     onlineSaleCount: 1,
     onlineKhataReceived: onlineKhataReceived,
     onlineKhataReceivedCount: 1,
+    onlineKhataReceivedSameDay:
+        onlineKhataReceivedSameDay ?? onlineKhataReceived,
+    onlineKhataReceivedOlder: onlineKhataReceivedOlder,
     onlineKhataLoans: onlineKhataLoans,
     onlineKhataLoanCount: 1,
     onlineVendorPayments: onlineVendorPayments,
@@ -152,7 +161,13 @@ void main() {
       expect(find.text('Cash POS Bills'), findsOneWidget);
       expect(find.text('Unbilled cash'),
           findsOneWidget);
-      expect(find.text('Cash Khata Wasool'), findsOneWidget);
+      expect(
+        find.text(
+          "Cash wasool (today's credit — already counted in "
+          'unbilled cash)',
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Total Offline In'), findsOneWidget);
       expect(find.text('Rs. 1,670'), findsOneWidget);
       // Rs. 1,120 renders twice in this fixture, legitimately: the
@@ -248,7 +263,13 @@ void main() {
       expect(find.text('Online POS Bills'), findsOneWidget);
       expect(find.text('Unbilled online'),
           findsOneWidget);
-      expect(find.text('Online Khata Wasool'), findsOneWidget);
+      expect(
+        find.text(
+          "Online wasool (today's credit — already counted in "
+          'unbilled online)',
+        ),
+        findsOneWidget,
+      );
       expect(find.text('Total Online In'), findsOneWidget);
       expect(find.text('Rs. 650'), findsOneWidget);
       expect(find.text('Total out'), findsOneWidget);
@@ -289,6 +310,220 @@ void main() {
         find.text('No online closing typed for this day yet.'),
         findsOneWidget,
       );
+    });
+  });
+
+  group('CashDetailView wasool rows (v2.7.202)', () {
+    const cashSameDayClosed =
+        "Cash wasool (today's credit — already counted in "
+        'unbilled cash)';
+    const cashOlder =
+        'Cash wasool (older credit — to previous cash, '
+        'not in total)';
+    const onlineSameDayClosed =
+        "Online wasool (today's credit — already counted in "
+        'unbilled online)';
+    const onlineOlder =
+        'Online wasool (older credit — to previous online, '
+        'not in total)';
+
+    testWidgets('cash same-day only: labelled inside unbilled, '
+        'total unchanged', (tester) async {
+      // Dec 14 shape: counted 8,850 + 5,660 paid out = 14,510
+      // unbilled; the 1,155 same-day wasool was in the count.
+      await _pump(
+        tester,
+        _summary(
+          extraCashSales: 14510,
+          effectiveCashIn: 14510,
+          khataReceived: 1155,
+          todayVendorPayments: 660,
+          todayKhataLoans: 5000,
+          todayCashOut: 5660,
+          countedClosing: 8850,
+          hasClosingRecord: true,
+        ),
+        CashDetailSide.cash,
+      );
+      expect(find.text(cashSameDayClosed), findsOneWidget);
+      expect(find.text('1,155'), findsOneWidget);
+      expect(find.text(cashOlder), findsNothing);
+      expect(find.text('Cash Khata Wasool'), findsNothing);
+      expect(find.text('Rs. 14,510'), findsOneWidget);
+    });
+
+    testWidgets('cash older only: labelled to previous cash, '
+        'total unchanged', (tester) async {
+      await _pump(
+        tester,
+        _summary(
+          cashSales: 1000,
+          extraCashSales: 2000,
+          effectiveCashIn: 3000,
+          khataReceivedOlder: 700,
+          todayVendorPayments: 500,
+          todayCashOut: 500,
+          countedClosing: 3000,
+          hasClosingRecord: true,
+        ),
+        CashDetailSide.cash,
+      );
+      expect(find.text(cashOlder), findsOneWidget);
+      expect(find.text('700'), findsOneWidget);
+      expect(find.text(cashSameDayClosed), findsNothing);
+      expect(find.text('Rs. 3,000'), findsOneWidget);
+    });
+
+    testWidgets('cash both legs: both labelled, total unchanged',
+        (tester) async {
+      await _pump(
+        tester,
+        _summary(
+          cashSales: 1000,
+          extraCashSales: 2000,
+          effectiveCashIn: 3000,
+          khataReceived: 300,
+          khataReceivedOlder: 700,
+          todayVendorPayments: 500,
+          todayCashOut: 500,
+          countedClosing: 3000,
+          hasClosingRecord: true,
+        ),
+        CashDetailSide.cash,
+      );
+      expect(find.text(cashSameDayClosed), findsOneWidget);
+      expect(find.text(cashOlder), findsOneWidget);
+      expect(find.text('Rs. 3,000'), findsOneWidget);
+    });
+
+    testWidgets('cash neither leg: plain zero row stays',
+        (tester) async {
+      await _pump(
+        tester,
+        _summary(cashSales: 1000, effectiveCashIn: 1000, todayVendorPayments: 500, todayCashOut: 500),
+        CashDetailSide.cash,
+      );
+      expect(find.text('Cash Khata Wasool'), findsOneWidget);
+      expect(find.text(cashSameDayClosed), findsNothing);
+      expect(find.text(cashOlder), findsNothing);
+      expect(find.text('Rs. 1,000'), findsOneWidget);
+    });
+
+    testWidgets('cash same-day before a count: plain label, '
+        'it sits in the total', (tester) async {
+      await _pump(
+        tester,
+        _summary(
+          cashSales: 1000,
+          effectiveCashIn: 1300,
+          khataReceived: 300,
+          todayVendorPayments: 500,
+          todayCashOut: 500,
+        ),
+        CashDetailSide.cash,
+      );
+      expect(
+        find.text("Cash wasool (today's credit)"),
+        findsOneWidget,
+      );
+      expect(find.text(cashSameDayClosed), findsNothing);
+      expect(find.text('Rs. 1,300'), findsOneWidget);
+    });
+
+    testWidgets('online same-day only: labelled inside unbilled, '
+        'total unchanged', (tester) async {
+      await _pump(
+        tester,
+        _summary(
+          onlineSales: 1000,
+          extraOnlineSales: 2000,
+          effectiveOnlineIn: 3000,
+          onlineKhataReceived: 300,
+          onlineVendorPayments: 500,
+          closingOnlineTake: 3000,
+          hasClosingRecord: true,
+        ),
+        CashDetailSide.online,
+      );
+      expect(find.text(onlineSameDayClosed), findsOneWidget);
+      expect(find.text(onlineOlder), findsNothing);
+      expect(find.text('Online Khata Wasool'), findsNothing);
+      expect(find.text('Rs. 3,000'), findsOneWidget);
+    });
+
+    testWidgets('online older only: labelled to previous online, '
+        'total unchanged', (tester) async {
+      await _pump(
+        tester,
+        _summary(
+          onlineSales: 1000,
+          extraOnlineSales: 2000,
+          effectiveOnlineIn: 3000,
+          onlineKhataReceivedOlder: 700,
+          onlineVendorPayments: 500,
+          closingOnlineTake: 3000,
+          hasClosingRecord: true,
+        ),
+        CashDetailSide.online,
+      );
+      expect(find.text(onlineOlder), findsOneWidget);
+      expect(find.text('700'), findsOneWidget);
+      expect(find.text(onlineSameDayClosed), findsNothing);
+      expect(find.text('Rs. 3,000'), findsOneWidget);
+    });
+
+    testWidgets('online both legs: both labelled, total unchanged',
+        (tester) async {
+      await _pump(
+        tester,
+        _summary(
+          onlineSales: 1000,
+          extraOnlineSales: 2000,
+          effectiveOnlineIn: 3000,
+          onlineKhataReceived: 300,
+          onlineKhataReceivedOlder: 700,
+          onlineVendorPayments: 500,
+          closingOnlineTake: 3000,
+          hasClosingRecord: true,
+        ),
+        CashDetailSide.online,
+      );
+      expect(find.text(onlineSameDayClosed), findsOneWidget);
+      expect(find.text(onlineOlder), findsOneWidget);
+      expect(find.text('Rs. 3,000'), findsOneWidget);
+    });
+
+    testWidgets('online neither leg: plain zero row stays',
+        (tester) async {
+      await _pump(
+        tester,
+        _summary(onlineSales: 1000, effectiveOnlineIn: 1000, onlineVendorPayments: 500),
+        CashDetailSide.online,
+      );
+      expect(find.text('Online Khata Wasool'), findsOneWidget);
+      expect(find.text(onlineSameDayClosed), findsNothing);
+      expect(find.text(onlineOlder), findsNothing);
+      expect(find.text('Rs. 1,000'), findsOneWidget);
+    });
+
+    testWidgets('online same-day before a take: plain label, '
+        'it sits in the total', (tester) async {
+      await _pump(
+        tester,
+        _summary(
+          onlineSales: 1000,
+          effectiveOnlineIn: 1300,
+          onlineKhataReceived: 300,
+          onlineVendorPayments: 500,
+        ),
+        CashDetailSide.online,
+      );
+      expect(
+        find.text("Online wasool (today's credit)"),
+        findsOneWidget,
+      );
+      expect(find.text(onlineSameDayClosed), findsNothing);
+      expect(find.text('Rs. 1,300'), findsOneWidget);
     });
   });
 

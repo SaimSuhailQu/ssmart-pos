@@ -76,6 +76,72 @@ class CashDetailView extends StatelessWidget {
       .where((r) => refundMovesOnline(r.paymentMethod))
       .toList();
 
+  /// Wasool rows for the cash-in column, split by the credit it
+  /// repaid so the column reads as workings that reconcile with
+  /// Total Offline In (v2.7.202). Same-day wasool is not a separate
+  /// addition once the day is counted: the cash was in the drawer
+  /// for the count, so it is already inside unbilled cash. Before a
+  /// count exists it is a plain recorded inflow and does sit in the
+  /// total, so the label says only which credit it repaid. Older
+  /// wasool is previous cash (the pile) and never enters today's
+  /// total. A leg shows only when it is non-zero; when neither leg
+  /// exists the plain zero row stays, as before.
+  List<(String, double)> get _cashWasoolRows {
+    final sameDay = summary.khataReceivedSameDay > 0
+        ? summary.khataReceivedSameDay
+        : summary.khataReceived;
+    final older = summary.khataReceivedOlder;
+    if (sameDay <= 0 && older <= 0) {
+      return [('Cash Khata Wasool', summary.khataReceived)];
+    }
+    return [
+      if (sameDay > 0)
+        (
+          summary.hasClosingRecord
+              ? "Cash wasool (today's credit — already counted in "
+                  'unbilled cash)'
+              : "Cash wasool (today's credit)",
+          sameDay,
+        ),
+      if (older > 0)
+        (
+          'Cash wasool (older credit — to previous cash, '
+              'not in total)',
+          older,
+        ),
+    ];
+  }
+
+  /// The online mirror of [_cashWasoolRows]: same-day online wasool
+  /// is already inside unbilled online once the take is typed;
+  /// older online wasool is previous online money, never today's
+  /// total.
+  List<(String, double)> get _onlineWasoolRows {
+    final sameDay = summary.onlineKhataReceivedSameDay > 0
+        ? summary.onlineKhataReceivedSameDay
+        : summary.onlineKhataReceived;
+    final older = summary.onlineKhataReceivedOlder;
+    if (sameDay <= 0 && older <= 0) {
+      return [('Online Khata Wasool', summary.onlineKhataReceived)];
+    }
+    return [
+      if (sameDay > 0)
+        (
+          summary.hasClosingRecord
+              ? "Online wasool (today's credit — already counted in "
+                  'unbilled online)'
+              : "Online wasool (today's credit)",
+          sameDay,
+        ),
+      if (older > 0)
+        (
+          'Online wasool (older credit — to previous online, '
+              'not in total)',
+          older,
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final day = summary.day;
@@ -135,7 +201,7 @@ class CashDetailView extends StatelessWidget {
                 'Unbilled online',
                 summary.extraOnlineSales,
               ),
-              ('Online Khata Wasool', summary.onlineKhataReceived),
+              ..._onlineWasoolRows,
             ],
             totalLabel: 'Total Online In',
             total: inTotal,
@@ -160,7 +226,7 @@ class CashDetailView extends StatelessWidget {
                 'Unbilled cash',
                 summary.extraCashSales,
               ),
-              ('Cash Khata Wasool', summary.khataReceived),
+              ..._cashWasoolRows,
               if (summary.adjustmentsIn > 0)
                 ('Corrections', summary.adjustmentsIn),
             ],
