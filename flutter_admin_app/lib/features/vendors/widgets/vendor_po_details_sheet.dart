@@ -2029,6 +2029,8 @@ class VendorPODetailsSheet extends StatelessWidget {
                     children: [
                       Text(
                         po.vendorName,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
                           color: AppTheme.textPrimary,
                           fontSize: 20,
@@ -2041,7 +2043,14 @@ class VendorPODetailsSheet extends StatelessWidget {
                           if (po.contactPerson.isNotEmpty && po.contactPerson != po.vendorName) ...[
                             const Icon(CupertinoIcons.person, size: 13, color: AppTheme.textSecondary),
                             const SizedBox(width: 4),
-                            Text(po.contactPerson, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13)),
+                            Flexible(
+                              child: Text(
+                                po.contactPerson,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(color: AppTheme.textSecondary, fontSize: 13),
+                              ),
+                            ),
                             const SizedBox(width: 10),
                           ],
                           if (po.phone.isNotEmpty) ...[
@@ -2083,7 +2092,11 @@ class VendorPODetailsSheet extends StatelessWidget {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
+                      // Expanded so a large balance or the pending
+                      // note wraps instead of pushing the icon
+                      // buttons off the card (v2.7.203).
+                      Expanded(
+                        child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
@@ -2120,7 +2133,9 @@ class VendorPODetailsSheet extends StatelessWidget {
                               ),
                             ),
                         ],
+                        ),
                       ),
+                      const SizedBox(width: 8),
                       Row(
                         children: [
                           if (po.phone.isNotEmpty)
@@ -2133,8 +2148,12 @@ class VendorPODetailsSheet extends StatelessWidget {
                           const SizedBox(width: 4),
                           Builder(
                             builder: (btnContext) => IconButton.filled(
+                              // textPrimary is near-white in Noir
+                              // Graphite; a white icon on it rendered
+                              // as a blank circle (v2.7.203). Black
+                              // icon, matching Record Payment beside it.
                               style: IconButton.styleFrom(backgroundColor: AppTheme.textPrimary),
-                              icon: const Icon(CupertinoIcons.arrow_up_doc_fill, color: Colors.white, size: 20),
+                              icon: const Icon(CupertinoIcons.arrow_up_doc_fill, color: Colors.black, size: 20),
                               tooltip: 'Export Account PDF & Share (WhatsApp, Email…)',
                               onPressed: () async {
                                 try {
@@ -2227,12 +2246,26 @@ class VendorPODetailsSheet extends StatelessWidget {
                   const SizedBox(height: 12),
                   const Divider(height: 1, color: Colors.white12),
                   const SizedBox(height: 12),
+                  // Each stat Expanded so large amounts (e.g.
+                  // Rs. 172,470) ellipsize instead of overflowing
+                  // the card on narrow screens (v2.7.203). The third
+                  // stat is delivery, not payment — labelled so.
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      _StatItem(label: 'Total Billed', value: '${AppDateUtils.formatCurrency(po.totalCost)}', color: GraphiteTheme.ink),
-                      _StatItem(label: 'Total Paid', value: '${AppDateUtils.formatCurrency(po.paidAmount)}', color: AppTheme.successGreen),
-                      _StatItem(label: 'Status', value: po.status, color: po.isReceived ? AppTheme.successGreen : Colors.orangeAccent),
+                      Expanded(
+                        flex: 4,
+                        child: _StatItem(label: 'Total Billed', value: '${AppDateUtils.formatCurrency(po.totalCost)}', color: GraphiteTheme.ink),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 4,
+                        child: _StatItem(label: 'Total Paid', value: '${AppDateUtils.formatCurrency(po.paidAmount)}', color: AppTheme.successGreen),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 3,
+                        child: _StatItem(label: 'Delivery', value: po.status, color: po.isReceived ? AppTheme.successGreen : Colors.orangeAccent),
+                      ),
                     ],
                   ),
                   // Pending-inclusive stats (v2.7.183): Billed & Paid
@@ -2391,7 +2424,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                       const SizedBox(height: 8),
                       _DetailRow(label: 'PO ID', value: '#${po.id}'),
                       _DetailRow(label: 'Date & Time', value: AppDateUtils.formatDateTime(parsedTime)),
-                      _DetailRow(label: 'Order Status', value: po.status),
+                      _DetailRow(label: 'Delivery Status', value: po.status),
                       _DetailRow(label: 'Payment Status', value: po.paymentStatus),
                       if (po.email.isNotEmpty) _DetailRow(label: 'Email', value: po.email),
                       if (po.notes.isNotEmpty) _DetailRow(label: 'Notes', value: po.notes),
@@ -2453,13 +2486,19 @@ class VendorPODetailsSheet extends StatelessWidget {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(name, style: const TextStyle(color: GraphiteTheme.ink, fontSize: 13, fontWeight: FontWeight.w600)),
-                              Text('$qty units @ ${AppDateUtils.formatCurrency(cost)}', style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
-                            ],
+                          // Expanded so a long product name
+                          // ellipsizes instead of pushing the total
+                          // off the card (v2.7.203).
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(name, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: GraphiteTheme.ink, fontSize: 13, fontWeight: FontWeight.w600)),
+                                Text('$qty units @ ${AppDateUtils.formatCurrency(cost)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
+                              ],
+                            ),
                           ),
+                          const SizedBox(width: 8),
                           Text('${AppDateUtils.formatCurrency(total)}', style: const TextStyle(color: GraphiteTheme.ink, fontWeight: FontWeight.bold)),
                         ],
                       ),
@@ -2515,18 +2554,19 @@ class VendorPODetailsSheet extends StatelessWidget {
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: Colors.white10),
                       ),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      // Title full width first, amount + Undo on
+                      // their own row below — the pattern the payment
+                      // rows already use. Sharing one Row let a long
+                      // title ("Purchase order delivery / bill") wrap
+                      // into and crowd the amount (v2.7.203).
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Text(notes, style: const TextStyle(color: GraphiteTheme.ink, fontSize: 12, fontWeight: FontWeight.w600)),
-                                    ),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(notes, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: GraphiteTheme.ink, fontSize: 12, fontWeight: FontWeight.w600)),
+                              ),
                                     if (billUrl != null && billUrl.isNotEmpty) ...[
                                       const SizedBox(width: 4),
                                       InkWell(
@@ -2548,18 +2588,16 @@ class VendorPODetailsSheet extends StatelessWidget {
                                           ),
                                         ),
                                       ),
-                                    ],
-                                  ],
-                                ),
-                                if (time.isNotEmpty)
-                                  Text(time.length > 16 ? time.substring(0, 16) : time, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
                               ],
-                            ),
+                            ],
                           ),
+                          if (time.isNotEmpty)
+                            Text(time.length > 16 ? time.substring(0, 16) : time, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
+                          const SizedBox(height: 6),
                           Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               Text('${AppDateUtils.formatCurrency(amount)}', style: const TextStyle(color: AppTheme.primaryCyan, fontWeight: FontWeight.bold)),
-                              const SizedBox(width: 8),
                               // Pending row (v2.7.183): no Undo — the
                               // bill is not on the server yet. Tap the
                               // chip to retry or discard it.
@@ -2979,9 +3017,9 @@ class _StatItem extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(label, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
+        Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11)),
         const SizedBox(height: 2),
-        Text(value, style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.bold)),
+        Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: color, fontSize: 13, fontWeight: FontWeight.bold)),
       ],
     );
   }
@@ -3000,10 +3038,20 @@ class _DetailRow extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12)),
+          Flexible(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+            ),
+          ),
+          const SizedBox(width: 12),
           Flexible(
             child: Text(
               value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.right,
               style: const TextStyle(color: GraphiteTheme.ink, fontSize: 12, fontWeight: FontWeight.w600),
             ),
@@ -3225,6 +3273,8 @@ class _PoCostGuardSectionState extends State<_PoCostGuardSection> {
               icon: const Icon(CupertinoIcons.arrow_2_circlepath, size: 14),
               label: Text(
                 'Update cost to ${AppDateUtils.formatCurrency(offer.weightedCost)}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.bold,

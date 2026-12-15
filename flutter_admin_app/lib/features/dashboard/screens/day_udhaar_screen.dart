@@ -417,39 +417,45 @@ class DayUdhaarView extends StatelessWidget {
             ),
           ),
           const SizedBox(width: 8),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerRight,
-            child: Text(
-              AppDateUtils.formatCurrency(entry.amount),
-              style: const TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.w800,
-                color: GraphiteTheme.ink,
-                fontFeatures: [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-          if (isLinkable) ...[
-            const SizedBox(width: 4),
-            TextButton(
-              onPressed: () => onLinkPressed!(entry),
-              style: TextButton.styleFrom(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              child: const Text(
-                'Link to customer',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.primaryCyan,
+          // Amount over the link button (v2.7.203): side by side
+          // they crushed the name column to a narrow stack on
+          // linkable rows. Same tap target, same callback.
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
+                child: Text(
+                  AppDateUtils.formatCurrency(entry.amount),
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: GraphiteTheme.ink,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
                 ),
               ),
-            ),
-          ],
+              if (isLinkable)
+                TextButton(
+                  onPressed: () => onLinkPressed!(entry),
+                  style: TextButton.styleFrom(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  child: const Text(
+                    'Link to customer',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w800,
+                      color: AppTheme.primaryCyan,
+                    ),
+                  ),
+                ),
+            ],
+          ),
           if (resolved.canOpen) ...[
             const SizedBox(width: 4),
             const Icon(

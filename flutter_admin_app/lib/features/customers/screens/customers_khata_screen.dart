@@ -1421,10 +1421,15 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
               });
             },
           ),
+          // Wider cells + one line each (v2.7.203): qty >= 100 and
+          // a six-figure line total wrapped mid-number in the old
+          // 24/64dp boxes; the Expanded name absorbs the difference.
           SizedBox(
-            width: 24,
+            width: 32,
             child: Text(
               '${line.quantity}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
               style: const TextStyle(color: GraphiteTheme.ink, fontWeight: FontWeight.bold),
             ),
@@ -1451,9 +1456,11 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
           ),
           const SizedBox(width: 4),
           SizedBox(
-            width: 64,
+            width: 96,
             child: Text(
               AppDateUtils.formatCurrency(line.lineTotal),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.right,
               style: const TextStyle(color: GraphiteTheme.ink, fontWeight: FontWeight.bold),
             ),

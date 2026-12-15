@@ -1474,9 +1474,16 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      'Pool transfer · ${_dateLabel(_selectedDate)}',
-                      style: GraphiteTheme.bodyStrong.copyWith(fontSize: 16),
+                    // Expanded (v2.7.203): a long weekday name made
+                    // this title overflow the sheet beside the
+                    // close button.
+                    Expanded(
+                      child: Text(
+                        'Pool transfer · ${_dateLabel(_selectedDate)}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: GraphiteTheme.bodyStrong.copyWith(fontSize: 16),
+                      ),
                     ),
                     IconButton(
                       icon: const Icon(CupertinoIcons.xmark_circle,
@@ -1757,9 +1764,16 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      'Adjust ${targetSaved ? "yesterday's saved cash" : 'drawer cash'} · ${_dateLabel(_selectedDate)}',
-                      style: GraphiteTheme.bodyStrong.copyWith(fontSize: 16),
+                    // Expanded (v2.7.203): "Adjust yesterday's
+                    // saved cash · Wednesday, …" overflowed the
+                    // sheet beside the close button.
+                    Expanded(
+                      child: Text(
+                        'Adjust ${targetSaved ? "yesterday's saved cash" : 'drawer cash'} · ${_dateLabel(_selectedDate)}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: GraphiteTheme.bodyStrong.copyWith(fontSize: 16),
+                      ),
                     ),
                     IconButton(
                       icon: const Icon(CupertinoIcons.xmark_circle,

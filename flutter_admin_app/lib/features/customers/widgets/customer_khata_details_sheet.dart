@@ -212,6 +212,8 @@ class _CustomerKhataDetailsSheetState
                     children: [
                       Text(
                         customer.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: GraphiteTheme.bodyStrong.copyWith(fontSize: 19),
                       ),
                       const SizedBox(height: 2),
@@ -219,9 +221,16 @@ class _CustomerKhataDetailsSheetState
                         children: [
                           const Icon(CupertinoIcons.phone, size: 13, color: GraphiteTheme.slate),
                           const SizedBox(width: 4),
-                          Text(
-                            customer.phone.isNotEmpty ? customer.phone : 'No Phone',
-                            style: const TextStyle(color: GraphiteTheme.slate, fontSize: 13),
+                          // Flexible so a long free-text phone (two
+                          // numbers) ellipsizes instead of overflowing
+                          // the header row (v2.7.203).
+                          Flexible(
+                            child: Text(
+                              customer.phone.isNotEmpty ? customer.phone : 'No Phone',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: GraphiteTheme.slate, fontSize: 13),
+                            ),
                           ),
                           const SizedBox(width: 12),
                           const Icon(CupertinoIcons.star_fill, size: 13, color: GraphiteTheme.platinum),

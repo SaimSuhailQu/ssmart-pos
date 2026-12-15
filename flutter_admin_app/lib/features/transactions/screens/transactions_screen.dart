@@ -669,7 +669,10 @@ class _TransactionDetailsSheet extends StatelessWidget {
             padding: const EdgeInsets.all(AppTheme.spacingM),
             child: Row(
               children: [
-                Flexible(
+                // Expanded, no Spacer (v2.7.203): Flexible + Spacer
+                // split the leftover width, crushing the title to
+                // "Trans…" beside the header buttons.
+                Expanded(
                   child: Text(
                     'Transaction Details',
                     maxLines: 1,
@@ -677,7 +680,6 @@ class _TransactionDetailsSheet extends StatelessWidget {
                     style: AppTheme.titleLarge,
                   ),
                 ),
-                const Spacer(),
                 IconButton(
                   icon: const Icon(CupertinoIcons.printer_fill, color: AppTheme.primaryCyan, size: 20),
                   tooltip: 'View & Print Thermal Receipt',
@@ -1362,8 +1364,11 @@ class _ItemRow extends StatelessWidget {
               children: [
                 Row(
                   children: [
+                    // Flexible + ellipsis (v2.7.203): a long category
+                    // squeezed the product name to a few characters.
                     if (item.productCategory != null && item.productCategory!.isNotEmpty)
-                      Container(
+                      Flexible(
+                        child: Container(
                         margin: const EdgeInsets.only(right: 6),
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                         decoration: BoxDecoration(
@@ -1373,7 +1378,10 @@ class _ItemRow extends StatelessWidget {
                         ),
                         child: Text(
                           item.productCategory!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: AppTheme.labelSmall.copyWith(fontSize: 10, color: AppTheme.textSecondary),
+                        ),
                         ),
                       ),
                     Expanded(
@@ -1387,15 +1395,18 @@ class _ItemRow extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Row(
+                // Wrap (v2.7.203): barcode + qty/price overflowed
+                // this row on ordinary data; wrapping keeps both
+                // values fully visible.
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 2,
                   children: [
-                    if (item.productBarcode != null) ...[
+                    if (item.productBarcode != null)
                       Text(
                         'Barcode: ${item.productBarcode}',
                         style: AppTheme.bodySmall.copyWith(fontSize: 11, color: AppTheme.textTertiary),
                       ),
-                      const SizedBox(width: 8),
-                    ],
                     Text(
                       'Qty: ${item.quantity} × ${AppDateUtils.formatCurrency(item.price)}',
                       style: AppTheme.bodySmall.copyWith(color: AppTheme.textSecondary),

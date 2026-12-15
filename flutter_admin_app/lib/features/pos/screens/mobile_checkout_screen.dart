@@ -551,20 +551,29 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        Row(
+                        // Expanded + ellipsis (v2.7.203): a long
+                        // customer name with phone overflowed this
+                        // row beside the Change button.
+                        Expanded(
+                          child: Row(
                           children: [
                             const Icon(CupertinoIcons.person_crop_circle_fill, color: AppTheme.textPrimary, size: 20),
                             const SizedBox(width: 8),
-                            Text(
+                            Flexible(
+                              child: Text(
                               _selectedCustomer == null
                                   ? 'Walk-in Cash Customer'
                                   : QuickKhata.isQuickKey(
                                           _selectedCustomer!.dbKey)
                                       ? '${_selectedCustomer!.name} • Quick khata'
                                       : '${_selectedCustomer!.name} (${_selectedCustomer!.phone})',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: const TextStyle(color: AppTheme.textPrimary, fontWeight: FontWeight.bold, fontSize: 13),
+                              ),
                             ),
                           ],
+                          ),
                         ),
                         TextButton(
                           onPressed: () => _pickCustomerDialog(setPayState),

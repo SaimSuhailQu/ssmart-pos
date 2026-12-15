@@ -41,18 +41,25 @@ class _FakeFirebaseService implements FirebaseService {
   List<Product>? get cachedProducts => const <Product>[];
 }
 
-PurchaseOrderModel _po({int entryCount = 3}) {
+PurchaseOrderModel _po({
+  int entryCount = 3,
+  String vendorName = 'Coca Cola Falak Naz Bahi',
+  double totalCost = 1000,
+  double paidAmount = 400,
+  String entryNotes = 'Bill / delivery',
+  String status = 'Received',
+}) {
   return PurchaseOrderModel(
     id: 5,
     vendorId: 34,
-    vendorName: 'Coca Cola Falak Naz Bahi',
+    vendorName: vendorName,
     contactPerson: '',
     phone: '',
     email: '',
     notes: '',
-    status: 'Received',
-    totalCost: 1000,
-    paidAmount: 400,
+    status: status,
+    totalCost: totalCost,
+    paidAmount: paidAmount,
     paymentStatus: 'Partial',
     timestamp: '2026-12-03T10:00:00',
     items: const [],
@@ -71,7 +78,7 @@ PurchaseOrderModel _po({int entryCount = 3}) {
           'id': 100 + i,
           'amount': 100,
           'timestamp': '2026-12-03T10:00:00',
-          'notes': 'Bill / delivery',
+          'notes': entryNotes,
         },
     ],
   );
@@ -81,6 +88,8 @@ Future<void> _pumpSheet(
   WidgetTester tester, {
   double keyboardHeight = 0,
   int entryCount = 3,
+  PurchaseOrderModel? po,
+  double width = 400,
 }) {
   return tester.pumpWidget(
     // The provider wraps MaterialApp, not the home scaffold: the
@@ -97,12 +106,18 @@ Future<void> _pumpSheet(
         home: Scaffold(
           body: MediaQuery(
             data: MediaQueryData(
-              size: const Size(400, 800),
+              size: Size(width, 800),
               viewInsets: EdgeInsets.only(bottom: keyboardHeight),
             ),
-            child: VendorPODetailsSheet(
-              po: _po(entryCount: entryCount),
-              onEdit: ({bool passwordGated = false}) {},
+            // SizedBox pins the layout width: MediaQuery size alone
+            // does not constrain the sheet, and the overflow tests
+            // below need a genuinely narrow card.
+            child: SizedBox(
+              width: width,
+              child: VendorPODetailsSheet(
+                po: po ?? _po(entryCount: entryCount),
+                onEdit: ({bool passwordGated = false}) {},
+              ),
             ),
           ),
         ),
@@ -233,6 +248,61 @@ void main() {
       final saveRect = tester.getRect(find.text('Save Payment'));
       expect(saveRect.top, greaterThanOrEqualTo(0));
       expect(saveRect.bottom, lessThanOrEqualTo(600));
+    });
+  });
+
+  // v2.7.203 card refinement: the delivery state was labelled
+  // "Status" inside the money card, reading as payment pending on
+  // a cleared account; long invoice titles crowded the amount;
+  // the export icon was white on near-white.
+  group('VendorPODetailsSheet card refinement (v2.7.203)', () {
+    testWidgets('delivery state is labelled Delivery, not Status',
+        (tester) async {
+      await _pumpSheet(tester, po: _po(status: 'Pending'));
+
+      expect(find.text('Delivery'), findsOneWidget);
+      expect(find.text('Delivery Status'), findsOneWidget);
+      expect(find.text('Status'), findsNothing);
+      expect(find.text('Order Status'), findsNothing);
+      // The value itself is unchanged.
+      expect(find.text('Pending'), findsWidgets);
+    });
+
+    testWidgets('export icon is dark on its near-white button',
+        (tester) async {
+      await _pumpSheet(tester);
+
+      final exportButton = find.byTooltip(
+          'Export Account PDF & Share (WhatsApp, Email…)');
+      expect(exportButton, findsOneWidget);
+      final icon = tester.widget<Icon>(
+        find.descendant(of: exportButton, matching: find.byType(Icon)),
+      );
+      expect(icon.color, Colors.black);
+    });
+
+    testWidgets(
+        'long names, titles and large amounts do not overflow a narrow sheet',
+        (tester) async {
+      await _pumpSheet(
+        tester,
+        width: 320,
+        po: _po(
+          vendorName: 'Hafiz Bilal Sahab Wholesale General Store Havelian',
+          totalCost: 172470,
+          paidAmount: 156210,
+          entryNotes:
+              'Purchase order delivery / bill for the full month of December',
+          status: 'Pending',
+        ),
+      );
+      // Scroll the whole sheet so every card lays out.
+      await tester.drag(find.byType(ListView), const Offset(0, -1200));
+      await tester.pump();
+      await tester.drag(find.byType(ListView), const Offset(0, -1200));
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
     });
   });
 }

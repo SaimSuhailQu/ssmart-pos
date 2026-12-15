@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.202",
-      "versionDate": "2026-12-14",
-      "versionDescription": "SSmart POS v2.7.202 — The Offline/Online Cash sheet now labels wasool so the rows reconcile with the total: same-day wasool reads as already counted in unbilled once the day is counted, older wasool reads as to previous cash/online, not in today's total. Display only — no figure changes. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.202/ssmartpos.ipa",
+      "version": "2.7.203",
+      "versionDate": "2026-12-15",
+      "versionDescription": "SSmart POS v2.7.203 — Card refinement app-wide: vendor PO sheet invoice rows no longer crowd the amount, the blank export icon is visible, delivery state is labelled Delivery (not Status), KPI cards and sheet titles no longer overflow with pending notes or long dates, invisible success messages are readable, and long names/categories/amounts ellipsize instead of pushing buttons off cards. Display only — no figure changes. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.203/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.203 Released!",
+      "identifier": "release-v2.7.203",
+      "caption": "SSmart POS v2.7.203 Update — Card refinement app-wide: vendor PO sheet invoice rows no longer crowd the amount, the blank export icon is visible, delivery state is labelled Delivery (not Status), KPI cards and sheet titles no longer overflow with pending notes or long dates, invisible success messages are readable, and long names/categories/amounts ellipsize instead of pushing buttons off cards. Display only — no figure changes. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-15",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.202 Released!",
       "identifier": "release-v2.7.202",

@@ -4,6 +4,18 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.203] - 2026-12-15
+
+### Fixed
+
+- **Card refinement, app-wide (your messages: "Refine the cards see for yourself the overfloeing widgets etc" and "Through out the app").** Display only — no figure, total, sale, balance or write path changes anywhere. The TOTAL SALE hero, the 4 PERFORMANCE tiles and the histogram are untouched, as always.
+- **Vendor PO sheet (the Shani Wholesale screenshot):** invoice rows now put the title full-width first with the amount and Undo on their own row below (the pattern payment rows already had), so "Purchase order delivery / bill" no longer wraps into the amount; the export button's icon was white on a near-white button — a blank circle — and is now black like Record Payment beside it; the stat row (Total Billed / Total Paid / Delivery) gives each stat its own flexible space so large amounts like Rs. 172,470 ellipsize instead of overflowing; the delivery state is labelled "Delivery" in the money card and "Delivery Status" in the details (it was "Status", reading as payment pending on a cleared account — the value and colours are unchanged); long vendor names, contacts, product names and detail values ellipsize instead of pushing buttons off the card; a large balance or the pending note wraps instead of crowding the icon buttons.
+- **Vendors list:** the three KPI cards (payable due, payments disbursed, deliveries invoiced) no longer overflow when the "Includes pending … not yet on the server" note shows; a long category plus phone number on a vendor card ellipsizes instead of overflowing beside Balance Due; the vendor card action buttons use 40dp targets so the row fits a narrow phone; the Add/Edit PO sheet header wraps instead of overflowing; two success messages ("Purchase Order created!", "Vendor profile saved!") were near-white text on a near-white background — invisible — and are now black on platinum.
+- **Khata:** the customer sheet header name and phone ellipsize (a two-number phone overflowed the header); Items-mode line rows give quantity and line total wider one-line cells so six-figure totals no longer wrap mid-number.
+- **Daily Cash / Day Udhaar / closing:** the Pool transfer and Adjust sheet titles wrap instead of overflowing beside the close button on long weekday names ("Adjust yesterday's saved cash · Wednesday, …"); on Day Udhaar linkable rows the amount now sits above "Link to customer" instead of crushing the name column; the late-closing Yesterday/Today chips take their natural width and wrap, so the date being chosen is no longer clipped.
+- **Checkout / Transactions:** a long customer name with phone ellipsizes in the payment modal instead of overflowing beside Change; the Transaction Details title is no longer crushed to "Trans…" by its header buttons; transaction item rows wrap barcode + quantity/price instead of overflowing, and a long category chip ellipsizes instead of squeezing the product name.
+- Every other screen was checked and already guards its cards (dashboard closing/statement cards, Offline/Online Cash sheets, daily closings, expenses, catalog, settings, khata photo review, repair sheet): no change needed there. 3 new widget tests pin the Delivery labels, the export icon contrast, and a narrow-sheet no-overflow layout with long names/titles and large amounts. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.202] - 2026-12-14
 
 ### Fixed

@@ -310,32 +310,33 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
             ),
           ),
           const SizedBox(height: 10),
-          Row(
+          // Wrap, not Expanded halves (v2.7.203): "Yesterday ·
+          // 2026-09-30" clipped inside its half-width chip, hiding
+          // the very date being chosen. Intrinsic width + wrap
+          // keeps both dates fully visible.
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              Expanded(
-                child: ChoiceChip(
-                  label: Text('Yesterday · ${_formatDay(yesterday)}'),
-                  selected: isYesterday,
-                  selectedColor:
-                      AppTheme.primaryBlue.withValues(alpha: 0.3),
-                  onSelected: (_) {
-                    setState(() => _selectedDate = yesterday);
-                    if (widget.anomalyInputs == null) _loadAnomalies();
-                  },
-                ),
+              ChoiceChip(
+                label: Text('Yesterday · ${_formatDay(yesterday)}'),
+                selected: isYesterday,
+                selectedColor:
+                    AppTheme.primaryBlue.withValues(alpha: 0.3),
+                onSelected: (_) {
+                  setState(() => _selectedDate = yesterday);
+                  if (widget.anomalyInputs == null) _loadAnomalies();
+                },
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: ChoiceChip(
-                  label: Text('Today · ${_formatDay(today)}'),
-                  selected: isToday,
-                  selectedColor:
-                      AppTheme.primaryBlue.withValues(alpha: 0.3),
-                  onSelected: (_) {
-                    setState(() => _selectedDate = today);
-                    if (widget.anomalyInputs == null) _loadAnomalies();
-                  },
-                ),
+              ChoiceChip(
+                label: Text('Today · ${_formatDay(today)}'),
+                selected: isToday,
+                selectedColor:
+                    AppTheme.primaryBlue.withValues(alpha: 0.3),
+                onSelected: (_) {
+                  setState(() => _selectedDate = today);
+                  if (widget.anomalyInputs == null) _loadAnomalies();
+                },
               ),
             ],
           ),

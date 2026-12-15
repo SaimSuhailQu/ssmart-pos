@@ -314,7 +314,11 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Column(
+                    // Expanded (v2.7.203): the pending note below
+                    // overflowed the card beside the icon whenever
+                    // a vendor write was pending.
+                    Expanded(
+                      child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
@@ -322,7 +326,10 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           style: GraphiteTheme.eyebrow,
                         ),
                         const SizedBox(height: 6),
-                        Row(
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Row(
                           crossAxisAlignment: CrossAxisAlignment.baseline,
                           textBaseline: TextBaseline.alphabetic,
                           children: [
@@ -335,6 +342,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                               ),
                             ),
                           ],
+                          ),
                         ),
                         const SizedBox(height: 4),
                         Text(
@@ -355,7 +363,9 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                             ),
                           ),
                       ],
+                      ),
                     ),
+                    const SizedBox(width: 12),
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -1206,26 +1216,37 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                               overflow: TextOverflow.ellipsis,
                             ),
                             const SizedBox(height: 2),
+                            // Flexible + ellipsis (v2.7.203): a long
+                            // category plus a phone number overflowed
+                            // this row beside the Balance Due column.
                             Row(
                               children: [
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white10,
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
-                                  child: Text(
-                                    vendor.category,
-                                    style: const TextStyle(color: GraphiteTheme.slate, fontSize: 10),
+                                Flexible(
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white10,
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      vendor.category,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(color: GraphiteTheme.slate, fontSize: 10),
+                                    ),
                                   ),
                                 ),
                                 if (vendor.contact.isNotEmpty) ...[
                                   const SizedBox(width: 8),
                                   const Icon(CupertinoIcons.phone, size: 11, color: AppTheme.textSecondary),
                                   const SizedBox(width: 2),
-                                  Text(
-                                    vendor.contact,
-                                    style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+                                  Flexible(
+                                    child: Text(
+                                      vendor.contact,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(color: AppTheme.textSecondary, fontSize: 11),
+                                    ),
                                   ),
                                 ],
                               ],
@@ -1274,7 +1295,12 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                 Row(
                   children: [
                     if (vendor.contact.isNotEmpty) ...[
+                      // 40dp targets (v2.7.203): four default 48dp
+                      // buttons plus Create PO sat at the card's
+                      // width limit on a 360dp phone.
                       IconButton(
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
                         icon: const Icon(CupertinoIcons.phone_fill, size: 18, color: AppTheme.primaryCyan),
                         tooltip: 'Call Vendor',
                         onPressed: () async {
@@ -1283,6 +1309,8 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                         },
                       ),
                       IconButton(
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
                         icon: const Icon(CupertinoIcons.chat_bubble_2_fill, size: 18, color: Color(0xFF25D366)),
                         tooltip: 'WhatsApp Vendor',
                         onPressed: () => WhatsAppHelper.openWhatsApp(
@@ -1302,11 +1330,15 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                     ),
                     const SizedBox(width: 4),
                     IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
                       icon: const Icon(CupertinoIcons.pencil, size: 16, color: GraphiteTheme.slate),
                       tooltip: 'Edit Vendor Profile',
                       onPressed: () => _showAddEditVendorDialog(context, vendor: vendor),
                     ),
                     IconButton(
+                      padding: EdgeInsets.zero,
+                      constraints: const BoxConstraints(minWidth: 40, minHeight: 40),
                       icon: const Icon(CupertinoIcons.trash, size: 16, color: AppTheme.errorRed),
                       tooltip: 'Delete Vendor Profile',
                       onPressed: () => _confirmDeleteVendor(context, vendor),
@@ -1373,13 +1405,19 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
+                      // Expanded (v2.7.203): the subtitle alone is
+                      // wider than the sheet; it overflowed beside
+                      // the close button even with a short name.
+                      Expanded(
+                        child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
                             isEditing
                                 ? 'Update Purchase Order #${po.id}'
                                 : (prefillVendor != null ? 'Add to ${prefillVendor.name} PO' : 'New Purchase Order / Bill'),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: AppTheme.headlineMedium.copyWith(color: GraphiteTheme.redAccent),
                           ),
                           if (!isEditing)
@@ -1388,6 +1426,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                               style: TextStyle(color: AppTheme.textSecondary, fontSize: 11),
                             ),
                         ],
+                        ),
                       ),
                       IconButton(
                         icon: const Icon(CupertinoIcons.xmark_circle, color: AppTheme.textSecondary),
@@ -1738,7 +1777,11 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                         if (!context.mounted) return;
                         ScaffoldMessenger.of(context).showSnackBar(
                           SnackBar(
-                            content: Text(isEditing ? 'Purchase Order updated!' : 'Purchase Order created!'),
+                            // Black text (v2.7.203): primaryTeal is
+                            // near-white platinum and the theme's
+                            // SnackBar text is near-white too — the
+                            // message was invisible.
+                            content: Text(isEditing ? 'Purchase Order updated!' : 'Purchase Order created!', style: const TextStyle(color: Colors.black)),
                             backgroundColor: AppTheme.primaryTeal,
                           ),
                         );
@@ -1890,7 +1933,9 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                             if (!context.mounted) return;
                             ScaffoldMessenger.of(context).showSnackBar(
                               SnackBar(
-                                content: Text(isEditing ? 'Vendor updated!' : 'Vendor profile saved!'),
+                                // Black text (v2.7.203): near-white
+                                // on near-white was invisible.
+                                content: Text(isEditing ? 'Vendor updated!' : 'Vendor profile saved!', style: const TextStyle(color: Colors.black)),
                                 backgroundColor: AppTheme.primaryTeal,
                               ),
                             );
@@ -2007,7 +2052,10 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Column(
+                    // Expanded (v2.7.203): the pending note below
+                    // overflowed the card beside the icon.
+                    Expanded(
+                      child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
@@ -2015,11 +2063,15 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           style: AppTheme.labelMedium.copyWith(color: AppTheme.textSecondary),
                         ),
                         const SizedBox(height: 4),
-                        Text(
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
                           '${AppDateUtils.formatCurrency(totalPaidAllTime)}',
                           style: AppTheme.headlineLarge.copyWith(
                             color: AppTheme.successGreen,
                             fontWeight: FontWeight.bold,
+                          ),
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -2042,7 +2094,9 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                             ),
                           ),
                       ],
+                      ),
                     ),
+                    const SizedBox(width: 12),
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
@@ -2397,7 +2451,10 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Column(
+                    // Expanded (v2.7.203): the pending note below
+                    // overflowed the card beside the icon.
+                    Expanded(
+                      child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
@@ -2405,11 +2462,15 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           style: AppTheme.labelMedium.copyWith(color: AppTheme.textSecondary),
                         ),
                         const SizedBox(height: 4),
-                        Text(
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
                           '${AppDateUtils.formatCurrency(totalDeliveriesBilled)}',
                           style: AppTheme.headlineLarge.copyWith(
                             color: AppTheme.primaryCyan,
                             fontWeight: FontWeight.bold,
+                          ),
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -2432,7 +2493,9 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                             ),
                           ),
                       ],
+                      ),
                     ),
+                    const SizedBox(width: 12),
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
