@@ -211,7 +211,7 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (_) => _KhataPhotoPersonPicker(
+      builder: (_) => KhataPersonPicker(
         customers: widget.allCustomers,
         knownCustomer: widget.knownCustomer,
         current: group.customer,
@@ -1028,26 +1028,28 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
   }
 }
 
-/// The person picker for a khata photo group: search + the full
-/// customer list, the ledger the photo was taken from pinned first.
-/// A tap returns the picked customer; backing out returns null.
-class _KhataPhotoPersonPicker extends StatefulWidget {
+/// The person picker shared by the khata photo card and the batch
+/// khata paste card: search + the full customer list (quick
+/// ledgers ride along as synthetic rows), the ledger the flow was
+/// opened from pinned first when there is one. A tap returns the
+/// picked customer; backing out returns null.
+class KhataPersonPicker extends StatefulWidget {
   final List<CustomerModel> customers;
   final CustomerModel? knownCustomer;
   final CustomerModel? current;
 
-  const _KhataPhotoPersonPicker({
+  const KhataPersonPicker({
     required this.customers,
     required this.knownCustomer,
     required this.current,
   });
 
   @override
-  State<_KhataPhotoPersonPicker> createState() =>
-      _KhataPhotoPersonPickerState();
+  State<KhataPersonPicker> createState() =>
+      _KhataPersonPickerState();
 }
 
-class _KhataPhotoPersonPickerState extends State<_KhataPhotoPersonPicker> {
+class _KhataPersonPickerState extends State<KhataPersonPicker> {
   String _query = '';
 
   List<CustomerModel> get _filtered {

@@ -23,6 +23,7 @@ import 'package:ssmart_pos_admin/core/widgets/success_overlay.dart';
 import 'package:ssmart_pos_admin/core/widgets/graphite_empty_state.dart';
 import 'package:ssmart_pos_admin/core/widgets/liquid_scaffold.dart';
 import 'package:ssmart_pos_admin/features/customers/widgets/customer_khata_details_sheet.dart';
+import 'package:ssmart_pos_admin/features/customers/widgets/khata_batch_paste_sheet.dart';
 import 'package:ssmart_pos_admin/features/customers/widgets/khata_photo_picker.dart';
 import 'package:ssmart_pos_admin/features/customers/widgets/khata_photo_review_sheet.dart';
 import 'package:ssmart_pos_admin/features/customers/widgets/promote_repair_sheet.dart';
@@ -146,6 +147,19 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
       _allKhataStream =
           context.read<FirebaseService>().getAllKhataEntriesStream();
     });
+  }
+
+  /// Batch khata paste (v2.7.204): paste comma-separated lines
+  /// (Name, Amount[, Date[, Note]]) to add many khata entries at
+  /// once. The sheet previews and resolves every name first;
+  /// nothing writes until Confirm, and the save reports on this
+  /// screen after the sheet dismisses.
+  Future<void> _showBatchKhataPaste() async {
+    await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => KhataBatchPasteSheet(screenContext: context),
+    );
   }
 
   /// Photograph a paper khata page from the list (v2.7.161): no
@@ -612,6 +626,43 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                       ),
                     ),
                   ),
+              ),
+
+              // Batch khata paste (v2.7.204): paste comma-separated
+              // lines to add many entries at once. Scrolls away
+              // with the header, like the search box above it.
+              SliverToBoxAdapter(
+                child: Container(
+                  color: GraphiteTheme.screenBase,
+                  padding: const EdgeInsets.fromLTRB(
+                    AppTheme.spacingM,
+                    0,
+                    AppTheme.spacingM,
+                    AppTheme.spacingS,
+                  ),
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 44,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: AppTheme.primaryTeal,
+                        side: BorderSide(
+                          color: AppTheme.primaryTeal.withValues(alpha: 0.5),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(CupertinoIcons.doc_on_clipboard,
+                          size: 16),
+                      label: const Text(
+                        'Batch khata paste — add many at once',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                      onPressed: _showBatchKhataPaste,
+                    ),
+                  ),
+                ),
               ),
 
               // Phase 5 Overdue filter: one tap shows only 30d+
