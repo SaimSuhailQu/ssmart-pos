@@ -4,7 +4,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/features/settings/screens/settings_screen.dart';
 import 'package:ssmart_pos_admin/features/transactions/screens/transactions_screen.dart';
+import 'package:ssmart_pos_admin/models/customer.dart';
+import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
+import 'package:ssmart_pos_admin/models/vendor.dart';
 import 'package:ssmart_pos_admin/services/admin_password_service.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
@@ -22,6 +25,16 @@ class _FakeFirebaseService implements FirebaseService {
 
   @override
   List<Sale>? get cachedSales => const [];
+
+  // Setup checklist (v2.7.210) reads the cached lists in build.
+  @override
+  List<Product>? get cachedProducts => const [];
+
+  @override
+  List<CustomerModel>? get cachedCustomers => const [];
+
+  @override
+  List<VendorModel>? get cachedVendors => const [];
 
   @override
   Stream<List<Sale>> getSalesStream() => Stream.value(const []);
