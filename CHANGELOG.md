@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.207] - 2026-12-17
+
+### Fixed
+
+- **Vendor bill/payment edit-delete now locates the record from server truth, not the phone's cached copy (your 2026-12-17 16:03 screenshot: "Payment not deleted — that entry is no longer on this purchase order", about the extra Laal Traders Rs. 3,010 payment the server provably still held).** Undo responded after .206, but the delete's pre-read went through the RTDB SDK, whose latency-compensated cache can return an empty/stale purchase-order copy — so the app declared a present payment absent. That untrusted-read class was already removed from verified writes (.165), the khata link repair (.196) and already-linked checks (.198); vendor edit/delete locate was the leftover. Now payment delete, payment edit and bill delete locate via REST (direct node, then a whole-collection server scan for the node actually holding the record when the addressed copy is an empty duplicate, re-read before writing), the transaction addresses the exact located key instead of re-resolving through the SDK, and success is reported only after a fresh REST read proves the record gone and the paid/billed total recomputed — never from local state. Absence is declared only on a clean server read; an unreadable server says presence is unknown and changes nothing; if the server holds the entry but the write is refused anyway, the dialog says exactly that and keeps the diagnostic counts (looked-for id, rows seen, rows with IDs) so a screenshot identifies the mechanism. The PO re-read behind add-bill/record-payment verification is REST now too. No live data touched; duplicate check, smart dedup, verified writes, pending-counts, grace-window-from-entry and admin-gate hardening (.206), money math and dashboard hero/tiles/histogram unchanged; desktop out of scope. 14 new tests (REST locate direct/scan/id-field key resolution, genuine absence with counts, unreadable-is-unknown, bill locate, delete proof landed/still-present/stale-total/unreadable, failure wording incl. refused-is-not-absence). Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.206] - 2026-12-17
 
 ### Fixed

@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.206",
+      "version": "2.7.207",
       "versionDate": "2026-12-17",
-      "versionDescription": "SSmart POS v2.7.206 \\u2014 Vendor edit/delete grace fixed: the 30-minute Undo/Edit window now runs from when a bill or payment was entered, not its backdated book date, so a backdated entry typed minutes ago can be corrected without the admin password. New bills/payments stamp their entry moment on every path including bulk import and pending flush; existing rows fall back to their entry-time id. Genuinely old entries still need the admin password, book dates and figures are unchanged, and delete/edit failures now name the cause plainly. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.206/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.207 \u2014 Vendor edit/delete locate fixed: bill/payment Undo and Edit now find the record from server truth (REST), not the phone's cached copy that could read an empty purchase order and claim a present entry was gone. The write addresses the exact server node, and 'removed' is reported only after a fresh server read proves the entry gone and totals recomputed. An unreadable server changes nothing and says so; a refused write keeps its diagnostic counts. No figure or money-math changes. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.207/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.207 Released!",
+      "identifier": "release-v2.7.207",
+      "caption": "SSmart POS v2.7.207 Update \\u2014 Vendor edit/delete locate fixed: bill/payment Undo and Edit now find the record from server truth (REST), not the phone's cached copy that could read an empty purchase order and claim a present entry was gone. The write addresses the exact server node, and 'removed' is reported only after a fresh server read proves the entry gone and totals recomputed. An unreadable server changes nothing and says so; a refused write keeps its diagnostic counts. No figure or money-math changes. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-17",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.206 Released!",
       "identifier": "release-v2.7.206",

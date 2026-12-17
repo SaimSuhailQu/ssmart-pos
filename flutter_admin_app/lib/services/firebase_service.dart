@@ -20,6 +20,7 @@ import 'package:ssmart_pos_admin/core/utils/perf_timings.dart';
 import 'package:ssmart_pos_admin/core/utils/stock_decrements.dart';
 import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
+import 'package:ssmart_pos_admin/core/utils/vendor_record_locate.dart';
 import 'package:ssmart_pos_admin/core/utils/vendor_utils.dart' as vendor_utils;
 import 'package:ssmart_pos_admin/core/utils/vendor_write_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/write_guard.dart';
@@ -7215,19 +7216,11 @@ class FirebaseService {
   int _resolveVendorRecordIndex(List<dynamic> rows, dynamic target) =>
       vendor_utils.resolveVendorRecordIndex(rows, target);
 
-  /// Diagnostic detail for a record-not-found error: what was looked
-  /// for, how many rows the resolved PO actually holds, and how many
-  /// of them carry an id. Counts only — no amounts, no record dumps —
-  /// so a user screenshot of the error is enough to tell a wrong PO
-  /// (unexpected row count) from an id-shape problem.
-  String _recordNotFoundDetail(List<dynamic> rows, dynamic target) {
-    var withId = 0;
-    for (final row in rows) {
-      if (row is Map && row['id'] != null) withId++;
-    }
-    return '(looked for $target among ${rows.length} records, '
-        '$withId with IDs)';
-  }
+  /// Diagnostic counts for a record-not-found error (shared with
+  /// the REST locate; see vendor_record_locate.dart).
+  String _recordNotFoundDetail(List<dynamic> rows, dynamic target) =>
+      vendorRecordNotFoundDetail(rows, target);
+
   String _poPaymentStatus(double totalCost, double paidAmount) =>
       vendor_utils.poPaymentStatus(totalCost, paidAmount);
 
@@ -7362,9 +7355,11 @@ class FirebaseService {
   /// history, on a slow connection, on EVERY key-miss write) is what
   /// stalled the Shani/Falak/Laal writes past the 25s UI bound. No
   /// `.indexOn` rule for `id` exists yet, so the server scans, but the
-  /// client only receives the matching node. Without a deadline (the
-  /// vendor edit/delete locate path — closed chapter) the original
-  /// unbounded full-collection scan runs, exactly as before.
+  /// client only receives the matching node. Without a deadline the
+  /// original unbounded full-collection scan runs. Vendor
+  /// edit/delete no longer resolves through here at all (v2.7.207):
+  /// its locate is REST and the transaction addresses the exact
+  /// located key.
   Future<DatabaseReference> _resolvePoRef(
     String poId, {
     int? vendorId,
@@ -7394,101 +7389,44 @@ class FirebaseService {
     return poRef;
   }
 
-  /// Pre-read the PO node for [poId] and locate [recordId] in its
-  /// [listField] rows ('payments' or 'order_entries'), returning the
-  /// effective child key, the rows, and the record's index in them.
-  ///
-  /// Resolution is by construction: the node the key lookup returns is
-  /// used when it holds the record; otherwise the whole collection is
-  /// scanned for the same-vendor node that holds it (see
-  /// [findPoKeyHoldingRecord] in vendor_utils). The scan exists because
-  /// a direct-child read can return an empty duplicate copy — a Map
-  /// node with zero payments — while the record lives on a sibling
-  /// node; key addressing alone cannot be trusted in this data. Throws
-  /// the same errors the callers threw before when the PO or the record
-  /// genuinely isn't found, so no caller can write to a node that
-  /// wasn't verified to hold the record.
-  ///
-  /// [deadline] bounds the reads (v2.7.157): with a deadline the
-  /// resolve uses the targeted `id` query and the scan is bounded, so
-  /// the locate can never hang the caller past the bound. Without one
-  /// (the vendor payment edit/delete path — closed chapter) the
-  /// original unbounded reads run, exactly as before.
-  Future<({String poKey, List<dynamic> rows, int index})>
-      _locateVendorRecord({
+  /// Locate [recordId] in [listField] ('payments' or
+  /// 'order_entries') of the PO addressed by [poId], reading SERVER
+  /// TRUTH via REST (v2.7.207) — never SDK `get()`, whose
+  /// latency-compensated cache returned an empty/stale PO copy on
+  /// 2026-12-17 and declared a Laal Traders payment the server held
+  /// "no longer on this purchase order". Direct node first, then a
+  /// whole-collection REST scan for the node actually holding the
+  /// record (duplicate PO copies; the addressed copy can be an empty
+  /// shell), re-read directly before the write. Absence is declared
+  /// only on a clean REST read; an unreadable server throws
+  /// presence-unknown. See vendor_record_locate.dart.
+  Future<LocatedVendorRecord> _locateVendorRecord({
     required String poId,
     required String listField,
     required dynamic recordId,
     required String notFoundKind,
     DateTime? deadline,
-  }) async {
-    final preRef = await _resolvePoRef(poId, deadline: deadline);
-    final preSnap = await _boundedGet(preRef, deadline);
-    final preData = _safeExtractPO(preSnap.value, poId: poId);
-    if (preData == null) {
-      throw Exception('Purchase Order #$poId not found');
+  }) {
+    var timeout = const Duration(seconds: 5);
+    if (deadline != null) {
+      final left = deadline.difference(DateTime.now());
+      if (left <= Duration.zero) {
+        throw TimeoutException(
+          'Timed out waiting for the vendor record',
+          left,
+        );
+      }
+      timeout = left < timeout ? left : timeout;
     }
-    final rows = _poList(preData[listField]);
-    final idx = _resolveVendorRecordIndex(rows, recordId);
-    if (idx != -1) return (poKey: poId, rows: rows, index: idx);
-
-    final scannedKey = await _scanPoKeyHoldingRecord(
+    return locateVendorRecordOnServer(
+      readJson: (path, {timeout = const Duration(seconds: 3)}) =>
+          _serverTruthReader.readJson(path, timeout: timeout),
+      purchaseOrdersPath: FirebasePaths.purchaseOrders,
+      poId: poId,
       listField: listField,
       recordId: recordId,
-      poId: poId,
-      vendorId: preData['vendor_id']?.toString(),
-      vendorName: preData['vendor_name']?.toString(),
-      deadline: deadline,
-    );
-    if (scannedKey == null || scannedKey == poId) {
-      throw Exception('$notFoundKind not found on PO #$poId '
-          '${_recordNotFoundDetail(rows, recordId)}');
-    }
-    // Re-read the node that actually holds the record and validate
-    // again against fresh data; never trust the scan snapshot for the
-    // write — the transaction below re-validates once more.
-    final reRef =
-        _database.ref('${FirebasePaths.purchaseOrders}/$scannedKey');
-    final reSnap = await _boundedGet(reRef, deadline);
-    final reData = _safeExtractPO(reSnap.value, poId: scannedKey);
-    if (reData == null) {
-      throw Exception('$notFoundKind not found on PO #$poId '
-          '${_recordNotFoundDetail(rows, recordId)}');
-    }
-    final reRows = _poList(reData[listField]);
-    final reIdx = _resolveVendorRecordIndex(reRows, recordId);
-    if (reIdx == -1) {
-      throw Exception('$notFoundKind not found on PO #$poId '
-          '${_recordNotFoundDetail(reRows, recordId)}');
-    }
-    return (poKey: scannedKey, rows: reRows, index: reIdx);
-  }
-
-  /// Scan the whole purchase_orders collection for the entry key of the
-  /// node holding [recordId]. One extra collection read, only on the
-  /// record-not-found path. With [deadline] the read is bounded
-  /// (v2.7.157); without one (the vendor payment edit/delete path —
-  /// closed chapter) it runs unbounded, exactly as before.
-  Future<String?> _scanPoKeyHoldingRecord({
-    required String listField,
-    required dynamic recordId,
-    required String poId,
-    String? vendorId,
-    String? vendorName,
-    DateTime? deadline,
-  }) async {
-    final allSnap = await _boundedGet(
-      _database.ref(FirebasePaths.purchaseOrders),
-      deadline,
-    );
-    if (!allSnap.exists || allSnap.value == null) return null;
-    return vendor_utils.findPoKeyHoldingRecord(
-      allSnap.value,
-      listField,
-      recordId,
-      poId,
-      vendorId: vendorId,
-      vendorName: vendorName,
+      notFoundKind: notFoundKind,
+      timeout: timeout,
     );
   }
 
@@ -7504,9 +7442,19 @@ class FirebaseService {
     Map<String, dynamic>? Function(Map<String, dynamic> poData) mutate, {
     int? vendorId,
     DateTime? deadline,
+    // v2.7.207: [poId] is already the exact child key proven by the
+    // REST locate to hold the record. Address it directly — never
+    // re-resolve through an SDK read that could land on an empty
+    // duplicate copy and abort a valid edit/delete.
+    bool exactKey = false,
+    // The caller's honest abort error (record absent inside the
+    // transaction, grace closed), evaluated when the transaction
+    // does not commit. Null = generic concurrent-change error.
+    Object? Function()? abortError,
   }) async {
-    final targetRef =
-        await _resolvePoRef(poId, vendorId: vendorId, deadline: deadline);
+    final targetRef = exactKey
+        ? _database.ref('${FirebasePaths.purchaseOrders}/$poId')
+        : await _resolvePoRef(poId, vendorId: vendorId, deadline: deadline);
     Object? lastError;
     for (var attempt = 1; ; attempt++) {
       try {
@@ -7529,9 +7477,10 @@ class FirebaseService {
         }
         final result = await tx;
         if (!result.committed) {
-          throw Exception(
-            'Purchase Order #$poId could not be updated (it changed during the write). Please retry.',
-          );
+          throw abortError?.call() ??
+              Exception(
+                'Purchase Order #$poId could not be updated (it changed during the write). Please retry.',
+              );
         }
         return;
       } catch (e) {
@@ -7556,25 +7505,39 @@ class FirebaseService {
   }
 
   /// Fresh server read of one PO after a stalled write, for the
-  /// landed-or-not verify. One shared deadline covers the resolve AND
-  /// the read, so the verify can never eat past its 4s budget (the
-  /// whole call still settles inside the 25s UI bound). Returns null
-  /// when the PO cannot be read at all — the write's outcome stays
-  /// unknown — and never throws.
+  /// landed-or-not verify. REST (v2.7.207), never SDK `get()` — the
+  /// latency-compensated cache can hand back an empty/stale copy and
+  /// flip a landed write to "not landed" (the same class that broke
+  /// vendor edit/delete locate on 2026-12-17). Direct node first;
+  /// when [poId] is the `id` field rather than the child key, a
+  /// collection REST scan resolves the real key. Returns null when
+  /// the PO cannot be read at all — outcome unknown — never throws.
   Future<({String key, Map<String, dynamic> data})?> _readPoFromServer(
     String poId, {
     Duration timeout = const Duration(seconds: 4),
   }) async {
     try {
-      final deadline = DateTime.now().add(timeout);
-      final ref = await _resolvePoRef(poId, deadline: deadline);
-      final left = deadline.difference(DateTime.now());
-      if (left <= Duration.zero) return null;
-      final snap = await ref.get().timeout(left);
-      if (!snap.exists || snap.value == null) return null;
-      final data = _safeExtractPO(snap.value, poId: poId);
-      if (data == null) return null;
-      return (key: ref.key ?? poId, data: data);
+      final direct = await _serverTruthReader.readJson(
+        '${FirebasePaths.purchaseOrders}/$poId',
+        timeout: timeout,
+      );
+      if (direct.ok && direct.value is Map) {
+        return (
+          key: poId,
+          data: Map<String, dynamic>.from(direct.value as Map),
+        );
+      }
+      if (!direct.ok) return null;
+      final scan = await _serverTruthReader.readJson(
+        FirebasePaths.purchaseOrders,
+        timeout: timeout,
+      );
+      if (!scan.ok) return null;
+      final key = vendor_utils.resolvePoChildKey(scan.value, poId);
+      if (key == null) return null;
+      final node = restBodyAsMap(scan.value)?[key];
+      if (node is! Map) return null;
+      return (key: key, data: Map<String, dynamic>.from(node));
     } catch (_) {
       return null;
     }
@@ -7799,69 +7762,112 @@ class FirebaseService {
     _removePendingByKey('vendor_payment_$id');
   }
 
-  /// Delete a recorded vendor payment (Enforces 30-minute grace period unless bypassed)
+  /// Delete a recorded vendor payment (30-minute grace unless bypassed).
+  ///
+  /// v2.7.207: the locate reads server truth via REST (never SDK
+  /// `get()` — see [_locateVendorRecord]), the transaction addresses
+  /// the exact located key, and success is reported only after a
+  /// fresh REST read proves the payment gone and paid_amount
+  /// recomputed. A transaction abort after REST proved the payment
+  /// present is reported as a refused change with diagnostic
+  /// counts, never as absence.
   Future<void> deleteVendorPayment({
     required String poId,
     required dynamic paymentId,
     bool bypassTimeCheck = false,
   }) async {
-    // Pre-read for friendly validation errors (existence + 30-minute window).
-    // The transaction below re-validates atomically before mutating. The
-    // lookup scans for the node that actually holds the record when key
-    // addressing lands on an empty duplicate copy.
     final located = await _locateVendorRecord(
       poId: poId,
       listField: 'payments',
       recordId: paymentId,
       notFoundKind: 'Payment record',
     );
-    final prePayments = located.rows;
-    final preIdx = located.index;
-    if (!bypassTimeCheck) {
-      final Map<String, dynamic> prePay = prePayments[preIdx] is Map
-          ? Map<String, dynamic>.from(prePayments[preIdx] as Map)
-          : <String, dynamic>{};
-      if (isVendorRecordPastGraceWindow(prePay)) {
-        throw Exception(
-          'This payment was entered more than 30 minutes ago, so the '
-          'admin password is needed to delete it.',
-        );
+    if (!bypassTimeCheck &&
+        isVendorRecordPastGraceWindow(located.record)) {
+      throw Exception(
+        'This payment was entered more than 30 minutes ago, so the '
+        'admin password is needed to delete it.',
+      );
+    }
+    // Expected paid after removal, from the server rows just read.
+    var expectedPaid = 0.0;
+    for (var i = 0; i < located.rows.length; i++) {
+      final row = located.rows[i];
+      if (i != located.index && row is Map) {
+        expectedPaid += _poNum(row['amount']);
       }
     }
-
-    await _transactPurchaseOrder(located.poKey, (poData) {
-      final List<dynamic> currentPayments = _poList(poData['payments']);
-      final payIndex =
-          _resolveVendorRecordIndex(currentPayments, paymentId);
-      if (payIndex == -1) return null; // vanished concurrently -> abort, retry
-
-      final Map<String, dynamic> targetPay = currentPayments[payIndex] is Map
-          ? Map<String, dynamic>.from(currentPayments[payIndex] as Map)
-          : <String, dynamic>{};
-      if (!bypassTimeCheck) {
-        if (isVendorRecordPastGraceWindow(targetPay)) {
-          return null; // grace window closed concurrently -> abort
+    Object? abortError;
+    await runWriteWithVerify(
+      attempt: () => _transactPurchaseOrder(
+        located.poKey,
+        (poData) {
+          final currentPayments = _poList(poData['payments']);
+          final payIndex =
+              _resolveVendorRecordIndex(currentPayments, paymentId);
+          if (payIndex == -1) {
+            abortError = VendorRecordTransactionRefusedException(
+              kind: 'Payment record',
+              poId: poId,
+              detail: _recordNotFoundDetail(currentPayments, paymentId),
+            );
+            return null;
+          }
+          final targetPay = currentPayments[payIndex] is Map
+              ? Map<String, dynamic>.from(currentPayments[payIndex] as Map)
+              : <String, dynamic>{};
+          if (!bypassTimeCheck &&
+              isVendorRecordPastGraceWindow(targetPay)) {
+            abortError = Exception(
+              'This payment was entered more than 30 minutes ago, so '
+              'the admin password is needed to delete it.',
+            );
+            return null;
+          }
+          currentPayments.removeAt(payIndex);
+          final totalCost =
+              _poNum(poData['total_cost'] ?? poData['total_amount']);
+          var verifiedPaid = 0.0;
+          for (final p in currentPayments) {
+            if (p is Map) verifiedPaid += _poNum(p['amount']);
+          }
+          final updated = Map<String, dynamic>.from(poData);
+          updated['paid_amount'] = verifiedPaid;
+          updated['payment_status'] =
+              _poPaymentStatus(totalCost, verifiedPaid);
+          updated['payments'] = currentPayments;
+          return updated;
+        },
+        exactKey: true,
+        abortError: () => abortError,
+      ),
+      verify: () async {
+        final result = await verifyVendorRecordDeletedOnServer(
+          readJson: (path, {timeout = const Duration(seconds: 3)}) =>
+              _serverTruthReader.readJson(path, timeout: timeout),
+          purchaseOrdersPath: FirebasePaths.purchaseOrders,
+          poKey: located.poKey,
+          listField: 'payments',
+          recordId: paymentId,
+          expectedPaid: expectedPaid,
+        );
+        if (result.poData != null) {
+          _reconcilePurchaseOrderFromServer(located.poKey, result.poData!);
         }
-      }
-
-      currentPayments.removeAt(payIndex);
-
-      final double totalCost =
-          _poNum(poData['total_cost'] ?? poData['total_amount']);
-      double verifiedPaid = 0.0;
-      for (final p in currentPayments) {
-        if (p is Map) verifiedPaid += _poNum(p['amount']);
-      }
-
-      final updated = Map<String, dynamic>.from(poData);
-      updated['paid_amount'] = verifiedPaid;
-      updated['payment_status'] = _poPaymentStatus(totalCost, verifiedPaid);
-      updated['payments'] = currentPayments;
-      return updated;
-    });
+        return switch (result.outcome) {
+          VendorDeleteVerifyOutcome.landed => WriteVerifyOutcome.landed,
+          VendorDeleteVerifyOutcome.notLanded =>
+            WriteVerifyOutcome.notLanded,
+          VendorDeleteVerifyOutcome.unknown => WriteVerifyOutcome.unknown,
+        };
+      },
+      what: 'payment',
+    );
   }
 
-  /// Update a recorded vendor payment (Enforces 30-minute grace period)
+  /// Update a recorded vendor payment (30-minute grace unless bypassed).
+  /// v2.7.207: REST locate, exact-key transaction, REST post-edit
+  /// proof — same server-truth contract as [deleteVendorPayment].
   Future<void> updateVendorPayment({
     required String poId,
     required dynamic paymentId,
@@ -7874,86 +7880,104 @@ class FirebaseService {
     // so their notes stay exactly as typed.
     String? auditNote,
   }) async {
-    // Pre-read for friendly validation errors; the transaction re-validates.
-    // The lookup scans for the node that actually holds the record when
-    // key addressing lands on an empty duplicate copy.
     final located = await _locateVendorRecord(
       poId: poId,
       listField: 'payments',
       recordId: paymentId,
       notFoundKind: 'Payment record',
     );
-    final prePayments = located.rows;
-    final preIdx = located.index;
-    if (!bypassTimeCheck) {
-      final Map<String, dynamic> prePay = prePayments[preIdx] is Map
-          ? Map<String, dynamic>.from(prePayments[preIdx] as Map)
-          : <String, dynamic>{};
-      if (isVendorRecordPastGraceWindow(prePay)) {
-        throw Exception(
-          'This payment was entered more than 30 minutes ago, so the '
-          'admin password is needed to edit it.',
-        );
-      }
+    if (!bypassTimeCheck &&
+        isVendorRecordPastGraceWindow(located.record)) {
+      throw Exception(
+        'This payment was entered more than 30 minutes ago, so the '
+        'admin password is needed to edit it.',
+      );
     }
-
-    await _transactPurchaseOrder(located.poKey, (poData) {
-      final List<dynamic> currentPayments = _poList(poData['payments']);
-      final payIndex =
-          _resolveVendorRecordIndex(currentPayments, paymentId);
-      if (payIndex == -1) return null;
-
-      final Map<String, dynamic> targetPay = currentPayments[payIndex] is Map
-          ? Map<String, dynamic>.from(currentPayments[payIndex] as Map)
-          : <String, dynamic>{};
-      if (!bypassTimeCheck) {
-        if (isVendorRecordPastGraceWindow(targetPay)) return null;
-      }
-
-      targetPay['amount'] = newAmount;
-      if (newMethod != null) targetPay['payment_method'] = newMethod;
-      if (newNotes != null || auditNote != null) {
-        final String base =
-            newNotes ?? targetPay['notes']?.toString() ?? '';
-        targetPay['notes'] =
-            auditNote != null ? '$base$auditNote' : base;
-      }
-      currentPayments[payIndex] = targetPay;
-
-      final double totalCost =
-          _poNum(poData['total_cost'] ?? poData['total_amount']);
-      double verifiedPaid = 0.0;
-      for (final p in currentPayments) {
-        if (p is Map) verifiedPaid += _poNum(p['amount']);
-      }
-
-      final updated = Map<String, dynamic>.from(poData);
-      updated['paid_amount'] = verifiedPaid;
-      updated['payment_status'] = _poPaymentStatus(totalCost, verifiedPaid);
-      updated['payments'] = currentPayments;
-      return updated;
-    });
+    Object? abortError;
+    await runWriteWithVerify(
+      attempt: () => _transactPurchaseOrder(
+        located.poKey,
+        (poData) {
+          final currentPayments = _poList(poData['payments']);
+          final payIndex =
+              _resolveVendorRecordIndex(currentPayments, paymentId);
+          if (payIndex == -1) {
+            abortError = VendorRecordTransactionRefusedException(
+              kind: 'Payment record',
+              poId: poId,
+              detail: _recordNotFoundDetail(currentPayments, paymentId),
+            );
+            return null;
+          }
+          final targetPay = currentPayments[payIndex] is Map
+              ? Map<String, dynamic>.from(currentPayments[payIndex] as Map)
+              : <String, dynamic>{};
+          if (!bypassTimeCheck &&
+              isVendorRecordPastGraceWindow(targetPay)) {
+            abortError = Exception(
+              'This payment was entered more than 30 minutes ago, so '
+              'the admin password is needed to edit it.',
+            );
+            return null;
+          }
+          targetPay['amount'] = newAmount;
+          if (newMethod != null) targetPay['payment_method'] = newMethod;
+          if (newNotes != null || auditNote != null) {
+            final base = newNotes ?? targetPay['notes']?.toString() ?? '';
+            targetPay['notes'] =
+                auditNote != null ? '$base$auditNote' : base;
+          }
+          currentPayments[payIndex] = targetPay;
+          final totalCost =
+              _poNum(poData['total_cost'] ?? poData['total_amount']);
+          var verifiedPaid = 0.0;
+          for (final p in currentPayments) {
+            if (p is Map) verifiedPaid += _poNum(p['amount']);
+          }
+          final updated = Map<String, dynamic>.from(poData);
+          updated['paid_amount'] = verifiedPaid;
+          updated['payment_status'] =
+              _poPaymentStatus(totalCost, verifiedPaid);
+          updated['payments'] = currentPayments;
+          return updated;
+        },
+        exactKey: true,
+        abortError: () => abortError,
+      ),
+      verify: () async {
+        // The edited row must hold the new amount on a fresh REST
+        // read; existence alone would prove nothing.
+        final read = await _serverTruthReader.readJson(
+          '${FirebasePaths.purchaseOrders}/${located.poKey}',
+          timeout: const Duration(seconds: 5),
+        );
+        if (!read.ok) return WriteVerifyOutcome.unknown;
+        if (read.value is! Map) return WriteVerifyOutcome.notLanded;
+        final data = Map<String, dynamic>.from(read.value as Map);
+        _reconcilePurchaseOrderFromServer(located.poKey, data);
+        final rows = _poList(data['payments']);
+        final idx = _resolveVendorRecordIndex(rows, paymentId);
+        if (idx == -1) return WriteVerifyOutcome.notLanded;
+        final row = rows[idx];
+        if (row is! Map) return WriteVerifyOutcome.notLanded;
+        return (_poNum(row['amount']) - newAmount).abs() < 0.01
+            ? WriteVerifyOutcome.landed
+            : WriteVerifyOutcome.notLanded;
+      },
+      what: 'payment',
+    );
   }
 
-  /// Delete a recorded order entry / invoice delivery (Enforces 30-minute grace period)
-  /// Delete one order entry from a PO. v2.7.157 (production batch 3):
-  /// bounded end to end (16s) and server-verified — the locate uses
-  /// the targeted `id` query with a bounded scan fallback, the
-  /// transaction carries the same deadline, and after a stall the PO
-  /// is re-read from the server: the entry must be absent before
-  /// success is reported, and the displayed PO is reconciled to
-  /// server truth either way. The vendor payment edit/delete path is
-  /// untouched (closed chapter) — it keeps calling the locate without
-  /// a deadline, exactly as before.
+  /// Delete one order entry (bill) from a PO (30-minute grace unless
+  /// bypassed). v2.7.207: REST locate, exact-key transaction, and
+  /// post-delete REST proof that the bill is gone and billed
+  /// recomputed — same contract as [deleteVendorPayment].
   Future<void> deleteVendorOrderEntry({
     required String poId,
     required dynamic entryId,
     bool bypassTimeCheck = false,
   }) async {
     final deadline = DateTime.now().add(_vendorWriteDeadline);
-    // Pre-read for friendly validation errors; the transaction re-validates.
-    // The lookup scans for the node that actually holds the record when
-    // key addressing lands on an empty duplicate copy.
     final located = await _locateVendorRecord(
       poId: poId,
       listField: 'order_entries',
@@ -7961,70 +7985,84 @@ class FirebaseService {
       notFoundKind: 'Order entry record',
       deadline: deadline,
     );
-    final preEntries = located.rows;
-    final preIdx = located.index;
-    if (!bypassTimeCheck) {
-      final Map<String, dynamic> preEntry = preEntries[preIdx] is Map
-          ? Map<String, dynamic>.from(preEntries[preIdx] as Map)
-          : <String, dynamic>{};
-      if (isVendorRecordPastGraceWindow(preEntry)) {
-        throw Exception(
-          'This bill was entered more than 30 minutes ago, so the '
-          'admin password is needed to delete it.',
-        );
+    if (!bypassTimeCheck &&
+        isVendorRecordPastGraceWindow(located.record)) {
+      throw Exception(
+        'This bill was entered more than 30 minutes ago, so the '
+        'admin password is needed to delete it.',
+      );
+    }
+    var expectedBilled = 0.0;
+    for (var i = 0; i < located.rows.length; i++) {
+      final row = located.rows[i];
+      if (i != located.index && row is Map) {
+        expectedBilled += _poNum(row['amount']);
       }
     }
-
+    Object? abortError;
     await runWriteWithVerify(
       attempt: () => _transactPurchaseOrder(
         located.poKey,
         (poData) {
-          final List<dynamic> currentEntries = _poList(poData['order_entries']);
+          final currentEntries = _poList(poData['order_entries']);
           final entryIndex =
               _resolveVendorRecordIndex(currentEntries, entryId);
-          if (entryIndex == -1) return null;
-
-          final Map<String, dynamic> targetEntry = currentEntries[entryIndex] is Map
+          if (entryIndex == -1) {
+            abortError = VendorRecordTransactionRefusedException(
+              kind: 'Order entry record',
+              poId: poId,
+              detail: _recordNotFoundDetail(currentEntries, entryId),
+            );
+            return null;
+          }
+          final targetEntry = currentEntries[entryIndex] is Map
               ? Map<String, dynamic>.from(currentEntries[entryIndex] as Map)
               : <String, dynamic>{};
-          if (!bypassTimeCheck) {
-            if (isVendorRecordPastGraceWindow(targetEntry)) return null;
+          if (!bypassTimeCheck &&
+              isVendorRecordPastGraceWindow(targetEntry)) {
+            abortError = Exception(
+              'This bill was entered more than 30 minutes ago, so the '
+              'admin password is needed to delete it.',
+            );
+            return null;
           }
-
           currentEntries.removeAt(entryIndex);
-
-          // Re-sum billed from the surviving entries so the total can never be
-          // corrupted by a stale read; floor at zero.
-          double newTotalCost = 0.0;
+          var newTotalCost = 0.0;
           for (final e in currentEntries) {
             if (e is Map) newTotalCost += _poNum(e['amount']);
           }
-
-          final double currentPaid = _poNum(poData['paid_amount']);
-
+          final currentPaid = _poNum(poData['paid_amount']);
           final updated = Map<String, dynamic>.from(poData);
           updated['total_cost'] = newTotalCost;
           updated['total_amount'] = newTotalCost;
-          updated['payment_status'] = _poPaymentStatus(newTotalCost, currentPaid);
+          updated['payment_status'] =
+              _poPaymentStatus(newTotalCost, currentPaid);
           updated['order_entries'] = currentEntries;
           return updated;
         },
         deadline: deadline,
+        exactKey: true,
+        abortError: () => abortError,
       ),
       verify: () async {
-        // The entry must be ABSENT from the PO's order_entries on a
-        // fresh server read. An unreadable read is unknown, never
-        // success. The displayed PO is reconciled to server truth
-        // whenever it can be read.
-        final serverPo = await _readPoFromServer(located.poKey);
-        if (serverPo == null) return WriteVerifyOutcome.unknown;
-        try {
-          _reconcilePurchaseOrderFromServer(serverPo.key, serverPo.data);
-        } catch (_) {}
-        final rows = _poList(serverPo.data['order_entries']);
-        return _resolveVendorRecordIndex(rows, entryId) == -1
-            ? WriteVerifyOutcome.landed
-            : WriteVerifyOutcome.notLanded;
+        final result = await verifyVendorRecordDeletedOnServer(
+          readJson: (path, {timeout = const Duration(seconds: 3)}) =>
+              _serverTruthReader.readJson(path, timeout: timeout),
+          purchaseOrdersPath: FirebasePaths.purchaseOrders,
+          poKey: located.poKey,
+          listField: 'order_entries',
+          recordId: entryId,
+          expectedBilled: expectedBilled,
+        );
+        if (result.poData != null) {
+          _reconcilePurchaseOrderFromServer(located.poKey, result.poData!);
+        }
+        return switch (result.outcome) {
+          VendorDeleteVerifyOutcome.landed => WriteVerifyOutcome.landed,
+          VendorDeleteVerifyOutcome.notLanded =>
+            WriteVerifyOutcome.notLanded,
+          VendorDeleteVerifyOutcome.unknown => WriteVerifyOutcome.unknown,
+        };
       },
       what: 'order entry',
     );

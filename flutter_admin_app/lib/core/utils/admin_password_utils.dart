@@ -163,6 +163,25 @@ String vendorRecordActionFailureMessage({
 }) {
   final raw = error.toString().trim();
   final lower = raw.toLowerCase();
+  // Diagnostic counts ride along in parentheses (looked-for id, rows
+  // seen, rows with IDs) so a screenshot of the dialog identifies
+  // the mechanism. Plain words first, counts after.
+  final counts = RegExp(r'\(looked for [^)]*\)').firstMatch(raw)?.group(0);
+  final countsSuffix = counts == null ? '' : ' $counts';
+  if (lower.contains('server held the entry')) {
+    // REST proved the record is on the server; the write itself was
+    // refused. Never word this as absence (the 2026-12-17 Laal
+    // screenshot said "no longer on this purchase order" about a
+    // payment the server held).
+    return "Couldn't $action — the server still holds that entry, "
+        'but the change was refused while saving. Nothing was '
+        'changed; refresh and try again.$countsSuffix';
+  }
+  if (lower.contains('presence unknown')) {
+    return "Couldn't $action — the server couldn't be read to "
+        'confirm the entry, so nothing was changed. Check the '
+        'connection and try again.';
+  }
   if (lower.contains('timeout') ||
       lower.contains("couldn't reach") ||
       lower.contains('could not reach') ||
@@ -182,7 +201,8 @@ String vendorRecordActionFailureMessage({
   }
   if (lower.contains('not found')) {
     return "Couldn't $action — that entry is no longer on this "
-        'purchase order. Refresh and check the current rows.';
+        'purchase order. Refresh and check the current rows.'
+        '$countsSuffix';
   }
   if (lower.contains('permission') ||
       lower.contains('denied') ||
