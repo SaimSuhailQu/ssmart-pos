@@ -45,6 +45,7 @@ class _CapturingFirebaseService implements FirebaseService {
     List<dynamic>? orderEntries,
     DateTime? entryDate,
     int? entryId,
+    DateTime? createdAt,
   }) async {
     entryIds.add(entryId);
   }

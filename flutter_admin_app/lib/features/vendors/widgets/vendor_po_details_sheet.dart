@@ -2303,8 +2303,9 @@ class VendorPODetailsSheet extends StatelessWidget {
                       final newStatus = po.isReceived ? 'Pending' : 'Received';
                       await context.read<FirebaseService>().updatePurchaseOrderStatus(po.key.isNotEmpty ? po.key : po.id.toString(), newStatus);
                       if (!context.mounted) return;
+                      final messenger = ScaffoldMessenger.of(context);
                       Navigator.pop(context);
-                      ScaffoldMessenger.of(context).showSnackBar(
+                      messenger.showSnackBar(
                         SnackBar(content: Text('PO #${po.id} marked as $newStatus')),
                       );
                     },
@@ -2333,14 +2334,14 @@ class VendorPODetailsSheet extends StatelessWidget {
                       );
                       if (!context.mounted) return;
                       if (!allowed) {
-                        // A refused gate must report instead of returning
-                        // silently.
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                                'Admin password is required to edit an entry entered more than 30 minutes ago.'),
-                            backgroundColor: AppTheme.errorRed,
-                          ),
+                        // A refused gate must report instead of
+                        // returning silently — as a dialog, because
+                        // a snackbar renders under this sheet.
+                        await AdminPasswordGate.showAdminGateMessageDialog(
+                          context,
+                          title: 'Admin password required',
+                          message:
+                              'Admin password is required to edit an entry entered more than 30 minutes ago.',
                         );
                         return;
                       }
@@ -2617,14 +2618,15 @@ class VendorPODetailsSheet extends StatelessWidget {
                                     if (!context.mounted) return;
                                     if (!allowed) {
                                       // A refused gate must report instead
-                                      // of returning silently.
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text(
-                                              'Admin password is required to undo an entry entered more than 30 minutes ago.'),
-                                          backgroundColor: AppTheme.errorRed,
-                                        ),
+                                      // of returning silently — as a
+                                      // dialog, because a snackbar
+                                      // renders under this sheet.
+                                      await AdminPasswordGate
+                                          .showAdminGateMessageDialog(
+                                        context,
+                                        title: 'Admin password required',
+                                        message:
+                                            'Admin password is required to undo an entry entered more than 30 minutes ago.',
                                       );
                                       return;
                                     }
@@ -2658,15 +2660,21 @@ class VendorPODetailsSheet extends StatelessWidget {
                                         ),
                                       );
                                       if (context.mounted) {
+                                        final messenger =
+                                            ScaffoldMessenger.of(context);
                                         Navigator.pop(context); // close sheet
-                                        ScaffoldMessenger.of(context).showSnackBar(
+                                        messenger.showSnackBar(
                                           const SnackBar(content: Text('Order delivery removed!'), backgroundColor: AppTheme.errorRed),
                                         );
                                       }
                                     } catch (e) {
                                       if (context.mounted) {
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(content: Text(vendorRecordActionFailureMessage(action: 'delete this bill', error: e)), backgroundColor: AppTheme.errorRed),
+                                        await AdminPasswordGate
+                                            .showAdminGateMessageDialog(
+                                          context,
+                                          title: 'Bill not deleted',
+                                          message:
+                                              vendorRecordActionFailureMessage(action: 'delete this bill', error: e),
                                         );
                                       }
                                     }
@@ -2827,14 +2835,15 @@ class VendorPODetailsSheet extends StatelessWidget {
                                     if (!context.mounted) return;
                                     if (!allowed) {
                                       // A refused gate must report instead
-                                      // of returning silently.
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text(
-                                              'Admin password is required to edit an entry entered more than 30 minutes ago.'),
-                                          backgroundColor: AppTheme.errorRed,
-                                        ),
+                                      // of returning silently — as a
+                                      // dialog, because a snackbar
+                                      // renders under this sheet.
+                                      await AdminPasswordGate
+                                          .showAdminGateMessageDialog(
+                                        context,
+                                        title: 'Admin password required',
+                                        message:
+                                            'Admin password is required to edit an entry entered more than 30 minutes ago.',
                                       );
                                       return;
                                     }
@@ -2885,14 +2894,15 @@ class VendorPODetailsSheet extends StatelessWidget {
                                     if (!context.mounted) return;
                                     if (!allowed) {
                                       // A refused gate must report instead
-                                      // of returning silently.
-                                      ScaffoldMessenger.of(context)
-                                          .showSnackBar(
-                                        const SnackBar(
-                                          content: Text(
-                                              'Admin password is required to undo an entry entered more than 30 minutes ago.'),
-                                          backgroundColor: AppTheme.errorRed,
-                                        ),
+                                      // of returning silently — as a
+                                      // dialog, because a snackbar
+                                      // renders under this sheet.
+                                      await AdminPasswordGate
+                                          .showAdminGateMessageDialog(
+                                        context,
+                                        title: 'Admin password required',
+                                        message:
+                                            'Admin password is required to undo an entry entered more than 30 minutes ago.',
                                       );
                                       return;
                                     }
@@ -2926,15 +2936,21 @@ class VendorPODetailsSheet extends StatelessWidget {
                                         ),
                                       );
                                       if (context.mounted) {
+                                        final messenger =
+                                            ScaffoldMessenger.of(context);
                                         Navigator.pop(context); // close sheet
-                                        ScaffoldMessenger.of(context).showSnackBar(
+                                        messenger.showSnackBar(
                                           const SnackBar(content: Text('Payment installment removed! Balance restored.'), backgroundColor: AppTheme.errorRed),
                                         );
                                       }
                                     } catch (e) {
                                       if (context.mounted) {
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(content: Text(vendorRecordActionFailureMessage(action: 'delete this payment', error: e)), backgroundColor: AppTheme.errorRed),
+                                        await AdminPasswordGate
+                                            .showAdminGateMessageDialog(
+                                          context,
+                                          title: 'Payment not deleted',
+                                          message:
+                                              vendorRecordActionFailureMessage(action: 'delete this payment', error: e),
                                         );
                                       }
                                     }

@@ -36,6 +36,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   bool _autoAfterSale = true;
   bool _autoNightly = true;
   bool _passwordSet = false;
+  bool _passwordReadFailed = false;
   bool _isOwner = false;
   DriveBackupStatus _backupStatus = const DriveBackupStatus();
   bool _exporting = false;
@@ -50,8 +51,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final afterSale = await AppBackupSettings.autoAfterSale();
     final nightly = await AppBackupSettings.autoNightly();
     final status = await DriveBackupStatus.load();
-    final passwordSet =
-        await context.read<AdminPasswordService>().hasPassword();
+    // A secure-storage read failure must not kill the whole load
+    // (it escaped uncaught before v2.7.206) and must not read as
+    // "no password set" — that would offer setup over an existing
+    // password. The row reports it and offers a retry instead.
+    var passwordSet = false;
+    var passwordReadFailed = false;
+    try {
+      passwordSet =
+          await context.read<AdminPasswordService>().hasPassword();
+    } catch (_) {
+      passwordReadFailed = true;
+    }
     // Owner-only "Allowed accounts" entry: read once here, not in
     // build — the screen is also pumped standalone (tests) with no
     // AuthService above it, and a build-time read would throw
@@ -71,11 +82,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _autoNightly = nightly;
       _backupStatus = status;
       _passwordSet = passwordSet;
+      _passwordReadFailed = passwordReadFailed;
       _isOwner = isOwner;
     });
   }
 
   Future<void> _openAdminPassword() async {
+    if (_passwordReadFailed) {
+      final retry = await AdminPasswordGate.showAdminGateMessageDialog(
+        context,
+        title: 'Admin password unavailable',
+        message: AdminPasswordStorageException.userMessage,
+        retryLabel: 'Try again',
+      );
+      if (retry && mounted) _load();
+      return;
+    }
     final changed = _passwordSet
         ? await AdminPasswordGate.showAdminPasswordChangeSheet(context)
         : await AdminPasswordGate.showAdminPasswordSetupSheet(context);
@@ -243,9 +265,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
             leading: const Icon(Icons.lock_outline),
             title: const Text('Admin password'),
             subtitle: Text(
-              _passwordSet
-                  ? 'Set — asked when editing or deleting vendor records older than 30 minutes.'
-                  : 'Not set — set one to edit or delete old vendor records.',
+              _passwordReadFailed
+                  ? 'Could not be read on this phone — tap to try again.'
+                  : _passwordSet
+                      ? 'Set — asked when editing or deleting vendor records older than 30 minutes.'
+                      : 'Not set — set one to edit or delete old vendor records.',
             ),
             trailing: const Icon(Icons.chevron_right),
             onTap: _openAdminPassword,

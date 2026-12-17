@@ -16,24 +16,97 @@ import 'package:ssmart_pos_admin/services/auth_service.dart';
 class AdminPasswordGate {
   /// Returns true when the action may proceed. Shows no UI at all for
   /// young records.
+  ///
+  /// NEVER throws: a secure-storage failure (Keychain read refused on
+  /// the sideloaded iPhone) used to escape this call uncaught and kill
+  /// the Undo/Edit tap with no prompt and no error — "Undo doesnt do
+  /// anything" (2026-12-17). A storage failure now shows a visible
+  /// dialog above whatever sheet the tap came from, with Try again,
+  /// and refuses the action writing nothing. It is never treated as
+  /// "no password set": that would open the setup sheet and let anyone
+  /// replace the password.
   static Future<bool> requireAdminPassword(
     BuildContext context, {
     required bool isOldRecord,
     required String actionLabel,
   }) async {
     if (!isOldRecord) return true;
-    final service = context.read<AdminPasswordService>();
-    if (!await service.hasPassword()) {
-      return showAdminPasswordSetupSheet(
-        context,
-        isFirstUse: true,
-        actionLabel: actionLabel,
-      );
+    while (true) {
+      try {
+        final service = context.read<AdminPasswordService>();
+        if (!await service.hasPassword()) {
+          if (!context.mounted) return false;
+          return await showAdminPasswordSetupSheet(
+            context,
+            isFirstUse: true,
+            actionLabel: actionLabel,
+          );
+        }
+        if (!context.mounted) return false;
+        return await showAdminPasswordVerifySheet(
+          context,
+          actionLabel: actionLabel,
+        );
+      } on AdminPasswordStorageException {
+        if (!context.mounted) return false;
+        final retry = await showAdminGateMessageDialog(
+          context,
+          title: 'Admin password unavailable',
+          message: AdminPasswordStorageException.userMessage,
+          retryLabel: 'Try again',
+        );
+        if (!retry || !context.mounted) return false;
+      } catch (_) {
+        // Any other failure in the gate still reports and refuses —
+        // a dead tap with no explanation is the bug being fixed.
+        if (!context.mounted) return false;
+        await showAdminGateMessageDialog(
+          context,
+          title: 'Could not check admin password',
+          message:
+              'The admin password check failed, so nothing was changed. '
+              'Close and reopen the app, then try again.',
+        );
+        return false;
+      }
     }
-    return showAdminPasswordVerifySheet(
-      context,
-      actionLabel: actionLabel,
+  }
+
+  /// A plain-words message dialog for gate refusals and vendor
+  /// edit/delete failures. A dialog, not a snackbar: these handlers
+  /// run inside the modal PO sheet, and a snackbar renders on the
+  /// scaffold UNDER the sheet where nobody can see it. Returns true
+  /// only when [retryLabel] is given and tapped.
+  static Future<bool> showAdminGateMessageDialog(
+    BuildContext context, {
+    required String title,
+    required String message,
+    String? retryLabel,
+  }) async {
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        backgroundColor: AppTheme.surfaceDark,
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c, false),
+            child: Text(retryLabel == null ? 'OK' : 'Cancel'),
+          ),
+          if (retryLabel != null)
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.primaryTeal,
+                foregroundColor: Colors.black,
+              ),
+              onPressed: () => Navigator.pop(c, true),
+              child: Text(retryLabel),
+            ),
+        ],
+      ),
     );
+    return result == true;
   }
 
   /// Verify-only prompt. Returns true when the typed password verifies.
@@ -57,6 +130,43 @@ class AdminPasswordGate {
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
+          Future<void> check() async {
+            if (checking) return;
+            setSheetState(() => checking = true);
+            final bool ok;
+            try {
+              ok = await service.verify(passwordCtrl.text.trim());
+            } on AdminPasswordStorageException {
+              // Storage refused the read: say so, never "wrong
+              // password", and keep the sheet open for a retry.
+              if (!ctx.mounted) return;
+              setSheetState(() {
+                checking = false;
+                errorText = AdminPasswordStorageException.userMessage;
+              });
+              return;
+            } catch (_) {
+              if (!ctx.mounted) return;
+              setSheetState(() {
+                checking = false;
+                errorText =
+                    'The password check failed. Close and reopen the '
+                    'app, then try again.';
+              });
+              return;
+            }
+            if (!ctx.mounted) return;
+            if (ok) {
+              Navigator.pop(ctx, true);
+            } else {
+              setSheetState(() {
+                checking = false;
+                errorText = 'Wrong password — try again.';
+                passwordCtrl.clear();
+              });
+            }
+          }
+
           return Padding(
             padding: EdgeInsets.only(
               bottom: MediaQuery.of(ctx).viewInsets.bottom + 20,
@@ -106,22 +216,7 @@ class AdminPasswordGate {
                         borderRadius: BorderRadius.circular(12)),
                     errorText: errorText.isEmpty ? null : errorText,
                   ),
-                  onSubmitted: (_) async {
-                    if (checking) return;
-                    setSheetState(() => checking = true);
-                    final ok =
-                        await service.verify(passwordCtrl.text.trim());
-                    if (!ctx.mounted) return;
-                    if (ok) {
-                      Navigator.pop(ctx, true);
-                    } else {
-                      setSheetState(() {
-                        checking = false;
-                        errorText = 'Wrong password — try again.';
-                        passwordCtrl.clear();
-                      });
-                    }
-                  },
+                  onSubmitted: (_) => check(),
                 ),
                 const SizedBox(height: 20),
                 SizedBox(
@@ -134,23 +229,7 @@ class AdminPasswordGate {
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12)),
                     ),
-                    onPressed: checking
-                        ? null
-                        : () async {
-                            setSheetState(() => checking = true);
-                            final ok = await service
-                                .verify(passwordCtrl.text.trim());
-                            if (!ctx.mounted) return;
-                            if (ok) {
-                              Navigator.pop(ctx, true);
-                            } else {
-                              setSheetState(() {
-                                checking = false;
-                                errorText = 'Wrong password — try again.';
-                                passwordCtrl.clear();
-                              });
-                            }
-                          },
+                    onPressed: checking ? null : check,
                     child: const Text('Verify',
                         style: TextStyle(fontWeight: FontWeight.bold)),
                   ),
@@ -205,11 +284,21 @@ class AdminPasswordGate {
             setSheetState(() => saving = true);
             try {
               await service.setPassword(password);
+            } on AdminPasswordStorageException {
+              if (!ctx.mounted) return;
+              setSheetState(() {
+                saving = false;
+                errorText =
+                    'Could not store the password on this phone. '
+                    'Close and reopen the app, then try again.';
+              });
+              return;
             } catch (e) {
               if (!ctx.mounted) return;
               setSheetState(() {
                 saving = false;
-                errorText = 'Could not save: $e';
+                errorText =
+                    'Could not save: ${e.toString().replaceFirst('Exception: ', '')}';
               });
               return;
             }
@@ -360,6 +449,13 @@ class AdminPasswordGate {
                 currentPassword: current,
                 newPassword: password,
               );
+            } on AdminPasswordStorageException {
+              if (!ctx.mounted) return;
+              setSheetState(() {
+                saving = false;
+                errorText = AdminPasswordStorageException.userMessage;
+              });
+              return;
             } catch (e) {
               if (!ctx.mounted) return;
               setSheetState(() {
@@ -532,7 +628,20 @@ class AdminPasswordGate {
       );
       return;
     }
-    await service.clearPassword();
+    try {
+      await service.clearPassword();
+    } catch (_) {
+      if (!context.mounted) return;
+      await showAdminGateMessageDialog(
+        context,
+        title: 'Admin password not cleared',
+        message:
+            'Owner check passed, but the stored admin password could '
+            'not be cleared from this phone. Close and reopen the '
+            'app, then try again from Settings.',
+      );
+      return;
+    }
     if (!context.mounted) return;
     final saved = await showAdminPasswordSetupSheet(context);
     if (!context.mounted) return;

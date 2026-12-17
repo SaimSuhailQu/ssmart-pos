@@ -768,10 +768,18 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                   ),
                   Builder(
                     builder: (context) {
-                      final poCreated = DateTime.tryParse(po.timestamp.replaceAll(' ', 'T')) ?? DateTime.now();
-                      final poDiffMins = DateTime.now().difference(poCreated).inMinutes;
-                      final bool poIsOld = poDiffMins > 30;
-                      final int poRemainingMins = (30 - poDiffMins).clamp(0, 30);
+                      // Grace runs from when the PO was entered
+                      // (created_at, else id epoch), not its
+                      // backdated book date (v2.7.206).
+                      final poRecord = <String, dynamic>{
+                        'id': po.id,
+                        'created_at': po.createdAt,
+                        'timestamp': po.timestamp,
+                      };
+                      final bool poIsOld =
+                          isVendorRecordPastGraceWindow(poRecord);
+                      final int poRemainingMins =
+                          vendorRecordGraceRemainingMinutes(poRecord);
 
                       // Records older than 30 minutes stay editable and
                       // deletable, but only after the admin password.
@@ -795,7 +803,18 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                               style: const TextStyle(color: GraphiteTheme.slate, fontSize: 11),
                             ),
                             onPressed: () async {
-                              if (!await passGate('Edit this purchase order.')) return;
+                              if (!await passGate('Edit this purchase order.')) {
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                          'Admin password is required to edit an entry entered more than 30 minutes ago.'),
+                                      backgroundColor: AppTheme.errorRed,
+                                    ),
+                                  );
+                                }
+                                return;
+                              }
                               if (!context.mounted) return;
                               _showAddEditPODialog(
                                 context,
@@ -2775,7 +2794,19 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
         actionLabel:
             'Delete PO #${po.id} for "${po.vendorName}".',
       );
-      if (!allowed || !context.mounted) return false;
+      if (!allowed) {
+        if (context.mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                  'Admin password is required to delete an entry entered more than 30 minutes ago.'),
+              backgroundColor: AppTheme.errorRed,
+            ),
+          );
+        }
+        return false;
+      }
+      if (!context.mounted) return false;
     }
     final remainingMins = vendorRecordGraceRemainingMinutes(poRecord);
 

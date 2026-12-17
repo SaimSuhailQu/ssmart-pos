@@ -330,6 +330,12 @@ class PendingWrite {
       final row = Map<String, dynamic>.from(rowRaw);
       row['key'] = key;
       row['pending'] = true;
+      // Grace runs from original entry, including while pending:
+      // carry created_at exactly like toLedgerRow does, falling back
+      // to the outbox item's creation time for legacy payloads.
+      row['created_at'] ??= payload['createdAtIso'] ??
+          DateTime.fromMillisecondsSinceEpoch(createdAtMs)
+              .toIso8601String();
       if (duplicateSuspected) {
         row['duplicateSuspected'] = true;
         if (duplicateDetail != null) {
