@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:firebase_database/firebase_database.dart';
 import 'package:intl/intl.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/plain_errors.dart';
 
 /// Admin screen for managing device licenses from the mobile app.
 ///
@@ -399,7 +400,7 @@ class _LicenseManagerScreenState extends State<LicenseManagerScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e')),
+          SnackBar(content: Text(plainFailureMessage('deactivate the licence', e))),
         );
       }
     }
@@ -428,7 +429,7 @@ class _LicenseManagerScreenState extends State<LicenseManagerScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e')),
+          SnackBar(content: Text(plainFailureMessage('reactivate the licence', e))),
         );
       }
     }
@@ -466,7 +467,7 @@ class _LicenseManagerScreenState extends State<LicenseManagerScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e')),
+          SnackBar(content: Text(plainFailureMessage('extend the licence', e))),
         );
       }
     }
@@ -505,7 +506,7 @@ class _LicenseManagerScreenState extends State<LicenseManagerScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e')),
+          SnackBar(content: Text(plainFailureMessage('delete the licence', e))),
         );
       }
     }

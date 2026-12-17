@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.209",
+      "version": "2.7.210",
       "versionDate": "2026-12-17",
-      "versionDescription": "SSmart POS v2.7.209 \u2014 Performance refinement: the dashboard recompute used to re-scan the full sales, khata, expenses and vendor lists about 53 times on every data change (chart + week line + 30-day history + hero each recomputed every day from scratch), which is the hanging/slowness as history grows. Now the inputs are bucketed by day once per snapshot and each day is computed once from its own slice, shared by the hero, chart, week line and history; the flow events and Daily Cash summaries are built once and shared too. Figures are byte-identical (golden tests compare every money leg against the old computation), and a new snapshot always recomputes \u2014 nothing can be served stale. Settings gains a 'Speed timings' row showing this phone's real slowest-step numbers. No money-math, sale-model, wasool, drawer/pile or dashboard visual changes. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.209/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.210 \u2014 Robo-tested and selling-ready: a scripted scenario suite now drives whole shop days through the app's real money logic with test data \u2014 checkout cash/online/khata, wasool today vs older, batch paste count-in-sale on/off, repair idempotency, vendor bill/payment/delete, expenses, closing and drawer/saved corrections, offline queue surviving an app restart and flushing exactly once, duplicate hold with Send anyway/Discard, and empty-shop first-run \u2014 asserting sale, drawer, pile and balances after each scenario. The online/offline audit confirmed every write path queues durably, flushes same-key exactly once and never reports saved from a local copy. Raw error wording no longer reaches the screen: licence and quick-entry failures now say in plain words what did not happen and what to do next. Settings gains a 'Setup checklist' for a new shop (products, customers, vendors, first sale, admin password, first backup), judged from the shop's real data. No paywall, no money-math or dashboard visual changes. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.210/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.210 Released!",
+      "identifier": "release-v2.7.210",
+      "caption": "SSmart POS v2.7.210 Update \\u2014 Robo-tested and selling-ready: a scripted scenario suite now drives whole shop days through the app's real money logic with test data \u2014 checkout cash/online/khata, wasool today vs older, batch paste count-in-sale on/off, repair idempotency, vendor bill/payment/delete, expenses, closing and drawer/saved corrections, offline queue surviving an app restart and flushing exactly once, duplicate hold with Send anyway/Discard, and empty-shop first-run \u2014 asserting sale, drawer, pile and balances after each scenario. The online/offline audit confirmed every write path queues durably, flushes same-key exactly once and never reports saved from a local copy. Raw error wording no longer reaches the screen: licence and quick-entry failures now say in plain words what did not happen and what to do next. Settings gains a 'Setup checklist' for a new shop (products, customers, vendors, first sale, admin password, first backup), judged from the shop's real data. No paywall, no money-math or dashboard visual changes. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-17",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.209 Released!",
       "identifier": "release-v2.7.209",

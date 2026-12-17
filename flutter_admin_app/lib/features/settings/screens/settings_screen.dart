@@ -8,6 +8,7 @@ import 'package:ssmart_pos_admin/core/drive_backup.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/full_data_export.dart';
 import 'package:ssmart_pos_admin/core/utils/perf_timings.dart';
+import 'package:ssmart_pos_admin/core/utils/shop_setup_checklist.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/features/backup/screens/drive_backup_screen.dart';
 import 'package:ssmart_pos_admin/features/licensing/screens/license_manager_screen.dart';
@@ -300,6 +301,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 : const Icon(Icons.chevron_right),
             onTap: _exporting ? null : _exportData,
           ),
+          _section('New shop setup'),
+          ListTile(
+            leading: const Icon(Icons.checklist_outlined),
+            title: const Text('Setup checklist'),
+            subtitle: Text(_setupChecklist().summaryLine),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _showSetupChecklist,
+          ),
           _section('Performance'),
           // Diagnostics line (v2.7.209, deferred since .199): the
           // on-device timings recorder finally has a surface, so a
@@ -329,6 +338,73 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+
+  ShopSetupChecklist _setupChecklist() {
+    final fb = context.read<FirebaseService>();
+    return shopSetupChecklist(
+      productCount: fb.cachedProducts?.length ?? 0,
+      customerCount: fb.cachedCustomers?.length ?? 0,
+      vendorCount: fb.cachedVendors?.length ?? 0,
+      saleCount: fb.cachedSales?.length ?? 0,
+      adminPasswordSet: _passwordSet,
+      hasBackup: _backupStatus.lastSuccess != null,
+    );
+  }
+
+  void _showSetupChecklist() {
+    final checklist = _setupChecklist();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Setup checklist'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final step in checklist.steps)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      step.done
+                          ? Icons.check_circle
+                          : Icons.radio_button_unchecked,
+                      size: 20,
+                      color: step.done
+                          ? AppTheme.successGreen
+                          : AppTheme.textSecondary,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            step.title,
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          Text(step.hint, style: AppTheme.bodySmall),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('OK'),
+          ),
         ],
       ),
     );

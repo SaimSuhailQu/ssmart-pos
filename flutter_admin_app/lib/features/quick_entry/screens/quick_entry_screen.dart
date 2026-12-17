@@ -12,6 +12,7 @@ import '../../../core/commands/ai_interpreter.dart';
 import '../../../core/commands/duplicate_check.dart';
 import '../../../core/utils/checkout_tx.dart';
 import '../../../core/utils/khata_utils.dart';
+import '../../../core/utils/plain_errors.dart';
 import '../../../models/daily_cash.dart';
 import '../../../core/theme/graphite_theme.dart';
 import '../../../core/widgets/pressable.dart';
@@ -890,7 +891,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
       if (!mounted) return;
       Haptics.error();
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed: $e')),
+        SnackBar(content: Text(plainFailureMessage('save that entry', e))),
       );
     } finally {
       if (mounted) setState(() => _executing = false);
