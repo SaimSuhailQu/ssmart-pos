@@ -411,6 +411,116 @@ DashboardDayTotals dashboardDayTotals({
   );
 }
 
+/// Day-bucketed, memoised [dashboardDayTotals] for one snapshot of
+/// the inputs (v2.7.209, performance refinement).
+///
+/// Why: one dashboard recompute used to call [dashboardDayTotals]
+/// about 53 times (7 chart days + 14 week-summary days + 30 history
+/// days + today/yesterday), and every call scanned the FULL sales,
+/// expenses, orders and khata lists — all-history lists, since the
+/// dashboard sales stream is unbounded until the ts backfill lands.
+/// Any stream emission anywhere therefore re-scanned everything
+/// dozens of times on the UI thread: the hanging/slowness.
+///
+/// The day engine is day-scoped by construction — every loop in
+/// [computeDayAccounting], [sameDayWasoolByKey] and
+/// [dayUdhaarBreakdown] filters to the target day before touching a
+/// record — so bucketing the inputs by day ONCE and computing each
+/// day from its own slice yields byte-identical figures. Relative
+/// order inside a day is preserved (stable filter), which the
+/// sale-link matching depends on. Orders bucket by the days they
+/// hold a payment on; the engine still filters payments by day
+/// inside the PO, so sums are unchanged. Movements, adjustments
+/// and closings are small and pass through whole, exactly as
+/// before.
+///
+/// The cache lives for ONE snapshot: construct it from the current
+/// lists, read every day from it, discard it. A new emission means
+/// a new cache, so no figure can ever be served stale — the memo
+/// key is (day, openingCash, openingOnline) within the snapshot
+/// only.
+class DashboardDayTotalsCache {
+  DashboardDayTotalsCache({
+    required List<Sale> sales,
+    required List<ExpenseModel> expenses,
+    required List<PurchaseOrderModel> orders,
+    required List<KhataCashEntry> khata,
+    required List<DailyClosingModel> closings,
+    List<CashMovement> movements = const [],
+    List<DailyCashAdjustment> adjustments = const [],
+  })  : _closings = closings,
+        _movements = movements,
+        _adjustments = adjustments {
+    for (final s in sales) {
+      final day = cashFlowDay(s.timestamp);
+      if (day != null) (_salesByDay[day] ??= []).add(s);
+    }
+    for (final e in expenses) {
+      final day = cashFlowDay(e.timestamp);
+      if (day != null) (_expensesByDay[day] ??= []).add(e);
+    }
+    for (final k in khata) {
+      final day = cashFlowDay(k.timestamp);
+      if (day != null) (_khataByDay[day] ??= []).add(k);
+    }
+    for (final po in orders) {
+      final days = <DateTime>{};
+      for (final raw in po.payments) {
+        if (raw is! Map) continue;
+        final day = cashFlowDay(raw['timestamp']);
+        if (day != null) days.add(day);
+      }
+      for (final day in days) {
+        (_ordersByDay[day] ??= []).add(po);
+      }
+    }
+  }
+
+  final List<DailyClosingModel> _closings;
+  final List<CashMovement> _movements;
+  final List<DailyCashAdjustment> _adjustments;
+  final _salesByDay = <DateTime, List<Sale>>{};
+  final _expensesByDay = <DateTime, List<ExpenseModel>>{};
+  final _ordersByDay = <DateTime, List<PurchaseOrderModel>>{};
+  final _khataByDay = <DateTime, List<KhataCashEntry>>{};
+  final _memo = <String, DashboardDayTotals>{};
+
+  /// The day's sales slice (original order preserved).
+  List<Sale> salesOn(DateTime day) =>
+      _salesByDay[DateTime(day.year, day.month, day.day)] ?? const [];
+
+  /// The day's khata slice (original order preserved).
+  List<KhataCashEntry> khataOn(DateTime day) =>
+      _khataByDay[DateTime(day.year, day.month, day.day)] ?? const [];
+
+  /// [dashboardDayTotals] for [day], computed from the day's slices
+  /// and memoised within this snapshot.
+  DashboardDayTotals totalsFor(
+    DateTime day, {
+    double openingCash = 0.0,
+    double openingOnline = 0.0,
+  }) {
+    final dayKey = DateTime(day.year, day.month, day.day);
+    final key =
+        '${dayKey.millisecondsSinceEpoch}|$openingCash|$openingOnline';
+    return _memo.putIfAbsent(
+      key,
+      () => dashboardDayTotals(
+        day: dayKey,
+        sales: _salesByDay[dayKey] ?? const [],
+        expenses: _expensesByDay[dayKey] ?? const [],
+        orders: _ordersByDay[dayKey] ?? const [],
+        khata: _khataByDay[dayKey] ?? const [],
+        closings: _closings,
+        movements: _movements,
+        adjustments: _adjustments,
+        openingCash: openingCash,
+        openingOnline: openingOnline,
+      ),
+    );
+  }
+}
+
 /// True when the day has no trading activity yet: no sale value, no
 /// bills, and no closing record. On such a morning the vs-yesterday
 /// comparison is meaningless — 0 against yesterday's take reads as
@@ -491,6 +601,15 @@ List<TotalSaleHistoryRow> totalSaleHistory({
   // inputs, so the two can never disagree.
   List<DailyCashAdjustment> adjustments = const [],
   int daysBack = 30,
+  // v2.7.209: shared per-snapshot computation. When the caller
+  // passes [totalsForDay] (a [DashboardDayTotalsCache] over the
+  // same inputs) the history reuses the chart/hero days instead of
+  // recomputing them from the full lists; [summaryForDay] likewise
+  // reuses the caller's memoised Daily Cash summaries and skips
+  // rebuilding the flow events here. Figures identical either way.
+  DashboardDayTotals Function(DateTime day)? totalsForDay,
+  DailyCashSummary Function(DateTime day)? summaryForDay,
+  DayUdhaarBreakdown Function(DateTime day)? breakdownForDay,
 }) {
   final today = DateTime(now.year, now.month, now.day);
   // The true closing balance per day (v2.7.97): the events are
@@ -501,59 +620,69 @@ List<TotalSaleHistoryRow> totalSaleHistory({
   // 'Customer <id>' (no customer list here); the figures never
   // depend on names. Refunds are not in the dashboard inputs (see
   // [TotalSaleHistoryRow.closingCashBalance]).
-  final cashEvents = buildCashFlowEvents(
-    sales: sales,
-    expenses: expenses,
-    orders: orders,
-    khata: khata,
-    customerNames: const {},
-    adjustments: adjustments,
-  );
-  final onlineEvents = buildOnlineFlowEvents(
-    sales: sales,
-    expenses: expenses,
-    orders: orders,
-    khata: khata,
-    customerNames: const {},
-  );
+  final cashEvents = summaryForDay == null
+      ? buildCashFlowEvents(
+          sales: sales,
+          expenses: expenses,
+          orders: orders,
+          khata: khata,
+          customerNames: const {},
+          adjustments: adjustments,
+        )
+      : const <CashFlowEvent>[];
+  final onlineEvents = summaryForDay == null
+      ? buildOnlineFlowEvents(
+          sales: sales,
+          expenses: expenses,
+          orders: orders,
+          khata: khata,
+          customerNames: const {},
+        )
+      : const <CashFlowEvent>[];
   final countedByDay = countedClosingsByDay(closings);
   final onlineAmountsByDay = onlineClosingAmountsByDay(closings);
   final recordsByDay = latestClosingsByDay(closings);
   final rows = <TotalSaleHistoryRow>[];
   for (var i = 0; i < daysBack; i++) {
     final day = today.subtract(Duration(days: i));
-    final totals = dashboardDayTotals(
-      day: day,
-      sales: sales,
-      expenses: expenses,
-      orders: orders,
-      khata: khata,
-      closings: closings,
-      movements: movements,
-      adjustments: adjustments,
-    );
+    final totals = totalsForDay != null
+        ? totalsForDay(day)
+        : dashboardDayTotals(
+            day: day,
+            sales: sales,
+            expenses: expenses,
+            orders: orders,
+            khata: khata,
+            closings: closings,
+            movements: movements,
+            adjustments: adjustments,
+          );
     if (totals.totalSale != 0 || totals.usedClosingRecord) {
       // One summary call, both carried-forward balances (v2.7.112):
       // the cash and online closings come from the SAME Daily Cash
       // summary, so they can never be built from different data.
-      final summary = summarizeDailyCash(
-        day,
-        cashEvents,
-        countedClosingsByDay: countedByDay,
-        onlineEvents: onlineEvents,
-        onlineClosingAmountsByDay: onlineAmountsByDay,
-        closingRecordsByDay: recordsByDay,
-        movements: movements,
-      );
+      final summary = summaryForDay != null
+          ? summaryForDay(day)
+          : summarizeDailyCash(
+              day,
+              cashEvents,
+              countedClosingsByDay: countedByDay,
+              onlineEvents: onlineEvents,
+              onlineClosingAmountsByDay: onlineAmountsByDay,
+              closingRecordsByDay: recordsByDay,
+              movements: movements,
+            );
       rows.add(
         TotalSaleHistoryRow(
           day: day,
           totals: totals,
-          udhaarBreakdown: dayUdhaarBreakdown(
-            day: day,
-            sales: sales,
-            khata: khata,
-          ),
+          udhaarBreakdown: breakdownForDay != null
+              ? breakdownForDay(day)
+              : dayUdhaarBreakdown(
+                  day: day,
+                  sales: sales,
+                  khata: khata,
+                ),
           closingCashBalance: summary.closingCashBalance,
           closingOnlineBalance: summary.closingOnlineBalance,
           openingCashBalance: summary.openingCash,
@@ -589,21 +718,25 @@ List<DailyRevenue> weeklyChartRevenue({
   List<CashMovement> movements = const [],
   List<DailyCashAdjustment> adjustments = const [],
   int days = 7,
+  // v2.7.209: shared per-snapshot totals (see [totalSaleHistory]).
+  DashboardDayTotals Function(DateTime day)? totalsForDay,
 }) {
   final today = DateTime(now.year, now.month, now.day);
   final rows = <DailyRevenue>[];
   for (var i = days - 1; i >= 0; i--) {
     final day = today.subtract(Duration(days: i));
-    final totals = dashboardDayTotals(
-      day: day,
-      sales: sales,
-      expenses: expenses,
-      orders: orders,
-      khata: khata,
-      closings: closings,
-      movements: movements,
-      adjustments: adjustments,
-    );
+    final totals = totalsForDay != null
+        ? totalsForDay(day)
+        : dashboardDayTotals(
+            day: day,
+            sales: sales,
+            expenses: expenses,
+            orders: orders,
+            khata: khata,
+            closings: closings,
+            movements: movements,
+            adjustments: adjustments,
+          );
     rows.add(DailyRevenue(date: day, revenue: totals.totalSale));
   }
   return rows;
@@ -630,22 +763,27 @@ String weekSummaryLine(
   // deposit cap — see [dashboardDayTotals].
   List<CashMovement> movements = const [],
   List<DailyCashAdjustment> adjustments = const [],
+  // v2.7.209: shared per-snapshot totals (see [totalSaleHistory]).
+  DashboardDayTotals Function(DateTime day)? totalsForDay,
 }) {
   final today = DateTime(now.year, now.month, now.day);
   double windowTotal(int startAgo, int endAgoExclusive) {
     var sum = 0.0;
     for (var ago = startAgo; ago < endAgoExclusive; ago++) {
       final day = today.subtract(Duration(days: ago));
-      sum += dashboardDayTotals(
-        day: day,
-        sales: sales,
-        expenses: expenses,
-        orders: orders,
-        khata: khata,
-        closings: closings,
-        movements: movements,
-        adjustments: adjustments,
-      ).totalSale;
+      sum += (totalsForDay != null
+              ? totalsForDay(day)
+              : dashboardDayTotals(
+                  day: day,
+                  sales: sales,
+                  expenses: expenses,
+                  orders: orders,
+                  khata: khata,
+                  closings: closings,
+                  movements: movements,
+                  adjustments: adjustments,
+                ))
+          .totalSale;
     }
     return sum;
   }

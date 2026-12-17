@@ -712,7 +712,22 @@ class _DashboardScreenState extends State<DashboardScreen>
         // and the order list appears instead of staying empty.
         _brainProducts,
       ],
-      () {
+      // v2.7.209: time the WHOLE bundle recompute (the .199 timing
+      // covered only the two summary calls), and compute every day
+      // once from day-bucketed slices shared by the chart, the week
+      // line, the history and the hero — previously ~53 full-list
+      // day computations per snapshot. Figures identical; the
+      // golden tests in dashboard_recompute_perf_test.dart prove it.
+      () => PerfTimings.timeSync('dashboard.recompute', () {
+        final totalsCache = DashboardDayTotalsCache(
+          sales: allSales,
+          expenses: inputs.expenses,
+          orders: inputs.orders,
+          khata: inputs.khata,
+          closings: inputs.closings,
+          movements: inputs.movements,
+          adjustments: inputs.adjustments,
+        );
         // The chart rows and the week summary line read the SAME
         // unified day engine as the hero (weeklyChartRevenue /
         // weekSummaryLine), never the sales-only DashboardMetrics
@@ -728,6 +743,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           movements: inputs.movements,
           adjustments: inputs.adjustments,
           days: AppConstants.chartDaysHistory,
+          totalsForDay: totalsCache.totalsFor,
         );
         final weekSummary = weekSummaryLine(
           allSales,
@@ -738,20 +754,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           closings: inputs.closings,
           movements: inputs.movements,
           adjustments: inputs.adjustments,
-        );
-        // Computed here, where the inputs live, alongside the day
-        // totals — the history opens from the hero's long-press, and
-        // the brain reads today's row for the true closing balance
-        // behind the drawer/pile split.
-        final historyRows = totalSaleHistory(
-          now: now,
-          sales: allSales,
-          expenses: inputs.expenses,
-          orders: inputs.orders,
-          khata: inputs.khata,
-          closings: inputs.closings,
-          movements: inputs.movements,
-          adjustments: inputs.adjustments,
+          totalsForDay: totalsCache.totalsFor,
         );
         // The hero's "of which Udhaar" verification list: the same
         // computation as the hero figure, built once here so the tap
@@ -785,29 +788,34 @@ class _DashboardScreenState extends State<DashboardScreen>
         final chainOnlineAmountsByDay =
             onlineClosingAmountsByDay(inputs.closings);
         final chainRecordsByDay = latestClosingsByDay(inputs.closings);
-        // v2.7.199: the dashboard recompute runs on every data change
-        // and had no numbers attached at all — the v2.7.197 review
-        // deferred it for exactly that reason ("no measured baseline").
-        // Time it, do not change it: the numbers land in the
-        // perf-timings recorder, and any optimisation waits for a
-        // real phone to report them.
-        DailyCashSummary summaryForDay(DateTime d) =>
-            PerfTimings.timeSync(
-              'dashboard.recompute',
-              () => summarizeDailyCash(
-                d,
-                chainCashEvents,
-                countedClosingsByDay: chainCountedByDay,
-                onlineEvents: chainOnlineEvents,
-                onlineClosingAmountsByDay: chainOnlineAmountsByDay,
-                closingRecordsByDay: chainRecordsByDay,
-                movements: inputs.movements,
-              ),
-            );
-        final todayOpening = summaryForDay(today);
-        final yesterdayOpening = summaryForDay(yesterday);
-        final todayTotals = dashboardDayTotals(
-          day: today,
+        // Memoised per snapshot (v2.7.209): the history rows read
+        // the same summaries for their carried-forward balances, so
+        // each day's summary is computed once and shared — the
+        // history no longer rebuilds the flow events or re-summarises
+        // today/yesterday.
+        final summaryMemo = <DateTime, DailyCashSummary>{};
+        DailyCashSummary summaryForDay(DateTime d) {
+          final dayKey = DateTime(d.year, d.month, d.day);
+          return summaryMemo.putIfAbsent(
+            dayKey,
+            () => summarizeDailyCash(
+              dayKey,
+              chainCashEvents,
+              countedClosingsByDay: chainCountedByDay,
+              onlineEvents: chainOnlineEvents,
+              onlineClosingAmountsByDay: chainOnlineAmountsByDay,
+              closingRecordsByDay: chainRecordsByDay,
+              movements: inputs.movements,
+            ),
+          );
+        }
+
+        // Computed here, where the inputs live, alongside the day
+        // totals — the history opens from the hero's long-press, and
+        // the brain reads today's row for the true closing balance
+        // behind the drawer/pile split.
+        final historyRows = totalSaleHistory(
+          now: now,
           sales: allSales,
           expenses: inputs.expenses,
           orders: inputs.orders,
@@ -815,18 +823,23 @@ class _DashboardScreenState extends State<DashboardScreen>
           closings: inputs.closings,
           movements: inputs.movements,
           adjustments: inputs.adjustments,
+          totalsForDay: totalsCache.totalsFor,
+          summaryForDay: summaryForDay,
+          breakdownForDay: (day) => dayUdhaarBreakdown(
+            day: day,
+            sales: totalsCache.salesOn(day),
+            khata: totalsCache.khataOn(day),
+          ),
+        );
+        final todayOpening = summaryForDay(today);
+        final yesterdayOpening = summaryForDay(yesterday);
+        final todayTotals = totalsCache.totalsFor(
+          today,
           openingCash: todayOpening.openingCash,
           openingOnline: todayOpening.openingOnline,
         );
-        final yesterdayTotals = dashboardDayTotals(
-          day: yesterday,
-          sales: allSales,
-          expenses: inputs.expenses,
-          orders: inputs.orders,
-          khata: inputs.khata,
-          closings: inputs.closings,
-          movements: inputs.movements,
-          adjustments: inputs.adjustments,
+        final yesterdayTotals = totalsCache.totalsFor(
+          yesterday,
           openingCash: yesterdayOpening.openingCash,
           openingOnline: yesterdayOpening.openingOnline,
         );
@@ -899,8 +912,8 @@ class _DashboardScreenState extends State<DashboardScreen>
           historyRows: historyRows,
           todayUdhaarBreakdown: dayUdhaarBreakdown(
             day: today,
-            sales: allSales,
-            khata: inputs.khata,
+            sales: totalsCache.salesOn(today),
+            khata: totalsCache.khataOn(today),
           ),
           selfCheck: selfCheck,
           anomalies: anomalies,
@@ -908,7 +921,7 @@ class _DashboardScreenState extends State<DashboardScreen>
           smartOrder: smartOrder,
           priceWatch: priceWatch,
         );
-      },
+      }),
     );
   }
 

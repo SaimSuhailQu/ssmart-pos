@@ -7,6 +7,7 @@ import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/drive_backup.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/full_data_export.dart';
+import 'package:ssmart_pos_admin/core/utils/perf_timings.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
 import 'package:ssmart_pos_admin/features/backup/screens/drive_backup_screen.dart';
 import 'package:ssmart_pos_admin/features/licensing/screens/license_manager_screen.dart';
@@ -299,6 +300,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 : const Icon(Icons.chevron_right),
             onTap: _exporting ? null : _exportData,
           ),
+          _section('Performance'),
+          // Diagnostics line (v2.7.209, deferred since .199): the
+          // on-device timings recorder finally has a surface, so a
+          // slow screen can be reported with real numbers from this
+          // phone instead of a guess. Read-only; figures are this
+          // session's slowest/last wall times.
+          ListTile(
+            leading: const Icon(Icons.speed_outlined),
+            title: const Text('Speed timings'),
+            subtitle: Text(
+              PerfTimings.slowestLine().isEmpty
+                  ? 'No timings yet — open the dashboard first.'
+                  : PerfTimings.slowestLine(),
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: _showPerfTimings,
+          ),
           const SizedBox(height: 24),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -311,6 +329,36 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ),
           ),
           const SizedBox(height: 24),
+        ],
+      ),
+    );
+  }
+
+  void _showPerfTimings() {
+    final snapshot = PerfTimings.snapshot();
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Speed timings'),
+        content: Text(
+          snapshot.isEmpty
+              ? 'No timings yet — open the dashboard, make a sale, '
+                  'then come back here.'
+              : snapshot.entries
+                  .map(
+                    (e) => '${e.key}: last '
+                        '${e.value.last.inMilliseconds}ms, slowest '
+                        '${e.value.max.inMilliseconds}ms '
+                        '(seen ${e.value.count} '
+                        'time${e.value.count == 1 ? '' : 's'})',
+                  )
+                  .join('\n'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('OK'),
+          ),
         ],
       ),
     );
