@@ -1863,22 +1863,15 @@ class VendorPODetailsSheet extends StatelessWidget {
     );
   }
 
-  /// Pending billed/paid deltas for this PO (v2.7.183): sums
-  /// [pendingVendorDelta] over both PO key forms (the payload poId
-  /// is po.key, falling back to the numeric id). A pending bill or
-  /// payment counts in the shown totals at once, marked Pending.
+  /// Pending billed/paid deltas for this PO (v2.7.183; shared
+  /// matcher v2.7.205): the payload poId is po.key, falling back
+  /// to the numeric id. A pending bill or payment counts in the
+  /// shown totals at once, marked Pending.
   ({double billed, double paid}) _pendingDeltas(
     List<PendingWrite> outbox,
-  ) {
-    var billed = 0.0;
-    var paid = 0.0;
-    for (final id in {po.key, po.id.toString()}) {
-      final d = pendingVendorDelta(outbox, id);
-      billed += d.billed;
-      paid += d.paid;
-    }
-    return (billed: billed, paid: paid);
-  }
+  ) =>
+      pendingVendorDeltaForPo(outbox,
+          poKey: po.key, poId: po.id.toString());
 
   @override
   Widget build(BuildContext context) {
@@ -1907,65 +1900,45 @@ class VendorPODetailsSheet extends StatelessWidget {
               );
         final hasPendingVendor =
             deltas.billed != 0 || deltas.paid != 0;
-        // Pending bills/payments for this PO, server-deduped by
-        // entry/payment id so a row that landed while its removal
-        // was in flight shows once, as the server row.
-        final serverEntryIds = {
-          for (final e in serverPo.orderEntries)
-            if (e is Map) e['id']?.toString(),
-        };
-        final serverPaymentIds = {
-          for (final p in serverPo.payments)
-            if (p is Map) p['id']?.toString(),
-        };
+        // Pending bills/payments for this PO (v2.7.205): EVERY item
+        // the shared matcher counts in the totals renders a
+        // tappable pending row — no skip for an empty entry/payment
+        // id, a missing display row, or an entry id the server
+        // already holds. Those skips left items counted in the
+        // totals and banner with no row to tap, so Send anyway /
+        // Discard were unreachable ("nothing works", 2026-12-17).
+        // A landed copy clears itself on the next flush
+        // (pendingItemAlreadyOnServer); until then its row is the
+        // user's decision point, next to the server row.
         final pendingBills = <Map<String, dynamic>>[];
         final pendingPayments = <Map<String, dynamic>>[];
         final pendingItemsByKey = <String, PendingWrite>{};
-        for (final item in svc.pendingOutbox) {
-          final itemPoId = item.payload['poId']?.toString() ?? '';
-          if (itemPoId != po.key && itemPoId != po.id.toString()) {
+        for (final item in pendingVendorItemsForPo(svc.pendingOutbox,
+            poKey: serverPo.key, poId: serverPo.id.toString())) {
+          pendingItemsByKey[item.key] = item;
+          if (item.kind == PendingWriteKind.vendorPayment) {
+            pendingPayments.add(item.displayRowOrFallback());
             continue;
           }
-          if (item.kind == PendingWriteKind.vendorBill ||
-              item.kind == PendingWriteKind.vendorPo) {
-            final entryId = item.payload['entryId']?.toString() ?? '';
-            if (entryId.isEmpty || serverEntryIds.contains(entryId)) {
-              continue;
-            }
-            final row = item.toDisplayRow();
-            if (row == null) continue;
-            pendingBills.add(row);
-            pendingItemsByKey[item.key] = item;
-            // A whole-PO save can carry payments too: show them
-            // with the pending bill, deduped by payment id.
-            if (item.kind == PendingWriteKind.vendorPo) {
-              final payloadPayments = item.payload['payments'];
-              if (payloadPayments is List) {
-                for (final pay in payloadPayments) {
-                  if (pay is! Map) continue;
-                  final payMap = Map<String, dynamic>.from(pay);
-                  final payId = payMap['id']?.toString() ?? '';
-                  if (payId.isEmpty ||
-                      serverPaymentIds.contains(payId)) {
-                    continue;
-                  }
-                  payMap['pending'] = true;
-                  payMap['key'] = item.key;
-                  pendingPayments.add(payMap);
-                  pendingItemsByKey[item.key] = item;
+          pendingBills.add(item.displayRowOrFallback());
+          // A whole-PO save can carry payments too: show them with
+          // the pending bill, each tappable to the same dialog.
+          if (item.kind == PendingWriteKind.vendorPo) {
+            final payloadPayments = item.payload['payments'];
+            if (payloadPayments is List) {
+              var payIndex = 0;
+              for (final pay in payloadPayments) {
+                if (pay is! Map) continue;
+                final payMap = Map<String, dynamic>.from(pay);
+                payMap['pending'] = true;
+                payMap['key'] = item.key;
+                if (item.duplicateSuspected) {
+                  payMap['duplicateSuspected'] = true;
                 }
+                payMap['id'] ??= '${item.key}_pay_${payIndex++}';
+                pendingPayments.add(payMap);
               }
             }
-          } else if (item.kind == PendingWriteKind.vendorPayment) {
-            final paymentId = item.payload['paymentId']?.toString() ?? '';
-            if (paymentId.isEmpty ||
-                serverPaymentIds.contains(paymentId)) {
-              continue;
-            }
-            final row = item.toDisplayRow();
-            if (row == null) continue;
-            pendingPayments.add(row);
-            pendingItemsByKey[item.key] = item;
           }
         }
         final shownEntries = [...serverPo.orderEntries, ...pendingBills];

@@ -144,22 +144,21 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           final pendingById = <String, PendingWrite>{};
           final pendingModels = <ExpenseModel>[];
           final allPendingModels = <ExpenseModel>[];
+          // Every pending expense, for the banner decision dialog
+          // (v2.7.205) — including any the list filter hides.
+          final pendingExpenseItems = context
+              .read<FirebaseService>()
+              .pendingForKind(PendingWriteKind.expense);
           {
-            final pending = context
-                .read<FirebaseService>()
-                .pendingForKind(PendingWriteKind.expense);
-            final serverKeys = {
-              for (final e in allExpenses) e.key,
-              for (final e in allExpenses) e.id.toString(),
-            };
-            for (final p in pending) {
+            // No skip for an empty expense id, a missing display
+            // row, or an id the server already holds (v2.7.205):
+            // an item counted in the totals must render a tappable
+            // row. A landed copy clears on the next flush.
+            for (final p in pendingExpenseItems) {
               final expenseId = p.payload['expenseId']?.toString() ?? '';
-              if (expenseId.isEmpty || serverKeys.contains(expenseId)) {
-                continue;
-              }
-              final row = p.toDisplayRow();
-              if (row == null) continue;
-              final model = ExpenseModel.fromJson(expenseId, row);
+              final row = p.displayRowOrFallback();
+              final model = ExpenseModel.fromJson(
+                  expenseId.isEmpty ? p.key : expenseId, row);
               allPendingModels.add(model);
               if (q.isNotEmpty) {
                 final searchable =
@@ -172,8 +171,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                       _selectedCategory.toLowerCase()) {
                 continue;
               }
-              pendingById[expenseId] = p;
+              if (expenseId.isNotEmpty) pendingById[expenseId] = p;
               pendingById[model.key] = p;
+              pendingById[p.key] = p;
               pendingModels.add(model);
             }
           }
@@ -332,13 +332,15 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                   ),
                 ),
 
-              // Pending outbox banner (v2.7.183): tap retries now.
-              if (pendingModels.isNotEmpty)
+              // Pending outbox banner (v2.7.183; decision dialog
+              // v2.7.205): tap opens retry / send anyway / discard.
+              if (pendingExpenseItems.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(
                       AppTheme.spacingM, 0, AppTheme.spacingM, 8),
                   child: InkWell(
-                    onTap: () => retryPendingWritesNow(context),
+                    onTap: () => showPendingBannerAction(
+                        context, pendingExpenseItems),
                     child: Container(
                       width: double.infinity,
                       padding: const EdgeInsets.symmetric(
@@ -357,9 +359,13 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              pendingModels.length == 1
-                                  ? '1 expense pending — will send when you are back online. Tap to retry now.'
-                                  : '${pendingModels.length} expenses pending — will send when you are back online. Tap to retry now.',
+                              pendingBannerText(
+                                count: pendingExpenseItems.length,
+                                heldCount:
+                                    pendingHeldCount(pendingExpenseItems),
+                                singularNoun: 'expense',
+                                pluralNoun: 'expenses',
+                              ),
                               style: const TextStyle(
                                   color: AppTheme.warningOrange,
                                   fontSize: 12,

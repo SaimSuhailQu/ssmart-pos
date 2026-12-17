@@ -454,22 +454,26 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
           return ValueListenableBuilder<int>(
             valueListenable: firebaseService.outboxVersion,
             builder: (context, _, __) {
-              final serverIds = {for (final c in allClosings) c.id};
               final pendingClosings = <DailyClosingModel>[];
               final pendingClosingItems = <PendingWrite>[];
               final pendingPileItems = <PendingWrite>[];
               for (final p in firebaseService.pendingOutbox) {
-                final closingId = p.payload['closingId']?.toString() ?? '';
-                if (closingId.isEmpty || serverIds.contains(closingId)) {
+                if (p.kind != PendingWriteKind.dailyClosing &&
+                    p.kind != PendingWriteKind.countedPile) {
                   continue;
                 }
+                // No skip for an empty closing id, a missing
+                // display row, or an id the server already holds
+                // (v2.7.205): a counted pending closing must stay
+                // reachable from the banner decision dialog. A
+                // landed copy clears on the next flush.
+                final closingId = p.payload['closingId']?.toString() ?? '';
                 if (p.kind == PendingWriteKind.dailyClosing) {
-                  final row = p.toDisplayRow();
-                  if (row == null) continue;
-                  pendingClosings.add(
-                      DailyClosingModel.fromJson(closingId, row));
+                  pendingClosings.add(DailyClosingModel.fromJson(
+                      closingId.isEmpty ? p.key : closingId,
+                      p.displayRowOrFallback()));
                   pendingClosingItems.add(p);
-                } else if (p.kind == PendingWriteKind.countedPile) {
+                } else {
                   pendingPileItems.add(p);
                 }
               }
@@ -495,8 +499,6 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                   pendingClosingsByDate[selectedDateKey] ?? [];
               final selectedPendingPiles =
                   pendingPilesByDate[selectedDateKey] ?? [];
-              final totalPendingCount =
-                  pendingClosingItems.length + pendingPileItems.length;
               return RefreshIndicator(
             onRefresh: _refreshClosings,
             color: GraphiteTheme.platinum,
@@ -638,7 +640,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                 groupedShown,
                 pendingClosingsByDate,
                 pendingPilesByDate,
-                totalPendingCount,
+                [...pendingClosingItems, ...pendingPileItems],
               ),
 
               const SliverToBoxAdapter(
@@ -843,12 +845,8 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                   pendingPileItems.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 InkWell(
-                  onTap: () async {
-                    final first = pendingClosingItems.isNotEmpty
-                        ? pendingClosingItems.first
-                        : pendingPileItems.first;
-                    await showPendingWriteDialog(context, first);
-                  },
+                  onTap: () => showPendingBannerAction(context,
+                      [...pendingClosingItems, ...pendingPileItems]),
                   child: Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(
@@ -870,11 +868,15 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                           child: Text(
                             [
                               if (pendingClosingItems.isNotEmpty)
-                                pendingClosingItems.length == 1
-                                    ? '1 closing pending — will send when you are back online. Tap to retry or discard.'
-                                    : '${pendingClosingItems.length} closings pending — will send when you are back online. Tap to retry or discard.',
+                                pendingBannerText(
+                                  count: pendingClosingItems.length,
+                                  heldCount:
+                                      pendingHeldCount(pendingClosingItems),
+                                  singularNoun: 'closing',
+                                  pluralNoun: 'closings',
+                                ),
                               if (pendingPileItems.isNotEmpty)
-                                'Counted pile ${AppDateUtils.formatCurrency(pendingPileItems.first.amount)} pending — will send when back online.',
+                                'Counted pile ${AppDateUtils.formatCurrency(pendingPileItems.first.amount)} pending — tap to retry or discard.',
                             ].join('\n'),
                             style: const TextStyle(
                                 color: AppTheme.warningOrange,
@@ -1308,8 +1310,9 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
     Map<String, List<DailyClosingModel>> grouped,
     Map<String, List<PendingWrite>> pendingClosingsByDate,
     Map<String, List<PendingWrite>> pendingPilesByDate,
-    int totalPendingCount,
+    List<PendingWrite> pendingItems,
   ) {
+    final totalPendingCount = pendingItems.length;
     // Filter keys
     List<String> keys = grouped.keys.toList();
     keys.sort((a, b) => b.compareTo(a)); // Newest date first
@@ -1375,7 +1378,8 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
             padding: const EdgeInsets.fromLTRB(AppTheme.spacingM, 0,
                 AppTheme.spacingM, AppTheme.spacingS),
             child: InkWell(
-              onTap: () => retryPendingWritesNow(context),
+              onTap: () =>
+                  showPendingBannerAction(context, pendingItems),
               child: Container(
                 width: double.infinity,
                 padding:
@@ -1394,9 +1398,12 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        totalPendingCount == 1
-                            ? '1 closing or pile pending — will send when you are back online. Tap to retry now.'
-                            : '$totalPendingCount closings or piles pending — will send when you are back online. Tap to retry now.',
+                        pendingBannerText(
+                          count: totalPendingCount,
+                          heldCount: pendingHeldCount(pendingItems),
+                          singularNoun: 'closing or pile',
+                          pluralNoun: 'closings or piles',
+                        ),
                         style: const TextStyle(
                             color: AppTheme.warningOrange,
                             fontSize: 12,

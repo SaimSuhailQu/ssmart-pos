@@ -9,6 +9,7 @@ import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
+import 'package:ssmart_pos_admin/core/utils/pending_write_dialog.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/whatsapp_helper.dart';
 import 'package:ssmart_pos_admin/core/utils/statement_pdf_helper.dart';
@@ -622,8 +623,27 @@ class _CustomerKhataDetailsSheetState
                                   padding: const EdgeInsets.fromLTRB(
                                       20, 0, 20, 8),
                                   child: InkWell(
-                                    onTap: () =>
-                                        _retryPendingNow(context, pending),
+                                    // Tap opens the decision dialog
+                                    // (chooser when several) — retry-
+                                    // only was a silent dead end for
+                                    // a duplicate-held entry
+                                    // (v2.7.205).
+                                    onTap: () => showPendingBannerAction(
+                                      context,
+                                      pending,
+                                      onItemTap: (ctx, item) =>
+                                          _showPendingEntryDialog(
+                                        ctx,
+                                        item.toLedgerRow() ??
+                                            {
+                                              'key': item.key,
+                                              'type': item.type,
+                                              'amount': item.amount,
+                                              'timestamp':
+                                                  item.timestampIso,
+                                            },
+                                      ),
+                                    ),
                                     child: Container(
                                       width: double.infinity,
                                       padding: const EdgeInsets.symmetric(
@@ -644,13 +664,12 @@ class _CustomerKhataDetailsSheetState
                                           const SizedBox(width: 8),
                                           Expanded(
                                             child: Text(
-                                              pending.length == 1
-                                                  ? (dupCount > 0
-                                                      ? '1 entry pending — possible duplicate. Tap the row to check before sending.'
-                                                      : '1 entry pending — will send when you are back online. Tap to retry now.')
-                                                  : (dupCount > 0
-                                                      ? '${pending.length} entries pending — $dupCount possible duplicate${dupCount == 1 ? '' : 's'}. Tap a row to check before sending.'
-                                                      : '${pending.length} entries pending — will send when you are back online. Tap to retry now.'),
+                                              pendingBannerText(
+                                                count: pending.length,
+                                                heldCount: dupCount,
+                                                singularNoun: 'entry',
+                                                pluralNoun: 'entries',
+                                              ),
                                               style: const TextStyle(
                                                   color:
                                                       AppTheme.warningOrange,
@@ -1093,13 +1112,11 @@ class _CustomerKhataDetailsSheetState
     if (!context.mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(
-          stillPending == 0
-              ? (sent == 1
-                  ? 'Pending entry sent and confirmed on the server.'
-                  : '$sent pending entries sent and confirmed on the server.')
-              : '$sent sent, $stillPending still pending — will retry when back online.',
-        ),
+        content: Text(pendingFlushSnackText(
+          sent: sent,
+          stillPending: stillPending,
+          heldCount: pendingHeldCount(svc.pendingOutbox),
+        )),
         backgroundColor: stillPending == 0
             ? AppTheme.successGreen
             : AppTheme.warningOrange,

@@ -506,4 +506,281 @@ void main() {
       expect(e.message.toLowerCase(), isNot(contains('saved')));
     });
   });
+
+  // v2.7.205: the stuck Laal Traders bill — counted in totals and
+  // banner, duplicate-held by every flush, no tappable row, banner
+  // tap a silent retry loop. One shared matcher, always-visible
+  // rows, landed copies clear, honest held wording.
+  group('pendingVendorItemMatchesPo — one matcher (v2.7.205)', () {
+    test('numeric-id PO (key and id both 14) matches', () {
+      final item = _vendorBill(poId: '14');
+      expect(
+          pendingVendorItemMatchesPo(item, poKey: '14', poId: '14'), isTrue);
+    });
+
+    test('push-key PO matches by key and by numeric id form', () {
+      expect(
+          pendingVendorItemMatchesPo(_vendorBill(poId: '-NxAbc'),
+              poKey: '-NxAbc', poId: '1796483034803'),
+          isTrue);
+      expect(
+          pendingVendorItemMatchesPo(_vendorBill(poId: '1796483034803'),
+              poKey: '-NxAbc', poId: '1796483034803'),
+          isTrue);
+    });
+
+    test('empty payload poId matches nothing, not even an empty key',
+        () {
+      final item = _vendorBill(poId: '');
+      expect(pendingVendorItemMatchesPo(item, poKey: '', poId: '14'),
+          isFalse);
+      expect(pendingVendorItemMatchesPo(item, poKey: '', poId: ''),
+          isFalse);
+    });
+
+    test('another PO and non-vendor kinds never match', () {
+      expect(
+          pendingVendorItemMatchesPo(_vendorBill(poId: '14'),
+              poKey: '15', poId: '15'),
+          isFalse);
+      expect(
+          pendingVendorItemMatchesPo(_expense(), poKey: '14', poId: '14'),
+          isFalse);
+    });
+
+    test('delta counts once when key and id are the same form', () {
+      final d = pendingVendorDeltaForPo(
+        [_vendorBill(poId: '14', amount: 3010)],
+        poKey: '14',
+        poId: '14',
+      );
+      expect(d.billed, 3010);
+    });
+
+    test('orphan empty-poId item counts in no PO totals', () {
+      final d = pendingVendorDeltaForPo(
+        [_vendorBill(poId: '', amount: 3010)],
+        poKey: '',
+        poId: '14',
+      );
+      expect(d.billed, 0);
+      expect(pendingVendorDelta([_vendorBill(poId: '')], '').billed, 0);
+    });
+
+    test('items-for-PO and delta read the same list', () {
+      final items = [
+        _vendorBill(key: 'vendor_bill_a', poId: '14', amount: 3010),
+        _vendorPayment(key: 'vendor_payment_a', poId: '14', amount: 3010),
+        _vendorBill(key: 'vendor_bill_b', poId: '99', amount: 500),
+      ];
+      final mine =
+          pendingVendorItemsForPo(items, poKey: '14', poId: '14');
+      expect(mine.map((p) => p.key),
+          ['vendor_bill_a', 'vendor_payment_a']);
+      final d =
+          pendingVendorDeltaForPo(items, poKey: '14', poId: '14');
+      expect(d.billed, 3010);
+      expect(d.paid, 3010);
+    });
+  });
+
+  group('displayRowOrFallback — always a tappable row (v2.7.205)', () {
+    test('missing displayRow synthesises amount/notes/timestamp/key',
+        () {
+      final row = _vendorBill(amount: 3010).displayRowOrFallback();
+      expect(row['pending'], isTrue);
+      expect(row['key'], 'vendor_bill_1');
+      expect(row['amount'], 3010);
+      expect(row['timestamp'], _day);
+      expect(row['id'], 8);
+    });
+
+    test('empty entry id still yields a row keyed by the outbox key',
+        () {
+      final item = PendingWrite(
+        key: 'vendor_bill_x',
+        kind: PendingWriteKind.vendorBill,
+        customerId: '',
+        customerName: 'Laal Traders',
+        amount: 3010,
+        type: 'BILL',
+        timestampIso: _day,
+        createdAtMs: 1000,
+        payload: {'poId': '14', 'entryId': ''},
+      );
+      final row = item.displayRowOrFallback();
+      expect(row['pending'], isTrue);
+      expect(row['key'], 'vendor_bill_x');
+      expect(row['amount'], 3010);
+    });
+
+    test('duplicate flag rides the fallback row', () {
+      final item = _vendorBill().copyWith(
+        duplicateSuspected: true,
+        duplicateDetail: 'Rs 3000 bill already recorded (12 Dec 2026).',
+      );
+      final row = item.displayRowOrFallback();
+      expect(row['duplicateSuspected'], isTrue);
+      expect(row['duplicateDetail'], contains('already recorded'));
+    });
+
+    test('stored displayRow still wins over the fallback', () {
+      final item = PendingWrite(
+        key: 'vendor_bill_y',
+        kind: PendingWriteKind.vendorBill,
+        customerId: '',
+        customerName: 'Laal Traders',
+        amount: 3010,
+        type: 'BILL',
+        timestampIso: _day,
+        createdAtMs: 1000,
+        payload: {
+          'poId': '14',
+          'entryId': 42,
+          'displayRow': {
+            'id': 42,
+            'amount': 3010,
+            'notes': 'cigarettes',
+            'timestamp': _day,
+          },
+        },
+      );
+      expect(item.displayRowOrFallback()['notes'], 'cigarettes');
+    });
+  });
+
+  group('pendingItemAlreadyOnServer — landed clear (v2.7.205)', () {
+    test('own bill id + amount on the PO → landed', () {
+      final server = {
+        'order_entries': [
+          {'id': 8, 'amount': 3000, 'timestamp': _day},
+          {'id': 7, 'amount': 3000, 'timestamp': _day},
+        ],
+      };
+      expect(pendingItemAlreadyOnServer(_vendorBill(), server), isTrue);
+    });
+
+    test('same id, different amount → not a silent clear', () {
+      final server = {
+        'order_entries': [
+          {'id': 8, 'amount': 2500, 'timestamp': _day},
+        ],
+      };
+      expect(pendingItemAlreadyOnServer(_vendorBill(), server), isFalse);
+    });
+
+    test('lookalike bill under another id → not landed (user decides)',
+        () {
+      final server = {
+        'order_entries': [
+          {'id': 7, 'amount': 3000, 'timestamp': _day},
+        ],
+      };
+      expect(pendingItemAlreadyOnServer(_vendorBill(), server), isFalse);
+    });
+
+    test('own payment id + amount → landed; other payment → not', () {
+      final server = {
+        'payments': [
+          {'id': 4, 'amount': 1000, 'timestamp': _day},
+        ],
+      };
+      expect(
+          pendingItemAlreadyOnServer(_vendorPayment(), server), isTrue);
+      expect(
+          pendingItemAlreadyOnServer(
+              _vendorPayment(paymentId: 5), server),
+          isFalse);
+    });
+
+    test('expense, cash and closing own ids → landed', () {
+      expect(
+          pendingItemAlreadyOnServer(_expense(), {
+            'exp2': {'id': 'exp2', 'amount': 200, 'timestamp': _day},
+          }),
+          isTrue);
+      expect(
+          pendingItemAlreadyOnServer(_cash(), {
+            'm2': {'id': 'm2', 'amount': 5000, 'timestamp': _day},
+          }),
+          isTrue);
+      expect(
+          pendingItemAlreadyOnServer(_closing(), {
+            'c2': {'id': 'c2', 'total': 28330, 'timestamp': _day},
+          }),
+          isTrue);
+    });
+
+    test('null server and khata kinds never clear here', () {
+      expect(pendingItemAlreadyOnServer(_vendorBill(), null), isFalse);
+      expect(pendingItemAlreadyOnServer(_pile(), {
+        'c2': {'id': 'c2', 'amount': 6000},
+      }), isFalse);
+    });
+  });
+
+  group('held wording — never blame the connection (v2.7.205)', () {
+    test('banner names the duplicate hold and the decision', () {
+      final text = pendingBannerText(
+        count: 1,
+        heldCount: 1,
+        singularNoun: 'vendor bill/payment',
+        pluralNoun: 'vendor bills/payments',
+      );
+      expect(text, contains('possible duplicate'));
+      expect(text, contains('Tap to decide'));
+      expect(text, isNot(contains('back online')));
+    });
+
+    test('banner without a hold keeps the online wording', () {
+      final text = pendingBannerText(
+        count: 2,
+        heldCount: 0,
+        singularNoun: 'expense',
+        pluralNoun: 'expenses',
+      );
+      expect(text, contains('2 expenses pending'));
+      expect(text, contains('back online'));
+    });
+
+    test('flush snackbar names held items, not the connection', () {
+      final text = pendingFlushSnackText(
+          sent: 0, stillPending: 1, heldCount: 1);
+      expect(text, contains('possible duplicate'));
+      expect(text, isNot(contains('back online')));
+      expect(
+          pendingFlushSnackText(sent: 1, stillPending: 0, heldCount: 0),
+          contains('confirmed on the server'));
+      expect(
+          pendingFlushSnackText(sent: 0, stillPending: 2, heldCount: 0),
+          contains('back online'));
+    });
+  });
+
+  group('discard — totals revert, nothing survives restart', () {
+    test('removing a duplicate-held bill reverts the PO delta', () {
+      final held = _vendorBill(poId: '14', amount: 3010)
+          .copyWith(duplicateSuspected: true);
+      final outbox = [held];
+      expect(
+          pendingVendorDeltaForPo(outbox, poKey: '14', poId: '14')
+              .billed,
+          3010);
+      expect(removePendingWriteByKey(outbox, held.key), isTrue);
+      expect(
+          pendingVendorDeltaForPo(outbox, poKey: '14', poId: '14')
+              .billed,
+          0);
+      // What a restart loads is the persisted JSON of the list:
+      // the discarded key is nowhere in it.
+      final persisted =
+          jsonEncode(outbox.map((p) => p.toJson()).toList());
+      expect(persisted, isNot(contains(held.key)));
+      final reloaded = (jsonDecode(persisted) as List)
+          .map(PendingWrite.fromJson)
+          .whereType<PendingWrite>()
+          .toList();
+      expect(reloaded, isEmpty);
+    });
+  });
 }

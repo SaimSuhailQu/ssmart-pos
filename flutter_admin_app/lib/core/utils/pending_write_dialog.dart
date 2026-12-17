@@ -113,40 +113,189 @@ Future<void> showPendingWriteDialog(
     await svc.retryPending(item.key);
   }
   if (!context.mounted) return;
-  final stillThere = svc.pendingOutbox.any((p) => p.key == item.key);
+  final remaining =
+      svc.pendingOutbox.where((p) => p.key == item.key).firstOrNull;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
       content: Text(
-        stillThere
-            ? 'Still pending — will send when you are back online.'
-            : 'Pending entry sent and confirmed on the server.',
+        remaining == null
+            ? 'Pending entry sent and confirmed on the server.'
+            : remaining.duplicateSuspected
+                ? 'Still held as a possible duplicate — tap the '
+                    'pending row to decide: send anyway or discard.'
+                : 'Still pending — will send when you are back online.',
       ),
-      backgroundColor:
-          stillThere ? AppTheme.warningOrange : AppTheme.successGreen,
+      backgroundColor: remaining == null
+          ? AppTheme.successGreen
+          : AppTheme.warningOrange,
     ),
   );
 }
 
 /// Try to send the queued entries now instead of waiting for the
-/// reconnect flush. Mirrors the khata detail sheet's
-/// `_retryPendingNow`: reports how many landed.
+/// reconnect flush. Reports how many landed — and when what
+/// remains is duplicate-held, says so instead of blaming the
+/// connection (v2.7.205).
 Future<void> retryPendingWritesNow(BuildContext context) async {
   final svc = context.read<FirebaseService>();
   final (:sent, :stillPending) = await svc.flushOutbox();
   if (!context.mounted) return;
   ScaffoldMessenger.of(context).showSnackBar(
     SnackBar(
-      content: Text(
-        stillPending == 0
-            ? (sent == 1
-                ? 'Pending entry sent and confirmed on the server.'
-                : '$sent pending entries sent and confirmed on the server.')
-            : '$sent sent, $stillPending still pending — will retry when back online.',
-      ),
+      content: Text(pendingFlushSnackText(
+        sent: sent,
+        stillPending: stillPending,
+        heldCount: pendingHeldCount(svc.pendingOutbox),
+      )),
       backgroundColor:
           stillPending == 0 ? AppTheme.successGreen : AppTheme.warningOrange,
     ),
   );
+}
+
+/// What a pending banner tap does (v2.7.205): exactly one item
+/// opens its decision dialog directly; several open a chooser
+/// list leading to the same dialog. Before this, every banner tap
+/// only retried the flush — and a duplicate-held item is skipped
+/// by every flush, so the tap silently did nothing and Send
+/// anyway / Discard were unreachable from the banner ("Cant do
+/// anythung", 2026-12-17). [onItemTap] lets the khata sheet keep
+/// its own balance-worded dialog.
+Future<void> showPendingBannerAction(
+  BuildContext context,
+  List<PendingWrite> items, {
+  Future<void> Function(BuildContext, PendingWrite)? onItemTap,
+}) async {
+  if (items.isEmpty) return;
+  final open = onItemTap ?? showPendingWriteDialog;
+  if (items.length == 1) {
+    await open(context, items.single);
+    return;
+  }
+  final picked = await showModalBottomSheet<PendingWrite>(
+    context: context,
+    backgroundColor: AppTheme.surfaceDark,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+    ),
+    builder: (sheetCtx) => SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.white24,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Pending entries',
+              style: TextStyle(
+                color: GraphiteTheme.ink,
+                fontSize: 17,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Tap one to retry, send anyway, or discard it.',
+              style:
+                  TextStyle(color: AppTheme.textSecondary, fontSize: 12),
+            ),
+            const SizedBox(height: 10),
+            Flexible(
+              child: ListView.separated(
+                shrinkWrap: true,
+                itemCount: items.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 6),
+                itemBuilder: (_, i) {
+                  final item = items[i];
+                  final when = DateTime.tryParse(item.timestampIso);
+                  final dateLabel = when == null
+                      ? ''
+                      : '${when.day}-${when.month}-${when.year}';
+                  final who = item.customerName.trim();
+                  return InkWell(
+                    onTap: () => Navigator.pop(sheetCtx, item),
+                    borderRadius: BorderRadius.circular(10),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: AppTheme.cardBackground,
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: item.duplicateSuspected
+                              ? AppTheme.errorRed.withValues(alpha: 0.4)
+                              : AppTheme.warningOrange
+                                  .withValues(alpha: 0.4),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '${pendingKindLabel(item.kind)} · '
+                                  '${AppDateUtils.formatCurrency(item.amount)}',
+                                  style: const TextStyle(
+                                    color: GraphiteTheme.ink,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                if (who.isNotEmpty || dateLabel.isNotEmpty)
+                                  Text(
+                                    [
+                                      if (who.isNotEmpty) who,
+                                      if (dateLabel.isNotEmpty) dateLabel,
+                                    ].join(' · '),
+                                    style: const TextStyle(
+                                      color: AppTheme.textSecondary,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          pendingChip(
+                              duplicateSuspected: item.duplicateSuspected),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: () async {
+                  Navigator.pop(sheetCtx);
+                  await retryPendingWritesNow(context);
+                },
+                child: const Text('Retry all now'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+  if (picked == null || !context.mounted) return;
+  await open(context, picked);
 }
 
 /// Plain-words label for a pending kind, for dialogs and banners.

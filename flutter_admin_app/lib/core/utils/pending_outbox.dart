@@ -333,6 +333,64 @@ class PendingWrite {
     }
     return null;
   }
+
+  /// [toDisplayRow], or a row synthesised from the payload when the
+  /// stored display row is missing (v2.7.205): a pending item that
+  /// counts in the totals must ALWAYS render a tappable row — the
+  /// missing-displayRow skip left items counted in the banner and
+  /// totals with no row to tap, so Send anyway / Discard were
+  /// unreachable ("nothing works", 2026-12-17). The synthesised row
+  /// carries exactly what the list rows read: id, amount, notes,
+  /// timestamp, payment method, plus the pending/duplicate flags.
+  Map<String, dynamic> displayRowOrFallback() {
+    final row = toDisplayRow();
+    if (row != null) return row;
+    final id = payload['entryId'] ??
+        payload['paymentId'] ??
+        payload['expenseId'] ??
+        payload['movementId'] ??
+        payload['closingId'] ??
+        key;
+    return {
+      'id': id,
+      'key': key,
+      'pending': true,
+      if (duplicateSuspected) 'duplicateSuspected': true,
+      if (duplicateSuspected && duplicateDetail != null)
+        'duplicateDetail': duplicateDetail,
+      'amount': amount,
+      'notes': payload['notes']?.toString() ??
+          payload['note']?.toString() ??
+          payload['description']?.toString() ??
+          '',
+      'note': payload['note']?.toString() ?? '',
+      'description': payload['description']?.toString() ?? '',
+      'category': payload['category']?.toString() ?? 'Others',
+      'logged_by': payload['loggedBy']?.toString() ?? '',
+      if (payload['kind'] != null) 'kind': payload['kind'],
+      if (payload['sourcePool'] != null)
+        'source_pool': payload['sourcePool'],
+      if (payload['cashSource'] != null)
+        'cash_source': payload['cashSource'],
+      if (payload['dateKey'] != null) 'date': payload['dateKey'],
+      if (kind == PendingWriteKind.dailyClosing) 'total': amount,
+      if (payload['cashAmount'] != null)
+        'cash_amount': payload['cashAmount'],
+      if (payload['onlineAmount'] != null)
+        'online_amount': payload['onlineAmount'],
+      'timestamp': timestampIso.isNotEmpty
+          ? timestampIso
+          : DateTime.fromMillisecondsSinceEpoch(createdAtMs)
+              .toIso8601String(),
+      'payment_method': payload['paymentMethod']?.toString() ?? 'Cash',
+      if (payload['billUrl'] != null &&
+          payload['billUrl'].toString().isNotEmpty)
+        'bill_url': payload['billUrl'],
+      if (payload['receiptUrl'] != null &&
+          payload['receiptUrl'].toString().isNotEmpty)
+        'receipt_url': payload['receiptUrl'],
+    };
+  }
 }
 
 /// Merge [pending] into [existing] by key: an item already queued
@@ -490,6 +548,42 @@ double pendingExpenseDelta(Iterable<PendingWrite> pending) =>
   return (cash: cash, online: online);
 }
 
+/// THE one matcher for "this pending vendor item belongs to this
+/// PO" (v2.7.205). The payload poId is the PO node key, falling
+/// back to the numeric id, so both forms match; an empty payload
+/// poId matches NOTHING (it used to match every PO whose key was
+/// empty, counting in their totals with no row anywhere). The
+/// totals delta, the PO sheet rows and the vendors banner all use
+/// this, so they can never disagree about which PO an item is on —
+/// the 2026-12-17 stuck Laal Traders bill counted in the totals
+/// and the banner while no tappable row existed for it.
+bool pendingVendorItemMatchesPo(
+  PendingWrite item, {
+  required String poKey,
+  required String poId,
+}) {
+  if (item.kind != PendingWriteKind.vendorBill &&
+      item.kind != PendingWriteKind.vendorPayment &&
+      item.kind != PendingWriteKind.vendorPo) {
+    return false;
+  }
+  final itemPoId = item.payload['poId']?.toString() ?? '';
+  if (itemPoId.isEmpty) return false;
+  return itemPoId == poKey || itemPoId == poId;
+}
+
+/// Pending vendor items for one PO, oldest first — the sheet's row
+/// source and the delta's item source, one list for both.
+List<PendingWrite> pendingVendorItemsForPo(
+  Iterable<PendingWrite> pending, {
+  required String poKey,
+  required String poId,
+}) =>
+    pending
+        .where((p) =>
+            pendingVendorItemMatchesPo(p, poKey: poKey, poId: poId))
+        .toList();
+
 /// Pending billed/paid deltas for one purchase order: a pending bill
 /// (or a pending whole-PO save) adds its total to billed; a pending
 /// payment adds to paid; a pending whole-PO save also adds its paid
@@ -501,7 +595,7 @@ double pendingExpenseDelta(Iterable<PendingWrite> pending) =>
   var billed = 0.0;
   var paid = 0.0;
   for (final p in pending) {
-    if (p.payload['poId']?.toString() != poId) continue;
+    if (poId.isEmpty || p.payload['poId']?.toString() != poId) continue;
     switch (p.kind) {
       case PendingWriteKind.vendorBill:
         billed += p.amount;
@@ -516,6 +610,160 @@ double pendingExpenseDelta(Iterable<PendingWrite> pending) =>
     }
   }
   return (billed: billed, paid: paid);
+}
+
+/// [pendingVendorDelta] over both PO key forms via the shared
+/// matcher, counted once per item even when both forms are the
+/// same string (v2.7.205). Callers use this instead of summing the
+/// single-form delta twice.
+({double billed, double paid}) pendingVendorDeltaForPo(
+  Iterable<PendingWrite> pending, {
+  required String poKey,
+  required String poId,
+}) {
+  var billed = 0.0;
+  var paid = 0.0;
+  for (final p in pendingVendorItemsForPo(pending, poKey: poKey, poId: poId)) {
+    switch (p.kind) {
+      case PendingWriteKind.vendorBill:
+        billed += p.amount;
+      case PendingWriteKind.vendorPayment:
+        paid += p.amount;
+      case PendingWriteKind.vendorPo:
+        billed +=
+            (p.payload['totalAmount'] as num?)?.toDouble() ?? p.amount;
+        paid += (p.payload['paidAmount'] as num?)?.toDouble() ?? 0.0;
+      default:
+        break;
+    }
+  }
+  return (billed: billed, paid: paid);
+}
+
+/// True when the server node already holds THIS item's own record —
+/// same id, same amount — so the write landed and only its outbox
+/// removal was lost (v2.7.205). The flush clears such an item as
+/// confirmed instead of duplicate-flagging it forever: the duplicate
+/// check excludes the item's own id, but a second same-day
+/// same-amount record still hits, and the item could then never
+/// send, never clear, and (before the banner fix) never be decided.
+/// Amount must match too — an id collision with a different amount
+/// is the user's call, not a silent clear. Khata/sale kinds return
+/// false (their re-issue is keyed and idempotent); a counted pile
+/// likewise.
+bool pendingItemAlreadyOnServer(PendingWrite item, dynamic serverValue) {
+  if (serverValue == null) return false;
+  final p = item.payload;
+  bool sameAmount(dynamic raw) {
+    final v = raw is num ? raw.toDouble() : double.tryParse('$raw');
+    return v != null && (v - item.amount).abs() < 0.005;
+  }
+
+  switch (item.kind) {
+    case PendingWriteKind.vendorBill:
+    case PendingWriteKind.vendorPo:
+      if (serverValue is! Map) return false;
+      final entryId = p['entryId']?.toString() ?? '';
+      if (entryId.isEmpty) return false;
+      return _poListRows(serverValue['order_entries']).any(
+        (r) => r['id']?.toString() == entryId && sameAmount(r['amount']),
+      );
+    case PendingWriteKind.vendorPayment:
+      if (serverValue is! Map) return false;
+      final paymentId = p['paymentId']?.toString() ?? '';
+      if (paymentId.isEmpty) return false;
+      return _poListRows(serverValue['payments']).any(
+        (r) => r['id']?.toString() == paymentId && sameAmount(r['amount']),
+      );
+    case PendingWriteKind.expense:
+      final expenseId = p['expenseId']?.toString() ?? '';
+      if (expenseId.isEmpty) return false;
+      return _nodeRows(serverValue).any(
+        (r) =>
+            (r['_nodeKey']?.toString() == expenseId ||
+                r['id']?.toString() == expenseId) &&
+            sameAmount(r['amount']),
+      );
+    case PendingWriteKind.cashMovement:
+      final movementId = p['movementId']?.toString() ?? '';
+      if (movementId.isEmpty) return false;
+      return _nodeRows(serverValue).any(
+        (r) =>
+            (r['_nodeKey']?.toString() == movementId ||
+                r['id']?.toString() == movementId) &&
+            sameAmount(r['amount']),
+      );
+    case PendingWriteKind.dailyClosing:
+      final closingId = p['closingId']?.toString() ?? '';
+      if (closingId.isEmpty) return false;
+      return _nodeRows(serverValue).any(
+        (r) =>
+            (r['_nodeKey']?.toString() == closingId ||
+                r['id']?.toString() == closingId) &&
+            (sameAmount(r['total']) || sameAmount(r['amount'])),
+      );
+    case PendingWriteKind.countedPile:
+    case PendingWriteKind.khataMoney:
+    case PendingWriteKind.khataSaleLeg:
+    case PendingWriteKind.sale:
+      return false;
+  }
+}
+
+/// How many of [items] the flush is holding as possible duplicates.
+int pendingHeldCount(Iterable<PendingWrite> items) =>
+    items.where((p) => p.duplicateSuspected).length;
+
+/// Banner wording for a pending list (v2.7.205): a duplicate-held
+/// item is NEVER described as "will send when you are back online"
+/// — it is online and waiting for the user's decision, and the
+/// banner tap opens that decision. [singularNoun]/[pluralNoun] are
+/// the screen's own words ('vendor bill/payment',
+/// 'vendor bills/payments').
+String pendingBannerText({
+  required int count,
+  required int heldCount,
+  required String singularNoun,
+  required String pluralNoun,
+}) {
+  final noun = count == 1 ? singularNoun : pluralNoun;
+  if (heldCount > 0) {
+    return count == 1
+        ? '1 $noun pending — held as a possible duplicate. '
+            'Tap to decide: send anyway or discard.'
+        : '$count $noun pending — $heldCount held as possible '
+            'duplicate${heldCount == 1 ? '' : 's'}. Tap to decide.';
+  }
+  return count == 1
+      ? '1 $noun pending — will send when you are back online. '
+          'Tap to retry or discard.'
+      : '$count $noun pending — will send when you are back online. '
+          'Tap to retry or discard.';
+}
+
+/// Snackbar wording after a flush attempt (v2.7.205): what remains
+/// because it is duplicate-held is said plainly, never blamed on
+/// the connection.
+String pendingFlushSnackText({
+  required int sent,
+  required int stillPending,
+  required int heldCount,
+}) {
+  if (stillPending == 0) {
+    return sent == 1
+        ? 'Pending entry sent and confirmed on the server.'
+        : '$sent pending entries sent and confirmed on the server.';
+  }
+  if (heldCount > 0) {
+    final held = heldCount == 1
+        ? '1 held as a possible duplicate — tap the pending banner '
+            'to decide: send anyway or discard.'
+        : '$heldCount held as possible duplicates — tap the pending '
+            'banner to decide.';
+    return sent == 0 ? held : '$sent sent. $held';
+  }
+  return '$sent sent, $stillPending still pending — '
+      'will retry when back online.';
 }
 
 /// Pending total of daily closings booked onto [dateKey]

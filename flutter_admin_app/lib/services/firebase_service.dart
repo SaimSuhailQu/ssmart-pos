@@ -1286,15 +1286,28 @@ class FirebaseService {
             item.attempts >= PendingOutboxStore.maxAttempts) {
           continue;
         }
-        // Multi-device duplicate check (v2.7.178): another device
-        // may have entered the same entry while this phone was
-        // offline. A hit flags the item and the loop moves on — it
-        // is NOT sent, NOT dropped, and NOT a connection failure, so
-        // the consecutive-failure count resets. When the server
-        // entry that looked like a duplicate is gone, an old flag
-        // clears and the item sends normally.
+        // The user may have discarded this item while an earlier
+        // item was flushing — never send a discarded write.
+        if (!_pendingOutbox.any((p) => p.key == item.key)) continue;
+        // Server verdict (v2.7.205): one read decides three ways.
+        // Landed — the server already holds this item's own record
+        // (same id, same amount), so only its outbox removal was
+        // lost: clear it as confirmed, even when send-anyway was
+        // tapped, so it can never double-write. Duplicate — the
+        // multi-device check (v2.7.178): another device may have
+        // entered the same entry while this phone was offline; a
+        // hit flags the item and the loop moves on — NOT sent, NOT
+        // dropped, NOT a connection failure. Clear — send normally;
+        // an old flag clears when its lookalike is gone.
+        final verdict = await _flushServerVerdict(item);
+        if (verdict.landed) {
+          _removePendingByKey(item.key);
+          sent++;
+          consecutiveFailures = 0;
+          continue;
+        }
         if (!item.duplicateAllowed) {
-          final hit = await _findFlushDuplicateHit(item);
+          final hit = verdict.hit;
           if (hit != null) {
             final index =
                 _pendingOutbox.indexWhere((p) => p.key == item.key);
@@ -1320,6 +1333,7 @@ class FirebaseService {
             _notifyOutboxChanged();
           }
         }
+        if (!_pendingOutbox.any((p) => p.key == item.key)) continue;
         final ok = await _flushOne(item);
         if (ok) {
           sent++;
@@ -1369,66 +1383,83 @@ class FirebaseService {
     return flushOutbox(onlyKey: key);
   }
 
-  /// Server-side duplicate read for one flush item (v2.7.178,
-  /// multi-device; extended v2.7.183 to the expense / cash / vendor /
-  /// closing kinds): reads the server node that would hold a matching
-  /// record (REST, never the SDK cache — the SDK can return this
-  /// phone's own queued copy) and applies the flush decision
-  /// ([findPendingFlushDuplicate] for khata/sale,
-  /// [findPendingFlushDuplicateForNode] for the rest). Returns the
-  /// hit, or null when the item may send — including when the server
-  /// could not be read (fail-open: an unreadable server must never
-  /// block the flush; the write then verifies normally and its own
-  /// guard still protects it). Non-khata sales skip the read
-  /// entirely. For vendor kinds the PO is resolved to its child key
-  /// first (key lookup only) and the PO itself is read by REST, so a
+  /// Server verdict for one flush item (v2.7.178 duplicate read;
+  /// v2.7.205 landed clear): reads the server node that would hold
+  /// a matching record (REST, never the SDK cache — the SDK can
+  /// return this phone's own queued copy) and decides landed
+  /// ([pendingItemAlreadyOnServer]: the item's own record is
+  /// already there, so the flush clears it as confirmed),
+  /// duplicate ([findPendingFlushDuplicate] for khata/sale,
+  /// [findPendingFlushDuplicateForNode] for the rest), or clear.
+  /// An unreadable server is clear (fail-open: it must never block
+  /// the flush; the write then verifies normally and its own guard
+  /// still protects it). Non-khata sales skip the read entirely.
+  /// For vendor kinds the PO is resolved to its child key first
+  /// (key lookup only) and the PO itself is read by REST, so a
   /// locally-queued transaction can never pose as a landed row.
-  Future<DuplicateHit?> _findFlushDuplicateHit(PendingWrite item) async {
+  Future<({bool landed, DuplicateHit? hit})> _flushServerVerdict(
+      PendingWrite item) async {
+    const clear = (landed: false, hit: null);
     try {
       switch (item.kind) {
         case PendingWriteKind.khataMoney:
         case PendingWriteKind.khataSaleLeg:
-          if (item.customerId.isEmpty) return null;
+          if (item.customerId.isEmpty) return clear;
           final read = await _serverTruthReader.readJson(
             FirebasePaths.khataByCustomer(item.customerId),
             timeout: const Duration(seconds: 10),
           );
-          if (!read.ok || read.value == null) return null;
+          if (!read.ok || read.value == null) return clear;
           final deletedKeys = await _deletedKhataKeys(item.customerId);
           final rows = customerKhataEntriesFromData(read.value, deletedKeys);
-          return findPendingFlushDuplicate(item, rows);
+          return (landed: false, hit: findPendingFlushDuplicate(item, rows));
         case PendingWriteKind.sale:
           final method = item.payload['paymentMethod']?.toString() ?? '';
-          if (!isKhataPaymentMethod(method)) return null;
-          if (item.customerId.isEmpty) return null;
+          if (!isKhataPaymentMethod(method)) return clear;
+          if (item.customerId.isEmpty) return clear;
           final saleRead = await _serverTruthReader.readJson(
             FirebasePaths.khataByCustomer(item.customerId),
             timeout: const Duration(seconds: 10),
           );
-          if (!saleRead.ok || saleRead.value == null) return null;
+          if (!saleRead.ok || saleRead.value == null) return clear;
           final saleDeletedKeys = await _deletedKhataKeys(item.customerId);
           final saleRows =
               customerKhataEntriesFromData(saleRead.value, saleDeletedKeys);
-          return findPendingFlushDuplicate(item, saleRows);
+          return (
+            landed: false,
+            hit: findPendingFlushDuplicate(item, saleRows)
+          );
         case PendingWriteKind.expense:
           final expenseRead = await _serverTruthReader.readJson(
             FirebasePaths.expenses,
             timeout: const Duration(seconds: 10),
           );
-          if (!expenseRead.ok || expenseRead.value == null) return null;
-          return findPendingFlushDuplicateForNode(item, expenseRead.value);
+          if (!expenseRead.ok || expenseRead.value == null) return clear;
+          if (pendingItemAlreadyOnServer(item, expenseRead.value)) {
+            return (landed: true, hit: null);
+          }
+          return (
+            landed: false,
+            hit: findPendingFlushDuplicateForNode(item, expenseRead.value)
+          );
         case PendingWriteKind.cashMovement:
           final cashRead = await _serverTruthReader.readJson(
             FirebasePaths.cashMovements,
             timeout: const Duration(seconds: 10),
           );
-          if (!cashRead.ok || cashRead.value == null) return null;
-          return findPendingFlushDuplicateForNode(item, cashRead.value);
+          if (!cashRead.ok || cashRead.value == null) return clear;
+          if (pendingItemAlreadyOnServer(item, cashRead.value)) {
+            return (landed: true, hit: null);
+          }
+          return (
+            landed: false,
+            hit: findPendingFlushDuplicateForNode(item, cashRead.value)
+          );
         case PendingWriteKind.vendorBill:
         case PendingWriteKind.vendorPayment:
         case PendingWriteKind.vendorPo:
           final poId = item.payload['poId']?.toString() ?? '';
-          if (poId.isEmpty) return null;
+          if (poId.isEmpty) return clear;
           final poRef = await _resolvePoRef(
             poId,
             deadline: DateTime.now().add(const Duration(seconds: 10)),
@@ -1437,22 +1468,34 @@ class FirebaseService {
             poRef.path,
             timeout: const Duration(seconds: 10),
           );
-          if (!poRead.ok || poRead.value == null) return null;
-          return findPendingFlushDuplicateForNode(item, poRead.value);
+          if (!poRead.ok || poRead.value == null) return clear;
+          if (pendingItemAlreadyOnServer(item, poRead.value)) {
+            return (landed: true, hit: null);
+          }
+          return (
+            landed: false,
+            hit: findPendingFlushDuplicateForNode(item, poRead.value)
+          );
         case PendingWriteKind.dailyClosing:
           final closingRead = await _serverTruthReader.readJson(
             FirebasePaths.dailyClosings,
             timeout: const Duration(seconds: 10),
           );
-          if (!closingRead.ok || closingRead.value == null) return null;
-          return findPendingFlushDuplicateForNode(item, closingRead.value);
+          if (!closingRead.ok || closingRead.value == null) return clear;
+          if (pendingItemAlreadyOnServer(item, closingRead.value)) {
+            return (landed: true, hit: null);
+          }
+          return (
+            landed: false,
+            hit: findPendingFlushDuplicateForNode(item, closingRead.value)
+          );
         case PendingWriteKind.countedPile:
           // Same closing id + same value is idempotent by nature;
           // no duplicate check.
-          return null;
+          return clear;
       }
     } catch (_) {
-      return null;
+      return clear;
     }
   }
 

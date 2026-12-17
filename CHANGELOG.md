@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.205] - 2026-12-17
+
+### Fixed
+
+- **Stuck pending entries can be decided again (your messages: "Cant do anythung", "Nothing works", "Fix this").** The Laal Traders Rs. 3,010 bill was held by the duplicate check — an identical bill was already on the server — and every flush skips a held entry by design, so tapping the pending banner only retried into the same wall and reported "will send when you are back online" while the wifi was fine. Send anyway / Discard existed only behind a row tap, and a pending item could count in a PO's totals and the banner while rendering no tappable row at all (empty entry id, missing display row, or an entry id the server already held). Now: tapping any pending banner (vendors, khata, expenses, closings) opens the decision dialog directly, or a chooser list when several are pending, each row leading to Retry / Send anyway / Discard; banner and snackbar wording names a duplicate hold plainly ("held as a possible duplicate — tap to decide") instead of blaming the connection; one shared matcher decides which PO a pending vendor item belongs to for the totals, the PO sheet rows and the banner, so they can never disagree; every counted pending bill/payment renders a tappable row on its PO (a synthesised row when the stored one is missing), and the same no-skip rule applies to pending expenses, closings and cash movements; a pending copy of an entry that already landed (same id, same amount) clears itself as confirmed on the next flush instead of sticking forever, including after Send anyway, so it can never double-write; a discard during a flush can no longer be sent by that flush. The duplicate check itself, smart dedup, server-verified writes and the pending-counts rule are unchanged; no money math, figure, sale or balance changes; dashboard hero/tiles/histogram untouched. 25 new tests (shared matcher incl. numeric-id and push-key POs and empty-poId orphans, always-visible fallback rows, landed-clear incl. id-collision guard, held wording, discard totals-revert + restart persistence, banner-tap dialog/chooser/discard/send-anyway widget tests). Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.204] - 2026-12-16
 
 ### Added

@@ -695,32 +695,31 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
   /// in flight is not counted twice. The screen rebuilds on outbox
   /// changes (listener in initState), so this stays live.
   List<({CashMovement model, PendingWrite item})> _pendingMovementsForDay(
-    DailyCashSummary s,
+    DailyCashSummary _,
   ) {
     final svc = context.read<FirebaseService>();
     final pending = svc.pendingForKind(PendingWriteKind.cashMovement);
-    final serverIds = {
-      for (final m in s.movementsToday) m.id,
-    };
     final rows = <({CashMovement model, PendingWrite item})>[];
     for (final p in pending) {
-      final movementId = p.payload['movementId']?.toString() ?? '';
-      if (movementId.isEmpty || serverIds.contains(movementId)) {
-        continue;
-      }
       // This card is one day: only movements booked onto the
-      // selected day show here.
+      // selected day show here. No skip for an empty movement id,
+      // a missing display row, or an id the server already holds
+      // (v2.7.205): a counted pending movement must render its
+      // tappable row; a landed copy clears on the next flush.
+      final movementId = p.payload['movementId']?.toString() ?? '';
       final dayIso = p.payload['dayIso']?.toString();
-      final day = dayIso == null ? null : DateTime.tryParse(dayIso);
+      final day = dayIso == null
+          ? DateTime.tryParse(p.timestampIso)
+          : DateTime.tryParse(dayIso);
       if (day == null ||
           day.year != _selectedDate.year ||
           day.month != _selectedDate.month ||
           day.day != _selectedDate.day) {
         continue;
       }
-      final row = p.toDisplayRow();
-      if (row == null) continue;
-      final model = CashMovement.tryFromMap(movementId, row);
+      final model = CashMovement.tryFromMap(
+          movementId.isEmpty ? p.key : movementId,
+          p.displayRowOrFallback());
       if (model == null) continue;
       rows.add((model: model, item: p));
     }

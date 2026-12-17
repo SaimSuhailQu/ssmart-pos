@@ -233,13 +233,10 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
           for (final p in pos) p.id.toString(),
         };
         final shownPos = pos.map((p) {
-          var billed = 0.0;
-          var paid = 0.0;
-          for (final id in {p.key, p.id.toString()}) {
-            final d = pendingVendorDelta(outbox, id);
-            billed += d.billed;
-            paid += d.paid;
-          }
+          final d = pendingVendorDeltaForPo(outbox,
+              poKey: p.key, poId: p.id.toString());
+          final billed = d.billed;
+          final paid = d.paid;
           if (billed == 0 && paid == 0) return p;
           return p.copyWith(
             totalCost: p.totalCost + billed,
@@ -247,17 +244,18 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
           );
         }).toList();
         final pendingPoKeys = <String>{};
-        var pendingVendorCount = 0;
+        final pendingVendorItems = <PendingWrite>[];
         for (final item in outbox) {
           if (item.kind != PendingWriteKind.vendorBill &&
               item.kind != PendingWriteKind.vendorPayment &&
               item.kind != PendingWriteKind.vendorPo) {
             continue;
           }
-          pendingVendorCount++;
+          pendingVendorItems.add(item);
           final itemPoId = item.payload['poId']?.toString() ?? '';
           if (itemPoId.isNotEmpty) pendingPoKeys.add(itemPoId);
         }
+        final pendingVendorCount = pendingVendorItems.length;
         // Pending NEW purchase orders: a whole-PO save for a PO the
         // server does not have yet. Shown as their own cards above
         // the server list — never merged into an existing PO.
@@ -448,7 +446,12 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                     padding: const EdgeInsets.fromLTRB(
                         AppTheme.spacingM, 8, AppTheme.spacingM, 0),
                     child: InkWell(
-                      onTap: () => retryPendingWritesNow(context),
+                      // Tap opens the decision dialog (or chooser) —
+                      // a duplicate-held item is skipped by every
+                      // flush, so retry-only was a silent dead end
+                      // (v2.7.205).
+                      onTap: () => showPendingBannerAction(
+                          context, pendingVendorItems),
                       child: Container(
                         width: double.infinity,
                         padding: const EdgeInsets.symmetric(
@@ -468,9 +471,13 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                pendingVendorCount == 1
-                                    ? '1 vendor bill/payment pending — will send when you are back online. Tap to retry now.'
-                                    : '$pendingVendorCount vendor bills/payments pending — will send when you are back online. Tap to retry now.',
+                                pendingBannerText(
+                                  count: pendingVendorCount,
+                                  heldCount:
+                                      pendingHeldCount(pendingVendorItems),
+                                  singularNoun: 'vendor bill/payment',
+                                  pluralNoun: 'vendor bills/payments',
+                                ),
                                 style: const TextStyle(
                                     color: AppTheme.warningOrange,
                                     fontSize: 12,
@@ -987,14 +994,12 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
             final vendorPendingKeys = <String>{};
             for (final po in pos) {
               final vKey = po.vendorName.trim().toLowerCase();
-              var billed = 0.0;
-              var paid = 0.0;
-              for (final id in {po.key, po.id.toString()}) {
-                final d = pendingVendorDelta(
-                    firebaseService.pendingOutbox, id);
-                billed += d.billed;
-                paid += d.paid;
-              }
+              final d = pendingVendorDeltaForPo(
+                  firebaseService.pendingOutbox,
+                  poKey: po.key,
+                  poId: po.id.toString());
+              final billed = d.billed;
+              final paid = d.paid;
               final shownDue =
                   ((po.totalCost + billed) - (po.paidAmount + paid))
                       .clamp(0.0, double.infinity);

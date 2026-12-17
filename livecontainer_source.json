@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.204",
-      "versionDate": "2026-12-16",
-      "versionDescription": "SSmart POS v2.7.204 — Batch khata paste: on the Khata screen, paste comma-separated lines (Name, Amount, Date, Note) to add many khata entries at once. Positive is udhaar given, negative is wasool received, the date is optional (no date means today, backdated lines are marked), and a third field that is not a date is the note. Preview resolves every name (nicknames and quick khata included), unknown names ask instead of guessing, possible duplicates warn and stay until removed by hand, and wasool lines ask Cash/Online and today's/older credit once for the batch. Nothing writes until Confirm; every line is server-verified or queued Pending offline, and a partial failure names the lines that did not land. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.204/ssmartpos.ipa",
+      "version": "2.7.205",
+      "versionDate": "2026-12-17",
+      "versionDescription": "SSmart POS v2.7.205 \u2014 Stuck pending entries fixed: tapping a pending banner now opens the decision (Retry / Send anyway / Discard, with a chooser when several are pending) instead of silently retrying an entry the duplicate check is holding. A held entry says so plainly \u2014 held as a possible duplicate, tap to decide \u2014 never 'will send when back online' while online. Every pending bill/payment counted in a PO's totals now shows a tappable row on that PO, and a pending copy of an entry that already landed clears itself as confirmed instead of sticking forever. Same fix on khata, expenses, closings and cash banners. No figure or money-math changes. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.205/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.205 Released!",
+      "identifier": "release-v2.7.205",
+      "caption": "SSmart POS v2.7.205 Update \u2014 Stuck pending entries fixed: tapping a pending banner now opens the decision (Retry / Send anyway / Discard, with a chooser when several are pending) instead of silently retrying an entry the duplicate check is holding. A held entry says so plainly \u2014 held as a possible duplicate, tap to decide \u2014 never 'will send when back online' while online. Every pending bill/payment counted in a PO's totals now shows a tappable row on that PO, and a pending copy of an entry that already landed clears itself as confirmed instead of sticking forever. Same fix on khata, expenses, closings and cash banners. No figure or money-math changes. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-17",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.204 Released!",
       "identifier": "release-v2.7.204",
