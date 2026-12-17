@@ -1754,6 +1754,11 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           screenContext: context,
                           savingMessage: 'Saving purchase order…',
                           failedMessage: 'Failed to save purchase order',
+                          failureMessageForError: (e) =>
+                              vendorRecordActionFailureMessage(
+                            action: 'save this purchase order',
+                            error: e,
+                          ),
                           save: () => context.read<FirebaseService>().saveVendorPurchaseOrder(
                             // The PO node key, not the legacy numeric id:
                             // push-key POs parse to id 0, so saving under
@@ -2013,7 +2018,13 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
             'id': paymentId,
             'amount': item.amount,
             'payment_method': item.payload['paymentMethod'] ?? 'Cash',
-            'timestamp': item.payload['paymentDateIso'] ??
+            'timestamp': (item.payload['displayRow'] is Map
+                    ? (item.payload['displayRow'] as Map)['timestamp']
+                    : null) ??
+                item.payload['paymentDateIso'] ??
+                DateTime.fromMillisecondsSinceEpoch(item.createdAtMs)
+                    .toIso8601String(),
+            'created_at': item.payload['createdAtIso'] ??
                 DateTime.fromMillisecondsSinceEpoch(item.createdAtMs)
                     .toIso8601String(),
             'notes': item.payload['paymentNotes'] ?? '',
@@ -2149,17 +2160,10 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           final dynamic poId = pay['po_id'];
                           final dynamic paymentId = pay['id'] ?? pay['payment_index'];
 
-                          // 30 minute grace window
-                          bool isEditable = false;
-                          int remainingMins = 0;
-                          if (time.isNotEmpty) {
-                            try {
-                              final parsed = DateTime.parse(time.replaceAll(' ', 'T'));
-                              final diffMins = DateTime.now().difference(parsed).inMinutes;
-                              isEditable = diffMins <= 30;
-                              remainingMins = (30 - diffMins).clamp(0, 30);
-                            } catch (_) {}
-                          }
+                          // Grace window runs from entry time, not
+                          // the possibly backdated book date.
+                          final remainingMins =
+                              vendorRecordGraceRemainingMinutes(pay);
 
                           return Container(
                             padding: const EdgeInsets.all(AppTheme.spacingM),
@@ -2252,7 +2256,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                           // Old records need the admin password
                                         // first; young records undo as before.
                                         final isOld =
-                                            isPastVendorGraceWindow(time);
+                                            isVendorRecordPastGraceWindow(pay);
                                         if (isOld) {
                                           final allowed = await AdminPasswordGate
                                               .requireAdminPassword(
@@ -2273,7 +2277,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                                 .showSnackBar(
                                               const SnackBar(
                                                 content: Text(
-                                                    'Admin password is required to undo a record older than 30 minutes.'),
+                                                    'Admin password is required to undo an entry entered more than 30 minutes ago.'),
                                                 backgroundColor:
                                                     AppTheme.errorRed,
                                               ),
@@ -2319,7 +2323,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                           } catch (e) {
                                             if (context.mounted) {
                                               ScaffoldMessenger.of(context).showSnackBar(
-                                                SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.errorRed),
+                                                SnackBar(content: Text(vendorRecordActionFailureMessage(action: 'delete this payment', error: e)), backgroundColor: AppTheme.errorRed),
                                               );
                                             }
                                           }
@@ -2333,7 +2337,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                           border: Border.all(color: Colors.red.withValues(alpha: 0.3)),
                                         ),
                                         child: Text(
-                                          isPastVendorGraceWindow(time)
+                                          isVendorRecordPastGraceWindow(pay)
                                               ? 'Undo'
                                               : 'Undo (${remainingMins}m)',
                                           style: const TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold),
@@ -2413,7 +2417,12 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
             'amount': item.amount,
             'notes': item.payload['notes']?.toString() ??
                 'Stock delivery invoice',
-            'timestamp': item.payload['entryDateIso'] ??
+            'timestamp': (item.payload['displayRow'] is Map
+                    ? (item.payload['displayRow'] as Map)['timestamp']
+                    : null) ??
+                DateTime.fromMillisecondsSinceEpoch(item.createdAtMs)
+                    .toIso8601String(),
+            'created_at': item.payload['createdAtIso'] ??
                 DateTime.fromMillisecondsSinceEpoch(item.createdAtMs)
                     .toIso8601String(),
             'po_id': item.payload['poId'] ?? '',
@@ -2547,17 +2556,10 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           // on the server.
                           final isPending = entry['is_pending'] == true;
 
-                          // 30 minute grace window
-                          bool isEditable = false;
-                          int remainingMins = 0;
-                          if (time.isNotEmpty) {
-                            try {
-                              final parsed = DateTime.parse(time.replaceAll(' ', 'T'));
-                              final diffMins = DateTime.now().difference(parsed).inMinutes;
-                              isEditable = diffMins <= 30;
-                              remainingMins = (30 - diffMins).clamp(0, 30);
-                            } catch (_) {}
-                          }
+                          // Grace window runs from entry time, not
+                          // the possibly backdated book date.
+                          final remainingMins =
+                              vendorRecordGraceRemainingMinutes(entry);
 
                           return Container(
                             padding: const EdgeInsets.all(AppTheme.spacingM),
@@ -2650,7 +2652,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                           // Old records need the admin password
                                           // first; young records undo as before.
                                           final isOld =
-                                              isPastVendorGraceWindow(time);
+                                              isVendorRecordPastGraceWindow(entry);
                                           if (isOld) {
                                             final allowed = await AdminPasswordGate
                                                 .requireAdminPassword(
@@ -2671,7 +2673,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                                 .showSnackBar(
                                               const SnackBar(
                                                 content: Text(
-                                                    'Admin password is required to undo a record older than 30 minutes.'),
+                                                    'Admin password is required to undo an entry entered more than 30 minutes ago.'),
                                                 backgroundColor:
                                                     AppTheme.errorRed,
                                               ),
@@ -2717,7 +2719,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                           } catch (e) {
                                             if (context.mounted) {
                                               ScaffoldMessenger.of(context).showSnackBar(
-                                                SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.errorRed),
+                                                SnackBar(content: Text(vendorRecordActionFailureMessage(action: 'delete this bill', error: e)), backgroundColor: AppTheme.errorRed),
                                               );
                                             }
                                           }
@@ -2731,7 +2733,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                                           border: Border.all(color: Colors.red.withValues(alpha: 0.3)),
                                         ),
                                         child: Text(
-                                          isPastVendorGraceWindow(time)
+                                          isVendorRecordPastGraceWindow(entry)
                                               ? 'Undo'
                                               : 'Undo (${remainingMins}m)',
                                           style: const TextStyle(color: Colors.redAccent, fontSize: 10, fontWeight: FontWeight.bold),
@@ -2760,9 +2762,12 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
   /// The delete itself runs through the existing service transaction
   /// with the time check bypassed only after the gate passes.
   Future<bool> _confirmDeletePO(BuildContext context, PurchaseOrderModel po) async {
-    final created = DateTime.tryParse(po.timestamp.replaceAll(' ', 'T')) ?? DateTime.now();
-    final diffMins = DateTime.now().difference(created).inMinutes;
-    final isOld = diffMins > 30;
+    final poRecord = <String, dynamic>{
+      'id': po.id,
+      'created_at': po.createdAt,
+      'timestamp': po.timestamp,
+    };
+    final isOld = isVendorRecordPastGraceWindow(poRecord);
     if (isOld) {
       final allowed = await AdminPasswordGate.requireAdminPassword(
         context,
@@ -2772,7 +2777,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
       );
       if (!allowed || !context.mounted) return false;
     }
-    final remainingMins = (30 - diffMins).clamp(0, 30);
+    final remainingMins = vendorRecordGraceRemainingMinutes(poRecord);
 
     final confirmed = await showDialog<bool>(
       context: context,
@@ -2808,7 +2813,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
     } catch (e) {
       if (!context.mounted) return false;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.errorRed),
+        SnackBar(content: Text(vendorRecordActionFailureMessage(action: 'delete this purchase order', error: e)), backgroundColor: AppTheme.errorRed),
       );
       return false;
     }

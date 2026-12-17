@@ -114,6 +114,7 @@ Future<void> runSaveWithFeedback<T>({
   String savingMessage = 'Saving…',
   String savedMessage = 'Saved',
   String failedMessage = 'Save failed',
+  String Function(Object error)? failureMessageForError,
 }) async {
   Future<void> attempt() async {
     if (!screenContext.mounted) return;
@@ -204,7 +205,7 @@ Future<void> runSaveWithFeedback<T>({
       }
       messenger.showSnackBar(
         SnackBar(
-          content: Text('$failedMessage: $e'),
+          content: Text(failureMessageForError?.call(e) ?? '$failedMessage: $e'),
           backgroundColor: AppTheme.errorRed,
           duration: const Duration(seconds: 10),
           action: SnackBarAction(

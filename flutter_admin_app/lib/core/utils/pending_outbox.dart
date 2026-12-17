@@ -296,6 +296,13 @@ class PendingWrite {
       final row = Map<String, dynamic>.from(rowRaw);
       row['key'] = key;
       row['pending'] = true;
+      // The grace window runs from original entry, including while
+      // the row is still pending. Older queued payloads may not carry
+      // createdAtIso; the outbox item's own creation time is then the
+      // original entry moment and must not move on flush/retry.
+      row['created_at'] ??= payload['createdAtIso'] ??
+          DateTime.fromMillisecondsSinceEpoch(createdAtMs)
+              .toIso8601String();
       // The detail sheet shows the duplicate flag on the row and
       // offers "send anyway" / Discard from the row's tap dialog.
       if (duplicateSuspected) {
@@ -381,6 +388,9 @@ class PendingWrite {
       'timestamp': timestampIso.isNotEmpty
           ? timestampIso
           : DateTime.fromMillisecondsSinceEpoch(createdAtMs)
+              .toIso8601String(),
+      'created_at': payload['createdAtIso'] ??
+          DateTime.fromMillisecondsSinceEpoch(createdAtMs)
               .toIso8601String(),
       'payment_method': payload['paymentMethod']?.toString() ?? 'Cash',
       if (payload['billUrl'] != null &&

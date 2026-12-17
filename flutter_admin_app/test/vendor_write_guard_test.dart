@@ -89,6 +89,31 @@ void main() {
     });
   });
 
+    test('backdated bill keeps book date and stamps entry time', () {
+      final first = applyVendorBillToPo(
+        po(),
+        poId: '14',
+        entryId: 3010,
+        amount: 3010.0,
+        stampIso: '2026-12-16T12:00:00.000',
+        createdAtIso: '2026-12-17T12:10:00.000',
+      );
+      final row = (first['order_entries'] as List).last as Map;
+      expect(row['timestamp'], '2026-12-16T12:00:00.000');
+      expect(row['created_at'], '2026-12-17T12:10:00.000');
+
+      // A flush/retry re-apply must never re-stamp creation time.
+      final second = applyVendorBillToPo(
+        first,
+        poId: '14',
+        entryId: 3010,
+        amount: 3010.0,
+        stampIso: '2026-12-16T12:00:00.000',
+        createdAtIso: '2026-12-17T13:10:00.000',
+      );
+      expect(second, equals(first));
+    });
+
   group('applyVendorPaymentToPo (v2.7.147)', () {
     test('adds the payment once and re-sums paid', () {
       final before = po();
@@ -150,6 +175,31 @@ void main() {
       expect((after['payments'] as List).length, 2);
     });
   });
+
+    test('backdated payment keeps book date and stamps entry time', () {
+      final first = applyVendorPaymentToPo(
+        po(),
+        paymentId: 3010,
+        amount: 3010.0,
+        paymentMethod: 'Cash (Previous Day)',
+        stampIso: '2026-12-16T12:00:00.000',
+        createdAtIso: '2026-12-17T12:10:00.000',
+      );
+      final row = (first['payments'] as List).last as Map;
+      expect(row['timestamp'], '2026-12-16T12:00:00.000');
+      expect(row['created_at'], '2026-12-17T12:10:00.000');
+
+      // A flush/retry re-apply must never re-stamp creation time.
+      final second = applyVendorPaymentToPo(
+        first,
+        paymentId: 3010,
+        amount: 3010.0,
+        paymentMethod: 'Cash (Previous Day)',
+        stampIso: '2026-12-16T12:00:00.000',
+        createdAtIso: '2026-12-17T13:10:00.000',
+      );
+      expect(second, equals(first));
+    });
 
   group('poListContainsRecord (v2.7.147)', () {
     test('finds list rows by exact id', () {

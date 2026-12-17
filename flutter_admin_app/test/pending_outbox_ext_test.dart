@@ -757,6 +757,46 @@ void main() {
     });
   });
 
+  group('pending vendor row entry time (v2.7.206)', () {
+    test('display row carries original created_at, not flush time', () {
+      final entered = DateTime(2026, 12, 17, 12, 10);
+      final item = PendingWrite(
+        key: 'vendor_payment_3010',
+        kind: PendingWriteKind.vendorPayment,
+        customerId: '',
+        customerName: 'Laal Traders',
+        amount: 3010,
+        type: 'PAYMENT',
+        timestampIso: '2026-12-16T12:00:00.000',
+        createdAtMs: entered.millisecondsSinceEpoch,
+        payload: {
+          'poId': '14',
+          'paymentId': 3010,
+          'createdAtIso': entered.toIso8601String(),
+          'displayRow': {
+            'id': 3010,
+            'amount': 3010,
+            'timestamp': '2026-12-16T12:00:00.000',
+          },
+        },
+      );
+      final row = item.displayRowOrFallback();
+      expect(row['timestamp'], '2026-12-16T12:00:00.000');
+      expect(row['created_at'], entered.toIso8601String());
+    });
+
+    test('legacy queued payload falls back to outbox creation time', () {
+      final entered = DateTime(2026, 12, 17, 12, 10);
+      final item = _vendorBill(
+        poId: '14',
+        amount: 3010,
+        createdAtMs: entered.millisecondsSinceEpoch,
+      );
+      final row = item.displayRowOrFallback();
+      expect(row['created_at'], entered.toIso8601String());
+    });
+  });
+
   group('discard — totals revert, nothing survives restart', () {
     test('removing a duplicate-held bill reverts the PO delta', () {
       final held = _vendorBill(poId: '14', amount: 3010)

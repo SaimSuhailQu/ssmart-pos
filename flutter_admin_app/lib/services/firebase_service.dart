@@ -8,6 +8,7 @@ import 'package:ssmart_pos_admin/core/backup_trigger_bus.dart';
 import 'package:ssmart_pos_admin/core/commands/duplicate_check.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
+import 'package:ssmart_pos_admin/core/utils/admin_password_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_write_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/ledger_shape.dart';
@@ -1654,6 +1655,10 @@ class FirebaseService {
             entryId: (vp['entryId'] is num)
                 ? (vp['entryId'] as num).toInt()
                 : int.tryParse(vp['entryId']?.toString() ?? ''),
+            createdAt: DateTime.tryParse(
+                  vp['createdAtIso']?.toString() ?? '',
+                ) ??
+                DateTime.fromMillisecondsSinceEpoch(item.createdAtMs),
           );
           _removePendingByKey(item.key);
           return true;
@@ -1676,6 +1681,10 @@ class FirebaseService {
             paymentId: (vpp['paymentId'] is num)
                 ? (vpp['paymentId'] as num).toInt()
                 : int.tryParse(vpp['paymentId']?.toString() ?? ''),
+            createdAt: DateTime.tryParse(
+                  vpp['createdAtIso']?.toString() ?? '',
+                ) ??
+                DateTime.fromMillisecondsSinceEpoch(item.createdAtMs),
           );
           _removePendingByKey(item.key);
           return true;
@@ -1712,6 +1721,10 @@ class FirebaseService {
             entryId: (vpo['entryId'] is num)
                 ? (vpo['entryId'] as num).toInt()
                 : int.tryParse(vpo['entryId']?.toString() ?? ''),
+            createdAt: DateTime.tryParse(
+                  vpo['createdAtIso']?.toString() ?? '',
+                ) ??
+                DateTime.fromMillisecondsSinceEpoch(item.createdAtMs),
           );
           _removePendingByKey(item.key);
           return true;
@@ -2093,6 +2106,7 @@ class FirebaseService {
     String? billUrl,
     DateTime? entryDate,
     required String stampIso,
+    required String createdAtIso,
   }) {
     return PendingWrite(
       key: 'vendor_bill_$entryId',
@@ -2102,7 +2116,9 @@ class FirebaseService {
       amount: amount,
       type: 'BILL',
       timestampIso: stampIso,
-      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      createdAtMs:
+          DateTime.tryParse(createdAtIso)?.millisecondsSinceEpoch ??
+              DateTime.now().millisecondsSinceEpoch,
       payload: {
         'poId': poId,
         'entryId': entryId,
@@ -2110,6 +2126,7 @@ class FirebaseService {
         'notes': notes,
         'billUrl': billUrl,
         'entryDateIso': entryDate?.toIso8601String(),
+        'createdAtIso': createdAtIso,
         'poLabel': 'PO #$poId',
         'displayRow': {
           'id': entryId,
@@ -2118,6 +2135,7 @@ class FirebaseService {
           'notes': notes ?? 'Purchase order delivery / bill',
           if (billUrl != null && billUrl.isNotEmpty) 'bill_url': billUrl,
           'timestamp': stampIso,
+          'created_at': createdAtIso,
         },
       },
     );
@@ -2137,6 +2155,7 @@ class FirebaseService {
     String? receiptUrl,
     DateTime? entryDate,
     required String stampIso,
+    required String createdAtIso,
   }) {
     return PendingWrite(
       key: 'vendor_payment_$paymentId',
@@ -2146,7 +2165,9 @@ class FirebaseService {
       amount: amount,
       type: 'PAYMENT',
       timestampIso: stampIso,
-      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      createdAtMs:
+          DateTime.tryParse(createdAtIso)?.millisecondsSinceEpoch ??
+              DateTime.now().millisecondsSinceEpoch,
       payload: {
         'poId': poId,
         'vendorId': vendorId,
@@ -2156,6 +2177,7 @@ class FirebaseService {
         'notes': notes,
         'receiptUrl': receiptUrl,
         'entryDateIso': entryDate?.toIso8601String(),
+        'createdAtIso': createdAtIso,
         'poLabel': 'PO #$poId',
         'displayRow': {
           'id': paymentId,
@@ -2165,6 +2187,7 @@ class FirebaseService {
           if (receiptUrl != null && receiptUrl.isNotEmpty)
             'receipt_url': receiptUrl,
           'timestamp': stampIso,
+          'created_at': createdAtIso,
         },
       },
     );
@@ -2195,6 +2218,7 @@ class FirebaseService {
     List<dynamic>? orderEntries,
     DateTime? entryDate,
     required String stampIso,
+    required String createdAtIso,
   }) {
     return PendingWrite(
       key: 'vendor_po_$entryId',
@@ -2204,7 +2228,9 @@ class FirebaseService {
       amount: totalAmount,
       type: 'BILL',
       timestampIso: stampIso,
-      createdAtMs: DateTime.now().millisecondsSinceEpoch,
+      createdAtMs:
+          DateTime.tryParse(createdAtIso)?.millisecondsSinceEpoch ??
+              DateTime.now().millisecondsSinceEpoch,
       payload: {
         'poId': poId,
         'entryId': entryId,
@@ -2223,6 +2249,7 @@ class FirebaseService {
         'payments': payments,
         'orderEntries': orderEntries,
         'entryDateIso': entryDate?.toIso8601String(),
+        'createdAtIso': createdAtIso,
         'poLabel': 'PO #$poId',
         'displayRow': {
           'id': entryId,
@@ -2231,6 +2258,7 @@ class FirebaseService {
           'notes': notes ?? 'New order delivery / bill',
           if (billUrl != null && billUrl.isNotEmpty) 'bill_url': billUrl,
           'timestamp': stampIso,
+          'created_at': createdAtIso,
         },
       },
     );
@@ -6740,7 +6768,13 @@ class FirebaseService {
     // edits keep their existing rows untouched.
     DateTime? entryDate,
     int? entryId,
+    // Original entry moment, preserved by the pending flush. Null on
+    // a fresh save = now. This drives the edit/delete grace window;
+    // [entryDate] remains the book date.
+    DateTime? createdAt,
   }) async {
+    final DateTime createdAtDate = createdAt ?? DateTime.now();
+    final String createdAtIso = createdAtDate.toIso8601String();
     // If no explicit ID is provided, check if a unified PO already exists for this vendor
     String? targetPoId = id;
     Map<String, dynamic>? existingData;
@@ -6772,6 +6806,8 @@ class FirebaseService {
           'paid_amount': existingModel.paidAmount,
           'payment_status': existingModel.paymentStatus,
           'status': existingModel.status,
+          if (existingModel.createdAt != null)
+            'created_at': existingModel.createdAt,
           'notes': existingModel.notes,
           'bill_url': existingModel.billUrl,
           'items': existingModel.items,
@@ -6884,6 +6920,7 @@ class FirebaseService {
             orderEntries: orderEntries,
             entryDate: entryDate,
             stampIso: entryStampIso,
+            createdAtIso: createdAtIso,
           ),
         );
 
@@ -6960,6 +6997,7 @@ class FirebaseService {
                 if (billUrl != null && billUrl.isNotEmpty)
                   'bill_url': billUrl,
                 'timestamp': nowIso,
+                'created_at': createdAtIso,
               });
             }
 
@@ -6972,6 +7010,7 @@ class FirebaseService {
                 'payment_method': 'Cash',
                 'notes': payNotes,
                 'timestamp': nowIso,
+                'created_at': createdAtIso,
               });
             }
 
@@ -7018,6 +7057,14 @@ class FirebaseService {
     // and skips the already-recorded entry — the bill is never added
     // twice.
     List<dynamic> poPayments = payments ?? [];
+    if (id == null && existingData == null && poPayments.isNotEmpty) {
+      poPayments = poPayments.map((row) {
+        if (row is! Map) return row;
+        final copy = Map<String, dynamic>.from(row);
+        copy['created_at'] ??= createdAtIso;
+        return copy;
+      }).toList();
+    }
     if (poPayments.isEmpty && existingData != null && existingData['payments'] != null) {
       if (existingData['payments'] is List) {
         poPayments = List.from(existingData['payments'] as List);
@@ -7035,11 +7082,20 @@ class FirebaseService {
           'payment_method': 'Cash',
           'notes': 'Initial deposit / payment',
           'timestamp': entryStampIso,
+          'created_at': createdAtIso,
         }
       ];
     }
 
     List<dynamic> poEntries = orderEntries ?? [];
+    if (id == null && existingData == null && poEntries.isNotEmpty) {
+      poEntries = poEntries.map((row) {
+        if (row is! Map) return row;
+        final copy = Map<String, dynamic>.from(row);
+        copy['created_at'] ??= createdAtIso;
+        return copy;
+      }).toList();
+    }
     if (poEntries.isEmpty && totalAmount > 0) {
       poEntries = [
         {
@@ -7050,6 +7106,7 @@ class FirebaseService {
           'notes': notes?.isNotEmpty == true ? notes : 'Initial order delivery',
           if (billUrl != null && billUrl.isNotEmpty) 'bill_url': billUrl,
           'timestamp': entryStampIso,
+          'created_at': createdAtIso,
         }
       ];
     }
@@ -7084,6 +7141,10 @@ class FirebaseService {
       'payments': poPayments,
       'order_entries': poEntries,
       'timestamp': entryStampIso,
+      if (existingData?['created_at'] != null)
+        'created_at': existingData!['created_at']
+      else if (id == null)
+        'created_at': createdAtIso,
     };
 
     // v2.7.157 (production batch 3): server-verified — the row must
@@ -7579,13 +7640,17 @@ class FirebaseService {
     // Backdated entry: the bill's book date. Null = today, stamped now.
     DateTime? entryDate,
     int? entryId,
+    // Original entry moment, preserved by the pending flush. Null on
+    // a fresh entry (including each bulk-import row) = now.
+    DateTime? createdAt,
   }) async {
+    final DateTime createdAtDate = createdAt ?? DateTime.now();
+    final String createdAtIso = createdAtDate.toIso8601String();
     // Generated once outside the transaction: the transaction function may run
     // multiple times and must stay pure.
     final int id = entryId ?? DateTime.now().millisecondsSinceEpoch;
-    final String nowIso = DateTime.now().toIso8601String();
     final String stampIso = entryDate == null
-        ? nowIso
+        ? createdAtIso
         : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
             .toIso8601String();
 
@@ -7604,6 +7669,7 @@ class FirebaseService {
             billUrl: billUrl,
             entryDate: entryDate,
             stampIso: stampIso,
+            createdAtIso: createdAtIso,
           ),
         );
     try {
@@ -7618,6 +7684,7 @@ class FirebaseService {
             notes: notes,
             billUrl: billUrl,
             stampIso: stampIso,
+            createdAtIso: createdAtIso,
           ),
           deadline: deadline,
         ),
@@ -7660,11 +7727,15 @@ class FirebaseService {
     // Backdated entry: the payment's book date. Null = today, stamped now.
     DateTime? entryDate,
     int? paymentId,
+    // Original entry moment, preserved by the pending flush. Null on
+    // a fresh entry (including each bulk-import row) = now.
+    DateTime? createdAt,
   }) async {
+    final DateTime createdAtDate = createdAt ?? DateTime.now();
+    final String createdAtIso = createdAtDate.toIso8601String();
     final int id = paymentId ?? DateTime.now().millisecondsSinceEpoch;
-    final String nowIso = DateTime.now().toIso8601String();
     final String stampIso = entryDate == null
-        ? nowIso
+        ? createdAtIso
         : DateTime(entryDate.year, entryDate.month, entryDate.day, 12)
             .toIso8601String();
 
@@ -7685,6 +7756,7 @@ class FirebaseService {
             receiptUrl: receiptUrl,
             entryDate: entryDate,
             stampIso: stampIso,
+            createdAtIso: createdAtIso,
           ),
         );
     try {
@@ -7699,6 +7771,7 @@ class FirebaseService {
             notes: notes,
             receiptUrl: receiptUrl,
             stampIso: stampIso,
+            createdAtIso: createdAtIso,
           ),
           vendorId: vendorId,
           deadline: deadline,
@@ -7748,11 +7821,10 @@ class FirebaseService {
       final Map<String, dynamic> prePay = prePayments[preIdx] is Map
           ? Map<String, dynamic>.from(prePayments[preIdx] as Map)
           : <String, dynamic>{};
-      final String timeStr = prePay['timestamp']?.toString() ?? '';
-      final parsedTime = DateTime.tryParse(timeStr) ?? DateTime.now();
-      if (DateTime.now().difference(parsedTime).inMinutes > 30) {
+      if (isVendorRecordPastGraceWindow(prePay)) {
         throw Exception(
-          'This payment was recorded more than 30 minutes ago and is now permanent.',
+          'This payment was entered more than 30 minutes ago, so the '
+          'admin password is needed to delete it.',
         );
       }
     }
@@ -7767,10 +7839,8 @@ class FirebaseService {
           ? Map<String, dynamic>.from(currentPayments[payIndex] as Map)
           : <String, dynamic>{};
       if (!bypassTimeCheck) {
-        final String timeStr = targetPay['timestamp']?.toString() ?? '';
-        final parsedTime = DateTime.tryParse(timeStr) ?? DateTime.now();
-        if (DateTime.now().difference(parsedTime).inMinutes > 30) {
-          return null; // became permanent concurrently -> abort
+        if (isVendorRecordPastGraceWindow(targetPay)) {
+          return null; // grace window closed concurrently -> abort
         }
       }
 
@@ -7819,11 +7889,10 @@ class FirebaseService {
       final Map<String, dynamic> prePay = prePayments[preIdx] is Map
           ? Map<String, dynamic>.from(prePayments[preIdx] as Map)
           : <String, dynamic>{};
-      final String timeStr = prePay['timestamp']?.toString() ?? '';
-      final parsedTime = DateTime.tryParse(timeStr) ?? DateTime.now();
-      if (DateTime.now().difference(parsedTime).inMinutes > 30) {
+      if (isVendorRecordPastGraceWindow(prePay)) {
         throw Exception(
-          'This payment was recorded more than 30 minutes ago and is now permanent.',
+          'This payment was entered more than 30 minutes ago, so the '
+          'admin password is needed to edit it.',
         );
       }
     }
@@ -7838,9 +7907,7 @@ class FirebaseService {
           ? Map<String, dynamic>.from(currentPayments[payIndex] as Map)
           : <String, dynamic>{};
       if (!bypassTimeCheck) {
-        final String timeStr = targetPay['timestamp']?.toString() ?? '';
-        final parsedTime = DateTime.tryParse(timeStr) ?? DateTime.now();
-        if (DateTime.now().difference(parsedTime).inMinutes > 30) return null;
+        if (isVendorRecordPastGraceWindow(targetPay)) return null;
       }
 
       targetPay['amount'] = newAmount;
@@ -7900,11 +7967,10 @@ class FirebaseService {
       final Map<String, dynamic> preEntry = preEntries[preIdx] is Map
           ? Map<String, dynamic>.from(preEntries[preIdx] as Map)
           : <String, dynamic>{};
-      final String timeStr = preEntry['timestamp']?.toString() ?? '';
-      final parsedTime = DateTime.tryParse(timeStr) ?? DateTime.now();
-      if (DateTime.now().difference(parsedTime).inMinutes > 30) {
+      if (isVendorRecordPastGraceWindow(preEntry)) {
         throw Exception(
-          'This order entry was recorded more than 30 minutes ago and is now permanent.',
+          'This bill was entered more than 30 minutes ago, so the '
+          'admin password is needed to delete it.',
         );
       }
     }
@@ -7922,9 +7988,7 @@ class FirebaseService {
               ? Map<String, dynamic>.from(currentEntries[entryIndex] as Map)
               : <String, dynamic>{};
           if (!bypassTimeCheck) {
-            final String timeStr = targetEntry['timestamp']?.toString() ?? '';
-            final parsedTime = DateTime.tryParse(timeStr) ?? DateTime.now();
-            if (DateTime.now().difference(parsedTime).inMinutes > 30) return null;
+            if (isVendorRecordPastGraceWindow(targetEntry)) return null;
           }
 
           currentEntries.removeAt(entryIndex);
@@ -7985,11 +8049,10 @@ class FirebaseService {
       if (snap.exists && snap.value != null) {
         final poData = _safeExtractPO(snap.value, poId: id);
         if (poData != null) {
-          final String timeStr = poData['timestamp']?.toString() ?? '';
-          final parsedTime = DateTime.tryParse(timeStr) ?? DateTime.now();
-          final diffMins = DateTime.now().difference(parsedTime).inMinutes;
-          if (diffMins > 30) {
-            throw Exception('This Purchase Order was created more than 30 minutes ago and is now permanent.');
+          if (isVendorRecordPastGraceWindow(poData)) {
+            throw Exception(
+                'This purchase order was entered more than 30 minutes ago, '
+                'so the admin password is needed to delete it.');
           }
         }
       }

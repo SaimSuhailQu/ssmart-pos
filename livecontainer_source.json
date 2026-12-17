@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.205",
+      "version": "2.7.206",
       "versionDate": "2026-12-17",
-      "versionDescription": "SSmart POS v2.7.205 \u2014 Stuck pending entries fixed: tapping a pending banner now opens the decision (Retry / Send anyway / Discard, with a chooser when several are pending) instead of silently retrying an entry the duplicate check is holding. A held entry says so plainly \u2014 held as a possible duplicate, tap to decide \u2014 never 'will send when back online' while online. Every pending bill/payment counted in a PO's totals now shows a tappable row on that PO, and a pending copy of an entry that already landed clears itself as confirmed instead of sticking forever. Same fix on khata, expenses, closings and cash banners. No figure or money-math changes. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.205/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.206 \\u2014 Vendor edit/delete grace fixed: the 30-minute Undo/Edit window now runs from when a bill or payment was entered, not its backdated book date, so a backdated entry typed minutes ago can be corrected without the admin password. New bills/payments stamp their entry moment on every path including bulk import and pending flush; existing rows fall back to their entry-time id. Genuinely old entries still need the admin password, book dates and figures are unchanged, and delete/edit failures now name the cause plainly. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.206/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.206 Released!",
+      "identifier": "release-v2.7.206",
+      "caption": "SSmart POS v2.7.206 Update \\u2014 Vendor edit/delete grace fixed: the 30-minute Undo/Edit window now runs from when a bill or payment was entered, not its backdated book date, so a backdated entry typed minutes ago can be corrected without the admin password. New bills/payments stamp their entry moment on every path including bulk import and pending flush; existing rows fall back to their entry-time id. Genuinely old entries still need the admin password, book dates and figures are unchanged, and delete/edit failures now name the cause plainly. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-17",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.205 Released!",
       "identifier": "release-v2.7.205",

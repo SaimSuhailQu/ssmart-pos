@@ -659,8 +659,8 @@ class VendorPODetailsSheet extends StatelessWidget {
                   ),
                   Text(
                     passwordGated
-                        ? 'This payment is older than 30 minutes — the admin password was verified. The change will be marked CORRECTED on the record.'
-                        : 'Payments can only be edited within 30 minutes ($remainingMins min left).',
+                        ? 'This payment was entered more than 30 minutes ago — the admin password was verified. The change will be marked CORRECTED on the record.'
+                        : 'Payments can be edited without the admin password within 30 minutes of entry ($remainingMins min left).',
                     style: const TextStyle(color: AppTheme.textSecondary, fontSize: 12),
                   ),
                   const SizedBox(height: 16),
@@ -789,6 +789,11 @@ class VendorPODetailsSheet extends StatelessWidget {
                           screenContext: screenContext,
                           savingMessage: 'Updating payment…',
                           failedMessage: 'Payment update failed',
+                          failureMessageForError: (e) =>
+                              vendorRecordActionFailureMessage(
+                            action: 'edit this payment',
+                            error: e,
+                          ),
                           save: () => firebaseService.updateVendorPayment(
                             poId: po.key.isNotEmpty ? po.key : po.id.toString(),
                             paymentId: paymentId,
@@ -2315,7 +2320,11 @@ class VendorPODetailsSheet extends StatelessWidget {
                   tooltip: 'Edit PO Profile',
                   onPressed: () async {
                     // Old POs need the admin password before editing.
-                    if (isPastVendorGraceWindow(po.timestamp)) {
+                    if (isVendorRecordPastGraceWindow(<String, dynamic>{
+                      'id': po.id,
+                      'created_at': po.createdAt,
+                      'timestamp': po.timestamp,
+                    })) {
                       final allowed =
                           await AdminPasswordGate.requireAdminPassword(
                         context,
@@ -2329,7 +2338,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             content: Text(
-                                'Admin password is required to edit a record older than 30 minutes.'),
+                                'Admin password is required to edit an entry entered more than 30 minutes ago.'),
                             backgroundColor: AppTheme.errorRed,
                           ),
                         );
@@ -2510,14 +2519,8 @@ class VendorPODetailsSheet extends StatelessWidget {
                     // Minutes left in the 30-minute grace window,
                     // shown on young rows; old rows are gated by the
                     // admin password instead of being locked.
-                    int remainingMins = 0;
-                    if (time.isNotEmpty) {
-                      try {
-                        final parsed = DateTime.parse(time.replaceAll(' ', 'T'));
-                        final diffMins = DateTime.now().difference(parsed).inMinutes;
-                        remainingMins = (30 - diffMins).clamp(0, 30);
-                      } catch (_) {}
-                    }
+                    final remainingMins =
+                        vendorRecordGraceRemainingMinutes(entry);
 
                     return Container(
                       margin: const EdgeInsets.only(bottom: 6),
@@ -2602,7 +2605,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                   // Old entries need the admin password
                                   // first; young entries undo as before.
                                   final isOld =
-                                      isPastVendorGraceWindow(time);
+                                      isVendorRecordPastGraceWindow(entry);
                                   if (isOld) {
                                     final allowed = await AdminPasswordGate
                                         .requireAdminPassword(
@@ -2619,7 +2622,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                           .showSnackBar(
                                         const SnackBar(
                                           content: Text(
-                                              'Admin password is required to undo a record older than 30 minutes.'),
+                                              'Admin password is required to undo an entry entered more than 30 minutes ago.'),
                                           backgroundColor: AppTheme.errorRed,
                                         ),
                                       );
@@ -2663,7 +2666,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                     } catch (e) {
                                       if (context.mounted) {
                                         ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.errorRed),
+                                          SnackBar(content: Text(vendorRecordActionFailureMessage(action: 'delete this bill', error: e)), backgroundColor: AppTheme.errorRed),
                                         );
                                       }
                                     }
@@ -2677,7 +2680,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                     border: Border.all(color: AppTheme.errorRed.withValues(alpha: 0.3)),
                                   ),
                                   child: Text(
-                                    isPastVendorGraceWindow(time)
+                                    isVendorRecordPastGraceWindow(entry)
                                         ? 'Undo'
                                         : 'Undo (${remainingMins}m)',
                                     style: const TextStyle(color: AppTheme.errorRed, fontSize: 10, fontWeight: FontWeight.bold),
@@ -2719,14 +2722,8 @@ class VendorPODetailsSheet extends StatelessWidget {
                     // Minutes left in the 30-minute grace window,
                     // shown on young rows; old rows are gated by the
                     // admin password instead of being locked.
-                    int remainingMins = 0;
-                    if (time.isNotEmpty) {
-                      try {
-                        final parsed = DateTime.parse(time.replaceAll(' ', 'T'));
-                        final diffMins = DateTime.now().difference(parsed).inMinutes;
-                        remainingMins = (30 - diffMins).clamp(0, 30);
-                      } catch (_) {}
-                    }
+                    final remainingMins =
+                        vendorRecordGraceRemainingMinutes(p);
 
                     return Container(
                       margin: const EdgeInsets.only(bottom: 6),
@@ -2818,7 +2815,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                   // Old payments need the admin password
                                   // first; young payments edit as before.
                                   final isOld =
-                                      isPastVendorGraceWindow(time);
+                                      isVendorRecordPastGraceWindow(p);
                                   if (isOld) {
                                     final allowed = await AdminPasswordGate
                                         .requireAdminPassword(
@@ -2835,7 +2832,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                           .showSnackBar(
                                         const SnackBar(
                                           content: Text(
-                                              'Admin password is required to edit a record older than 30 minutes.'),
+                                              'Admin password is required to edit an entry entered more than 30 minutes ago.'),
                                           backgroundColor: AppTheme.errorRed,
                                         ),
                                       );
@@ -2863,7 +2860,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                     border: Border.all(color: AppTheme.primaryTeal.withValues(alpha: 0.3)),
                                   ),
                                   child: Text(
-                                    isPastVendorGraceWindow(time)
+                                    isVendorRecordPastGraceWindow(p)
                                         ? 'Edit'
                                         : 'Edit (${remainingMins}m)',
                                     style: const TextStyle(color: AppTheme.primaryTeal, fontSize: 10, fontWeight: FontWeight.bold),
@@ -2876,7 +2873,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                   // Old payments need the admin password
                                   // first; young payments undo as before.
                                   final isOld =
-                                      isPastVendorGraceWindow(time);
+                                      isVendorRecordPastGraceWindow(p);
                                   if (isOld) {
                                     final allowed = await AdminPasswordGate
                                         .requireAdminPassword(
@@ -2893,7 +2890,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                           .showSnackBar(
                                         const SnackBar(
                                           content: Text(
-                                              'Admin password is required to undo a record older than 30 minutes.'),
+                                              'Admin password is required to undo an entry entered more than 30 minutes ago.'),
                                           backgroundColor: AppTheme.errorRed,
                                         ),
                                       );
@@ -2937,7 +2934,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                     } catch (e) {
                                       if (context.mounted) {
                                         ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(content: Text('Failed: $e'), backgroundColor: AppTheme.errorRed),
+                                          SnackBar(content: Text(vendorRecordActionFailureMessage(action: 'delete this payment', error: e)), backgroundColor: AppTheme.errorRed),
                                         );
                                       }
                                     }
@@ -2951,7 +2948,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                                     border: Border.all(color: AppTheme.errorRed.withValues(alpha: 0.3)),
                                   ),
                                   child: Text(
-                                    isPastVendorGraceWindow(time)
+                                    isVendorRecordPastGraceWindow(p)
                                         ? 'Undo'
                                         : 'Undo (${remainingMins}m)',
                                     style: const TextStyle(color: AppTheme.errorRed, fontSize: 10, fontWeight: FontWeight.bold),

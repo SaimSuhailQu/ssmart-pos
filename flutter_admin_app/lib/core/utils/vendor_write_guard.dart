@@ -79,6 +79,7 @@ Map<String, dynamic> applyVendorBillToPo(
   String? notes,
   String? billUrl,
   required String stampIso,
+  String? createdAtIso,
 }) {
   final double totalCost =
       vendor_utils.poNum(poData['total_cost'] ?? poData['total_amount']);
@@ -103,6 +104,9 @@ Map<String, dynamic> applyVendorBillToPo(
       'notes': noteText,
       if (billUrl != null && billUrl.isNotEmpty) 'bill_url': billUrl,
       'timestamp': stampIso,
+      // Entry moment for the edit/delete grace window. `timestamp`
+      // remains the (possibly backdated) book date.
+      'created_at': createdAtIso ?? stampIso,
     });
   }
 
@@ -138,6 +142,7 @@ Map<String, dynamic> applyVendorPaymentToPo(
   String? notes,
   String? receiptUrl,
   required String stampIso,
+  String? createdAtIso,
 }) {
   final double totalCost =
       vendor_utils.poNum(poData['total_cost'] ?? poData['total_amount']);
@@ -157,6 +162,9 @@ Map<String, dynamic> applyVendorPaymentToPo(
       if (receiptUrl != null && receiptUrl.isNotEmpty)
         'receipt_url': receiptUrl,
       'timestamp': stampIso,
+      // Entry moment for the edit/delete grace window. `timestamp`
+      // remains the (possibly backdated) book date.
+      'created_at': createdAtIso ?? stampIso,
     });
   }
 

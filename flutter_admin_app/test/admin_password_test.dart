@@ -65,6 +65,137 @@ void main() {
     });
   });
 
+  group('vendor record grace runs from entry time (v2.7.206)', () {
+    final now = DateTime(2026, 12, 17, 12, 20);
+
+    test('backdated payment entered minutes ago is young', () {
+      final payment = <String, dynamic>{
+        'id': 14,
+        'amount': 3010,
+        'timestamp': '2026-12-16T12:00:00.000',
+        'created_at': '2026-12-17T12:10:00.000',
+      };
+      expect(isVendorRecordPastGraceWindow(payment, now: now), isFalse);
+      expect(vendorRecordGraceRemainingMinutes(payment, now: now), 20);
+    });
+
+    test('backdated bill entered minutes ago is young', () {
+      final bill = <String, dynamic>{
+        'id': 15,
+        'amount': 3010,
+        'timestamp': '2026-12-10T12:00:00.000',
+        'created_at': '2026-12-17T12:19:00.000',
+      };
+      expect(isVendorRecordPastGraceWindow(bill, now: now), isFalse);
+      expect(vendorRecordGraceRemainingMinutes(bill, now: now), 29);
+    });
+
+    test('genuinely old entry remains gated', () {
+      final payment = <String, dynamic>{
+        'id': 16,
+        'timestamp': '2026-12-17T12:00:00.000',
+        'created_at': '2026-12-16T12:10:00.000',
+      };
+      expect(isVendorRecordPastGraceWindow(payment, now: now), isTrue);
+      expect(vendorRecordGraceRemainingMinutes(payment, now: now), 0);
+    });
+
+    test('legacy row falls back to plausible id epoch', () {
+      final entered = DateTime(2026, 12, 17, 12, 10);
+      final payment = <String, dynamic>{
+        'id': entered.millisecondsSinceEpoch,
+        'timestamp': '2026-12-16T12:00:00.000',
+      };
+      expect(vendorRecordCreatedAt(payment, now: now), entered);
+      expect(isVendorRecordPastGraceWindow(payment, now: now), isFalse);
+    });
+
+    test('small legacy id falls back to business timestamp', () {
+      final payment = <String, dynamic>{
+        'id': 14,
+        'timestamp': '2026-12-16T12:00:00.000',
+      };
+      expect(isVendorRecordPastGraceWindow(payment, now: now), isTrue);
+    });
+
+    test('malformed created_at falls through to id, then timestamp', () {
+      final entered = DateTime(2026, 12, 17, 12, 10);
+      expect(
+        vendorRecordCreatedAt({
+          'id': entered.millisecondsSinceEpoch,
+          'created_at': 'not-a-date',
+          'timestamp': '2026-12-16T12:00:00.000',
+        }, now: now),
+        entered,
+      );
+      expect(
+        isVendorRecordPastGraceWindow({
+          'id': 14,
+          'created_at': 'not-a-date',
+          'timestamp': '2026-12-16T12:00:00.000',
+        }, now: now),
+        isTrue,
+      );
+    });
+
+    test('numeric created_at accepts epoch milliseconds and seconds', () {
+      final entered = DateTime(2026, 12, 17, 12, 10);
+      expect(
+        vendorRecordCreatedAt({
+          'created_at': entered.millisecondsSinceEpoch,
+          'timestamp': '2026-12-16T12:00:00.000',
+        }, now: now),
+        entered,
+      );
+      expect(
+        vendorRecordCreatedAt({
+          'created_at': entered.millisecondsSinceEpoch ~/ 1000,
+          'timestamp': '2026-12-16T12:00:00.000',
+        }, now: now),
+        entered,
+      );
+    });
+
+    test('failure messages name the cause in plain words', () {
+      expect(
+        vendorRecordActionFailureMessage(
+          action: 'delete this payment',
+          error: Exception(
+              'This payment was entered more than 30 minutes ago, so the admin password is needed to delete it.'),
+        ),
+        contains('admin password is needed'),
+      );
+      expect(
+        vendorRecordActionFailureMessage(
+          action: 'delete this payment',
+          error: Exception('Payment record not found on PO #14'),
+        ),
+        contains('no longer on this purchase order'),
+      );
+      expect(
+        vendorRecordActionFailureMessage(
+          action: 'edit this payment',
+          error: Exception('permission-denied'),
+        ),
+        contains('server refused'),
+      );
+      expect(
+        vendorRecordActionFailureMessage(
+          action: 'delete this bill',
+          error: Exception("Couldn't reach the server"),
+        ),
+        contains("server didn't answer"),
+      );
+      expect(
+        vendorRecordActionFailureMessage(
+          action: 'delete this bill',
+          error: Exception('Purchase Order #14 could not be updated (it changed during the write). Please retry.'),
+        ),
+        contains('changed while saving'),
+      );
+    });
+  });
+
   group('correction audit notes', () {
     test('payment audit note records old, new, timestamp and CORRECTED', () {
       final note = correctionAuditSuffix(

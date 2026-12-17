@@ -97,6 +97,7 @@ class PurchaseOrderModel {
   final double paidAmount;
   final String paymentStatus;
   final String timestamp;
+  final String? createdAt;
   final String? billUrl;
   final List<dynamic> items;
   final List<dynamic> payments;
@@ -116,6 +117,7 @@ class PurchaseOrderModel {
     required this.paidAmount,
     required this.paymentStatus,
     required this.timestamp,
+    this.createdAt,
     this.billUrl,
     required this.items,
     required this.payments,
@@ -200,6 +202,7 @@ class PurchaseOrderModel {
               ? 'Paid'
               : (paidAmount > 0 ? 'Partially Paid' : 'Unpaid')),
       timestamp: json['timestamp']?.toString() ?? DateTime.now().toIso8601String(),
+      createdAt: json['created_at']?.toString(),
       billUrl: json['bill_url']?.toString(),
       items: itemsList,
       payments: paymentsList,
@@ -222,6 +225,7 @@ class PurchaseOrderModel {
       'paid_amount': paidAmount,
       'payment_status': paymentStatus,
       'timestamp': timestamp,
+      if (createdAt != null) 'created_at': createdAt,
       'bill_url': billUrl,
       'items': items,
       'payments': payments,
@@ -243,6 +247,7 @@ class PurchaseOrderModel {
     double? paidAmount,
     String? paymentStatus,
     String? timestamp,
+    String? createdAt,
     String? billUrl,
     List<dynamic>? items,
     List<dynamic>? payments,
@@ -262,6 +267,7 @@ class PurchaseOrderModel {
       paidAmount: paidAmount ?? this.paidAmount,
       paymentStatus: paymentStatus ?? this.paymentStatus,
       timestamp: timestamp ?? this.timestamp,
+      createdAt: createdAt ?? this.createdAt,
       billUrl: billUrl ?? this.billUrl,
       items: items ?? this.items,
       payments: payments ?? this.payments,
