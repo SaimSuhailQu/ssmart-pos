@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.207",
+      "version": "2.7.208",
       "versionDate": "2026-12-17",
-      "versionDescription": "SSmart POS v2.7.207 \u2014 Vendor edit/delete locate fixed: bill/payment Undo and Edit now find the record from server truth (REST), not the phone's cached copy that could read an empty purchase order and claim a present entry was gone. The write addresses the exact server node, and 'removed' is reported only after a fresh server read proves the entry gone and totals recomputed. An unreadable server changes nothing and says so; a refused write keeps its diagnostic counts. No figure or money-math changes. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.207/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.208 \u2014 Batch khata paste now counts in sale: a 'Count in sale' toggle (default on) makes a khata bill for each udhaar line on its entry date, so pasted goods enter that day's sale like a checkout khata bill; wasool lines unchanged, toggle off keeps ledger-only. One-time repair on the paste screen lists past batch udhaar still missing its bill (yesterday and today included) for one Confirm \u2014 bills only, no entry rewritten, no balance moves, re-running never double-counts. Offline bills queue Pending with the same ids. Sale model, wasool rules and dashboard unchanged; desktop parity follows. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.208/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.208 Released!",
+      "identifier": "release-v2.7.208",
+      "caption": "SSmart POS v2.7.208 Update \\u2014 Batch khata paste now counts in sale: a 'Count in sale' toggle (default on) makes a khata bill for each udhaar line on its entry date, so pasted goods enter that day's sale like a checkout khata bill; wasool lines unchanged, toggle off keeps ledger-only. One-time repair on the paste screen lists past batch udhaar still missing its bill (yesterday and today included) for one Confirm \u2014 bills only, no entry rewritten, no balance moves, re-running never double-counts. Offline bills queue Pending with the same ids. Sale model, wasool rules and dashboard unchanged; desktop parity follows. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-17",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.207 Released!",
       "identifier": "release-v2.7.207",

@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.208] - 2026-12-17
+
+### Added
+
+- **Batch khata paste udhaar now counts in the day's sale (your messages: "The batch add doesnt goes into the bills and gets calculated into the sale?", the Total Sale History screenshot showing Today Rs. 910 with your pasted 17 Dec batch udhaar of Rs. 3,130 absent, then "Build it witb defaulting on and also add for previous day amd today as well" and "So that i dont have to enter it again").** The paste sheet gains a "Count in sale" toggle, defaulting ON as you picked: each udhaar line also creates a khata bill (general items, 'Khata (Udhaar)', customer linked, stamped on the line's entry date — backdated lines move that past day's sale, as the goods left that day) with its sale-linked ledger leg, so it counts in udhaar bills and total sale exactly like a checkout khata bill, exactly once, no stock movement, no cash movement. Toggle off keeps the old ledger-only behaviour; wasool lines are unchanged either way. A one-time repair card at the top of the paste screen lists already-pasted batch udhaar still missing its bill — yesterday and today included, whatever the scan finds — with customer, date and amount per row and the per-day sale increase, for one Confirm: it creates the missing bills only, rewrites no entry, moves no balance, and is idempotent per entry (deterministic bill id from the entry key), so re-running it, retrying, or an offline flush can never double-count sale or ledger; the card is dismissible and disappears once nothing remains. Offline bills queue Pending with the same ids and are never reported saved from a local copy; duplicate warnings on a fresh paste work as before. Sale model, wasool rules, drawer/pile and dashboard hero/tiles/histogram unchanged; desktop parity is a follow-up. 10 new tests (candidate scan incl. already-billed/wasool/cash/photo exclusions, per-day totals, day-model counting exactly once incl. backdated, toggle-off counts nothing, repair bill not held as duplicate of its own entry while a fresh bill still duplicate-checks). Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.207] - 2026-12-17
 
 ### Fixed

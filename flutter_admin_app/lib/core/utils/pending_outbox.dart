@@ -842,7 +842,14 @@ DuplicateHit? findPendingFlushDuplicate(
     if (!isKhataPaymentMethod(method)) return null;
     type = 'LOAN';
     amount = item.amount;
-    excludeKey = null;
+    // Batch-sale repair (v2.7.208): the bill belongs to an
+    // already-standing ledger entry — that entry is the bill's
+    // own debt record, never a duplicate of it, so it is excluded
+    // from the match. A fresh batch bill (leg not yet written)
+    // keeps the normal multi-device duplicate check.
+    excludeKey = item.payload['createLedgerEntry'] == false
+        ? item.payload['batchEntryKey']?.toString()
+        : null;
     excludePrefix =
         'khata_sale_${item.payload['saleId']?.toString() ?? ''}_';
   }

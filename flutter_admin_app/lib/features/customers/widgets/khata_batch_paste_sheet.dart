@@ -6,6 +6,7 @@ import 'package:ssmart_pos_admin/core/brain/brain_khata_photo.dart';
 import 'package:ssmart_pos_admin/core/commands/duplicate_check.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/utils/batch_sale_repair.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_batch_paste.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
@@ -80,12 +81,27 @@ class _KhataBatchPasteSheetState extends State<KhataBatchPasteSheet> {
   String? _wasoolOnlineMethod;
   String? _wasoolFor; // 'today' | 'older'
 
+  /// "Count in sale" (v2.7.208, default ON — the shopkeeper's
+  /// pick): each udhaar line also creates a khata bill on its
+  /// entry date, so the goods count in that day's sale like a
+  /// checkout khata bill. Off restores the ledger-only behaviour.
+  bool _countInSale = true;
+
+  /// One-time repair (v2.7.208): already-pasted batch udhaar
+  /// entries still missing their khata bill, so yesterday's and
+  /// today's pastes count in sale without re-entering. Null until
+  /// the scan lands; empty once nothing remains (card hidden).
+  List<BatchSaleRepairCandidate>? _repairCandidates;
+  bool _repairDismissed = false;
+  String? _repairError;
+
   String? _error;
 
   @override
   void initState() {
     super.initState();
     _loadPeople();
+    _loadRepairCandidates();
   }
 
   @override
@@ -127,6 +143,133 @@ class _KhataBatchPasteSheetState extends State<KhataBatchPasteSheet> {
       if (!mounted) return;
       setState(() => _loadError = 'Could not load customers — $e');
     }
+  }
+
+  /// Scan for already-pasted batch udhaar entries missing their
+  /// khata bill (v2.7.208 repair). Bounded reads; a failed scan
+  /// shows a plain error with Retry on the card, never a silent
+  /// absence. Names resolve from customers + quick ledgers.
+  Future<void> _loadRepairCandidates() async {
+    final svc = context.read<FirebaseService>();
+    try {
+      final entries = await svc
+          .getAllKhataEntriesStream()
+          .first
+          .timeout(const Duration(seconds: 8));
+      // Cached sales first: a stale cache can only re-list an
+      // already-billed entry, and Confirm is idempotent per entry,
+      // so it can never double-count — while a slow sales stream
+      // must not error the card on every open.
+      final cachedSales = svc.cachedSales;
+      final sales = (cachedSales != null && cachedSales.isNotEmpty)
+          ? cachedSales
+          : await svc
+              .getSalesStream()
+              .first
+              .timeout(const Duration(seconds: 8));
+      var customers = svc.cachedCustomers ?? <CustomerModel>[];
+      if (customers.isEmpty) {
+        customers = await svc
+            .getCustomersStream()
+            .first
+            .timeout(const Duration(seconds: 5));
+      }
+      final quick = await svc
+          .getQuickKhataLedgersStream()
+          .first
+          .timeout(const Duration(seconds: 5));
+      final names = <String, String>{
+        for (final c in customers) c.dbKey: c.name,
+        for (final q in quick) q.key: q.displayName,
+      };
+      if (!mounted) return;
+      setState(() {
+        _repairCandidates = findBatchSaleRepairCandidates(
+          entries: entries,
+          sales: sales,
+          namesByCustomerId: names,
+        );
+        _repairError = null;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _repairError = 'Could not check past batch '
+          'entries — $e');
+    }
+  }
+
+  /// Confirm the repair: create the missing khata bill for each
+  /// listed entry (no second ledger entry — the debt already
+  /// stands). Idempotent per entry, so a retry or re-run never
+  /// double-counts; offline bills queue Pending with the same ids.
+  Future<void> _confirmRepair() async {
+    final candidates = _repairCandidates ?? const [];
+    if (candidates.isEmpty) return;
+    final svc = context.read<FirebaseService>();
+    final totals = batchSaleRepairTotalsByDay(candidates);
+    final totalAmount =
+        totals.values.fold<double>(0, (sum, v) => sum + v);
+    await completeSheetSave<int>(
+      sheetContext: context,
+      screenContext: widget.screenContext,
+      timeout: Duration(seconds: 25 + 10 * candidates.length),
+      savingMessage: 'Counting past batch udhaar in sale…',
+      savedMessage: 'Past batch udhaar counted in sale — '
+          '${candidates.length} '
+          '${candidates.length == 1 ? 'bill' : 'bills'}, '
+          '${AppDateUtils.formatCurrency(totalAmount)}. '
+          'Check Total Sale History.',
+      failedMessage: 'Counting past batch udhaar failed',
+      save: () async {
+        var landed = 0;
+        var pending = 0;
+        PendingWrite? firstPending;
+        final failures = <String>[];
+        for (final candidate in candidates) {
+          final notes = candidate.entry.notes.trim();
+          final note = notes.startsWith('$kBatchKhataPasteNotesMarker:')
+              ? notes.substring(kBatchKhataPasteNotesMarker.length + 1).trim()
+              : null;
+          try {
+            await svc.recordBatchKhataUdhaarBill(
+              customerId: candidate.customerId,
+              customerName: candidate.customerName,
+              amount: candidate.amount,
+              timestampIso: candidate.entry.timestamp,
+              entryKey: candidate.entryKey,
+              createLedgerEntry: false,
+              note: (note == null || note.isEmpty) ? null : note,
+            );
+            landed++;
+          } on SaleWritePendingException catch (e) {
+            firstPending ??= e.item;
+            pending++;
+          } catch (e) {
+            failures.add(
+              '${candidate.customerName} '
+              '${AppDateUtils.formatCurrency(candidate.amount)}: '
+              '${_plainError(e)}',
+            );
+          }
+        }
+        if (failures.isNotEmpty) {
+          throw Exception(
+            '$landed of ${candidates.length} counted'
+            '${pending > 0 ? ', $pending pending' : ''}. '
+            'Not counted — ${failures.join('; ')}. '
+            'Tap Retry; counted bills will not repeat.',
+          );
+        }
+        if (firstPending != null) {
+          throw SaleWritePendingException(
+            firstPending,
+            note: '$landed of ${candidates.length} counted; '
+                '$pending pending — will send when back online.',
+          );
+        }
+        return candidates.length;
+      },
+    );
   }
 
   /// Load the ledgers for [keys] that are not loaded yet (once,
@@ -387,6 +530,41 @@ class _KhataBatchPasteSheetState extends State<KhataBatchPasteSheet> {
               bookDate.month == today.month &&
               bookDate.day == today.day;
           try {
+            if (!isWasool && _countInSale) {
+              // Count in sale (v2.7.208): the udhaar line creates
+              // its khata bill (general items, entry date) plus
+              // the sale-linked ledger leg — one debt, counted
+              // once in that day's sale. Same minted-once key, so
+              // a retry resolves to the same bill.
+              final result = await svc.recordBatchKhataUdhaarBill(
+                customerId: review.ledgerKey,
+                customerName: review.ledgerName,
+                amount: row.absAmount,
+                timestampIso: isToday
+                    ? DateTime.now().toIso8601String()
+                    : DateTime(bookDate.year, bookDate.month,
+                            bookDate.day, 12)
+                        .toIso8601String(),
+                entryKey: review.entryKey!,
+                createLedgerEntry: true,
+                note: row.note.isEmpty ? null : row.note,
+              );
+              if (result.khataError != null) {
+                throw Exception(result.khataError);
+              }
+              balances[review.ledgerKey] =
+                  balances[review.ledgerKey]! + row.absAmount;
+              if (result.khataPending) {
+                review.outcome = KhataBatchRowOutcome.pending;
+                firstPending ??= result.khataPendingItem;
+                pending++;
+              } else {
+                review.outcome = KhataBatchRowOutcome.landed;
+                review.failureReason = null;
+                landed++;
+              }
+              continue;
+            }
             balances[review.ledgerKey] =
                 await svc.recordKhataTransaction(
               customerId: review.ledgerKey,
@@ -417,6 +595,12 @@ class _KhataBatchPasteSheetState extends State<KhataBatchPasteSheet> {
             // outbox with the same key — keep going with the rest
             // of the batch instead of aborting it. The balance
             // chain does not advance for a line that did not land.
+            review.outcome = KhataBatchRowOutcome.pending;
+            firstPending ??= e.item;
+            pending++;
+          } on SaleWritePendingException catch (e) {
+            // Count-in-sale bill queued offline with the same
+            // deterministic id — pending, never reported saved.
             review.outcome = KhataBatchRowOutcome.pending;
             firstPending ??= e.item;
             pending++;
@@ -492,6 +676,214 @@ class _KhataBatchPasteSheetState extends State<KhataBatchPasteSheet> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  /// "Count in sale" toggle (v2.7.208, default on): udhaar lines
+  /// also create a khata bill on their entry date.
+  Widget _countInSaleCard() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: GraphiteTheme.cardSurface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: GraphiteTheme.cardBorder),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Count in sale',
+                  style: TextStyle(
+                    color: GraphiteTheme.ink,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                Text(
+                  _countInSale
+                      ? 'Each udhaar line also makes a khata bill on '
+                          'its date, so it counts in that day\'s sale.'
+                      : 'Udhaar lines write to the khata only — '
+                          'nothing enters the sale figure.',
+                  style: const TextStyle(
+                      color: GraphiteTheme.slate, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          Switch(
+            value: _countInSale,
+            activeTrackColor: AppTheme.successGreen,
+            onChanged: (value) => setState(() => _countInSale = value),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// One-time repair card (v2.7.208): past batch udhaar still
+  /// missing its bill, listed for one Confirm. Hidden while the
+  /// scan runs and once nothing remains; dismissible.
+  Widget _repairCard() {
+    if (_repairError != null) {
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: GraphiteTheme.cardSurface,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: GraphiteTheme.errorRed.withValues(alpha: 0.4),
+          ),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                _repairError!,
+                style: const TextStyle(
+                    color: GraphiteTheme.errorRed, fontSize: 13),
+              ),
+            ),
+            TextButton(
+              onPressed: _loadRepairCandidates,
+              child: const Text('Retry'),
+            ),
+            IconButton(
+              icon: const Icon(CupertinoIcons.xmark,
+                  color: GraphiteTheme.slate, size: 18),
+              onPressed: () => setState(() => _repairDismissed = true),
+            ),
+          ],
+        ),
+      );
+    }
+    final candidates = _repairCandidates;
+    if (candidates == null || candidates.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    final totals = batchSaleRepairTotalsByDay(candidates);
+    final days = totals.keys.toList()..sort();
+    String dayLabel(String day) {
+      final parsed = DateTime.tryParse(day);
+      return parsed == null ? day : AppDateUtils.formatDate(parsed);
+    }
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: AppTheme.warningOrange.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: AppTheme.warningOrange.withValues(alpha: 0.5),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Past batch udhaar not in sale yet',
+                  style: TextStyle(
+                    color: GraphiteTheme.ink,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+              ),
+              IconButton(
+                icon: const Icon(CupertinoIcons.xmark,
+                    color: GraphiteTheme.slate, size: 18),
+                onPressed: () =>
+                    setState(() => _repairDismissed = true),
+              ),
+            ],
+          ),
+          const Text(
+            'These udhaar entries are already on the khata, but no '
+            'bill was made, so the sale figure missed them. Confirm '
+            'creates the missing bills only — no entry is written '
+            'again, no balance moves.',
+            style: TextStyle(color: GraphiteTheme.slate, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          for (final candidate in candidates)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      candidate.customerName,
+                      style: const TextStyle(
+                          color: GraphiteTheme.ink, fontSize: 13),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  Text(
+                    AppDateUtils.formatDate(
+                      DateTime.tryParse(candidate.entry.timestamp) ??
+                          DateTime.now(),
+                    ),
+                    style: const TextStyle(
+                        color: GraphiteTheme.slate, fontSize: 12),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    AppDateUtils.formatCurrency(candidate.amount),
+                    style: const TextStyle(
+                      color: GraphiteTheme.ink,
+                      fontSize: 13,
+                      fontWeight: FontWeight.bold,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 6),
+          Text(
+            [
+              for (final day in days)
+                '${dayLabel(day)} sale +'
+                    '${AppDateUtils.formatCurrency(totals[day]!)}',
+            ].join('  ·  '),
+            style: const TextStyle(
+              color: AppTheme.warningOrange,
+              fontSize: 12,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+          const SizedBox(height: 10),
+          SizedBox(
+            width: double.infinity,
+            height: 44,
+            child: ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.successGreen,
+                foregroundColor: Colors.black,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(10),
+                ),
+              ),
+              onPressed: _confirmRepair,
+              child: const Text(
+                'Count these in sale',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1094,6 +1486,9 @@ class _KhataBatchPasteSheetState extends State<KhataBatchPasteSheet> {
                     style:
                         TextStyle(color: GraphiteTheme.slate, fontSize: 12),
                   ),
+                  const SizedBox(height: 12),
+                  if (!_repairDismissed) _repairCard(),
+                  _countInSaleCard(),
                   const SizedBox(height: 12),
                   TextField(
                     controller: _pasteCtrl,

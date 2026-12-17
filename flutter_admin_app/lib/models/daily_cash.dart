@@ -627,6 +627,12 @@ class KhataCashEntry {
   /// (Wasool) entries; null on LOAN entries.
   final String? wasoolFor;
 
+  /// The entry's notes, '' when absent. Carried so source markers
+  /// (e.g. 'Batch khata paste…', v2.7.204) can be recognised
+  /// read-side — the batch-sale repair (.208) finds already-pasted
+  /// udhaar entries by this marker, never by guessing.
+  final String notes;
+
   const KhataCashEntry({
     required this.customerId,
     required this.key,
@@ -637,6 +643,7 @@ class KhataCashEntry {
     this.saleId,
     this.quickName = '',
     this.wasoolFor,
+    this.notes = '',
   });
 
   bool get isPayment => type.toUpperCase() == 'PAYMENT';

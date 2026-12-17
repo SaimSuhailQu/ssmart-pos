@@ -9,6 +9,7 @@ import 'package:ssmart_pos_admin/core/commands/duplicate_check.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/utils/admin_password_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/batch_sale_repair.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_write_guard.dart';
 import 'package:ssmart_pos_admin/core/utils/ledger_shape.dart';
@@ -1577,6 +1578,24 @@ class FirebaseService {
           return false;
         case PendingWriteKind.sale:
           final p = item.payload;
+          // Batch-paste bill (v2.7.208): re-run its own writer so
+          // the deterministic claim, the customer stamp and the
+          // repair's no-second-ledger-entry rule all hold on flush.
+          if (p['batchEntryKey'] != null) {
+            await recordBatchKhataUdhaarBill(
+              customerId: p['customerId']?.toString() ?? item.customerId,
+              customerName:
+                  p['customerName']?.toString() ?? item.customerName,
+              amount: _toDouble(p['total']),
+              timestampIso:
+                  p['timestampIso']?.toString() ?? item.timestampIso,
+              entryKey: p['batchEntryKey'].toString(),
+              createLedgerEntry: p['createLedgerEntry'] != false,
+              note: p['batchNote']?.toString(),
+            );
+            _removePendingByKey(item.key);
+            return true;
+          }
           final result = await processMobileSale(
             items: _saleItemsFromPendingPayload(p),
             subtotal: _toDouble(p['subtotal']),
@@ -1952,12 +1971,21 @@ class FirebaseService {
     String? khataNotes,
     DateTime? entryDate,
     required String timestampIso,
+    // Batch-paste bill (v2.7.208): the ledger entry key this bill
+    // belongs to, and whether landing it must also write the
+    // ledger leg (fresh paste) or not (repair — the entry already
+    // stands, so no display ledger row either: a pending-inclusive
+    // balance must never count the debt twice).
+    String? batchEntryKey,
+    bool createLedgerEntry = true,
+    String? batchNote,
   }) {
     final key = (clientTxId != null && clientTxId.isNotEmpty)
         ? clientTxId
         : saleId;
     Map<String, dynamic>? ledgerRow;
-    if (isKhataPaymentMethod(paymentMethod) &&
+    if (createLedgerEntry &&
+        isKhataPaymentMethod(paymentMethod) &&
         customerId != null &&
         customerId.isNotEmpty) {
       // Display-only row for the khata leg this sale will create
@@ -2006,6 +2034,10 @@ class FirebaseService {
         'customerPhone': customerPhone,
         'khataNotes': khataNotes,
         'entryDateIso': entryDate?.toIso8601String(),
+        'timestampIso': timestampIso,
+        if (batchEntryKey != null) 'batchEntryKey': batchEntryKey,
+        if (batchEntryKey != null) 'createLedgerEntry': createLedgerEntry,
+        if (batchNote != null) 'batchNote': batchNote,
         if (ledgerRow != null) 'ledgerRow': ledgerRow,
       },
     );
@@ -3971,6 +4003,179 @@ class FirebaseService {
       khataPending: khataPending,
       khataPendingItem: khataPendingItem,
     );
+  }
+
+  /// The khata bill for one batch-paste udhaar line (v2.7.208):
+  /// a general-items sale on 'Khata (Udhaar)', customer stamped,
+  /// carrying [timestampIso] (today now, or noon on the backdated
+  /// book date, or — repair — the already-pasted entry's own
+  /// timestamp), so the goods count in that day's udhaarBills and
+  /// total sale exactly like a checkout khata bill. No stock moves
+  /// (productId 0 is excluded from stock decrements by
+  /// construction) and no cash moves.
+  ///
+  /// Idempotent by [entryKey]: the deterministic attempt id
+  /// ([batchSaleClientTxId]) claims exactly one sale, so a retry,
+  /// an offline flush, or a re-run of the repair can never mint a
+  /// second bill for the same line/entry — the sale can never
+  /// double-count. [createLedgerEntry] true (fresh paste) also
+  /// writes the sale-linked ledger leg through
+  /// [_recordKhataSaleEntry] (its own guard makes a retry finish
+  /// a missing leg instead of doubling the debt); false (repair
+  /// of an already-pasted entry) writes NO ledger entry — the
+  /// debt already stands, only the missing bill is created, and
+  /// the day model matches the existing entry to this sale
+  /// (same customer, amount, day) counting it exactly once.
+  ///
+  /// Offline/unconfirmed: throws [SaleWritePendingException] with
+  /// the bill durably queued (same attempt id); the flush re-runs
+  /// this method. A leg that cannot be server-verified returns
+  /// khataPending, never a silent success.
+  Future<
+      ({
+        Sale sale,
+        String? khataError,
+        bool khataPending,
+        PendingWrite? khataPendingItem,
+      })> recordBatchKhataUdhaarBill({
+    required String customerId,
+    required String customerName,
+    required double amount,
+    required String timestampIso,
+    required String entryKey,
+    required bool createLedgerEntry,
+    String? note,
+  }) async {
+    final txId = batchSaleClientTxId(entryKey);
+    final items = [
+      SaleItem(
+        productId: 0,
+        productName: 'General items',
+        productCategory: 'General',
+        quantity: 1,
+        price: amount,
+      ),
+    ];
+    final khataNotes = (note == null || note.isEmpty)
+        ? kBatchKhataPasteNotesMarker
+        : '$kBatchKhataPasteNotesMarker: $note';
+
+    Future<
+        ({
+          Sale sale,
+          String? khataError,
+          bool khataPending,
+          PendingWrite? khataPendingItem,
+        })> finish(Sale sale) async {
+      if (!createLedgerEntry) {
+        return (
+          sale: sale,
+          khataError: null,
+          khataPending: false,
+          khataPendingItem: null,
+        );
+      }
+      final leg = await _recordKhataSaleEntry(
+        sale: sale,
+        customerId: customerId,
+        customerName: customerName,
+        khataNotes: khataNotes,
+        entryKey: _pendingLegKeyFor(sale.id),
+      );
+      return (
+        sale: sale,
+        khataError: leg.error,
+        khataPending: leg.unconfirmed,
+        khataPendingItem: leg.pending,
+      );
+    }
+
+    var saleId = DateTime.now().millisecondsSinceEpoch.toString();
+    final cached = _completedTxSales[txId];
+    if (cached != null) return finish(cached);
+    if (!isOffline) {
+      final existingId = await _txStore.claim(txId, saleId);
+      if (existingId != null) {
+        final fetched = await getSaleById(existingId);
+        final existing =
+            (fetched != null && !fetched.isEmptyRead) ? fetched : null;
+        if (existing != null) {
+          _completedTxSales[txId] = existing;
+          _removePendingByKey(txId);
+          return finish(existing);
+        }
+        // Claimed but never landed: finish under the claimed id.
+        saleId = existingId;
+      }
+    }
+
+    final sale = Sale(
+      id: saleId,
+      subtotal: amount,
+      discount: 0,
+      tax: 0,
+      total: amount,
+      paymentMethod: 'Khata (Udhaar)',
+      amountTendered: 0,
+      changeGiven: 0,
+      timestamp: timestampIso,
+      storeBranch: 'Mobile POS App',
+      userName: 'Batch khata paste',
+      customerId: customerId,
+      customerName: customerName,
+      items: items,
+      payments: [PaymentDetail(method: 'Khata (Udhaar)', amount: amount)],
+      clientTxId: txId,
+    );
+
+    Future<PendingWrite> queueSalePending() => enqueuePendingWrite(
+          _salePending(
+            saleId: saleId,
+            clientTxId: txId,
+            items: items,
+            subtotal: amount,
+            discount: 0,
+            tax: 0,
+            total: amount,
+            paymentMethod: 'Khata (Udhaar)',
+            amountTendered: 0,
+            changeGiven: 0,
+            cashierName: 'Batch khata paste',
+            customerId: customerId,
+            customerName: customerName,
+            customerPhone: null,
+            khataNotes: khataNotes,
+            entryDate: DateTime.tryParse(timestampIso),
+            timestampIso: timestampIso,
+            batchEntryKey: entryKey,
+            createLedgerEntry: createLedgerEntry,
+            batchNote: note,
+          ),
+        );
+    try {
+      await runWriteWithVerify(
+        what: 'sale',
+        attempt: () => _database
+            .ref('${FirebasePaths.sales}/$saleId')
+            .set(sale.toJson())
+            .timeout(const Duration(seconds: 12)),
+        verify: () =>
+            _verifyNodeOnServer(_database.ref(FirebasePaths.saleById(saleId))),
+      );
+    } on WriteUnconfirmedException {
+      throw SaleWritePendingException(await queueSalePending());
+    } on StateError {
+      throw SaleWritePendingException(await queueSalePending());
+    } catch (e) {
+      if (isServerRefusedWrite(e)) rethrow;
+      throw SaleWritePendingException(await queueSalePending());
+    }
+    _completedTxSales[txId] = sale;
+    _removePendingByKey(txId);
+    try {
+      BackupTriggerBus.onSaleSaved?.call();
+    } catch (_) {}
+    return finish(sale);
   }
 
   /// Decrement stock for one sale: one RTDB transaction per DISTINCT

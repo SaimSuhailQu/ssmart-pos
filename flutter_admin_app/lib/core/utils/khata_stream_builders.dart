@@ -137,6 +137,7 @@ List<KhataCashEntry> allKhataEntriesFromData(
         // null on legacy entries (older by default, the read-time
         // same-day-loan match can still prove one same-day).
         wasoolFor: tryParseWasoolFor(entry['wasool_for']),
+        notes: entry['notes']?.toString() ?? '',
       ));
     }
 
