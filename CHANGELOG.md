@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.220] - 2026-12-18
+
+### Added
+
+- **Five more ASCII background designs (your messages: "More designs ascii", then "Multiple" — all of them).** Settings → Appearance → **Background designs** now opens its own dedicated page (your message: "Also make an dedicated menu and page for this in settings") — a grid of all 13 choices with live previews, selected ringed and ticked, tap applies at once and the page background itself previews the choice live; the inline picker is gone so there is one home for it. The 13: the existing Off, Waves, Scene, Rain, Skyline, Stars, Contour and SS Monogram, plus **Circles** (concentric ripple rings, teal), **Diamonds** (amber diamond pattern), **Text Repeat** (tiny repeated SS MART rows, grey), **Sunset** (sun over horizon bands, orange) and **Big S** (single slant S watermark, green, pure ASCII). Live preview thumbnails from the real painter, tap applies at once app-wide, choice persists on the phone, and your current design is unchanged by the update. Every pattern is a pure deterministic function ported from the approved mockups, static/cached inside a repaint boundary — the .209 performance work and the .219 gradient/blur/transparency tokens cannot regress, and card text contrast is exactly as before. Bill logo and receipt unchanged; dashboard TOTAL SALE hero, the 4 PERFORMANCE tiles and histogram/sparkline untouched; money math, write paths and figures unchanged. New/updated tests pin every design deterministic/shaped/own-charset, picker lists all 13, new ids resolve/persist, art pure printable ASCII. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.219] - 2026-12-18
 
 ### Changed

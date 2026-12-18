@@ -6,7 +6,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 /// ASCII backgrounds (owner's design round, 2026-12-18): design C
 /// (waves) shipped in v2.7.214, then "Add multiple designs to choose
 /// from" — Settings -> Appearance now offers every design from the
-/// round, each a soft character pattern behind the main screens,
+/// round, plus five more (Circles/Diamonds/Text Repeat/Sunset/
+/// Big S, "Multiple"), each a soft pattern behind the main screens,
 /// faint on the Noir Graphite base, cards floating over it. Static —
 /// painted once per size, never animated — so the .209 performance
 /// work cannot regress: painters cache laid-out lines and
@@ -25,7 +26,12 @@ enum AsciiBackgroundDesign {
   skyline('skyline', 'Skyline'),
   stars('stars', 'Stars'),
   contour('contour', 'Contour'),
-  monogram('monogram', 'SS Monogram');
+  monogram('monogram', 'SS Monogram'),
+  circles('circles', 'Circles'),
+  diamonds('diamonds', 'Diamonds'),
+  textRepeat('text_repeat', 'Text Repeat'),
+  sunset('sunset', 'Sunset'),
+  bigS('big_s', 'Big S');
 
   const AsciiBackgroundDesign(this.id, this.label);
 
@@ -52,6 +58,11 @@ enum AsciiBackgroundDesign {
         AsciiBackgroundDesign.stars => const Color(0x42DCE1FF),
         AsciiBackgroundDesign.contour => const Color(0x2C2DD4BF),
         AsciiBackgroundDesign.monogram => const Color(0x382DD4BF),
+        AsciiBackgroundDesign.circles => const Color(0x2D2DD4BF),
+        AsciiBackgroundDesign.diamonds => const Color(0x2DFFBE50),
+        AsciiBackgroundDesign.textRepeat => const Color(0x22A0A0AF),
+        AsciiBackgroundDesign.sunset => const Color(0x30FF8C50),
+        AsciiBackgroundDesign.bigS => const Color(0x2E3CDC78),
       };
 
   /// Characters from empty to dense, per mockup.
@@ -59,6 +70,7 @@ enum AsciiBackgroundDesign {
         AsciiBackgroundDesign.rain => ' .:-=+*#%@01',
         AsciiBackgroundDesign.stars => ' .:*',
         AsciiBackgroundDesign.contour => ' .:-=+*#',
+        AsciiBackgroundDesign.diamonds => ' .:+#',
         _ => ' .:-=+*#%@',
       };
 }
@@ -82,6 +94,8 @@ double asciiBackgroundBrightness(
   switch (design) {
     case AsciiBackgroundDesign.off:
     case AsciiBackgroundDesign.monogram:
+    case AsciiBackgroundDesign.textRepeat:
+    case AsciiBackgroundDesign.bigS:
       return 0;
     case AsciiBackgroundDesign.waves:
       final wave = 0.5 +
@@ -127,6 +141,21 @@ double asciiBackgroundBrightness(
       final v = math.sin(x * 7 + math.sin(y * 5) * 2) +
           math.cos(y * 9 + math.sin(x * 6) * 2);
       return (1 - ((v * 2) % 1 - 0.5).abs() * 2) * 0.6;
+    case AsciiBackgroundDesign.circles:
+      final dx = (x - 0.5) * 1.4;
+      final dy = (y - 0.42) * 2.0;
+      final d = math.sqrt(dx * dx + dy * dy);
+      return (0.5 + 0.5 * math.sin(d * 55)) * 0.75;
+    case AsciiBackgroundDesign.diamonds:
+      final v = (((x * 8 + y * 14) % 2) - 1).abs() +
+          (((x * 8 - y * 14) % 2) - 1).abs();
+      return math.max(0.0, 1 - v * 0.8) * 0.7;
+    case AsciiBackgroundDesign.sunset:
+      final dx = x - 0.5;
+      final dy = (y - 0.30) * 1.8;
+      final sun = math.max(0.0, 1 - math.sqrt(dx * dx + dy * dy) * 2.6);
+      final bands = 0.5 + 0.5 * math.sin(y * 70);
+      return math.min(1.0, sun * 0.95 + (y > 0.45 ? bands * 0.30 : 0));
   }
 }
 
@@ -140,16 +169,45 @@ const List<String> asciiMonogramArt = [
   r'/____/____/',
 ];
 
+/// The single slant S art (pure ASCII), centred as a watermark.
+const List<String> asciiBigSArt = [
+  r'   _____',
+  r'  / ___/',
+  r'  \__ \',
+  r' ___/ /',
+  r'/____/',
+];
+
+/// Art-block designs: the painter scales/centres these lines
+/// instead of laying out a full character grid.
+List<String>? asciiArtLines(AsciiBackgroundDesign design) =>
+    switch (design) {
+      AsciiBackgroundDesign.monogram => asciiMonogramArt,
+      AsciiBackgroundDesign.bigS => asciiBigSArt,
+      _ => null,
+    };
+
 /// The full character grid for [design] at [cols] x [rows]. Pure and
-/// deterministic. Off is all spaces; monogram returns its art lines
-/// (the painter scales them; grid size does not apply).
+/// deterministic. Off is all spaces; art designs return their art
+/// lines (the painter scales them; grid size does not apply).
 List<String> asciiBackgroundLines(
   AsciiBackgroundDesign design,
   int cols,
   int rows,
 ) {
   if (cols <= 0 || rows <= 0) return const [];
-  if (design == AsciiBackgroundDesign.monogram) return asciiMonogramArt;
+  final art = asciiArtLines(design);
+  if (art != null) return art;
+  if (design == AsciiBackgroundDesign.textRepeat) {
+    // Tiny repeated shop-name rows, offset every third row like the
+    // mockup. Pure ASCII separator so any monospace font renders it.
+    const unit = 'SS MART - ';
+    return List.generate(rows, (r) {
+      final shift = (r % 3) * 4;
+      final repeated = unit * ((cols + shift) ~/ unit.length + 2);
+      return repeated.substring(shift, shift + cols);
+    });
+  }
   final chars = design.chars;
   final lines = <String>[];
   for (var r = 0; r < rows; r++) {
@@ -272,9 +330,9 @@ class _AsciiBackgroundPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty || design == AsciiBackgroundDesign.off) return;
     final lines = _linesFor(size);
-    if (design == AsciiBackgroundDesign.monogram) {
+    if (asciiArtLines(design) != null) {
       // Art block centred; line height scales with the fitted font.
-      final step = _monogramFontSize(size) * 1.15;
+      final step = _artFontSize(size) * 1.15;
       var y = (size.height - step * lines.length) / 2;
       for (final line in lines) {
         line.paint(canvas, Offset((size.width - line.width) / 2, y));
@@ -289,10 +347,12 @@ class _AsciiBackgroundPainter extends CustomPainter {
     }
   }
 
-  double _monogramFontSize(Size size) {
-    // Widest art line is 12 chars; fit ~92% of width at monospace
-    // advance ~0.6em, capped so previews stay proportionate.
-    final byWidth = size.width * 0.92 / (12 * 0.6);
+  double _artFontSize(Size size) {
+    // Fit ~92% of width at monospace advance ~0.6em, capped so
+    // previews stay proportionate. Widest line: monogram 12 chars,
+    // big S 8.
+    final widest = design == AsciiBackgroundDesign.bigS ? 8 : 12;
+    final byWidth = size.width * 0.92 / (widest * 0.6);
     return math.min(byWidth, size.height / 6);
   }
 
@@ -302,9 +362,7 @@ class _AsciiBackgroundPainter extends CustomPainter {
     final cached = _cache[key];
     if (cached != null) return cached;
     final effectiveFontSize =
-        design == AsciiBackgroundDesign.monogram
-            ? _monogramFontSize(size)
-            : fontSize;
+        asciiArtLines(design) != null ? _artFontSize(size) : fontSize;
     final style = TextStyle(
       fontFamily: 'monospace',
       fontSize: effectiveFontSize,

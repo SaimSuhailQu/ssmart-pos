@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
+import 'package:ssmart_pos_admin/features/settings/screens/background_designs_screen.dart';
 
 void main() {
   group('asciiWaveLines (design C pattern)', () {
@@ -37,8 +38,17 @@ void main() {
       test('${design.id}: deterministic, shaped, own charset', () {
         final lines = asciiBackgroundLines(design, 60, 90);
         expect(lines, asciiBackgroundLines(design, 60, 90));
-        if (design == AsciiBackgroundDesign.monogram) {
-          expect(lines, asciiMonogramArt);
+        final art = asciiArtLines(design);
+        if (art != null) {
+          expect(lines, art);
+          return;
+        }
+        if (design == AsciiBackgroundDesign.textRepeat) {
+          expect(lines.length, 90);
+          for (final line in lines) {
+            expect(line.length, 60);
+          }
+          expect(lines.join(), contains('SS MART'));
           return;
         }
         expect(lines.length, 90);
@@ -63,7 +73,7 @@ void main() {
       );
       for (final design in AsciiBackgroundDesign.values) {
         if (design == AsciiBackgroundDesign.off ||
-            design == AsciiBackgroundDesign.monogram) {
+            asciiArtLines(design) != null) {
           continue;
         }
         final joined = asciiBackgroundLines(design, 80, 120).join();
@@ -82,8 +92,34 @@ void main() {
       }
     });
 
-    test('monogram art is pure printable ASCII', () {
-      for (final line in asciiMonogramArt) {
+    test('picker offers all 13 choices (v2.7.220 five added)', () {
+      expect(AsciiBackgroundDesign.values.length, 13);
+      expect(
+        AsciiBackgroundDesign.values.map((d) => d.label),
+        containsAll([
+          'Circles',
+          'Diamonds',
+          'Text Repeat',
+          'Sunset',
+          'Big S',
+        ]),
+      );
+    });
+
+    test('new design ids resolve and persist by id', () {
+      for (final design in [
+        AsciiBackgroundDesign.circles,
+        AsciiBackgroundDesign.diamonds,
+        AsciiBackgroundDesign.textRepeat,
+        AsciiBackgroundDesign.sunset,
+        AsciiBackgroundDesign.bigS,
+      ]) {
+        expect(AsciiBackgroundSettings.resolve(design.id, null), design);
+      }
+    });
+
+    test('monogram and big S art are pure printable ASCII', () {
+      for (final line in [...asciiMonogramArt, ...asciiBigSArt]) {
         for (final rune in line.runes) {
           expect(rune, inInclusiveRange(0x20, 0x7E));
         }
@@ -157,6 +193,23 @@ void main() {
         );
         expect(tester.takeException(), isNull, reason: design.id);
       }
+    });
+
+    testWidgets('dedicated page lists all 13, tap applies at once',
+        (tester) async {
+      AsciiBackgroundSettings.design.value = AsciiBackgroundDesign.waves;
+      addTearDown(() =>
+          AsciiBackgroundSettings.design.value = AsciiBackgroundDesign.waves);
+      await tester.pumpWidget(
+        const MaterialApp(home: BackgroundDesignsScreen()),
+      );
+      expect(find.text('Background designs'), findsOneWidget);
+      expect(find.byType(AsciiDesignPreview), findsNWidgets(13));
+      await tester.tap(find.text('Sunset'));
+      await tester.pump();
+      expect(AsciiBackgroundSettings.design.value,
+          AsciiBackgroundDesign.sunset);
+      expect(find.textContaining('Now showing: Sunset'), findsOneWidget);
     });
 
     testWidgets('off renders plain background (no painter)', (tester) async {
