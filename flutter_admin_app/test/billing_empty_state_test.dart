@@ -141,7 +141,8 @@ void main() {
       await tester.pump();
       expect(_searchField, findsOneWidget);
       await tester.enterText(_searchField, 'zzz-no-match');
-      await tester.pump();
+      // POS search debounces 150ms (v2.7.231).
+      await tester.pump(const Duration(milliseconds: 200));
       expect(find.textContaining('No products match'), findsOneWidget);
       expect(find.text('No products in catalog.'), findsNothing);
       await fake.close();

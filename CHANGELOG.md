@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.232] - 2026-12-19
+
+### Changed
+
+- **Hangs and delays refinement (same content as v2.7.231 below).** That tag's Android run failed one existing billing search widget test, which typed and expected the filtered result on the next frame — POS search now debounces 150ms, so the test pumps past the debounce. App code unchanged; **never install v2.7.231**.
+
 ## [2.7.231] - 2026-12-19
 
 ### Changed
