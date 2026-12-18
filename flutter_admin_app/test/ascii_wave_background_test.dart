@@ -130,7 +130,7 @@ void main() {
         AsciiBackgroundDesign.fujiMoonRed,
         AsciiBackgroundDesign.koiPondRed,
       ]) {
-        expect(AsciiBackgroundSettings.resolve(design.id, null), design);
+        expect(AsciiBackgroundSettings.resolve(design.id, null).id, design.id);
       }
     });
 
@@ -159,8 +159,8 @@ void main() {
       }
       // Existing selection preserved: great_wave still resolves to
       // the (redrawn) blue Great Wave, never silently to red.
-      expect(AsciiBackgroundSettings.resolve('great_wave', null),
-          AsciiBackgroundDesign.greatWave);
+      expect(AsciiBackgroundSettings.resolve('great_wave', null).id,
+          'great_wave');
     });
 
     test('monogram and big S art are pure printable ASCII', () {
@@ -174,32 +174,25 @@ void main() {
 
   group('design persistence + .214 toggle migration', () {
     test('stored design id wins', () {
-      expect(AsciiBackgroundSettings.resolve('rain', '0'),
-          AsciiBackgroundDesign.rain);
-      expect(AsciiBackgroundSettings.resolve('off', '1'),
-          AsciiBackgroundDesign.off);
+      expect(AsciiBackgroundSettings.resolve('rain', '0').id, 'rain');
+      expect(AsciiBackgroundSettings.resolve('off', '1').id, 'off');
     });
 
     test('legacy toggle migrates: on -> waves, off -> off', () {
-      expect(AsciiBackgroundSettings.resolve(null, '1'),
-          AsciiBackgroundDesign.waves);
-      expect(AsciiBackgroundSettings.resolve(null, '0'),
-          AsciiBackgroundDesign.off);
-      expect(AsciiBackgroundSettings.resolve(null, null),
-          AsciiBackgroundDesign.waves);
+      expect(AsciiBackgroundSettings.resolve(null, '1').id, 'waves');
+      expect(AsciiBackgroundSettings.resolve(null, '0').id, 'off');
+      expect(AsciiBackgroundSettings.resolve(null, null).id, 'waves');
     });
 
     test('unknown stored id settles to waves, never throws', () {
-      expect(AsciiBackgroundSettings.resolve('bogus', null),
-          AsciiBackgroundDesign.waves);
+      expect(AsciiBackgroundSettings.resolve('bogus', null).id, 'waves');
     });
 
     test('setDesign applies in memory at once', () async {
-      addTearDown(() =>
-          AsciiBackgroundSettings.design.value = AsciiBackgroundDesign.waves);
-      await AsciiBackgroundSettings.setDesign(AsciiBackgroundDesign.stars);
-      expect(AsciiBackgroundSettings.design.value,
-          AsciiBackgroundDesign.stars);
+      addTearDown(() => AsciiBackgroundSettings.design.value =
+          asciiDesignById('waves'));
+      await AsciiBackgroundSettings.setDesign(asciiDesignById('stars'));
+      expect(AsciiBackgroundSettings.design.value.id, 'stars');
     });
   });
 
@@ -219,8 +212,8 @@ void main() {
       expect(find.byType(AsciiWaveBackground), findsOneWidget);
     });
 
-    testWidgets('every design paints at preview size', (tester) async {
-      for (final design in AsciiBackgroundDesign.values) {
+    testWidgets('every legacy design paints at preview size', (tester) async {
+      for (final design in asciiDesignCatalogue.take(21)) {
         await tester.pumpWidget(
           MaterialApp(
             home: Center(
@@ -240,32 +233,32 @@ void main() {
       }
     });
 
-    testWidgets('dedicated page lists all 21 in two sections, tap applies',
+    testWidgets('dedicated page lists catalogue sections, tap applies',
         (tester) async {
-      AsciiBackgroundSettings.design.value = AsciiBackgroundDesign.waves;
-      addTearDown(() =>
-          AsciiBackgroundSettings.design.value = AsciiBackgroundDesign.waves);
+      AsciiBackgroundSettings.design.value = asciiDesignById('waves');
+      addTearDown(() => AsciiBackgroundSettings.design.value =
+          asciiDesignById('waves'));
       await tester.pumpWidget(
         const MaterialApp(home: BackgroundDesignsScreen()),
       );
       expect(find.text('Background designs'), findsOneWidget);
       // GridView builds lazily: assert sections + visible previews,
       // then scroll the rest into existence below.
-      expect(find.text('PICTURE ART'), findsOneWidget);
+      expect(find.textContaining('PICTURE ART'), findsOneWidget);
+      expect(find.text('All colours'), findsOneWidget);
       expect(find.byType(AsciiDesignPreview), findsWidgets);
-      await tester.scrollUntilVisible(find.text('Sunset'), 120,
+      await tester.scrollUntilVisible(find.text('Great Wave (Red)'), 120,
           scrollable: find.byType(Scrollable).first);
       await tester.pump();
-      await tester.tap(find.text('Sunset'));
+      await tester.tap(find.text('Great Wave (Red)'));
       await tester.pump();
-      expect(AsciiBackgroundSettings.design.value,
-          AsciiBackgroundDesign.sunset);
+      expect(AsciiBackgroundSettings.design.value.id, 'great_wave_red');
     });
 
     testWidgets('off renders plain background (no painter)', (tester) async {
-      AsciiBackgroundSettings.design.value = AsciiBackgroundDesign.off;
-      addTearDown(() =>
-          AsciiBackgroundSettings.design.value = AsciiBackgroundDesign.waves);
+      AsciiBackgroundSettings.design.value = asciiDesignById('off');
+      addTearDown(() => AsciiBackgroundSettings.design.value =
+          asciiDesignById('waves'));
       await tester.pumpWidget(
         MaterialApp(
           home: ValueListenableBuilder<AsciiBackgroundDesign>(
@@ -275,7 +268,7 @@ void main() {
                 const Positioned.fill(
                   child: ColoredBox(color: Color(0xFF070708)),
                 ),
-                if (design != AsciiBackgroundDesign.off)
+                if (!design.isOff)
                   Positioned.fill(child: AsciiBackground(design: design)),
                 const Center(child: Text('plain')),
               ],
@@ -285,6 +278,78 @@ void main() {
       );
       expect(find.byType(AsciiBackground), findsNothing);
       expect(find.text('plain'), findsOneWidget);
+    });
+  });
+
+  group('100+ design catalogue (v2.7.226)', () {
+    test('catalogue has at least 100 designs, ids unique', () {
+      expect(asciiDesignCatalogue.length, greaterThanOrEqualTo(100));
+      final ids = asciiDesignCatalogue.map((e) => e.id).toSet();
+      expect(ids.length, asciiDesignCatalogue.length);
+    });
+
+    test('categories populated; multi-colour picture art present', () {
+      for (final category in AsciiCategory.values) {
+        expect(
+          asciiDesignCatalogue.where((e) => e.category == category).length,
+          greaterThan(0),
+          reason: category.name,
+        );
+      }
+      final labels = asciiDesignCatalogue.map((e) => e.label);
+      expect(
+        labels,
+        containsAll([
+          'Great Wave Original Colours',
+          'Great Wave Sunset',
+          'Fuji Multi Colour',
+          'Waves Blue',
+          'Rain Red',
+          'Spiral Teal',
+          'SS Purple',
+        ]),
+      );
+    });
+
+    test('every catalogue entry deterministic, shaped, own charset', () {
+      for (final entry in asciiDesignCatalogue) {
+        final lines = asciiDesignLines(entry, 40, 50);
+        expect(lines, asciiDesignLines(entry, 40, 50), reason: entry.id);
+        if (entry.artLines != null) continue;
+        expect(lines.length, 50, reason: entry.id);
+        for (final line in lines) {
+          expect(line.length, 40, reason: entry.id);
+          for (final rune in line.runes) {
+            expect(entry.chars.contains(String.fromCharCode(rune)), isTrue,
+                reason: '${entry.id} foreign character');
+          }
+        }
+        expect(asciiDesignLines(entry, 0, 10), isEmpty, reason: entry.id);
+        expect(asciiDesignLines(entry, 10, 0), isEmpty, reason: entry.id);
+      }
+    });
+
+    test('old ids resolve to exact legacy entries; selection persists', () {
+      for (final design in AsciiBackgroundDesign.values) {
+        final entry = asciiDesignById(design.id);
+        expect(entry.label, design.label, reason: design.id);
+        expect(entry.ink, design.ink, reason: design.id);
+        expect(AsciiBackgroundSettings.resolve(design.id, null), entry);
+      }
+    });
+
+    test('ramp schemes colour by brightness band, faint alpha', () {
+      final original = asciiDesignById('art_great_wave_original');
+      expect(original.scheme.isRamp, isTrue);
+      final low = original.scheme.colorFor(0.1);
+      final high = original.scheme.colorFor(0.9);
+      expect(low, isNot(high));
+      for (final scheme in AsciiScheme.values) {
+        for (final b in [0.0, 0.4, 0.7, 1.0]) {
+          expect(scheme.colorFor(b).a, lessThan(0.3),
+              reason: '${scheme.label} at $b');
+        }
+      }
     });
   });
 }

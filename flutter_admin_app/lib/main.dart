@@ -317,7 +317,7 @@ class SSMartPOSAdminApp extends StatelessWidget {
         // Scaffolds are transparent so the pattern shows in the gaps
         // between cards; picking Off in Settings repaints plain.
         builder: (context, child) {
-          return ValueListenableBuilder<AsciiBackgroundDesign>(
+          return ValueListenableBuilder<AsciiDesignEntry>(
             valueListenable: AsciiBackgroundSettings.design,
             builder: (context, design, _) {
               return Stack(
@@ -325,7 +325,7 @@ class SSMartPOSAdminApp extends StatelessWidget {
                   const Positioned.fill(
                     child: ColoredBox(color: GraphiteTheme.screenBase),
                   ),
-                  if (design != AsciiBackgroundDesign.off)
+                  if (!design.isOff)
                     Positioned.fill(child: AsciiBackground(design: design)),
                   if (child != null) child,
                 ],

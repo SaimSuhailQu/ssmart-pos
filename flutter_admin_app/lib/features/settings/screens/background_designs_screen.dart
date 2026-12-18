@@ -5,14 +5,34 @@ import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 
 /// Dedicated Background designs page (owner, 2026-12-18: "Also make
-/// an dedicated menu and page for this in settings"). One home for
-/// the ASCII background picker: a grid of every design with live
-/// preview thumbnails (the real painter at small size), selected
-/// ringed + ticked, tap applies immediately — and because the app
-/// shell paints the chosen design behind every route, this page's
-/// own background previews the choice live as he taps.
-class BackgroundDesignsScreen extends StatelessWidget {
+/// an dedicated menu and page for this in settings", then "Add at
+/// least 100 designs" + "Also with multi colour schemes"). The
+/// generated catalogue (pattern x scheme, picture art x scheme,
+/// monogram x scheme) in three sections, with search and
+/// colour-scheme filter chips. Lazy sliver grids: previews are the
+/// real painter at small size, built on demand and cached, never
+/// 100 painters at once. Tap applies immediately — the app shell
+/// paints the chosen design behind every route, so this page's own
+/// background previews the choice live.
+class BackgroundDesignsScreen extends StatefulWidget {
   const BackgroundDesignsScreen({super.key});
+
+  @override
+  State<BackgroundDesignsScreen> createState() =>
+      _BackgroundDesignsScreenState();
+}
+
+class _BackgroundDesignsScreenState extends State<BackgroundDesignsScreen> {
+  String _query = '';
+  AsciiScheme? _schemeFilter;
+
+  bool _matches(AsciiDesignEntry entry) {
+    if (_schemeFilter != null && entry.scheme != _schemeFilter) {
+      return false;
+    }
+    if (_query.isEmpty) return true;
+    return entry.label.toLowerCase().contains(_query.toLowerCase());
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -23,58 +43,183 @@ class BackgroundDesignsScreen extends StatelessWidget {
         elevation: 0,
         title: const Text('Background designs'),
       ),
-      body: ValueListenableBuilder<AsciiBackgroundDesign>(
+      body: ValueListenableBuilder<AsciiDesignEntry>(
         valueListenable: AsciiBackgroundSettings.design,
-        builder: (context, selected, _) => ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                gradient: GraphiteTheme.cardGradient,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: AppTheme.borderColor),
-              ),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.wallpaper_outlined,
-                    color: AppTheme.textSecondary,
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      'Now showing: ${selected.label}. '
-                      'Tap a design to apply it at once — '
-                      'this page previews it live.',
-                      style: const TextStyle(
-                        color: AppTheme.textSecondary,
-                        fontSize: 14,
+        builder: (context, selected, _) {
+          final visible = asciiDesignCatalogue.where(_matches).toList();
+          List<AsciiDesignEntry> inCategory(AsciiCategory c) =>
+              visible.where((e) => e.category == c).toList();
+          return CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                sliver: SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          gradient: GraphiteTheme.cardGradient,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: AppTheme.borderColor),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.wallpaper_outlined,
+                              color: AppTheme.textSecondary,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Text(
+                                'Now showing: ${selected.label}. '
+                                '${asciiDesignCatalogue.length} designs — '
+                                'tap one to apply it at once, this page '
+                                'previews it live.',
+                                style: const TextStyle(
+                                  color: AppTheme.textSecondary,
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
+                      const SizedBox(height: 14),
+                      TextField(
+                        onChanged: (v) => setState(() => _query = v.trim()),
+                        style: const TextStyle(color: AppTheme.textPrimary),
+                        decoration: InputDecoration(
+                          hintText: 'Search designs…',
+                          hintStyle:
+                              const TextStyle(color: AppTheme.textSecondary),
+                          prefixIcon: const Icon(Icons.search,
+                              color: AppTheme.textSecondary),
+                          filled: true,
+                          fillColor: GraphiteTheme.inputFill,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide:
+                                BorderSide(color: AppTheme.borderColor),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide:
+                                BorderSide(color: AppTheme.borderColor),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      SingleChildScrollView(
+                        scrollDirection: Axis.horizontal,
+                        child: Row(
+                          children: [
+                            _FilterChip(
+                              label: 'All colours',
+                              selected: _schemeFilter == null,
+                              onTap: () =>
+                                  setState(() => _schemeFilter = null),
+                            ),
+                            for (final scheme in AsciiScheme.values)
+                              _FilterChip(
+                                label: scheme.label,
+                                selected: _schemeFilter == scheme,
+                                onTap: () =>
+                                    setState(() => _schemeFilter = scheme),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              for (final (category, heading) in const [
+                (AsciiCategory.pictureArt, 'Picture art'),
+                (AsciiCategory.patterns, 'Patterns'),
+                (AsciiCategory.monogram, 'Monogram'),
+              ])
+                if (inCategory(category).isNotEmpty) ...[
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(16, 24, 16, 12),
+                    sliver: SliverToBoxAdapter(
+                      child: _SectionHeading(
+                          '$heading · ${inCategory(category).length}'),
+                    ),
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    sliver: SliverGrid.builder(
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                        crossAxisCount: 3,
+                        mainAxisSpacing: 16,
+                        crossAxisSpacing: 12,
+                        childAspectRatio: 0.58,
+                      ),
+                      itemCount: inCategory(category).length,
+                      itemBuilder: (context, index) {
+                        final entry = inCategory(category)[index];
+                        return AsciiDesignPreview(
+                          design: entry,
+                          selected: entry == selected,
+                          onTap: () =>
+                              AsciiBackgroundSettings.setDesign(entry),
+                        );
+                      },
                     ),
                   ),
                 ],
-              ),
+              const SliverToBoxAdapter(child: SizedBox(height: 32)),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _FilterChip extends StatelessWidget {
+  const _FilterChip({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: selected
+                ? AppTheme.successGreen.withValues(alpha: 0.18)
+                : GraphiteTheme.chipFill,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(
+              color: selected
+                  ? AppTheme.successGreen
+                  : AppTheme.borderColor,
             ),
-            const SizedBox(height: 20),
-            const _SectionHeading('Picture art'),
-            const SizedBox(height: 12),
-            _DesignGrid(
-              designs: AsciiBackgroundDesign.values
-                  .where((d) => d.isPictureArt)
-                  .toList(),
-              selected: selected,
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+              color:
+                  selected ? AppTheme.textPrimary : AppTheme.textSecondary,
             ),
-            const SizedBox(height: 24),
-            const _SectionHeading('Patterns'),
-            const SizedBox(height: 12),
-            _DesignGrid(
-              designs: AsciiBackgroundDesign.values
-                  .where((d) => !d.isPictureArt)
-                  .toList(),
-              selected: selected,
-            ),
-          ],
+          ),
         ),
       ),
     );
@@ -92,7 +237,7 @@ class AsciiDesignPreview extends StatelessWidget {
     required this.onTap,
   });
 
-  final AsciiBackgroundDesign design;
+  final AsciiDesignEntry design;
   final bool selected;
   final VoidCallback onTap;
 
@@ -176,36 +321,6 @@ class _SectionHeading extends StatelessWidget {
         fontWeight: FontWeight.bold,
         letterSpacing: 1.6,
       ),
-    );
-  }
-}
-
-class _DesignGrid extends StatelessWidget {
-  const _DesignGrid({required this.designs, required this.selected});
-
-  final List<AsciiBackgroundDesign> designs;
-  final AsciiBackgroundDesign selected;
-
-  @override
-  Widget build(BuildContext context) {
-    return GridView.builder(
-      shrinkWrap: true,
-      physics: const NeverScrollableScrollPhysics(),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
-        mainAxisSpacing: 16,
-        crossAxisSpacing: 12,
-        childAspectRatio: 0.58,
-      ),
-      itemCount: designs.length,
-      itemBuilder: (context, index) {
-        final design = designs[index];
-        return AsciiDesignPreview(
-          design: design,
-          selected: design == selected,
-          onTap: () => AsciiBackgroundSettings.setDesign(design),
-        );
-      },
     );
   }
 }

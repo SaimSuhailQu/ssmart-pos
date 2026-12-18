@@ -230,7 +230,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 : null,
           ),
           _section('Appearance'),
-          ValueListenableBuilder<AsciiBackgroundDesign>(
+          ValueListenableBuilder<AsciiDesignEntry>(
             valueListenable: AsciiBackgroundSettings.design,
             builder: (context, selected, _) => ListTile(
               leading: const Icon(Icons.wallpaper_outlined),
