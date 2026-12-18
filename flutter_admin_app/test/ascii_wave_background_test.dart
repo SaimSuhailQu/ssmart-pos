@@ -261,7 +261,7 @@ void main() {
           asciiDesignById('waves'));
       await tester.pumpWidget(
         MaterialApp(
-          home: ValueListenableBuilder<AsciiBackgroundDesign>(
+          home: ValueListenableBuilder<AsciiDesignEntry>(
             valueListenable: AsciiBackgroundSettings.design,
             builder: (context, design, _) => Stack(
               children: [
