@@ -229,17 +229,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 : null,
           ),
           _section('Appearance'),
-          ValueListenableBuilder<bool>(
-            valueListenable: AsciiBackgroundSettings.wavesEnabled,
-            builder: (context, waves, _) => SwitchListTile(
-              secondary: const Icon(Icons.waves_outlined),
-              title: const Text('ASCII wave background'),
-              subtitle: const Text(
-                'Character-wave pattern behind the screens. '
-                'Off = plain Noir background.',
+          const ListTile(
+            leading: Icon(Icons.wallpaper_outlined),
+            title: Text('ASCII background'),
+            subtitle: Text(
+              'Character pattern behind the screens. '
+              'Tap a design to apply it at once.',
+            ),
+          ),
+          ValueListenableBuilder<AsciiBackgroundDesign>(
+            valueListenable: AsciiBackgroundSettings.design,
+            builder: (context, selected, _) => Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  for (final design in AsciiBackgroundDesign.values)
+                    _AsciiDesignPreview(
+                      design: design,
+                      selected: design == selected,
+                      onTap: () =>
+                          AsciiBackgroundSettings.setDesign(design),
+                    ),
+                ],
               ),
-              value: waves,
-              onChanged: AsciiBackgroundSettings.setWavesEnabled,
             ),
           ),
           _section('Printing'),
@@ -472,5 +486,82 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final hour = local.hour.toString().padLeft(2, '0');
     final minute = local.minute.toString().padLeft(2, '0');
     return '$day/$month/${local.year} $hour:$minute';
+  }
+}
+
+/// One tappable design preview in Settings -> Appearance: a live
+/// miniature of the real background painter (same code, small size)
+/// over the Noir base, labelled, ringed + ticked when selected.
+class _AsciiDesignPreview extends StatelessWidget {
+  const _AsciiDesignPreview({
+    required this.design,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final AsciiBackgroundDesign design;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 96,
+            height: 150,
+            decoration: BoxDecoration(
+              color: AppTheme.backgroundLight,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: selected
+                    ? AppTheme.successGreen
+                    : AppTheme.borderColor,
+                width: selected ? 2.5 : 1,
+              ),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: AsciiBackground(
+                      design: design,
+                      fontSize: 4.5,
+                      lineHeight: 5.5,
+                    ),
+                  ),
+                  if (selected)
+                    const Positioned(
+                      top: 6,
+                      right: 6,
+                      child: Icon(
+                        Icons.check_circle,
+                        size: 20,
+                        color: AppTheme.successGreen,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            design.label,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: selected ? FontWeight.bold : FontWeight.normal,
+              color: selected
+                  ? AppTheme.textPrimary
+                  : AppTheme.textSecondary,
+            ),
+          ),
+        ],
+      ),
+    );
   }
 }

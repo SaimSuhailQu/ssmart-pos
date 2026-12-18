@@ -32,7 +32,97 @@ void main() {
     });
   });
 
-  group('AsciiWaveBackground widget', () {
+  group('every design pattern (v2.7.215 picker)', () {
+    for (final design in AsciiBackgroundDesign.values) {
+      test('${design.id}: deterministic, shaped, own charset', () {
+        final lines = asciiBackgroundLines(design, 60, 90);
+        expect(lines, asciiBackgroundLines(design, 60, 90));
+        if (design == AsciiBackgroundDesign.monogram) {
+          expect(lines, asciiMonogramArt);
+          return;
+        }
+        expect(lines.length, 90);
+        for (final line in lines) {
+          expect(line.length, 60);
+        }
+        final joined = lines.join();
+        for (final rune in joined.runes) {
+          expect(
+            design.chars.contains(String.fromCharCode(rune)),
+            isTrue,
+            reason: '${design.id} emitted a foreign character',
+          );
+        }
+      });
+    }
+
+    test('off is blank; every other design has real variation', () {
+      expect(
+        asciiBackgroundLines(AsciiBackgroundDesign.off, 40, 40).join().trim(),
+        isEmpty,
+      );
+      for (final design in AsciiBackgroundDesign.values) {
+        if (design == AsciiBackgroundDesign.off ||
+            design == AsciiBackgroundDesign.monogram) {
+          continue;
+        }
+        final joined = asciiBackgroundLines(design, 80, 120).join();
+        final distinct = joined.split('').toSet();
+        expect(distinct.length, greaterThan(2),
+            reason: '${design.id} should not be a flat field');
+        expect(joined.contains(' '), isTrue,
+            reason: '${design.id} should have empty sky/gaps');
+      }
+    });
+
+    test('degenerate sizes are empty for every design', () {
+      for (final design in AsciiBackgroundDesign.values) {
+        expect(asciiBackgroundLines(design, 0, 10), isEmpty);
+        expect(asciiBackgroundLines(design, 10, 0), isEmpty);
+      }
+    });
+
+    test('monogram art is pure printable ASCII', () {
+      for (final line in asciiMonogramArt) {
+        for (final rune in line.runes) {
+          expect(rune, inInclusiveRange(0x20, 0x7E));
+        }
+      }
+    });
+  });
+
+  group('design persistence + .214 toggle migration', () {
+    test('stored design id wins', () {
+      expect(AsciiBackgroundSettings.resolve('rain', '0'),
+          AsciiBackgroundDesign.rain);
+      expect(AsciiBackgroundSettings.resolve('off', '1'),
+          AsciiBackgroundDesign.off);
+    });
+
+    test('legacy toggle migrates: on -> waves, off -> off', () {
+      expect(AsciiBackgroundSettings.resolve(null, '1'),
+          AsciiBackgroundDesign.waves);
+      expect(AsciiBackgroundSettings.resolve(null, '0'),
+          AsciiBackgroundDesign.off);
+      expect(AsciiBackgroundSettings.resolve(null, null),
+          AsciiBackgroundDesign.waves);
+    });
+
+    test('unknown stored id settles to waves, never throws', () {
+      expect(AsciiBackgroundSettings.resolve('bogus', null),
+          AsciiBackgroundDesign.waves);
+    });
+
+    test('setDesign applies in memory at once', () async {
+      addTearDown(() =>
+          AsciiBackgroundSettings.design.value = AsciiBackgroundDesign.waves);
+      await AsciiBackgroundSettings.setDesign(AsciiBackgroundDesign.stars);
+      expect(AsciiBackgroundSettings.design.value,
+          AsciiBackgroundDesign.stars);
+    });
+  });
+
+  group('AsciiBackground widget', () {
     testWidgets('paints behind content without error', (tester) async {
       await tester.pumpWidget(
         const MaterialApp(
@@ -48,30 +138,50 @@ void main() {
       expect(find.byType(AsciiWaveBackground), findsOneWidget);
     });
 
-    testWidgets('toggle off renders plain background (no wave widget)',
-        (tester) async {
-      AsciiBackgroundSettings.wavesEnabled.value = false;
-      addTearDown(() => AsciiBackgroundSettings.wavesEnabled.value = true);
+    testWidgets('every design paints at preview size', (tester) async {
+      for (final design in AsciiBackgroundDesign.values) {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Center(
+              child: SizedBox(
+                width: 96,
+                height: 150,
+                child: AsciiBackground(
+                  design: design,
+                  fontSize: 4.5,
+                  lineHeight: 5.5,
+                ),
+              ),
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull, reason: design.id);
+      }
+    });
+
+    testWidgets('off renders plain background (no painter)', (tester) async {
+      AsciiBackgroundSettings.design.value = AsciiBackgroundDesign.off;
+      addTearDown(() =>
+          AsciiBackgroundSettings.design.value = AsciiBackgroundDesign.waves);
       await tester.pumpWidget(
         MaterialApp(
-          home: ValueListenableBuilder<bool>(
-            valueListenable: AsciiBackgroundSettings.wavesEnabled,
-            builder: (context, waves, _) => Stack(
+          home: ValueListenableBuilder<AsciiBackgroundDesign>(
+            valueListenable: AsciiBackgroundSettings.design,
+            builder: (context, design, _) => Stack(
               children: [
                 const Positioned.fill(
                   child: ColoredBox(color: Color(0xFF070708)),
                 ),
-                if (waves)
-                  const Positioned.fill(child: AsciiWaveBackground()),
+                if (design != AsciiBackgroundDesign.off)
+                  Positioned.fill(child: AsciiBackground(design: design)),
                 const Center(child: Text('plain')),
               ],
             ),
           ),
         ),
       );
-      expect(find.byType(AsciiWaveBackground), findsNothing);
+      expect(find.byType(AsciiBackground), findsNothing);
       expect(find.text('plain'), findsOneWidget);
     });
   });
-
 }

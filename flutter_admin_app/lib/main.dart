@@ -311,21 +311,22 @@ class SSMartPOSAdminApp extends StatelessWidget {
         title: 'SS MART Admin',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
-        // ASCII wave background (v2.7.212, design C): Noir base plus
-        // the static character-wave pattern behind every screen.
-        // Scaffolds are transparent so the waves show in the gaps
-        // between cards; toggling off in Settings repaints plain.
+        // ASCII background (design C waves v2.7.214; multiple
+        // designs to choose from v2.7.215): Noir base plus the
+        // chosen static character pattern behind every screen.
+        // Scaffolds are transparent so the pattern shows in the gaps
+        // between cards; picking Off in Settings repaints plain.
         builder: (context, child) {
-          return ValueListenableBuilder<bool>(
-            valueListenable: AsciiBackgroundSettings.wavesEnabled,
-            builder: (context, waves, _) {
+          return ValueListenableBuilder<AsciiBackgroundDesign>(
+            valueListenable: AsciiBackgroundSettings.design,
+            builder: (context, design, _) {
               return Stack(
                 children: [
                   const Positioned.fill(
                     child: ColoredBox(color: GraphiteTheme.screenBase),
                   ),
-                  if (waves)
-                    const Positioned.fill(child: AsciiWaveBackground()),
+                  if (design != AsciiBackgroundDesign.off)
+                    Positioned.fill(child: AsciiBackground(design: design)),
                   if (child != null) child,
                 ],
               );

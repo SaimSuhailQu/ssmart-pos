@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.214",
+      "version": "2.7.215",
       "versionDate": "2026-12-18",
-      "versionDescription": "SSmart POS v2.7.214 \u2014 ASCII wave background (design C): a soft character-wave pattern behind the main screens on the Noir Graphite base, cards floating over it, static and cached so scrolling stays fast. Settings gains an Appearance toggle, default on, applied immediately. Bill logo and receipt header unchanged, exactly as before. Dashboard hero, tiles and chart untouched; figures unchanged. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.214/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.215 \u2014 multiple ASCII background designs to choose from: Settings > Appearance now shows live preview thumbnails for Off, Waves, Scene, Rain, Skyline, Stars, Contour and the slant SS Monogram; tap one and it applies at once behind every screen, static and cached so scrolling stays fast. Your .214 wave toggle carries over (on = Waves, off = Off). Bill logo and receipt header unchanged, exactly as before. Dashboard hero, tiles and chart untouched; figures unchanged. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.215/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.215 Released!",
+      "identifier": "release-v2.7.215",
+      "caption": "SSmart POS v2.7.215 Update \\u2014 multiple ASCII background designs to choose from: Settings > Appearance shows live previews for Off, Waves, Scene, Rain, Skyline, Stars, Contour and the slant SS Monogram; tap one to apply it at once. Static and cached, scrolling stays fast. Bill logo unchanged. Dashboard hero, tiles and chart untouched; figures unchanged. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-18",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.214 Released!",
       "identifier": "release-v2.7.214",
