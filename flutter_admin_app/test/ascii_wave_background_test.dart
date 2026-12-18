@@ -218,7 +218,8 @@ void main() {
       // then scroll the rest into existence below.
       expect(find.text('PICTURE ART'), findsOneWidget);
       expect(find.byType(AsciiDesignPreview), findsWidgets);
-      await tester.scrollUntilVisible(find.text('Sunset'), 120);
+      await tester.scrollUntilVisible(find.text('Sunset'), 120,
+          scrollable: find.byType(Scrollable).first);
       await tester.pump();
       await tester.tap(find.text('Sunset'));
       await tester.pump();
