@@ -28,9 +28,9 @@ class TotalSaleHistoryScreen extends StatelessWidget {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     return Scaffold(
-      backgroundColor: GraphiteTheme.screenBase,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: GraphiteTheme.screenBase,
+        backgroundColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         shape: const Border(

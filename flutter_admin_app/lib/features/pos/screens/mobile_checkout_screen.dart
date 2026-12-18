@@ -1136,7 +1136,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
     final firebaseService = context.read<FirebaseService>();
 
     return Scaffold(
-      backgroundColor: AppTheme.backgroundLight,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Mobile POS & Billing'),
         actions: [

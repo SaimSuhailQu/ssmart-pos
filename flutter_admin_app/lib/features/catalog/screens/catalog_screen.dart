@@ -146,7 +146,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
     final firebaseService = context.read<FirebaseService>();
 
     return Scaffold(
-      backgroundColor: GraphiteTheme.screenBase,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: Text(_selectionMode
             ? '${_selectedKeys.length} selected'

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 import 'package:ssmart_pos_admin/core/app_settings.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
@@ -226,6 +227,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     child: const Text('Exit test mode'),
                   )
                 : null,
+          ),
+          _section('Appearance'),
+          ValueListenableBuilder<bool>(
+            valueListenable: AsciiBackgroundSettings.wavesEnabled,
+            builder: (context, waves, _) => SwitchListTile(
+              secondary: const Icon(Icons.waves_outlined),
+              title: const Text('ASCII wave background'),
+              subtitle: const Text(
+                'Character-wave pattern behind the screens. '
+                'Off = plain Noir background.',
+              ),
+              value: waves,
+              onChanged: AsciiBackgroundSettings.setWavesEnabled,
+            ),
           ),
           _section('Printing'),
           ListTile(

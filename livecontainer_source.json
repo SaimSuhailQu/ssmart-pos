@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.211",
-      "versionDate": "2026-12-17",
-      "versionDescription": "SSmart POS v2.7.211 \u2014 Robo-tested and selling-ready: a scripted scenario suite now drives whole shop days through the app's real money logic with test data \u2014 checkout cash/online/khata, wasool today vs older, batch paste count-in-sale on/off, repair idempotency, vendor bill/payment/delete, expenses, closing and drawer/saved corrections, offline queue surviving an app restart and flushing exactly once, duplicate hold with Send anyway/Discard, and empty-shop first-run \u2014 asserting sale, drawer, pile and balances after each scenario. The online/offline audit confirmed every write path queues durably, flushes same-key exactly once and never reports saved from a local copy. Raw error wording no longer reaches the screen: licence and quick-entry failures now say in plain words what did not happen and what to do next. Settings gains a 'Setup checklist' for a new shop (products, customers, vendors, first sale, admin password, first backup), judged from the shop's real data. No paywall, no money-math or dashboard visual changes. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.211/ssmartpos.ipa",
+      "version": "2.7.212",
+      "versionDate": "2026-12-18",
+      "versionDescription": "SSmart POS v2.7.212 \u2014 ASCII wave background (design C): a soft character-wave pattern behind the main screens on the Noir Graphite base, cards floating over it, static and cached so scrolling stays fast. Settings gains an Appearance toggle, default on, applied immediately. Printed and shared bills now open with pure-ASCII slant SS MART art above the shop name and phones (compact SS art on 58mm paper), footer unchanged. Dashboard hero, tiles and chart untouched; figures unchanged. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.212/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.212 Released!",
+      "identifier": "release-v2.7.212",
+      "caption": "SSmart POS v2.7.212 Update \\u2014 ASCII wave background (design C): a soft character-wave pattern behind the main screens on the Noir Graphite base, cards floating over it, static and cached so scrolling stays fast. Settings gains an Appearance toggle, default on, applied immediately. Printed and shared bills now open with pure-ASCII slant SS MART art above the shop name and phones (compact SS art on 58mm paper), footer unchanged. Dashboard hero, tiles and chart untouched; figures unchanged. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-18",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.211 Released!",
       "identifier": "release-v2.7.211",

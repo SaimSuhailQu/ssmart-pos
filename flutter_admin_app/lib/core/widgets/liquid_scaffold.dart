@@ -26,11 +26,10 @@ class LiquidScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final base = graphiteAmbience
-        ? GraphiteTheme.screenBase
-        : const Color(0xFF07090E);
     return Scaffold(
-      backgroundColor: base,
+      // Transparent: MaterialApp.builder paints the Noir base plus
+      // the ASCII wave background (v2.7.212) behind every screen.
+      backgroundColor: Colors.transparent,
       appBar: appBar,
       floatingActionButton: floatingActionButton,
       bottomNavigationBar: bottomNavigationBar,
@@ -41,7 +40,7 @@ class LiquidScaffold extends StatelessWidget {
           Positioned.fill(
             child: IgnorePointer(
               child: DecoratedBox(
-                decoration: BoxDecoration(color: base),
+                decoration: const BoxDecoration(),
                 child: graphiteAmbience
                     ? _graphiteMesh()
                     : _defaultMesh(),

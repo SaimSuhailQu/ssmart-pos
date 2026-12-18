@@ -390,9 +390,9 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
     final firebaseService = context.watch<FirebaseService>();
 
     return Scaffold(
-      backgroundColor: GraphiteTheme.screenBase,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: GraphiteTheme.screenBase,
+        backgroundColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         shape: const Border(

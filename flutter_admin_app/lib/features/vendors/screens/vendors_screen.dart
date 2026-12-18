@@ -123,7 +123,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
     final firebaseService = context.read<FirebaseService>();
 
     return Scaffold(
-      backgroundColor: GraphiteTheme.screenBase,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Vendors & Purchase Orders'),
         bottom: TabBar(

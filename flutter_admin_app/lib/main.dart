@@ -12,6 +12,8 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/constants/firebase_constants.dart';
 import 'package:ssmart_pos_admin/core/demo_mode.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
+import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_error_widget.dart';
 import 'package:ssmart_pos_admin/core/deep_link/deep_link_handler.dart';
 import 'package:ssmart_pos_admin/features/auth/screens/login_screen.dart';
@@ -34,6 +36,7 @@ void main() async {
   // FirebasePaths value reads this flag. load() never throws — an
   // empty, missing or corrupt stored value settles to OFF (real mode).
   await DemoMode.load();
+  await AsciiBackgroundSettings.load();
 
   // Bulletproof custom ErrorWidget builder so uncaught widget errors never produce a blank grey screen
   ErrorWidget.builder = (FlutterErrorDetails details) {
@@ -308,6 +311,27 @@ class SSMartPOSAdminApp extends StatelessWidget {
         title: 'SS MART Admin',
         debugShowCheckedModeBanner: false,
         theme: AppTheme.lightTheme,
+        // ASCII wave background (v2.7.212, design C): Noir base plus
+        // the static character-wave pattern behind every screen.
+        // Scaffolds are transparent so the waves show in the gaps
+        // between cards; toggling off in Settings repaints plain.
+        builder: (context, child) {
+          return ValueListenableBuilder<bool>(
+            valueListenable: AsciiBackgroundSettings.wavesEnabled,
+            builder: (context, waves, _) {
+              return Stack(
+                children: [
+                  const Positioned.fill(
+                    child: ColoredBox(color: GraphiteTheme.screenBase),
+                  ),
+                  if (waves)
+                    const Positioned.fill(child: AsciiWaveBackground()),
+                  if (child != null) child,
+                ],
+              );
+            },
+          );
+        },
 
         // Use authentication state to determine initial route
         home: Consumer<AuthService>(

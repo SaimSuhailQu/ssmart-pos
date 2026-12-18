@@ -910,9 +910,9 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
   Widget build(BuildContext context) {
     final p = _parsed;
     return Scaffold(
-      backgroundColor: GraphiteTheme.graphiteDeep,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: GraphiteTheme.graphiteDeep,
+        backgroundColor: Colors.transparent,
         title: const Text('Quick Entry'),
         centerTitle: true,
         actions: [

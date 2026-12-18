@@ -154,10 +154,10 @@ class _DailyCashScreenState extends State<DailyCashScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: GraphiteTheme.screenBase,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('Daily Cash'),
-        backgroundColor: GraphiteTheme.screenBase,
+        backgroundColor: Colors.transparent,
         actions: [
           IconButton(
             icon: const Icon(CupertinoIcons.repeat),

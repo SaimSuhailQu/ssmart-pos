@@ -202,7 +202,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
     final salesStream = _salesStreamForFilter();
 
     return Scaffold(
-      backgroundColor: GraphiteTheme.screenBase,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         title: const Text('All Transactions'),
         leading: IconButton(

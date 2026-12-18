@@ -239,9 +239,9 @@ class _ItemsToBringScreenState extends State<ItemsToBringScreen> {
     final firebaseService = context.read<FirebaseService>();
 
     return Scaffold(
-      backgroundColor: GraphiteTheme.screenBase,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: GraphiteTheme.screenBase,
+        backgroundColor: Colors.transparent,
         title: const Text('Items to Bring', style: TextStyle(fontWeight: FontWeight.w700)),
         leading: IconButton(
           icon: const Icon(CupertinoIcons.back),

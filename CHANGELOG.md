@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.212] - 2026-12-18
+
+### Added
+
+- **ASCII wave background + slant ASCII bill header (your messages: "Can you implement the ascii type theme send design?", "Like make the background ascii", "Ss monogram designs include thay bill one as well", "In ascii format", then your pick "C").** Design C ships: a soft character-wave pattern (faint grey `.:-=+*#%@` grid on the Noir Graphite base) behind the main screens — dashboard, khata, vendors, sale/checkout, settings — with cards floating over it exactly as before. It is static, painted once per screen size inside a repaint boundary and cached, never animated, so scrolling and the .209 performance work cannot regress; scaffolds went transparent and the app shell paints base + waves, so text contrast is never worse than the plain background. Settings gains an Appearance toggle, "ASCII wave background", default ON as picked, persisted on the phone and applied immediately; off is the plain Noir background. The printed and shared bill header now opens with pure-ASCII slant art (keyboard characters only, thermal-firmware safe) above the existing shop name, address and phones, footer "THANKS FOR YOUR VISIT" unchanged: 80mm paper (48 columns) gets the full SS MART banner (43 columns, centred as one block), 58mm (32 columns) and the 38-column shared text receipt get the compact SS art above the plain store name rather than a wrapped banner. Dashboard TOTAL SALE hero, the 4 PERFORMANCE tiles and histogram/sparkline layout and content untouched — background only; money math, write paths and figures unchanged. 9 new tests (wave pattern deterministic/shape/charset, widget paints behind content, toggle-off plain, receipt header fits 32/38/48 columns and is pure printable ASCII). Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.211] - 2026-12-17
 
 ### Added

@@ -111,7 +111,7 @@ class AppTheme {
       useMaterial3: true,
       brightness: Brightness.dark,
       primaryColor: primaryCyan,
-      scaffoldBackgroundColor: backgroundLight,
+      scaffoldBackgroundColor: Colors.transparent,
 
       colorScheme: const ColorScheme.dark(
         primary: primaryCyan,
@@ -256,7 +256,7 @@ class AppTheme {
     return CupertinoThemeData(
       brightness: Brightness.dark,
       primaryColor: primaryCyan,
-      scaffoldBackgroundColor: backgroundLight,
+      scaffoldBackgroundColor: Colors.transparent,
       barBackgroundColor: cardBackground,
       textTheme: CupertinoTextThemeData(
         primaryColor: textPrimary,

@@ -260,9 +260,9 @@ class DayUdhaarView extends StatelessWidget {
   Widget build(BuildContext context) {
     final entries = breakdown.entries;
     return Scaffold(
-      backgroundColor: GraphiteTheme.screenBase,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: GraphiteTheme.screenBase,
+        backgroundColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
         shape: const Border(

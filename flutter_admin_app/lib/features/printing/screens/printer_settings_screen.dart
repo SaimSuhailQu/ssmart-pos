@@ -419,9 +419,9 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
     final paired = settings.pairedRelay;
 
     return Scaffold(
-      backgroundColor: GraphiteTheme.graphiteDeep,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: GraphiteTheme.graphiteDeep,
+        backgroundColor: Colors.transparent,
         title: Text(_isAndroid
             ? 'USB Printer (OTG)'
             : 'Shop Printer (via Android)'),

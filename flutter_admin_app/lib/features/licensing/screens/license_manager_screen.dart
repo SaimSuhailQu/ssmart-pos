@@ -536,7 +536,7 @@ class _LicenseManagerScreenState extends State<LicenseManagerScreen> {
     });
 
     return Scaffold(
-      backgroundColor: AppTheme.backgroundLight,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,

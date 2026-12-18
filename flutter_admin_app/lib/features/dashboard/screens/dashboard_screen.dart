@@ -1197,7 +1197,7 @@ class _DashboardScreenState extends State<DashboardScreen>
       appBar: AppBar(
         // Opaque graphite bar: scrolled content is masked cleanly under the
         // header instead of being chopped mid-glyph by the viewport edge.
-        backgroundColor: GraphiteTheme.screenBase,
+        backgroundColor: Colors.transparent,
         elevation: 0,
         // No leading, no trailing actions slot, no title spacing: the
         // title widget below spans the full toolbar width, so the

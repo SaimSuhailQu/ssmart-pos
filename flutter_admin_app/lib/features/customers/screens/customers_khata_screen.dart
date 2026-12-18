@@ -595,7 +595,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
               // header, like everything above the list.
               SliverToBoxAdapter(
                 child: Container(
-                    color: GraphiteTheme.screenBase,
+                    color: Colors.transparent,
                     padding: const EdgeInsets.fromLTRB(
                       AppTheme.spacingM,
                       0,
@@ -633,7 +633,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
               // with the header, like the search box above it.
               SliverToBoxAdapter(
                 child: Container(
-                  color: GraphiteTheme.screenBase,
+                  color: Colors.transparent,
                   padding: const EdgeInsets.fromLTRB(
                     AppTheme.spacingM,
                     0,
@@ -670,7 +670,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
               // the header, like the search box above it.
               SliverToBoxAdapter(
                 child: Container(
-                  color: GraphiteTheme.screenBase,
+                  color: Colors.transparent,
                   padding: const EdgeInsets.fromLTRB(
                     AppTheme.spacingM,
                     0,

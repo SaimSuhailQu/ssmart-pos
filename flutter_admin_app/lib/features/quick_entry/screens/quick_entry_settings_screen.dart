@@ -102,9 +102,9 @@ class _QuickEntrySettingsScreenState extends State<QuickEntrySettingsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: GraphiteTheme.graphiteDeep,
+      backgroundColor: Colors.transparent,
       appBar: AppBar(
-        backgroundColor: GraphiteTheme.graphiteDeep,
+        backgroundColor: Colors.transparent,
         title: const Text('Quick Entry Settings'),
         centerTitle: true,
       ),
