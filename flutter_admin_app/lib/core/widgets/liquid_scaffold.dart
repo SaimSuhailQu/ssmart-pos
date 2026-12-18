@@ -113,75 +113,7 @@ class LiquidScaffold extends StatelessWidget {
     );
   }
 
-  Widget _defaultMesh() {
-    return const _DefaultMesh();
-  }
-}
-
-class _DefaultMesh extends StatelessWidget {
-  const _DefaultMesh();
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: [
-                    // Top-center vibrant indigo / violet ambient aura
-                    Positioned(
-                      top: -120,
-                      left: -50,
-                      right: -50,
-                      height: 380,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: RadialGradient(
-                            colors: [
-                              const Color(0xFF6366F1).withValues(alpha: 0.22),
-                              const Color(0xFF8B5CF6).withValues(alpha: 0.12),
-                              Colors.transparent,
-                            ],
-                            stops: const [0.0, 0.5, 1.0],
-                          ),
-                        ),
-                      ),
-                    ),
-                    // Mid-left cyan refraction orb
-                    Positioned(
-                      top: 260,
-                      left: -100,
-                      width: 280,
-                      height: 280,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: RadialGradient(
-                            colors: [
-                              const Color(0xFF06B6D4).withValues(alpha: 0.16),
-                              Colors.transparent,
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    // Bottom-right emerald liquid refraction glow
-                    Positioned(
-                      bottom: -80,
-                      right: -80,
-                      width: 340,
-                      height: 340,
-                      child: Container(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: RadialGradient(
-                            colors: [
-                              const Color(0xFF10B981).withValues(alpha: 0.14),
-                              Colors.transparent,
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-      ],
-    );
-  }
+  /// v2.7.217: one theme throughout — the old indigo/cyan/emerald
+  /// mesh is gone; every screen gets the graphite ambience.
+  Widget _defaultMesh() => _graphiteMesh();
 }

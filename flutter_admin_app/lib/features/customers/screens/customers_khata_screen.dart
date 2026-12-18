@@ -366,7 +366,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
         ],
       ),
       floatingActionButton: Container(
-        decoration: GraphiteTheme.primaryButtonDecoration,
+        decoration: GraphiteTheme.floatingButtonDecoration,
         child: Material(
           color: Colors.transparent,
           child: InkWell(
@@ -377,9 +377,9 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(CupertinoIcons.plus_app, color: GraphiteTheme.graphiteDeep, size: 20),
+                  const Icon(CupertinoIcons.plus_app, color: GraphiteTheme.platinum, size: 20),
                   const SizedBox(width: 8),
-                  Text('Add Customer', style: GraphiteTheme.primaryButtonText.copyWith(fontSize: 14)),
+                  Text('Add Customer', style: GraphiteTheme.floatingButtonText.copyWith(fontSize: 14)),
                 ],
               ),
             ),
@@ -800,12 +800,16 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                             delay: Duration(milliseconds: (index % 12) * 20),
                             child: Container(
                           decoration: BoxDecoration(
-                            color: GraphiteTheme.graphiteCard,
+                            // v2.7.217: same graphite surface as the
+                            // dashboard cards, faintly translucent so
+                            // the background reads in the gaps; red
+                            // stays on the due amount/badge only, not
+                            // the card frame.
+                            color: GraphiteTheme.graphiteCard
+                                .withValues(alpha: 0.88),
                             borderRadius: BorderRadius.circular(16),
                             border: Border.all(
-                              color: hasDebt
-                                  ? GraphiteTheme.redAccent.withValues(alpha: 0.35)
-                                  : GraphiteTheme.cardBorder,
+                              color: GraphiteTheme.cardBorder,
                               width: 1,
                             ),
                           ),

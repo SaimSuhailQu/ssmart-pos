@@ -703,7 +703,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         return Theme(
           data: Theme.of(context).copyWith(
             colorScheme: const ColorScheme.dark(
-              primary: Color(0xFFD4AF37),
+              primary: Color(0xFFEDEDEA),
               surface: GraphiteTheme.graphiteCard,
               onSurface: Colors.white,
             ),
@@ -810,7 +810,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                 ),
                 ElevatedButton(
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFFD4AF37),
+                    backgroundColor: const Color(0xFFEDEDEA),
                   ),
                   onPressed: () => Navigator.pop(c, true),
                   child: const Text('Add anyway'),
@@ -945,7 +945,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                   borderSide: BorderSide.none,
                 ),
                 prefixIcon:
-                    const Icon(Icons.bolt, color: Color(0xFFD4AF37)),
+                    const Icon(Icons.bolt, color: Color(0xFFEDEDEA)),
                 suffixIcon: _ctrl.text.isNotEmpty
                     ? IconButton(
                         icon: const Icon(Icons.clear, color: Colors.white54),
@@ -989,10 +989,10 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                     padding: const EdgeInsets.symmetric(vertical: 16),
                     decoration: BoxDecoration(
                       color: _duplicateWarning != null && !_duplicateAck
-                          ? const Color(0xFFD4AF37).withOpacity(0.45)
+                          ? const Color(0xFFEDEDEA).withOpacity(0.45)
                           : saleBlocked
-                              ? const Color(0xFFD4AF37).withOpacity(0.35)
-                              : const Color(0xFFD4AF37),
+                              ? const Color(0xFFEDEDEA).withOpacity(0.35)
+                              : const Color(0xFFEDEDEA),
                       borderRadius: BorderRadius.circular(12),
                     ),
                     child: _executing
@@ -1034,10 +1034,10 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: selected ? const Color(0xFFD4AF37) : Colors.transparent,
+          color: selected ? const Color(0xFFEDEDEA) : Colors.transparent,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: selected ? const Color(0xFFD4AF37) : Colors.white54,
+            color: selected ? const Color(0xFFEDEDEA) : Colors.white54,
           ),
         ),
         child: Text(
@@ -1360,7 +1360,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                   const SizedBox(width: 6),
                   const Text('Change',
                       style: TextStyle(
-                          color: Color(0xFFD4AF37),
+                          color: Color(0xFFEDEDEA),
                           fontSize: 13,
                           fontWeight: FontWeight.bold)),
                 ],
@@ -1402,7 +1402,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                   children: [
                     Checkbox(
                       value: _duplicateAck,
-                      activeColor: const Color(0xFFD4AF37),
+                      activeColor: const Color(0xFFEDEDEA),
                       onChanged: (v) =>
                           setState(() => _duplicateAck = v ?? false),
                     ),
@@ -1420,7 +1420,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
             const Padding(
               padding: EdgeInsets.only(top: 6),
               child: Text('✨ understood with AI — review before confirming',
-                  style: TextStyle(color: Color(0xFFD4AF37), fontSize: 12)),
+                  style: TextStyle(color: Color(0xFFEDEDEA), fontSize: 12)),
             ),
           if (!ok && !_aiThinking) ...[
             const SizedBox(height: 10),
@@ -1457,11 +1457,11 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                     decoration: BoxDecoration(
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                          color: const Color(0xFFD4AF37).withOpacity(0.5)),
+                          color: const Color(0xFFEDEDEA).withOpacity(0.5)),
                     ),
                     child: const Text('✨ Try AI interpretation',
                         style: TextStyle(
-                            color: Color(0xFFD4AF37),
+                            color: Color(0xFFEDEDEA),
                             fontWeight: FontWeight.w600)),
                   ),
                 );

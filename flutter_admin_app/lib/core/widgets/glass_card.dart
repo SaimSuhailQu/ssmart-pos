@@ -114,9 +114,16 @@ class _GlassCardState extends State<GlassCard> with SingleTickerProviderStateMix
       case LiquidMaterial.thin:
         return const Color(0x1AFFFFFF); // 10% white
       case LiquidMaterial.regular:
-        return const Color(0xB2121726); // 70% deep obsidian glass
+        // v2.7.217: was 0xB2121726, a navy-tinted obsidian that read
+        // blue against the dashboard's neutral Noir Graphite cards
+        // (user: POS "Not marching the dashboard theme"). Same 70%
+        // alpha over the dashboard graphite token, so the ASCII
+        // background still shows in the gaps and cards match.
+        return const Color(0xB217171A); // 70% graphite glass
       case LiquidMaterial.thick:
-        return const Color(0xE60F1422); // 90% modal glass
+        // v2.7.217: was 0xE60F1422 (navy); now the modal surface
+        // token at the same 90% alpha.
+        return const Color(0xE6151518); // 90% modal graphite
     }
   }
 

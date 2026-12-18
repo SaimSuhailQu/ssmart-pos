@@ -157,7 +157,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
       ),
       floatingActionButton: (_tabController.index == 0 || _tabController.index == 1)
           ? Container(
-              decoration: GraphiteTheme.primaryButtonDecoration,
+              decoration: GraphiteTheme.floatingButtonDecoration,
               child: Material(
                 color: Colors.transparent,
                 child: InkWell(
@@ -174,11 +174,11 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Icon(CupertinoIcons.plus, color: GraphiteTheme.graphiteDeep, size: 20),
+                        const Icon(CupertinoIcons.plus, color: GraphiteTheme.platinum, size: 20),
                         const SizedBox(width: 8),
                         Text(
                           _tabController.index == 0 ? 'New Purchase Order' : 'Add New Vendor',
-                          style: GraphiteTheme.primaryButtonText.copyWith(fontSize: 14),
+                          style: GraphiteTheme.floatingButtonText.copyWith(fontSize: 14),
                         ),
                       ],
                     ),
@@ -667,7 +667,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                         padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
                         margin: const EdgeInsets.only(right: 4),
                         decoration: BoxDecoration(
-                          color: po.isReceived ? Colors.teal.withValues(alpha: 0.15) : Colors.orange.withValues(alpha: 0.15),
+                          color: po.isReceived ? AppTheme.successGreen.withValues(alpha: 0.15) : AppTheme.warningOrange.withValues(alpha: 0.15),
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
@@ -675,7 +675,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           style: TextStyle(
                             fontSize: 9,
                             fontWeight: FontWeight.bold,
-                            color: po.isReceived ? Colors.tealAccent : Colors.orangeAccent,
+                            color: po.isReceived ? AppTheme.successGreen : AppTheme.warningOrange,
                           ),
                         ),
                       ),
@@ -1580,9 +1580,9 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                       ChoiceChip(
                         label: const Text('Pending'),
                         selected: selectedStatus == 'Pending',
-                        selectedColor: Colors.orange.withValues(alpha: 0.3),
+                        selectedColor: AppTheme.warningOrange.withValues(alpha: 0.3),
                         labelStyle: TextStyle(
-                          color: selectedStatus == 'Pending' ? Colors.orangeAccent : GraphiteTheme.slate,
+                          color: selectedStatus == 'Pending' ? AppTheme.warningOrange : GraphiteTheme.slate,
                           fontWeight: selectedStatus == 'Pending' ? FontWeight.bold : FontWeight.normal,
                         ),
                         onSelected: (val) {
@@ -1593,9 +1593,9 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                       ChoiceChip(
                         label: const Text('Received'),
                         selected: selectedStatus == 'Received',
-                        selectedColor: Colors.teal.withValues(alpha: 0.3),
+                        selectedColor: AppTheme.successGreen.withValues(alpha: 0.3),
                         labelStyle: TextStyle(
-                          color: selectedStatus == 'Received' ? Colors.tealAccent : GraphiteTheme.slate,
+                          color: selectedStatus == 'Received' ? AppTheme.successGreen : GraphiteTheme.slate,
                           fontWeight: selectedStatus == 'Received' ? FontWeight.bold : FontWeight.normal,
                         ),
                         onSelected: (val) {
@@ -2479,7 +2479,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                 decoration: BoxDecoration(
                   color: AppTheme.cardBackground,
                   borderRadius: BorderRadius.circular(AppTheme.radiusL),
-                  border: Border.all(color: Colors.cyan.withValues(alpha: 0.3)),
+                  border: Border.all(color: GraphiteTheme.platinum.withValues(alpha: 0.3)),
                 ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -2532,7 +2532,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                     Container(
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
-                        color: Colors.cyan.withValues(alpha: 0.15),
+                        color: GraphiteTheme.platinum.withValues(alpha: 0.15),
                         borderRadius: BorderRadius.circular(AppTheme.radiusM),
                       ),
                       child: const Icon(CupertinoIcons.cube_box_fill, color: AppTheme.primaryCyan, size: 30),
@@ -2587,13 +2587,13 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                               borderRadius: BorderRadius.circular(AppTheme.radiusM),
                               border: Border.all(color: isPending
                                   ? AppTheme.warningOrange.withValues(alpha: 0.4)
-                                  : Colors.cyan.withValues(alpha: 0.2)),
+                                  : GraphiteTheme.platinum.withValues(alpha: 0.2)),
                             ),
                             child: Row(
                               children: [
                                 CircleAvatar(
                                   radius: 20,
-                                  backgroundColor: Colors.cyan.withValues(alpha: 0.2),
+                                  backgroundColor: GraphiteTheme.platinum.withValues(alpha: 0.2),
                                   child: const Icon(CupertinoIcons.cube_box, color: AppTheme.primaryCyan, size: 20),
                                 ),
                                 const SizedBox(width: 12),

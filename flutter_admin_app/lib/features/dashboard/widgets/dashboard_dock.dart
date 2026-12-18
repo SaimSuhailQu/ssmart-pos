@@ -29,6 +29,17 @@ import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 /// the dashboard screen.
 const double kDashboardDockClearance = 86.0;
 
+/// Opacity of the pill's graphite surface (v2.7.217). Translucent
+/// so the ASCII background design shows through the pill, as the
+/// user asked ("Make bottom pill also transparent to show the
+/// background"). 0.45 keeps the faint background characters
+/// (~18% alpha) visible through the fill while the white glyphs
+/// stay fully readable over every design and in daylight; on the
+/// plain Noir background (design Off) the fill + hairline border
+/// still read as an intentional floating pill. Simple alpha fill
+/// only — no BackdropFilter, so frame cost is unchanged.
+const double kDashboardDockPillAlpha = 0.45;
+
 /// The five dashboard dock destinations, in dock order.
 ///
 /// The dock navigates AWAY from the dashboard, so no action is ever a
@@ -134,10 +145,16 @@ class _DashboardDockState extends State<DashboardDock> {
               // No drop shadow: the shadow painted a black band
               // around the pill over the page background. The pill
               // floats on its fill + hairline border alone; the
-              // wrapper outside it is already transparent.
-              color: GraphiteTheme.graphiteCard,
+              // wrapper outside it is already transparent. Since
+              // v2.7.217 the fill itself is translucent
+              // (kDashboardDockPillAlpha) so the ASCII background
+              // design shows through the pill; the border steps up
+              // to cardBorderHi so the capsule edge stays defined
+              // over busy designs and on plain Noir alike.
+              color: GraphiteTheme.graphiteCard
+                  .withValues(alpha: kDashboardDockPillAlpha),
               borderRadius: BorderRadius.circular(999),
-              border: Border.all(color: GraphiteTheme.cardBorder),
+              border: Border.all(color: GraphiteTheme.cardBorderHi),
             ),
             child: Row(
               children: [

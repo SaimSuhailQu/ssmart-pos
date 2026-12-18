@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.216",
+      "version": "2.7.217",
       "versionDate": "2026-12-18",
-      "versionDescription": "SSmart POS v2.7.216 \u2014 multiple ASCII background designs to choose from: Settings > Appearance now shows live preview thumbnails for Off, Waves, Scene, Rain, Skyline, Stars, Contour and the slant SS Monogram; tap one and it applies at once behind every screen, static and cached so scrolling stays fast. Your .214 wave toggle carries over (on = Waves, off = Off). Bill logo and receipt header unchanged, exactly as before. Dashboard hero, tiles and chart untouched; figures unchanged. Dec 7 stays 28,330; Dec 8 reads 27,770.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.216/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.217 \u2014 same Noir Graphite theme throughout the application: the bottom pill is translucent so the ASCII background shows through it, POS product cards lose their blue/navy tint, customer cards lose the red frame, floating Add buttons are translucent graphite instead of white slabs, and gold/cyan/orange accents are unified to the dashboard palette (green good / red bad stay). Bill logo unchanged. Dashboard hero, tiles and chart untouched; figures unchanged.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.217/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+  {
+   "title": "SSmart POS v2.7.217 Released!",
+   "identifier": "release-v2.7.217",
+   "caption": "SSmart POS v2.7.217 Update \\u2014 same theme throughout the application: bottom pill transparent so the ASCII background shows through, POS cards no longer blue, customer cards no longer red-framed, floating Add buttons translucent graphite, gold/cyan accents unified. Bill logo unchanged; never install v2.7.210/.212/.213/.215. Dashboard hero, tiles and chart untouched; figures unchanged. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+   "date": "2026-12-18",
+   "tintColor": "E63946",
+   "appID": "com.ssmartpos",
+   "notify": true
+  },
     {
       "title": "SSmart POS v2.7.216 Released!",
       "identifier": "release-v2.7.216",

@@ -75,7 +75,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
         ],
       ),
       floatingActionButton: Container(
-        decoration: GraphiteTheme.primaryButtonDecoration,
+        decoration: GraphiteTheme.floatingButtonDecoration,
         child: Material(
           color: Colors.transparent,
           child: InkWell(
@@ -86,9 +86,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(CupertinoIcons.plus, color: GraphiteTheme.graphiteDeep, size: 20),
+                  const Icon(CupertinoIcons.plus, color: GraphiteTheme.platinum, size: 20),
                   const SizedBox(width: 8),
-                  Text('Log Expense', style: GraphiteTheme.primaryButtonText.copyWith(fontSize: 14)),
+                  Text('Log Expense', style: GraphiteTheme.floatingButtonText.copyWith(fontSize: 14)),
                 ],
               ),
             ),

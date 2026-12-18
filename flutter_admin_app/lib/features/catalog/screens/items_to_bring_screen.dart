@@ -256,8 +256,12 @@ class _ItemsToBringScreenState extends State<ItemsToBringScreen> {
         ],
       ),
       floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: GraphiteTheme.platinum,
-        foregroundColor: GraphiteTheme.graphiteDeep,
+        backgroundColor: GraphiteTheme.graphiteCard.withValues(alpha: 0.55),
+        foregroundColor: GraphiteTheme.platinum,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: GraphiteTheme.cardBorderHi),
+        ),
         icon: const Icon(CupertinoIcons.plus, size: 20),
         label: const Text('Add Item', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
         onPressed: () => _showAddOrEditDialog(context),

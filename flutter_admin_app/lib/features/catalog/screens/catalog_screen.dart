@@ -190,7 +190,7 @@ class _CatalogScreenState extends State<CatalogScreen> {
         ],
       ),
       floatingActionButton: Container(
-        decoration: GraphiteTheme.primaryButtonDecoration,
+        decoration: GraphiteTheme.floatingButtonDecoration,
         child: Material(
           color: Colors.transparent,
           child: InkWell(
@@ -201,9 +201,9 @@ class _CatalogScreenState extends State<CatalogScreen> {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(CupertinoIcons.plus, color: GraphiteTheme.graphiteDeep, size: 20),
+                  const Icon(CupertinoIcons.plus, color: GraphiteTheme.platinum, size: 20),
                   const SizedBox(width: 8),
-                  Text('Add Product', style: GraphiteTheme.primaryButtonText.copyWith(fontSize: 14)),
+                  Text('Add Product', style: GraphiteTheme.floatingButtonText.copyWith(fontSize: 14)),
                 ],
               ),
             ),

@@ -1050,7 +1050,7 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
                         'Online / Bank',
                         AppDateUtils.formatCurrency(onlineAmount),
                         CupertinoIcons.creditcard_fill,
-                        Colors.cyanAccent,
+                        GraphiteTheme.platinum,
                       ),
                     ),
                   ],

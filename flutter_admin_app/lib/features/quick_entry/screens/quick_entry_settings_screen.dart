@@ -158,7 +158,7 @@ class _QuickEntrySettingsScreenState extends State<QuickEntrySettingsScreen> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFD4AF37),
+                        color: const Color(0xFFEDEDEA),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Center(
@@ -257,7 +257,7 @@ class _QuickEntrySettingsScreenState extends State<QuickEntrySettingsScreen> {
                     child: Container(
                       padding: const EdgeInsets.symmetric(vertical: 14),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFD4AF37),
+                        color: const Color(0xFFEDEDEA),
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Center(

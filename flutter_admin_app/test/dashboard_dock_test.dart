@@ -30,14 +30,20 @@ void main() {
       (tester) async {
     await _pumpDock(tester);
 
-    // The capsule: fully rounded, graphite surface, hairline border,
-    // NO drop shadow — the shadow painted a black band around the
-    // pill. The inside (fill, border) is untouched.
+    // The capsule: fully rounded, translucent graphite surface
+    // (v2.7.217 — the ASCII background shows through the pill),
+    // hairline border, NO drop shadow — the shadow painted a black
+    // band around the pill.
     final pill = tester.widget<Container>(find.byKey(const ValueKey('dockPill')));
     final decoration = pill.decoration! as BoxDecoration;
     expect(decoration.borderRadius, BorderRadius.circular(999));
-    expect(decoration.color, GraphiteTheme.graphiteCard);
-    expect(decoration.border?.top.color, GraphiteTheme.cardBorder);
+    expect(
+      decoration.color,
+      GraphiteTheme.graphiteCard.withValues(alpha: kDashboardDockPillAlpha),
+    );
+    expect(decoration.color!.a, lessThan(1.0),
+        reason: 'pill surface must stay translucent over the background');
+    expect(decoration.border?.top.color, GraphiteTheme.cardBorderHi);
     expect(
       decoration.boxShadow,
       anyOf(isNull, isEmpty),
@@ -61,6 +67,34 @@ void main() {
 
     // No live blur anywhere in the dock.
     expect(find.byType(BackdropFilter), findsNothing);
+  });
+
+  testWidgets('pill stays translucent over a background design, icons readable',
+      (tester) async {
+    // Pumped over a bright stand-in for an ASCII design: the surface
+    // must remain translucent (background visible through it) and
+    // every glyph must still render at full platinum.
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          backgroundColor: const Color(0xFF0B3D2E),
+          body: const ColoredBox(color: Color(0xFF0B3D2E)),
+          bottomNavigationBar: DashboardDock(onAction: (_) {}),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final pill =
+        tester.widget<Container>(find.byKey(const ValueKey('dockPill')));
+    final decoration = pill.decoration! as BoxDecoration;
+    expect(decoration.color!.a, kDashboardDockPillAlpha);
+    for (final action in DockAction.values) {
+      final icon = tester.widget<Icon>(find.byIcon(action.icon));
+      expect(icon.color, GraphiteTheme.platinumLight);
+    }
+    expect(find.byType(BackdropFilter), findsNothing,
+        reason: 'simple alpha fill only, no blur frame cost');
   });
 
   testWidgets('five actions in order, tapping each fires its action',

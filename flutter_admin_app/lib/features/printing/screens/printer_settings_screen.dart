@@ -526,7 +526,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
               child: Container(
                 padding: const EdgeInsets.symmetric(vertical: 14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFD4AF37),
+                  color: const Color(0xFFEDEDEA),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Center(
@@ -669,7 +669,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                 ),
                 Switch(
                   value: settings.autoPrint,
-                  activeColor: const Color(0xFFD4AF37),
+                  activeColor: const Color(0xFFEDEDEA),
                   onChanged: (_isAndroid || paired != null)
                       ? _setAutoPrint
                       : null,
@@ -710,7 +710,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
                   ),
                   Switch(
                     value: settings.relayEnabled,
-                    activeColor: const Color(0xFFD4AF37),
+                    activeColor: const Color(0xFFEDEDEA),
                     onChanged: _relayBusy ? null : _setRelay,
                   ),
                 ],
@@ -841,7 +841,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
               TextButton(
                 onPressed: _relayBusy ? null : _regeneratePin,
                 child: const Text('New PIN',
-                    style: TextStyle(color: Color(0xFFD4AF37))),
+                    style: TextStyle(color: Color(0xFFEDEDEA))),
               ),
             ],
           ),
@@ -952,7 +952,7 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 14),
         decoration: BoxDecoration(
-          color: const Color(0xFFD4AF37),
+          color: const Color(0xFFEDEDEA),
           borderRadius: BorderRadius.circular(12),
         ),
         child: Center(
@@ -1093,19 +1093,19 @@ class _PrinterSettingsScreenState extends State<PrinterSettingsScreen> {
         padding: const EdgeInsets.symmetric(vertical: 12),
         decoration: BoxDecoration(
           color: isSelected
-              ? const Color(0xFFD4AF37).withOpacity(0.25)
+              ? const Color(0xFFEDEDEA).withOpacity(0.25)
               : GraphiteTheme.graphiteCard,
           borderRadius: BorderRadius.circular(12),
           border: Border.all(
             color: isSelected
-                ? const Color(0xFFD4AF37)
+                ? const Color(0xFFEDEDEA)
                 : Colors.white12,
           ),
         ),
         child: Center(
           child: Text(label,
               style: TextStyle(
-                color: isSelected ? const Color(0xFFD4AF37) : Colors.white70,
+                color: isSelected ? const Color(0xFFEDEDEA) : Colors.white70,
                 fontWeight:
                     isSelected ? FontWeight.bold : FontWeight.normal,
                 fontSize: 13,

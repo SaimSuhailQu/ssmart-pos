@@ -356,6 +356,23 @@ class GraphiteTheme {
         boxShadow: platinumGlow,
       );
 
+  /// Floating action button surface (v2.7.217): translucent graphite
+  /// like the dashboard pill, so the ASCII background shows through
+  /// and floating buttons match the dashboard theme instead of the
+  /// opaque white primary-button slab. Platinum glyph/text on top.
+  static BoxDecoration get floatingButtonDecoration => BoxDecoration(
+        borderRadius: BorderRadius.circular(14),
+        color: graphiteCard.withValues(alpha: 0.55),
+        border: Border.all(color: cardBorderHi),
+      );
+
+  static TextStyle get floatingButtonText => GoogleFonts.inter(
+        fontSize: 15,
+        fontWeight: FontWeight.w800,
+        color: platinum,
+        letterSpacing: 0.3,
+      );
+
   static TextStyle get primaryButtonText => GoogleFonts.inter(
         fontSize: 15,
         fontWeight: FontWeight.w800,

@@ -1448,7 +1448,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                     const Text(
                       'Text changed — tap Preview again before importing.',
                       style: TextStyle(
-                        color: Colors.orangeAccent,
+                        color: AppTheme.warningOrange,
                         fontSize: 12,
                         fontWeight: FontWeight.w600,
                       ),
@@ -1632,13 +1632,13 @@ class VendorPODetailsSheet extends StatelessWidget {
                                               CupertinoIcons
                                                   .exclamationmark_triangle_fill,
                                               size: 11,
-                                              color: Colors.orangeAccent,
+                                              color: AppTheme.warningOrange,
                                             ),
                                             SizedBox(width: 4),
                                             Text(
                                               'Possible duplicate of an existing entry',
                                               style: TextStyle(
-                                                color: Colors.orangeAccent,
+                                                color: AppTheme.warningOrange,
                                                 fontSize: 11,
                                                 fontWeight: FontWeight.w600,
                                               ),
@@ -2242,7 +2242,7 @@ class VendorPODetailsSheet extends StatelessWidget {
                       const SizedBox(width: 8),
                       Expanded(
                         flex: 3,
-                        child: _StatItem(label: 'Delivery', value: po.status, color: po.isReceived ? AppTheme.successGreen : Colors.orangeAccent),
+                        child: _StatItem(label: 'Delivery', value: po.status, color: po.isReceived ? AppTheme.successGreen : AppTheme.warningOrange),
                       ),
                     ],
                   ),
@@ -2288,9 +2288,9 @@ class VendorPODetailsSheet extends StatelessWidget {
                 Expanded(
                   child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
-                      foregroundColor: po.isReceived ? Colors.orangeAccent : AppTheme.successGreen,
+                      foregroundColor: po.isReceived ? AppTheme.warningOrange : AppTheme.successGreen,
                       side: BorderSide(
-                        color: po.isReceived ? Colors.orangeAccent.withValues(alpha: 0.5) : AppTheme.successGreen.withValues(alpha: 0.5),
+                        color: po.isReceived ? AppTheme.warningOrange.withValues(alpha: 0.5) : AppTheme.successGreen.withValues(alpha: 0.5),
                       ),
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                     ),
@@ -2551,9 +2551,9 @@ class VendorPODetailsSheet extends StatelessWidget {
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                                           decoration: BoxDecoration(
-                                            color: Colors.cyan.withValues(alpha: 0.2),
+                                            color: GraphiteTheme.platinum.withValues(alpha: 0.2),
                                             borderRadius: BorderRadius.circular(4),
-                                            border: Border.all(color: Colors.cyan.withValues(alpha: 0.4)),
+                                            border: Border.all(color: GraphiteTheme.platinum.withValues(alpha: 0.4)),
                                           ),
                                           child: const Row(
                                             mainAxisSize: MainAxisSize.min,

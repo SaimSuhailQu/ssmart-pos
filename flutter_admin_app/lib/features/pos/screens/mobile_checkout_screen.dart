@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/printing/print_relay_client.dart';
 import 'package:ssmart_pos_admin/core/printing/usb_printer_service.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
@@ -1160,8 +1161,10 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
       bottomNavigationBar: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          color: AppTheme.surfaceDark,
-          border: const Border(top: BorderSide(color: AppTheme.borderColor)),
+          // v2.7.217: translucent graphite like the dashboard pill,
+          // so the ASCII background shows through the cart bar.
+          color: GraphiteTheme.graphiteCard.withValues(alpha: 0.55),
+          border: const Border(top: BorderSide(color: GraphiteTheme.cardBorderHi)),
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.3),

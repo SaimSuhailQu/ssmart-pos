@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.217] - 2026-12-18
+
+### Changed
+
+- **Same theme throughout the application (your messages: "Make bottom pill also transparent to show the background", POS "Not marching the dashboard theme", Customers "This as well", "Same theme throughout the application").** One Noir Graphite theme everywhere, display-only. The dashboard bottom pill is now translucent graphite (45% fill, brighter hairline border, no blur — frame cost unchanged) so the ASCII background design shows through it while the white icons stay readable over every design and on plain Noir. The POS product cards read blue because the shared GlassCard surface was navy-tinted obsidian; it is now the dashboard graphite token at the same alpha (modal glass likewise), which unifies every GlassCard surface app-wide. The POS cart bar is translucent graphite like the pill. Customer cards keep the graphite surface with a neutral border — red stays only on the due amount and badge — and every floating Add button (Customers, Catalog, Expenses, Vendors, Items to Bring, Licensing) is translucent graphite with platinum text instead of an opaque white slab. Champagne-gold accents (Quick Entry, Printer Settings) are platinum now; vendor/PO cyan and orange chips use the theme's platinum/amber semantics; the old indigo/cyan scaffold ambience is graphite. Deliberately kept: green = good / red = bad semantics, WhatsApp green, Google sign-in colours, amber warnings. Bill logo and receipt unchanged; dashboard TOTAL SALE hero, the 4 PERFORMANCE tiles and histogram/sparkline untouched; layout, figures, stock labels and checkout behaviour unchanged. New tests pin the pill translucency, GlassCard neutral-graphite surfaces and the floating-button token. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.216] - 2026-12-18
 
 ### Added
