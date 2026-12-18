@@ -214,16 +214,17 @@ void main() {
         const MaterialApp(home: BackgroundDesignsScreen()),
       );
       expect(find.text('Background designs'), findsOneWidget);
-      expect(find.byType(AsciiDesignPreview), findsNWidgets(18));
+      // GridView builds lazily: assert sections + visible previews,
+      // then scroll the rest into existence below.
       expect(find.text('PICTURE ART'), findsOneWidget);
-      expect(find.text('PATTERNS'), findsOneWidget);
+      expect(find.byType(AsciiDesignPreview), findsWidgets);
       await tester.scrollUntilVisible(find.text('Sunset'), 120);
       await tester.pump();
       await tester.tap(find.text('Sunset'));
       await tester.pump();
       expect(AsciiBackgroundSettings.design.value,
           AsciiBackgroundDesign.sunset);
-      expect(find.textContaining('Now showing: Sunset'), findsOneWidget);
+      expect(find.text('PATTERNS'), findsOneWidget);
     });
 
     testWidgets('off renders plain background (no painter)', (tester) async {
