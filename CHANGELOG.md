@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.225] - 2026-12-18
+
+### Changed
+
+- **Great Wave redrawn to the Hokusai composition + red picture art (your message: "Also picture arts with red colour and the great tide on my screenshot is different from what you made").** The Great Wave background now follows the print in your screenshot: the wave mass dominates the left, the crest curls in an arc over the top with separated foam claw fingers reaching right, the hollow under the curl is carved clear, Mt Fuji sits small centre-right beneath the curl with its snowcap, a second smaller wave fills the right trough and layered sea bands run below — prototype-rendered and eyeballed against the composition before shipping, still procedural distance-field ASCII, no bundled image, faint blue on Noir. The Picture art section gains three red variants at the same faint alpha, so red amounts still read over them: **Great Wave (Red)**, **Fuji & Sun (Red)** (vermillion sun disc) and **Koi Pond (Red)** — 21 designs total on the dedicated Background designs page, live previews as before. Your current selection is preserved: a stored Great Wave stays on the redrawn blue wave, never silently switched to red. Static/cached painters and the .219 gradient/blur/transparency tokens unchanged — performance cannot regress; bill logo and receipt unchanged; dashboard TOTAL SALE hero, the 4 PERFORMANCE tiles and histogram/sparkline untouched; money math, write paths and figures unchanged. Tests updated: picker lists all 21, red ids resolve/persist, red variants share the base artwork with red-dominant faint ink, stored great_wave still resolves blue. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.224] - 2026-12-18
 
 ### Added

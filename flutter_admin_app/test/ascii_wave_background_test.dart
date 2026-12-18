@@ -92,8 +92,8 @@ void main() {
       }
     });
 
-    test('picker offers all 18 choices (v2.7.220 five + picture art)', () {
-      expect(AsciiBackgroundDesign.values.length, 18);
+    test('picker offers all 21 choices (v2.7.220 five + picture art + red)', () {
+      expect(AsciiBackgroundDesign.values.length, 21);
       expect(
         AsciiBackgroundDesign.values.map((d) => d.label),
         containsAll([
@@ -107,6 +107,9 @@ void main() {
           'Pine Tree',
           'Koi Pond',
           'Mountain Valley',
+          'Great Wave (Red)',
+          'Fuji & Sun (Red)',
+          'Koi Pond (Red)',
         ]),
       );
     });
@@ -123,9 +126,41 @@ void main() {
         AsciiBackgroundDesign.pineTree,
         AsciiBackgroundDesign.koiPond,
         AsciiBackgroundDesign.mountainValley,
+        AsciiBackgroundDesign.greatWaveRed,
+        AsciiBackgroundDesign.fujiMoonRed,
+        AsciiBackgroundDesign.koiPondRed,
       ]) {
         expect(AsciiBackgroundSettings.resolve(design.id, null), design);
       }
+    });
+
+    test('red picture art shares artwork, vermillion ink (v2.7.225)', () {
+      expect(
+        asciiBackgroundLines(AsciiBackgroundDesign.greatWaveRed, 50, 55),
+        asciiBackgroundLines(AsciiBackgroundDesign.greatWave, 50, 55),
+      );
+      expect(
+        asciiBackgroundLines(AsciiBackgroundDesign.fujiMoonRed, 50, 55),
+        asciiBackgroundLines(AsciiBackgroundDesign.fujiMoon, 50, 55),
+      );
+      expect(
+        asciiBackgroundLines(AsciiBackgroundDesign.koiPondRed, 50, 55),
+        asciiBackgroundLines(AsciiBackgroundDesign.koiPond, 50, 55),
+      );
+      for (final design in [
+        AsciiBackgroundDesign.greatWaveRed,
+        AsciiBackgroundDesign.fujiMoonRed,
+        AsciiBackgroundDesign.koiPondRed,
+      ]) {
+        expect(design.isPictureArt, isTrue, reason: design.id);
+        // Red-dominant ink at the same faint alpha discipline.
+        expect(design.ink.r, greaterThan(design.ink.g), reason: design.id);
+        expect(design.ink.a, lessThan(0.3), reason: design.id);
+      }
+      // Existing selection preserved: great_wave still resolves to
+      // the (redrawn) blue Great Wave, never silently to red.
+      expect(AsciiBackgroundSettings.resolve('great_wave', null),
+          AsciiBackgroundDesign.greatWave);
     });
 
     test('monogram and big S art are pure printable ASCII', () {
@@ -205,7 +240,7 @@ void main() {
       }
     });
 
-    testWidgets('dedicated page lists all 18 in two sections, tap applies',
+    testWidgets('dedicated page lists all 21 in two sections, tap applies',
         (tester) async {
       AsciiBackgroundSettings.design.value = AsciiBackgroundDesign.waves;
       addTearDown(() =>

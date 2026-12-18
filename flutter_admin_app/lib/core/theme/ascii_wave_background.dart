@@ -36,7 +36,13 @@ enum AsciiBackgroundDesign {
   fujiMoon('fuji_moon', 'Fuji & Moon'),
   pineTree('pine_tree', 'Pine Tree'),
   koiPond('koi_pond', 'Koi Pond'),
-  mountainValley('mountain_valley', 'Mountain Valley');
+  mountainValley('mountain_valley', 'Mountain Valley'),
+  // Red picture art (owner, 2026-12-18: "Also picture arts with
+  // red colour"). Same artwork, vermillion ink at the same faint
+  // alpha, so red amounts (bad) still read over it.
+  greatWaveRed('great_wave_red', 'Great Wave (Red)'),
+  fujiMoonRed('fuji_moon_red', 'Fuji & Sun (Red)'),
+  koiPondRed('koi_pond_red', 'Koi Pond (Red)');
 
   const AsciiBackgroundDesign(this.id, this.label);
 
@@ -53,7 +59,10 @@ enum AsciiBackgroundDesign {
         AsciiBackgroundDesign.fujiMoon ||
         AsciiBackgroundDesign.pineTree ||
         AsciiBackgroundDesign.koiPond ||
-        AsciiBackgroundDesign.mountainValley =>
+        AsciiBackgroundDesign.mountainValley ||
+        AsciiBackgroundDesign.greatWaveRed ||
+        AsciiBackgroundDesign.fujiMoonRed ||
+        AsciiBackgroundDesign.koiPondRed =>
           true,
         _ => false,
       };
@@ -87,6 +96,9 @@ enum AsciiBackgroundDesign {
         AsciiBackgroundDesign.pineTree => const Color(0x3050DC8C),
         AsciiBackgroundDesign.koiPond => const Color(0x30FF965A),
         AsciiBackgroundDesign.mountainValley => const Color(0x3078DCC8),
+        AsciiBackgroundDesign.greatWaveRed => const Color(0x34FF4638),
+        AsciiBackgroundDesign.fujiMoonRed => const Color(0x38FF5040),
+        AsciiBackgroundDesign.koiPondRed => const Color(0x30FF4638),
       };
 
   /// Characters from empty to dense, per mockup.
@@ -222,40 +234,97 @@ double asciiBackgroundBrightness(
       return math.min(1.0, sun * 0.95 + (y > 0.45 ? bands * 0.30 : 0));
 
     case AsciiBackgroundDesign.greatWave:
-      // Hokusai-inspired (public domain), drawn procedurally:
-      // curling crest ring + claw fingers, striped body, foam,
-      // Mt Fuji centre, sea bands below. No bundled image.
+    case AsciiBackgroundDesign.greatWaveRed:
+      // Hokusai's Great Wave off Kanagawa (public domain), redrawn
+      // 2026-12-18 to his composition after the owner compared it
+      // with his screenshot ("the great tide on my screenshot is
+      // different from what you made"): wave mass dominating the
+      // left, crest curling in an arc over the top, foam claw
+      // fingers reaching right, hollow under the curl, Mt Fuji
+      // small centre-right beneath it, second wave + sea bands
+      // below. Procedural distance fields; no bundled image.
+      // Prototype-rendered and eyeballed against the print.
       var b = 0.0;
-      final dx = x - 0.30;
-      final dy = (y - 0.36) * 1.55;
-      final d = math.sqrt(dx * dx + dy * dy);
-      final ang = math.atan2(dy, dx);
-      if (ang > -2.9 && ang < 0.9) {
-        b = math.max(b, _clamp01(1 - (d - 0.30).abs() / 0.085) * 0.95);
+      // Wave body: right edge sweeps out at the crest and the base
+      // trough, pinching in at the hollow. Flow-line stripes follow
+      // the curl like the woodblock's line work.
+      final edge = 0.28 +
+          0.36 * math.exp(-math.pow((y - 0.18) / 0.15, 2)) +
+          0.32 * math.exp(-math.pow((y - 0.68) / 0.20, 2));
+      if (y > 0.09 && x < edge) {
+        final ang = math.atan2((y - 0.34) * 1.55, x - 0.34);
+        final d = math.sqrt(
+            math.pow(x - 0.34, 2) + math.pow((y - 0.34) * 1.55, 2));
+        final stripes = 0.5 + 0.5 * math.sin(d * 40 - ang * 2);
+        final depth = _clamp01((edge - x) / 0.22);
+        b = math.max(b, (0.40 + 0.38 * stripes) * (0.55 + 0.45 * depth));
       }
-      for (var i = 0; i < 7; i++) {
-        final a = -2.7 + i * 0.5;
+      // Curling crest arc over the top.
+      final cdx = x - 0.36;
+      final cdy = (y - 0.34) * 1.55;
+      final cd = math.sqrt(cdx * cdx + cdy * cdy);
+      final cang = math.atan2(cdy, cdx);
+      if (cang > -3.05 && cang < 0.55) {
+        b = math.max(b, _clamp01(1 - (cd - 0.34).abs() / 0.055) * 0.9);
+      }
+      // Foam claw fingers: separated teardrops just beyond the
+      // crest, stretched tangentially, brightest element.
+      const fingers = [
+        (-2.45, 0.42),
+        (-1.95, 0.45),
+        (-1.45, 0.47),
+        (-0.95, 0.475),
+        (-0.45, 0.47),
+        (0.05, 0.455),
+        (0.5, 0.43),
+      ];
+      for (final (a, r) in fingers) {
+        final fx = 0.36 + math.cos(a) * r;
+        final fy = 0.34 + math.sin(a) * r / 1.55;
+        final tx = -math.sin(a);
+        final ty = math.cos(a) / 1.55;
+        final u = (x - fx) * tx + ((y - fy) * 1.9) * ty;
+        final v = -(x - fx) * ty + ((y - fy) * 1.9) * tx;
         b = math.max(
             b,
-            _disc(x, y, 0.30 + math.cos(a) * 0.40,
-                    0.36 + math.sin(a) * 0.40 / 1.55, 0.055) *
-                0.9);
+            _clamp01(1 -
+                math.sqrt(math.pow(u / 0.07, 2) + math.pow(v / 0.026, 2))));
       }
-      final stripes = 0.55 + 0.45 * math.sin(x * 14 + y * 22);
-      b = math.max(b, _ellipse(x, y, 0.22, 0.62, 0.30, 0.30) * stripes * 0.75);
+      // Hollow under the curl, carved so Fuji shows through.
+      b *= 1 - _disc(x, y, 0.54, 0.45, 0.30) * 0.94;
+      // Mt Fuji, small, centre-right under the curl; snowcap bright.
+      b = math.max(b, _triangle(x, y, 0.62, 0.505, 0.70, 0.16) * 0.52);
+      b = math.max(b, _triangle(x, y, 0.62, 0.505, 0.56, 0.052) * 0.95);
+      // Second smaller wave in the right trough.
+      final sdx = x - 0.87;
+      final sdy = (y - 0.67) * 1.55;
+      final sd = math.sqrt(sdx * sdx + sdy * sdy);
+      final sang = math.atan2(sdy, sdx);
+      if (sang > -3.0 && sang < 0.4) {
+        b = math.max(b, _clamp01(1 - (sd - 0.16).abs() / 0.045) * 0.75);
+      }
       b = math.max(
           b,
-          _clamp01(_disc(x, y, 0.62, 0.20, 0.03) +
-              _disc(x, y, 0.70, 0.28, 0.025) +
-              _disc(x, y, 0.55, 0.14, 0.02)));
-      b = math.max(b, _triangle(x, y, 0.58, 0.52, 0.78, 0.20) * 0.45);
-      b = math.max(b, _triangle(x, y, 0.58, 0.52, 0.60, 0.065) * 0.95);
-      if (y > 0.78) {
+          _ellipse(x, y, 0.89, 0.79, 0.19, 0.13) *
+              (0.35 + 0.4 * math.sin(x * 16 + y * 26)) *
+              0.8);
+      // Layered sea bands below.
+      if (y > 0.71) {
         b = math.max(
-            b, (0.5 + 0.5 * math.sin(y * 90 + math.sin(x * 12) * 2)) * 0.55);
+            b, (0.5 + 0.5 * math.sin(y * 95 + math.sin(x * 11) * 2.2)) * 0.34);
+      }
+      // Spray dots thrown off the crest.
+      for (final (sx, sy, sr) in const [
+        (0.76, 0.14, 0.02),
+        (0.84, 0.23, 0.016),
+        (0.70, 0.06, 0.014),
+        (0.92, 0.33, 0.013),
+      ]) {
+        b = math.max(b, _disc(x, y, sx, sy, sr) * 0.9);
       }
       return _clamp01(b);
     case AsciiBackgroundDesign.fujiMoon:
+    case AsciiBackgroundDesign.fujiMoonRed:
       var b = _disc(x, y, 0.74, 0.20, 0.13) * 0.95;
       final shade = x < 0.46 ? 0.75 : 0.35;
       b = math.max(b, _triangle(x, y, 0.46, 0.34, 0.86, 0.46) * shade);
@@ -287,6 +356,7 @@ double asciiBackgroundBrightness(
       if (y > 0.92) b = math.max(b, 0.5);
       return _clamp01(b);
     case AsciiBackgroundDesign.koiPond:
+    case AsciiBackgroundDesign.koiPondRed:
       var b = 0.0;
       for (final (cx, cy) in const [(0.35, 0.35), (0.68, 0.66)]) {
         final d = math.sqrt(
