@@ -85,8 +85,8 @@ void main() {
         tester.widget<Container>(find.byKey(const ValueKey('dockPill')));
     final decoration = pill.decoration! as BoxDecoration;
     expect(decoration.boxShadow, anyOf(isNull, isEmpty));
-    // No blur anywhere in the overlay.
-    expect(find.byType(BackdropFilter), findsNothing);
+    // v2.7.218: exactly one backdrop blur — the frosted pill.
+    expect(find.byType(BackdropFilter), findsOneWidget);
   });
 
   test('dock clearance matches the dock geometry', () {

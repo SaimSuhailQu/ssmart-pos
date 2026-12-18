@@ -65,8 +65,8 @@ void main() {
       contains(const EdgeInsets.fromLTRB(16, 10, 16, 14)),
     );
 
-    // No live blur anywhere in the dock.
-    expect(find.byType(BackdropFilter), findsNothing);
+    // v2.7.218: exactly one backdrop blur — the frosted pill.
+    expect(find.byType(BackdropFilter), findsOneWidget);
   });
 
   testWidgets('pill stays translucent over a background design, icons readable',
