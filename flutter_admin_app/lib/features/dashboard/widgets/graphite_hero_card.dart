@@ -169,7 +169,10 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
             ),
             // Animated sheen sweeping across the numeral zone
             Positioned.fill(
-              child: AnimatedBuilder(
+              // RepaintBoundary (v2.7.231): the perpetual sheen must
+              // not dirty the whole dashboard layer every frame.
+              child: RepaintBoundary(
+                child: AnimatedBuilder(
                 animation: _shimmer,
                 builder: (context, _) {
                   final t = _shimmer.value;
@@ -193,6 +196,7 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
                     ),
                   );
                 },
+                ),
               ),
             ),
             // Top hairline highlight

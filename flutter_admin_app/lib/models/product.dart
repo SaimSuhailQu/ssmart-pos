@@ -21,6 +21,15 @@ class Product {
     required this.costPrice,
   });
 
+  String? _searchableText;
+
+  /// Lowercased search haystack, built once per product instance
+  /// (v2.7.231: POS search rebuilt this string for every product on
+  /// every keystroke).
+  String get searchableText => _searchableText ??=
+      '$name ${barcode.trim()} ${category.trim()} ${price.toStringAsFixed(0)}'
+          .toLowerCase();
+
   /// Unique key for Firebase RTDB updates/deletions
   String get syncKey => stringId?.isNotEmpty == true ? stringId! : id.toString();
 

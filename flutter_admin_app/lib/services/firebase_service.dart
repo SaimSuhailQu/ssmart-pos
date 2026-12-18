@@ -29,6 +29,7 @@ import 'package:ssmart_pos_admin/core/utils/write_verify.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/sales_ts_range.dart';
 import 'package:ssmart_pos_admin/core/utils/incremental_collection.dart';
+import 'package:ssmart_pos_admin/core/utils/shared_replay_stream.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/expense.dart';
@@ -327,7 +328,27 @@ class FirebaseService {
     _itemsToBringCollectionInstance = null;
     _dailyClosingsCollectionInstance?.dispose();
     _dailyClosingsCollectionInstance = null;
+    // Shared whole-node streams (v2.7.231) are namespace-bound the
+    // same way: drop them so no stale-namespace value can replay.
+    _allKhataShared?.dispose();
+    _allKhataShared = null;
+    _quickKhataShared?.dispose();
+    _quickKhataShared = null;
+    _cashMovementsShared?.dispose();
+    _cashMovementsShared = null;
+    _adjustmentsShared?.dispose();
+    _adjustmentsShared = null;
   }
+
+  // Shared whole-node streams (v2.7.231, hang/delay refinement):
+  // ONE onValue listener + ONE parse per change, replayed to every
+  // subscriber. Before this, each subscriber to the all-khata /
+  // quick-khata streams attached its own listener on the whole
+  // customer_khata node and re-parsed every entry on every change.
+  SharedReplayStream<List<KhataCashEntry>>? _allKhataShared;
+  SharedReplayStream<List<QuickKhataLedger>>? _quickKhataShared;
+  SharedReplayStream<List<CashMovement>>? _cashMovementsShared;
+  SharedReplayStream<List<DailyCashAdjustment>>? _adjustmentsShared;
 
   // Live Khata balance cache (customer_id -> balance). Maintained
   // INCREMENTALLY: per-customer child events recompute only the customer
@@ -2775,22 +2796,26 @@ class FirebaseService {
   /// entries (deleted_khata_entries) are excluded and entries dedupe by
   /// sync_id/id/raw key within each customer.
   Stream<List<KhataCashEntry>> getAllKhataEntriesStream() {
-    final khataRef = _database.ref(FirebasePaths.khata);
-    final deletedRef = _database.ref(FirebasePaths.deletedKhataEntries);
-
-    // Tombstones ride a cached listener (see
-    // _streamWithCachedTombstones): a khata snapshot never waits on a
-    // per-event `.get()` round-trip before the dashboard can recompute.
-    return _streamWithCachedTombstones<List<KhataCashEntry>>(
-      dataRef: khataRef,
-      deletedRef: deletedRef,
-      errorLabel: 'all-khata stream',
-      empty: () => <KhataCashEntry>[],
-      build: (data, deletedValue) => allKhataEntriesFromData(
-        data,
-        deletedByCustomerFromValue(deletedValue),
+    _ensureNamespaceBindings();
+    // Shared (v2.7.231): one whole-node listener + one parse for
+    // every subscriber, latest value replayed on listen. The parse
+    // is timed so Settings -> Speed timings shows its real cost.
+    return (_allKhataShared ??= SharedReplayStream<List<KhataCashEntry>>(
+      () => _streamWithCachedTombstones<List<KhataCashEntry>>(
+        dataRef: _database.ref(FirebasePaths.khata),
+        deletedRef: _database.ref(FirebasePaths.deletedKhataEntries),
+        errorLabel: 'all-khata stream',
+        empty: () => <KhataCashEntry>[],
+        build: (data, deletedValue) => PerfTimings.timeSync(
+          'khata.allEntries.parse',
+          () => allKhataEntriesFromData(
+            data,
+            deletedByCustomerFromValue(deletedValue),
+          ),
+        ),
       ),
-    );
+    ))
+        .stream;
   }
 
   /// True when [key] is a quick-khata ledger key with NO customer record
@@ -2824,22 +2849,25 @@ class FirebaseService {
   /// name (newest entry's `quick_name`), tombstone-filtered balance,
   /// and entry count. No customer record is read or created here.
   Stream<List<QuickKhataLedger>> getQuickKhataLedgersStream() {
-    final khataRef = _database.ref(FirebasePaths.khata);
-    final deletedRef = _database.ref(FirebasePaths.deletedKhataEntries);
-
-    // Tombstones ride a cached listener (see
-    // _streamWithCachedTombstones): a khata snapshot never waits on a
-    // per-event `.get()` round-trip before the ledgers can show.
-    return _streamWithCachedTombstones<List<QuickKhataLedger>>(
-      dataRef: khataRef,
-      deletedRef: deletedRef,
-      errorLabel: 'quick khata stream',
-      empty: () => <QuickKhataLedger>[],
-      build: (data, deletedValue) => quickKhataLedgersFromData(
-        data,
-        deletedByCustomerFromValue(deletedValue),
+    _ensureNamespaceBindings();
+    // Shared like the all-khata stream above (v2.7.231).
+    return (_quickKhataShared ??=
+            SharedReplayStream<List<QuickKhataLedger>>(
+      () => _streamWithCachedTombstones<List<QuickKhataLedger>>(
+        dataRef: _database.ref(FirebasePaths.khata),
+        deletedRef: _database.ref(FirebasePaths.deletedKhataEntries),
+        errorLabel: 'quick khata stream',
+        empty: () => <QuickKhataLedger>[],
+        build: (data, deletedValue) => PerfTimings.timeSync(
+          'khata.quickLedgers.parse',
+          () => quickKhataLedgersFromData(
+            data,
+            deletedByCustomerFromValue(deletedValue),
+          ),
+        ),
       ),
-    );
+    ))
+        .stream;
   }
 
   /// Promote a quick ledger to a full customer, safely: the history is
@@ -4533,10 +4561,14 @@ class FirebaseService {
   /// Live stream of manual drawer corrections (see daily_cash.dart).
   /// An empty node yields an empty list, never an error.
   Stream<List<DailyCashAdjustment>> getDailyCashAdjustmentsStream() {
-    return _database
-        .ref(FirebasePaths.dailyCashAdjustments)
-        .onValue
-        .map((event) {
+    _ensureNamespaceBindings();
+    // Shared (v2.7.231): one listener + parse, replayed.
+    return (_adjustmentsShared ??=
+            SharedReplayStream<List<DailyCashAdjustment>>(
+      () => _database
+          .ref(FirebasePaths.dailyCashAdjustments)
+          .onValue
+          .map((event) {
       final data = event.snapshot.value;
       if (data == null) return <DailyCashAdjustment>[];
       final out = <DailyCashAdjustment>[];
@@ -4557,7 +4589,9 @@ class FirebaseService {
         }
       }
       return out;
-    });
+          }),
+    ))
+        .stream;
   }
 
   /// Mints a push key under `daily_cash_adjustments` without writing:
@@ -4624,7 +4658,11 @@ class FirebaseService {
   /// rules line is deployed the read is refused and callers degrade
   /// to "no movements", exactly like the corrections node.
   Stream<List<CashMovement>> getCashMovementsStream() {
-    return _database.ref(FirebasePaths.cashMovements).onValue.map((event) {
+    _ensureNamespaceBindings();
+    // Shared (v2.7.231): one listener + parse, replayed.
+    return (_cashMovementsShared ??=
+            SharedReplayStream<List<CashMovement>>(
+      () => _database.ref(FirebasePaths.cashMovements).onValue.map((event) {
       final data = event.snapshot.value;
       if (data == null) return <CashMovement>[];
       final out = <CashMovement>[];
@@ -4651,7 +4689,9 @@ class FirebaseService {
         }
       }
       return out;
-    });
+          }),
+    ))
+        .stream;
   }
 
   /// Save a pool transfer / owner draw for [day]. [amount] must be
@@ -6312,6 +6352,29 @@ class FirebaseService {
       if (isQuickLedger && QuickKhata.isUsableQuickName(customerName))
         'quick_name': customerName,
     };
+    // Instant balance (v2.7.231, "khatas payments etc doesn't lands
+    // instantly"): move the in-memory balance cache BEFORE any
+    // network step, so the card/total moves on the tap, not after
+    // guard-read + set + REST verify + ledger re-read. This is the
+    // pending-counts rule the owner set: the entry counts at once,
+    // marked by the saving/pending banner until server proof; it is
+    // never reported "saved" from this local move. A server-REFUSED
+    // write reverts the cache below; a queued pending entry keeps
+    // it (and discard reverts through the outbox path).
+    final double optimisticBalance =
+        type == 'LOAN' ? currentBalance + amount : currentBalance - amount;
+    final double? previousCachedBalance = _khataBalanceCache[customerId];
+    unawaited(_optimisticKhataBalance(customerId, optimisticBalance));
+    void revertOptimisticBalance() {
+      if (previousCachedBalance != null) {
+        _khataBalanceCache[customerId] = previousCachedBalance;
+      } else {
+        _khataBalanceCache[customerId] =
+            currentBalance > 0 ? currentBalance : 0.0;
+      }
+      _customersCollectionInstance?.refresh();
+    }
+
     // Retry guard: an entry with this key already exists when the
     // first attempt landed but never confirmed. The guard read alone
     // is NEVER proof: it can return the locally-queued copy of an
@@ -6370,7 +6433,10 @@ class FirebaseService {
         // plainly and is never queued; anything else (stall,
         // timeout, dropped connection) is a connection failure —
         // queue it and let the flush re-issue with the same key.
-        if (isServerRefusedWrite(e)) rethrow;
+        if (isServerRefusedWrite(e)) {
+          revertOptimisticBalance();
+          rethrow;
+        }
         final pending = await _enqueueKhataMoneyPending(
           customerId: customerId,
           customerName: customerName,
@@ -6415,79 +6481,52 @@ class FirebaseService {
       }
     }
 
-    // Unpromoted quick ledgers have no customers/<key> row: every
-    // balance write below must be skipped for them, or the write
-    // would invent a customer record for a person never added.
-    final bool skipCustomerWrite =
-        await _isUnpromotedQuickKey(customerId);
-
-    // 2. Optimistic balance: the outer customer list listens to the customers
-    // node, while the detail sheet listens to the khata entries directly — so
-    // the list used to lag behind by a full server round-trip (the ledger
-    // re-read below). Move the in-memory cache NOW so the list updates on the
-    // same local event as the detail sheet; step 3 still re-reads the ledger
-    // and corrects any drift (concurrent edits from other devices).
-    // v2.7.166: cache-only now — the old network write to this same node
-    // was duplicated by the persist below, one round-trip per save.
-    final double optimisticBalance =
-        type == 'LOAN' ? currentBalance + amount : currentBalance - amount;
-    // Mirror the cache listener's rule (credit clamps to 0 for display).
-    await _optimisticKhataBalance(customerId, optimisticBalance);
-
-    // 3. Authoritative balance, guarded against the stale read that
-    // stranded real debt at 0 (2026-12-10): the just-written entry
-    // must be in the snapshot, or the balance is computed from the
-    // snapshot plus the known entry and never below the optimistic
-    // figure. When the ledger cannot be read at all, the optimistic
-    // value is persisted as fallback (v2.7.166: the pre-.166
-    // optimistic server write landed it in exactly that case).
-    final calc = await _authoritativeKhataBalance(
-      customerId,
-      mustContainKey: key,
-      knownEntryDelta: type == 'LOAN' ? amount : -amount,
-      floor: optimisticBalance,
-    );
-    await _persistKhataBalance(customerId, calc ?? optimisticBalance,
-        skipCustomerWrite: skipCustomerWrite);
-
-    // Best-effort: keep the legacy numeric-id node's balance in sync too when
-    // the khata lives under a different key (desktop-created customers).
-    // Quick keys never enter this: they have no numeric id and no mirror.
-    // v2.7.158: the old code downloaded ALL of `customers` on every
-    // khata save to find the mirror row — a full-collection read on a
-    // write path. The mirror is the row whose `id` field equals this
-    // customerId, so it is now asked for with a targeted
-    // orderByChild('id') query (the .157 vendor pattern: no `.indexOn`
-    // rule exists yet, so the server scans, but the client only
-    // receives the matching node).
-    final numericId = int.tryParse(customerId);
-    if (numericId == null && !isQuickLedger) {
+    // Balance recompute in the BACKGROUND (v2.7.231): the entry is
+    // server-verified above, so the save can report now. The
+    // authoritative ledger re-read + stored-balance persist + legacy
+    // mirror sync used to add 2-3 sequential round trips to what
+    // the UI waited on after proof; they still run, unawaited, and
+    // the khata child-event cache listener converges the card the
+    // same way. The returned balance is the optimistic figure
+    // (currentBalance +/- amount): identical to the recompute
+    // unless another device edited the same ledger concurrently, in
+    // which case the background recompute corrects the card.
+    unawaited(() async {
       try {
-        final mirrors = await _legacyMirrorCustomerBalances(customerId);
-        for (final mirror in mirrors.entries) {
-          // Same write as before — the mirror's own stored balance
-          // written back — now fire-and-forget with a bound and a
-          // swallowed error instead of an unawaited unbounded set.
-          // (Whether it should carry the new ledger balance instead
-          // is a separate question, to settle against live data;
-          // the value written is unchanged here.)
-          unawaited(_database
-              .ref('${FirebasePaths.customers}/${mirror.key}/balance')
-              .set(mirror.value)
-              .timeout(const Duration(seconds: 5))
-              .catchError((_) {}));
+        final skipCustomerWrite = await _isUnpromotedQuickKey(customerId);
+        final calc = await _authoritativeKhataBalance(
+          customerId,
+          mustContainKey: key,
+          knownEntryDelta: type == 'LOAN' ? amount : -amount,
+          floor: optimisticBalance,
+        );
+        await _persistKhataBalance(customerId, calc ?? optimisticBalance,
+            skipCustomerWrite: skipCustomerWrite);
+        final numericId = int.tryParse(customerId);
+        if (numericId == null && !isQuickLedger) {
+          final mirrors = await _legacyMirrorCustomerBalances(customerId);
+          for (final mirror in mirrors.entries) {
+            unawaited(_database
+                .ref('${FirebasePaths.customers}/${mirror.key}/balance')
+                .set(mirror.value)
+                .timeout(const Duration(seconds: 5))
+                .catchError((_) {}));
+          }
         }
-      } catch (_) {}
-    }
+      } catch (_) {
+        // Best-effort: the entry itself is verified landed; the
+        // cache listener and stored-balance repair converge figures.
+      }
+    }());
     // Landed through this call — including a manual retry of a
     // pending entry, or the outbox flush: the pending item for this
     // key is done. (The flush calls this same function, so this one
     // line clears the item whichever path landed it.)
     _removePendingByKey(key);
-    // The verified post-save balance (ledger recompute, or the
-    // optimistic figure when the ledger could not be re-read): the
-    // receipt dialog shows this, never a stale stream `.first`.
-    return calc ?? optimisticBalance;
+    // Post-save balance for the receipt: the optimistic figure,
+    // returned once the entry itself is server-verified (the
+    // background recompute above corrects any concurrent drift).
+    return optimisticBalance;
   }
 
   /// Update an existing Customer Khata entry (allowed within 30 minutes of creation)
@@ -7792,6 +7831,34 @@ class FirebaseService {
     }
   }
 
+
+  /// Instant vendor totals (v2.7.231): apply the same pure mutation
+  /// the transaction will run to the cached PO and push it into the
+  /// displayed list BEFORE any network step, so billed/paid/due move
+  /// on the tap. Pending-counts honesty: the saving/pending banner
+  /// still owns the saved-vs-pending verdict; server truth
+  /// (child event / reconcile) overwrites this on landing. Returns a
+  /// revert closure for a server-REFUSED write; a queued pending
+  /// write keeps the optimistic totals (discard reverts via outbox).
+  void Function()? _optimisticPoMutation(
+    String poId,
+    Map<String, dynamic> Function(Map<String, dynamic> poData) mutate,
+  ) {
+    try {
+      final cached = _cachedPurchaseOrders;
+      final match = cached
+          ?.where((p) => p.key == poId || p.id.toString() == poId)
+          .firstOrNull;
+      if (match == null) return null;
+      final original = match.toJson();
+      final mutated = mutate(Map<String, dynamic>.from(original));
+      _reconcilePurchaseOrderFromServer(match.key, mutated);
+      return () => _reconcilePurchaseOrderFromServer(match.key, original);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Add a new Bill / Delivery entry onto a Vendor's Purchase Order
   /// Add a bill/delivery line to a purchase order.
   ///
@@ -7840,6 +7907,19 @@ class FirebaseService {
             createdAtIso: createdAtIso,
           ),
         );
+    final revertBill = _optimisticPoMutation(
+      poId,
+      (poData) => applyVendorBillToPo(
+        poData,
+        poId: poId,
+        entryId: id,
+        amount: amount,
+        notes: notes,
+        billUrl: billUrl,
+        stampIso: stampIso,
+        createdAtIso: createdAtIso,
+      ),
+    );
     try {
       await runVendorWriteWithVerify(
         attempt: () => _transactPurchaseOrder(
@@ -7870,7 +7950,10 @@ class FirebaseService {
     } catch (e) {
       // A write the server itself refused fails plainly and is never
       // queued; anything else is a connection failure — queue it.
-      if (isServerRefusedWrite(e)) rethrow;
+      if (isServerRefusedWrite(e)) {
+        revertBill?.call();
+        rethrow;
+      }
       throw VendorWritePendingException(await queueBillPending());
     }
     // Landed: a pending bill item for this entry id (a manual retry
@@ -7927,6 +8010,19 @@ class FirebaseService {
             createdAtIso: createdAtIso,
           ),
         );
+    final revertPayment = _optimisticPoMutation(
+      poId,
+      (poData) => applyVendorPaymentToPo(
+        poData,
+        paymentId: id,
+        amount: amount,
+        paymentMethod: paymentMethod,
+        notes: notes,
+        receiptUrl: receiptUrl,
+        stampIso: stampIso,
+        createdAtIso: createdAtIso,
+      ),
+    );
     try {
       await runVendorWriteWithVerify(
         attempt: () => _transactPurchaseOrder(
@@ -7959,7 +8055,10 @@ class FirebaseService {
     } catch (e) {
       // A write the server itself refused fails plainly and is never
       // queued; anything else is a connection failure — queue it.
-      if (isServerRefusedWrite(e)) rethrow;
+      if (isServerRefusedWrite(e)) {
+        revertPayment?.call();
+        rethrow;
+      }
       throw VendorWritePendingException(await queuePaymentPending());
     }
     // Landed: a pending payment item for this payment id (a manual

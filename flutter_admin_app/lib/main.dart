@@ -35,8 +35,9 @@ void main() async {
   // the namespace that is current at construction, and every
   // FirebasePaths value reads this flag. load() never throws — an
   // empty, missing or corrupt stored value settles to OFF (real mode).
-  await DemoMode.load();
-  await AsciiBackgroundSettings.load();
+  // Parallel (v2.7.231): independent secure-storage reads used to
+  // serialize before first frame.
+  await Future.wait([DemoMode.load(), AsciiBackgroundSettings.load()]);
 
   // Bulletproof custom ErrorWidget builder so uncaught widget errors never produce a blank grey screen
   ErrorWidget.builder = (FlutterErrorDetails details) {
@@ -179,8 +180,10 @@ void main() async {
       // by the build (no upload-symbols phase yet), so native frames
       // stay unsymbolicated; Dart stack traces are readable.
       try {
-        await FirebaseCrashlytics.instance
-            .setCrashlyticsCollectionEnabled(true);
+        // Not awaited (v2.7.231): collection toggle must not hold
+        // first frame; handlers below install synchronously.
+        unawaited(FirebaseCrashlytics.instance
+            .setCrashlyticsCollectionEnabled(true));
         FlutterError.onError = (details) {
           FirebaseCrashlytics.instance.recordFlutterFatalError(details);
           // Keep the default console dump alongside the report.

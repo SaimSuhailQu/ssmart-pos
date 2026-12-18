@@ -10,6 +10,7 @@ import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/widgets/frosted_surface.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
+import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
 import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
@@ -83,6 +84,10 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
   /// one-frame window between two taps.
   bool _isFinalizingSale = false;
   final TextEditingController _searchController = TextEditingController();
+  // Search debounce (v2.7.231): typing used to setState the whole
+  // screen and re-filter the catalog on every keystroke.
+  final Debouncer _searchDebouncer =
+      Debouncer(delay: const Duration(milliseconds: 150));
   String _searchQuery = '';
   String _selectedCategory = 'ALL';
   double _discount = 0.0;
@@ -112,6 +117,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
 
   @override
   void dispose() {
+    _searchDebouncer.cancel();
     _searchController.dispose();
     super.dispose();
   }
@@ -1262,10 +1268,10 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
           final categories = {'ALL', ...products.map((p) => p.category.trim()).where((c) => c.isNotEmpty)}.toList();
 
           final q = _searchQuery.trim().toLowerCase();
+          final tokens = q.isEmpty ? const <String>[] : q.split(RegExp(r'\s+'));
           List<Product> filteredProducts = products.where((p) {
             if (q.isNotEmpty) {
-              final tokens = q.split(RegExp(r'\s+'));
-              final searchable = '${p.name} ${p.barcode.trim()} ${p.category.trim()} ${p.price.toStringAsFixed(0)}'.toLowerCase();
+              final searchable = p.searchableText;
               final matchesAllTokens = tokens.every((t) => searchable.contains(t));
               if (!matchesAllTokens) return false;
             }
@@ -1280,7 +1286,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
           if (filteredProducts.isEmpty && q.isNotEmpty && _selectedCategory != 'ALL') {
             final tokens = q.split(RegExp(r'\s+'));
             filteredProducts = products.where((p) {
-              final searchable = '${p.name} ${p.barcode.trim()} ${p.category.trim()} ${p.price.toStringAsFixed(0)}'.toLowerCase();
+              final searchable = p.searchableText;
               return tokens.every((t) => searchable.contains(t));
             }).toList();
           }
@@ -1315,7 +1321,11 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppTheme.radiusM), borderSide: const BorderSide(color: AppTheme.borderColor)),
                           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppTheme.radiusM), borderSide: const BorderSide(color: AppTheme.borderColor)),
                         ),
-                        onChanged: (val) => setState(() => _searchQuery = val),
+                        onChanged: (val) => _searchDebouncer(() {
+                            if (mounted) {
+                              setState(() => _searchQuery = val);
+                            }
+                          }),
                       ),
                     ),
                     const SizedBox(width: 8),
