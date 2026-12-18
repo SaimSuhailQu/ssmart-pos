@@ -14,7 +14,7 @@ class LogoLoadingScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.transparent,
+      backgroundColor: GraphiteTheme.screenBase,
       body: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
