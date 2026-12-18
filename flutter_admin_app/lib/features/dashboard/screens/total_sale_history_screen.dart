@@ -7,6 +7,7 @@ import 'package:ssmart_pos_admin/core/widgets/graphite_page_route.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/daily_closings_screen.dart';
 import 'package:ssmart_pos_admin/features/dashboard/screens/day_udhaar_screen.dart';
 import 'package:ssmart_pos_admin/models/dashboard_metrics.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 
 /// Total Sale history (v2.7.32): the days behind the hero number,
 /// recent first. Each row shows the day's Total Sale and the same
@@ -25,6 +26,8 @@ class TotalSaleHistoryScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Pattern-in-cards toggle rebuilds this screen live.
+    PatternInCardsScope.of(context);
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
     return Scaffold(

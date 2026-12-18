@@ -36,6 +36,9 @@ class _BackgroundDesignsScreenState extends State<BackgroundDesignsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Pattern-in-cards toggle rebuilds this page live (header
+    // card + switch), previewing the choice as it flips.
+    PatternInCardsScope.of(context);
     return Scaffold(
       backgroundColor: Colors.transparent,
       appBar: AppBar(
@@ -84,6 +87,44 @@ class _BackgroundDesignsScreenState extends State<BackgroundDesignsScreen> {
                               ),
                             ),
                           ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      // Pattern inside cards (owner, 2026-12-18,
+                      // mockup B + "on off option in the settings").
+                      Container(
+                        decoration: BoxDecoration(
+                          gradient: GraphiteTheme.cardGradient,
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(color: AppTheme.borderColor),
+                        ),
+                        child: ValueListenableBuilder<bool>(
+                          valueListenable:
+                              AsciiBackgroundSettings.patternInCards,
+                          builder: (context, inCards, _) =>
+                              SwitchListTile(
+                            secondary: const Icon(
+                              Icons.dashboard_customize_outlined,
+                              color: AppTheme.textSecondary,
+                            ),
+                            title: const Text(
+                              'Pattern inside cards',
+                              style:
+                                  TextStyle(color: AppTheme.textPrimary),
+                            ),
+                            subtitle: Text(
+                              inCards
+                                  ? 'On — the artwork flows through '
+                                      'the cards as one picture.'
+                                  : 'Off — pattern behind the cards '
+                                      'only.',
+                              style: const TextStyle(
+                                  color: AppTheme.textSecondary),
+                            ),
+                            value: inCards,
+                            onChanged:
+                                AsciiBackgroundSettings.setPatternInCards,
+                          ),
                         ),
                       ),
                       const SizedBox(height: 14),

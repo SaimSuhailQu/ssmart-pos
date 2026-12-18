@@ -22,6 +22,7 @@ import '../../../models/vendor.dart';
 import '../../../services/firebase_service.dart';
 import '../../../widgets/cash_source_selector.dart';
 import 'quick_entry_settings_screen.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 
 /// Quick Entry — type a shop-floor command, see the live interpretation,
 /// confirm to execute. Opened from the dashboard or via widget deep link
@@ -908,6 +909,8 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Pattern-in-cards toggle rebuilds this screen live.
+    PatternInCardsScope.of(context);
     final p = _parsed;
     return Scaffold(
       backgroundColor: Colors.transparent,

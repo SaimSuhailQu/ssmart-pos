@@ -27,6 +27,7 @@ import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/features/catalog/screens/items_to_bring_screen.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 
 class CartItemModel {
   final int? productId;
@@ -1135,6 +1136,8 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Pattern-in-cards toggle rebuilds this screen live.
+    PatternInCardsScope.of(context);
     final firebaseService = context.read<FirebaseService>();
 
     return Scaffold(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/widgets/glass_card.dart';
 
@@ -9,6 +10,10 @@ import 'package:ssmart_pos_admin/core/widgets/glass_card.dart';
 /// dashboard's neutral graphite; the floating Add buttons were
 /// opaque white slabs. These tests pin the unified surfaces.
 void main() {
+  // v2.7.229 pattern-in-cards defaults ON; pin the OFF alpha here.
+  setUp(() => AsciiBackgroundSettings.patternInCards.value = false);
+  tearDown(() => AsciiBackgroundSettings.patternInCards.value = true);
+
   Future<Color?> glassSurface(WidgetTester tester, LiquidMaterial m) async {
     await tester.pumpWidget(
       MaterialApp(

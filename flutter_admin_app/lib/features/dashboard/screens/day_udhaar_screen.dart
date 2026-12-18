@@ -12,6 +12,7 @@ import 'package:ssmart_pos_admin/features/customers/screens/customers_khata_scre
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 
 /// Day udhaar verification list (v2.7.54): every component of the
 /// hero's "of which Udhaar" line for one day, itemised, summing
@@ -178,6 +179,8 @@ class _DayUdhaarScreenState extends State<DayUdhaarScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Pattern-in-cards toggle rebuilds this screen live.
+    PatternInCardsScope.of(context);
     return StreamBuilder<List<CustomerModel>>(
       stream: _customersStream,
       builder: (context, snapshot) {

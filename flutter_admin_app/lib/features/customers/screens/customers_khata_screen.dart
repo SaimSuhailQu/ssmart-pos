@@ -34,6 +34,7 @@ import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/models/sale.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 
 /// One picked line in the Khata Entry dialog's Items mode: either a
 /// catalog snapshot at add time (catalog price + stock cap) or a
@@ -305,6 +306,8 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Pattern-in-cards toggle rebuilds this screen live.
+    PatternInCardsScope.of(context);
     final firebaseService = context.read<FirebaseService>();
 
     return LiquidScaffold(

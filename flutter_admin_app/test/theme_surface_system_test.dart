@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/widgets/frosted_surface.dart';
 import 'package:ssmart_pos_admin/core/widgets/glass_card.dart';
@@ -10,6 +11,12 @@ import 'package:ssmart_pos_admin/core/widgets/glass_card.dart';
 /// 70/88/100% across screens, pill 45% vs floating buttons 55%,
 /// nothing blurred. These tests pin the shared tokens.
 void main() {
+  // v2.7.229 pattern-in-cards defaults ON (patternCardAlpha);
+  // these .218 token pins describe the OFF look. The ON state is
+  // pinned in pattern_in_cards_test.dart.
+  setUp(() => AsciiBackgroundSettings.patternInCards.value = false);
+  tearDown(() => AsciiBackgroundSettings.patternInCards.value = true);
+
   test('card gradient stops carry the shared cardAlpha', () {
     for (final c in GraphiteTheme.cardGradient.colors) {
       expect(c.a, closeTo(GraphiteTheme.cardAlpha, 0.01));

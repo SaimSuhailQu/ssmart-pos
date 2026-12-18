@@ -327,7 +327,14 @@ class SSMartPOSAdminApp extends StatelessWidget {
                   ),
                   if (!design.isOff)
                     Positioned.fill(child: AsciiBackground(design: design)),
-                  if (child != null) child,
+                  // Pattern-in-cards scope above the Navigator:
+                  // screens depend on it and rebuild with the new
+                  // card alpha the moment the Settings toggle flips.
+                  if (child != null)
+                    PatternInCardsScope(
+                      notifier: AsciiBackgroundSettings.patternInCards,
+                      child: child,
+                    ),
                 ],
               );
             },

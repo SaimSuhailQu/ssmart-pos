@@ -25,6 +25,7 @@ import 'package:ssmart_pos_admin/core/widgets/graphite_empty_state.dart';
 import 'package:ssmart_pos_admin/models/product.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/features/catalog/screens/items_to_bring_screen.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 
 /// Screen displaying the items catalog database with real-time sync
 class CatalogScreen extends StatefulWidget {
@@ -144,6 +145,8 @@ class _CatalogScreenState extends State<CatalogScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Pattern-in-cards toggle rebuilds this screen live.
+    PatternInCardsScope.of(context);
     final firebaseService = context.read<FirebaseService>();
 
     return Scaffold(
@@ -1217,6 +1220,9 @@ class _ProductCatalogCard extends StatelessWidget {
     return GestureDetector(
       onLongPress: onLongPress,
       child: Card(
+        // Pattern-in-cards: same effective alpha as every card.
+        color: GraphiteTheme.graphiteCard
+            .withValues(alpha: GraphiteTheme.effectiveCardAlpha),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(AppTheme.radiusM),
           side: BorderSide(

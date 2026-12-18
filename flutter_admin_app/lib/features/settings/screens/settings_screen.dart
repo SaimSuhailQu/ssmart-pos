@@ -266,6 +266,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
               onTap: () => _open(const BackgroundDesignsScreen()),
             ),
           ),
+          // Pattern inside cards (owner, 2026-12-18, mockup B:
+          // "B with on off option in the settings"). Same toggle
+          // as on the Background designs page.
+          ValueListenableBuilder<bool>(
+            valueListenable: AsciiBackgroundSettings.patternInCards,
+            builder: (context, inCards, _) => SwitchListTile(
+              secondary: const Icon(Icons.dashboard_customize_outlined),
+              title: const Text('Pattern inside cards'),
+              subtitle: Text(
+                inCards
+                    ? 'On — the artwork flows through the cards '
+                        'as one picture.'
+                    : 'Off — pattern behind the cards only.',
+              ),
+              value: inCards,
+              onChanged: AsciiBackgroundSettings.setPatternInCards,
+            ),
+          ),
           _section('Printing'),
           ListTile(
             leading: const Icon(Icons.print_outlined),

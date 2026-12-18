@@ -79,6 +79,7 @@ import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
 import 'package:ssmart_pos_admin/widgets/error_widget.dart';
 import 'package:ssmart_pos_admin/widgets/manual_closing_dialog.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 
 /// Noir Graphite dashboard — "Option K (refined)" premium redesign.
 ///
@@ -1189,6 +1190,8 @@ class _DashboardScreenState extends State<DashboardScreen>
 
   @override
   Widget build(BuildContext context) {
+    // Pattern-in-cards toggle rebuilds this screen live.
+    PatternInCardsScope.of(context);
     final authService = context.read<AuthService>();
     final firebaseService = context.read<FirebaseService>();
 

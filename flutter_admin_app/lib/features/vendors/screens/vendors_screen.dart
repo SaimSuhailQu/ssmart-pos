@@ -24,6 +24,7 @@ import 'package:ssmart_pos_admin/features/vendors/widgets/vendor_po_details_shee
 import 'package:ssmart_pos_admin/models/vendor.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 
 class VendorsScreen extends StatefulWidget {
   /// When set (e.g. from the brain's search by words), the purchase
@@ -121,6 +122,8 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
 
   @override
   Widget build(BuildContext context) {
+    // Pattern-in-cards toggle rebuilds this screen live.
+    PatternInCardsScope.of(context);
     final firebaseService = context.read<FirebaseService>();
 
     return Scaffold(

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 
 /// quickLiquid material density levels based on Apple Liquid Glass design specifications
@@ -135,10 +136,16 @@ class _GlassCardState extends State<GlassCard> with SingleTickerProviderStateMix
 
   @override
   Widget build(BuildContext context) {
-    final surfaceGradient = _resolveSurfaceGradient();
     final glow = widget.glowColor ?? AppTheme.primaryCyan;
 
-    return AnimatedBuilder(
+    // Pattern-in-cards toggle: rebuild with the new card alpha
+    // the moment it flips, wherever this card sits (POS, login,
+    // sheets). Thick/modal material keeps modalAlpha either way.
+    return ValueListenableBuilder<bool>(
+      valueListenable: AsciiBackgroundSettings.patternInCards,
+      builder: (context, _, __) {
+        final surfaceGradient = _resolveSurfaceGradient();
+        return AnimatedBuilder(
       animation: _pressController,
       builder: (context, child) {
         final flashOpacity = _flashAnimation.value;
@@ -266,6 +273,8 @@ class _GlassCardState extends State<GlassCard> with SingleTickerProviderStateMix
         }
 
         return glassBezel;
+        },
+        );
       },
     );
   }

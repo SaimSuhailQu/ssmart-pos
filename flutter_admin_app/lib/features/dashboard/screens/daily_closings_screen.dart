@@ -15,6 +15,7 @@ import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/widgets/error_widget.dart';
 import 'package:ssmart_pos_admin/widgets/loading_indicator.dart';
 import 'package:ssmart_pos_admin/widgets/manual_closing_dialog.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 
 /// Dedicated screen displaying only Daily Closing records for any date
 class DailyClosingsScreen extends StatefulWidget {
@@ -387,6 +388,8 @@ class _DailyClosingsScreenState extends State<DailyClosingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    // Pattern-in-cards toggle rebuilds this screen live.
+    PatternInCardsScope.of(context);
     final firebaseService = context.watch<FirebaseService>();
 
     return Scaffold(

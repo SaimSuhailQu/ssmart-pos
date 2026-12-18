@@ -467,7 +467,30 @@ List<String> asciiWaveLines(int cols, int rows) =>
 class AsciiBackgroundSettings {
   static const String _designKey = 'sspos_ascii_background_design';
   static const String _legacyToggleKey = 'sspos_ascii_wave_background';
+  static const String _patternInCardsKey = 'sspos_ascii_pattern_in_cards';
   static final _storage = FlutterSecureStorage();
+
+  /// Pattern inside cards (owner, 2026-12-18: mockup B — "B with
+  /// on off option in the settings"). ON (default, his pick): card
+  /// surfaces go more translucent (GraphiteTheme.patternCardAlpha)
+  /// so the one screen-fixed artwork flows continuously through
+  /// background and cards as a single picture. OFF: exactly the
+  /// v2.7.228 look — pattern behind the cards only, cardAlpha.
+  static final ValueNotifier<bool> patternInCards = ValueNotifier<bool>(true);
+
+  /// Pure parse rule, unit-tested: absent means ON (his pick);
+  /// only an explicit stored '0' turns it off.
+  static bool resolvePatternInCards(String? stored) => stored != '0';
+
+  static Future<void> setPatternInCards(bool value) async {
+    patternInCards.value = value;
+    try {
+      await _storage.write(
+          key: _patternInCardsKey, value: value ? '1' : '0');
+    } catch (_) {
+      // Best-effort only; the in-memory value already took effect.
+    }
+  }
 
   /// Listenable so the Settings picker applies immediately app-wide.
   /// Holds a catalogue entry; legacy ids resolve to their exact
@@ -489,8 +512,11 @@ class AsciiBackgroundSettings {
       final legacy =
           designId == null ? await _storage.read(key: _legacyToggleKey) : null;
       design.value = resolve(designId, legacy);
+      patternInCards.value =
+          resolvePatternInCards(await _storage.read(key: _patternInCardsKey));
     } catch (_) {
       design.value = asciiDesignById('waves');
+      patternInCards.value = true;
     }
   }
 
@@ -501,6 +527,34 @@ class AsciiBackgroundSettings {
     } catch (_) {
       // Best-effort only; the in-memory value already took effect.
     }
+  }
+}
+
+/// Rebuild propagation for the pattern-in-cards toggle. Provided in
+/// MaterialApp.builder above the Navigator, so every route can
+/// depend on it: a screen whose cards use the shared GraphiteTheme
+/// decorations calls [PatternInCardsScope.of] once in build, and
+/// flipping the toggle rebuilds that screen with the new card
+/// alpha at once — no navigation state lost, no per-card painter.
+/// The artwork itself never moves: it is the single screen-fixed
+/// background layer showing through more translucent cards, so it
+/// stays continuous across card boundaries at any scroll position.
+class PatternInCardsScope extends InheritedNotifier<ValueNotifier<bool>> {
+  const PatternInCardsScope({
+    super.key,
+    required ValueNotifier<bool> notifier,
+    required super.child,
+  }) : super(notifier: notifier);
+
+  /// Registers the calling widget as a dependent (rebuilds on
+  /// toggle) and returns the current value. Without a scope
+  /// ancestor (unit tests pumping a lone card) it returns the
+  /// notifier's current value without registering.
+  static bool of(BuildContext context) {
+    final scope =
+        context.dependOnInheritedWidgetOfExactType<PatternInCardsScope>();
+    return scope?.notifier?.value ??
+        AsciiBackgroundSettings.patternInCards.value;
   }
 }
 

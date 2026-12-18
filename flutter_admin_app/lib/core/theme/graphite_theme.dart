@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 
 /// Semantic direction of a delta indicator.
 /// up = good (green), down = bad (red), flat = neutral (gray),
@@ -69,7 +70,25 @@ class GraphiteTheme {
   ///
   /// Cards: hero gradient stops at [cardAlpha] everywhere, so the
   /// ASCII background reads through every card at the same strength.
+  /// This is the pattern-behind-cards look (v2.7.219–.228).
   static const double cardAlpha = 0.82;
+
+  /// Pattern inside cards (owner, 2026-12-18, mockup B: artwork
+  /// inside cards + background as one continuous picture, on/off
+  /// in Settings, default ON). Card gradient stops drop to this
+  /// alpha so the single screen-fixed ASCII layer shows through
+  /// the cards at readable strength — same artwork, perfectly
+  /// aligned across card boundaries, no per-card painting, scroll
+  /// cost unchanged. Figures stay readable: the ink itself is
+  /// faint (~19% max) and the hairline/shadow still define cards.
+  static const double patternCardAlpha = 0.42;
+
+  /// The card alpha in force right now, per the owner's toggle.
+  /// OFF returns exactly [cardAlpha] (the v2.7.228 look).
+  static double get effectiveCardAlpha =>
+      AsciiBackgroundSettings.patternInCards.value
+          ? patternCardAlpha
+          : cardAlpha;
 
   /// Sheets/dialogs/modals: denser, still the same gradient family.
   static const double modalAlpha = 0.90;
@@ -92,13 +111,18 @@ class GraphiteTheme {
   /// List-card corner radius, everywhere.
   static const double cardRadius = 16;
 
-  /// The card gradient: hero stops/direction at [cardAlpha].
+  /// The card gradient: hero stops/direction at
+  /// [effectiveCardAlpha] — [patternCardAlpha] while pattern-in-
+  /// cards is on, [cardAlpha] when off. Every card surface in the
+  /// app resolves through here, so the toggle is app-wide by
+  /// construction; screens register with PatternInCardsScope to
+  /// rebuild the moment it flips.
   static LinearGradient get cardGradient => LinearGradient(
         begin: Alignment.topCenter,
         end: Alignment.bottomCenter,
         colors: [
-          graphiteCard.withValues(alpha: cardAlpha),
-          graphiteCardEnd.withValues(alpha: cardAlpha),
+          graphiteCard.withValues(alpha: effectiveCardAlpha),
+          graphiteCardEnd.withValues(alpha: effectiveCardAlpha),
         ],
       );
 

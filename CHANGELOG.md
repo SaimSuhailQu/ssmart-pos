@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.229] - 2026-12-18
+
+### Added
+
+- **Pattern inside cards + background, with on/off in Settings (your message: "B with on off option in the settings", picking mockup B — artwork inside cards and background as one continuous picture — over A inside-only and C hero-only).** New **Pattern inside cards** switch in Settings → Appearance and at the top of the Background designs page, **on by default** (your pick), remembered on the phone, applies the moment it flips. On: every card surface app-wide (dashboard hero/tiles/chart, POS product cards, Customers, Expenses, Vendors, Quick Entry, Catalog, Settings lists) drops from 82% to 42% opacity, so the one screen-fixed ASCII artwork shows through the cards and flows continuously across card boundaries as a single picture — perfectly aligned by construction because it is the same layer, fixed to the screen while content scrolls over it, no per-card painting and no scroll cost. Works with all 153 designs, red and multi-colour included, at the same faint ink so figures stay readable. Off: exactly the v2.7.228 look — pattern behind the cards only. Sheets and dialogs keep the denser 90% modal treatment either way. Your current design is unchanged on update. Bill logo and receipt unchanged; dashboard TOTAL SALE hero, the 4 PERFORMANCE tiles and histogram/sparkline layout/content untouched; money math, write paths and figures unchanged. New tests pin the stored-value rule (absent = on, only explicit off = off), card alpha in both states across every shared decoration, scope rebuild on toggle, GlassCard following the toggle, the designs-page switch flipping it, and the catalogue still at 153; the .217/.218 token tests now pin the off state explicitly. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.228] - 2026-12-18
 
 ### Added
