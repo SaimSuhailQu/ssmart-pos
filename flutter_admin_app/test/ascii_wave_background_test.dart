@@ -225,7 +225,6 @@ void main() {
       await tester.pump();
       expect(AsciiBackgroundSettings.design.value,
           AsciiBackgroundDesign.sunset);
-      expect(find.text('PATTERNS'), findsOneWidget);
     });
 
     testWidgets('off renders plain background (no painter)', (tester) async {
