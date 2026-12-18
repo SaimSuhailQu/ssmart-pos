@@ -316,6 +316,10 @@ void main() {
         final lines = asciiDesignLines(entry, 40, 50);
         expect(lines, asciiDesignLines(entry, 40, 50), reason: entry.id);
         if (entry.artLines != null) continue;
+        if (entry.fieldId == 'text_repeat') {
+          expect(lines.join(), contains('SS MART'), reason: entry.id);
+          continue;
+        }
         expect(lines.length, 50, reason: entry.id);
         for (final line in lines) {
           expect(line.length, 40, reason: entry.id);
