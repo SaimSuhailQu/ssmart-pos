@@ -47,8 +47,8 @@ void main() {
     }
   });
 
-  test('catalogue still 153 designs', () {
-    expect(asciiDesignCatalogue.length, 153);
+  test('catalogue still 154 entries (153 designs + Off)', () {
+    expect(asciiDesignCatalogue.length, 154);
   });
 
   testWidgets('scope rebuilds a dependent card when toggled',
