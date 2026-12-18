@@ -312,7 +312,7 @@ class _AsciiBackgroundPainter extends CustomPainter {
       color: design.ink,
     );
     final probe = TextPainter(
-      text: const TextSpan(text: 'M', style: style),
+      text: TextSpan(text: 'M', style: style),
       textDirection: TextDirection.ltr,
     )..layout();
     final charWidth =

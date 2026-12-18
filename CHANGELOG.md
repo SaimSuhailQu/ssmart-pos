@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.216] - 2026-12-18
+
+### Added
+
+- **Multiple ASCII background designs to choose from (your message: "Add multiple designs to choose from", after picking design C waves in v2.7.214).** Settings → Appearance replaces the wave on/off toggle with a picker: live preview thumbnails (the real painter at small size, not pictures) for **Off** (plain Noir Graphite), **Waves** (design C, unchanged), **Scene** (A: sun + mountains, teal), **Rain** (B: falling character columns, green, static — never animated), **Skyline** (D: buildings with lit windows, amber), **Stars** (E: night sky, pale), **Contour** (F: topographic lines, teal) and **SS Monogram** (slant SS centre watermark, pure ASCII). Tap one and it applies at once behind every screen; the choice persists on the phone, and the .214 toggle migrates (on = Waves, off = Off) so nothing resets on update. Every pattern is a pure deterministic function ported from the approved mockups, painted once per size inside a repaint boundary with cached lines — the .209 performance work cannot regress, and the same faint-alpha discipline keeps card text contrast exactly as before. Bill logo and receipt header unchanged ("Dont change the print bill logo keep it same as before" still stands); dashboard TOTAL SALE hero, the 4 PERFORMANCE tiles and histogram/sparkline untouched; money math, write paths and figures unchanged. 14 new/updated tests (every design deterministic/shaped/own-charset/variation, degenerate sizes, monogram pure printable ASCII, migration + persistence rule, every design paints at preview size, off renders plain). v2.7.215 was tagged first and its Android run failed on a compile error in the new painter (a `const` text span over a non-constant style; 1,810 tests passed, 4 test files failed to load) — never install v2.7.215, this release is the same content with that one word removed. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.215] - 2026-12-18
 
 ### Added
