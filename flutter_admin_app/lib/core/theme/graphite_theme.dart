@@ -59,6 +59,82 @@ class GraphiteTheme {
     colors: [graphiteCard, graphiteCardEnd],
   );
 
+  // --- One surface system (v2.7.218) ---
+  /// The user compared screens on video and found gradient, blur and
+  /// transparency uneven: card fills ran 70% (GlassCard) / 88%
+  /// (customers) / 100% flat (vendors, expenses, hero), the pill sat
+  /// at 45% while floating buttons and the POS cart bar sat at 55%,
+  /// and nothing blurred. These named tokens are now the ONLY
+  /// surface alphas in the app — no per-screen magic numbers.
+  ///
+  /// Cards: hero gradient stops at [cardAlpha] everywhere, so the
+  /// ASCII background reads through every card at the same strength.
+  static const double cardAlpha = 0.82;
+
+  /// Sheets/dialogs/modals: denser, still the same gradient family.
+  static const double modalAlpha = 0.90;
+
+  /// Floating bars: bottom pill, floating Add/Log/New buttons, POS
+  /// cart bar. One alpha, backdrop-blurred (see FrostedSurface).
+  static const double floatingAlpha = 0.50;
+
+  /// Search fields and text inputs.
+  static const double inputAlpha = 0.65;
+
+  /// Unselected chips/filters.
+  static const double chipAlpha = 0.65;
+
+  /// Backdrop blur behind floating bars only. Cards in scrolling
+  /// lists never blur (per-frame GPU cost, .209 performance); the
+  /// pill/buttons/cart bar are small, fixed, and RepaintBoundary'd.
+  static const double frostBlurSigma = 12;
+
+  /// List-card corner radius, everywhere.
+  static const double cardRadius = 16;
+
+  /// The card gradient: hero stops/direction at [cardAlpha].
+  static LinearGradient get cardGradient => LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          graphiteCard.withValues(alpha: cardAlpha),
+          graphiteCardEnd.withValues(alpha: cardAlpha),
+        ],
+      );
+
+  /// Modal/sheet gradient: same stops at [modalAlpha].
+  static LinearGradient get modalGradient => LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          graphiteCard.withValues(alpha: modalAlpha),
+          graphiteCardEnd.withValues(alpha: modalAlpha),
+        ],
+      );
+
+  /// Search/input fill.
+  static Color get inputFill => graphiteCard.withValues(alpha: inputAlpha);
+
+  /// Unselected chip fill.
+  static Color get chipFill => graphiteCard.withValues(alpha: chipAlpha);
+
+  /// Dialog/sheet flat fill where a gradient can't apply
+  /// (AlertDialog backgroundColor): modal alpha, same family.
+  static Color get modalFill => graphiteCard.withValues(alpha: modalAlpha);
+
+  /// The one list-card decoration: gradient, hairline, radius.
+  /// [borderColor] overrides only for semantic accents (pending
+  /// amber, alert red) — fill/gradient/radius never vary.
+  static BoxDecoration surfaceCardDecoration({
+    double radius = cardRadius,
+    Color? borderColor,
+  }) =>
+      BoxDecoration(
+        gradient: cardGradient,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: borderColor ?? cardBorder, width: 1),
+      );
+
   // --- Text styles: bold is the brand ---
   /// Big bold grotesque-sans revenue numeral — the signature graphite look.
   /// Inter ExtraBold reads like a professional Arial/Helvetica bold:
@@ -267,7 +343,9 @@ class GraphiteTheme {
 
   // --- Shared decorations ---
   static BoxDecoration get cardDecoration => BoxDecoration(
-        color: cardSurface,
+        // v2.7.218: same gradient + alpha as every other card
+        // (was a flat 3% white wash, unlike the hero gradient).
+        gradient: cardGradient,
         borderRadius: BorderRadius.circular(18),
         border: Border.all(color: cardBorder, width: 1),
         boxShadow: [
@@ -287,7 +365,10 @@ class GraphiteTheme {
   /// Signature hero card: dark gradient, platinum hairline, top highlight.
   static BoxDecoration get platinumCardDecoration => BoxDecoration(
         borderRadius: BorderRadius.circular(22),
-        gradient: heroGradient,
+        // v2.7.218: hero stops at the shared cardAlpha, so the
+        // background reads through the hero exactly as through
+        // every other card. Layout/content untouched.
+        gradient: cardGradient,
         border: Border.all(color: platinumBorder, width: 1),
         boxShadow: [
           BoxShadow(
@@ -305,17 +386,11 @@ class GraphiteTheme {
 
   /// Elevated card with directional specular sheen highlight on the top edge.
   static BoxDecoration specularCardDecoration({double borderRadius = 18}) => BoxDecoration(
-        color: cardSurface,
         borderRadius: BorderRadius.circular(borderRadius),
         border: Border.all(color: cardBorder, width: 1),
-        gradient: const LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            Color(0xFF1E2129),
-            Color(0xFF13151A),
-          ],
-        ),
+        // v2.7.218: was blue-grey stops (0xFF1E2129/0xFF13151A) at
+        // full opacity; now the shared card gradient.
+        gradient: cardGradient,
         boxShadow: [
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.4),
@@ -362,7 +437,10 @@ class GraphiteTheme {
   /// opaque white primary-button slab. Platinum glyph/text on top.
   static BoxDecoration get floatingButtonDecoration => BoxDecoration(
         borderRadius: BorderRadius.circular(14),
-        color: graphiteCard.withValues(alpha: 0.55),
+        // v2.7.218: shared floatingAlpha (pill/buttons/cart bar
+        // one transparency), backdrop-blurred via FrostedSurface
+        // at the call sites.
+        color: graphiteCard.withValues(alpha: floatingAlpha),
         border: Border.all(color: cardBorderHi),
       );
 

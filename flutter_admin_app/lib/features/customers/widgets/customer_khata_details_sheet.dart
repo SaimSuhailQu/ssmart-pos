@@ -747,7 +747,7 @@ class _CustomerKhataDetailsSheetState
                                     final bool? confirmed = await showDialog<bool>(
                                       context: context,
                                       builder: (dialogCtx) => AlertDialog(
-                                        backgroundColor: AppTheme.cardBackground,
+                                        backgroundColor: GraphiteTheme.modalFill,
                                         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                                         title: const Row(
                                           children: [
@@ -1150,7 +1150,7 @@ class _CustomerKhataDetailsSheetState
     final action = await showDialog<String>(
       context: context,
       builder: (dialogCtx) => AlertDialog(
-        backgroundColor: AppTheme.cardBackground,
+        backgroundColor: GraphiteTheme.modalFill,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         title: Row(
           children: [
@@ -1345,7 +1345,7 @@ class _CustomerKhataDetailsSheetState
                     labelText: 'Corrected Amount (PKR) *',
                     prefixIcon: const Icon(CupertinoIcons.money_dollar),
                     filled: true,
-                    fillColor: AppTheme.cardBackground,
+                    fillColor: GraphiteTheme.inputFill,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
                       borderSide: const BorderSide(color: GraphiteTheme.cardBorder),
@@ -1367,7 +1367,7 @@ class _CustomerKhataDetailsSheetState
                       labelText: 'Payment Method',
                       prefixIcon: const Icon(CupertinoIcons.creditcard),
                       filled: true,
-                      fillColor: AppTheme.cardBackground,
+                      fillColor: GraphiteTheme.inputFill,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
                         borderSide: const BorderSide(color: GraphiteTheme.cardBorder),
@@ -1409,7 +1409,7 @@ class _CustomerKhataDetailsSheetState
                     labelText: 'Description / Notes',
                     prefixIcon: const Icon(CupertinoIcons.doc_text),
                     filled: true,
-                    fillColor: AppTheme.cardBackground,
+                    fillColor: GraphiteTheme.inputFill,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
                       borderSide: const BorderSide(color: GraphiteTheme.cardBorder),

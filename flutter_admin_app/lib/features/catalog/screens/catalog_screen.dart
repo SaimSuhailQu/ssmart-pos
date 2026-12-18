@@ -8,6 +8,7 @@ import 'package:ssmart_pos_admin/core/printing/usb_printer_service.dart';
 import 'package:ssmart_pos_admin/core/printing/usb_receipt_builder.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/widgets/frosted_surface.dart';
 import 'package:ssmart_pos_admin/core/utils/currency_formatter.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
@@ -189,26 +190,10 @@ class _CatalogScreenState extends State<CatalogScreen> {
           ),
         ],
       ),
-      floatingActionButton: Container(
-        decoration: GraphiteTheme.floatingButtonDecoration,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: () => _showProductDialog(context, null),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(CupertinoIcons.plus, color: GraphiteTheme.platinum, size: 20),
-                  const SizedBox(width: 8),
-                  Text('Add Product', style: GraphiteTheme.floatingButtonText.copyWith(fontSize: 14)),
-                ],
-              ),
-            ),
-          ),
-        ),
+      floatingActionButton: FloatingActionPill(
+        icon: CupertinoIcons.plus,
+        label: 'Add Product',
+        onTap: () => _showProductDialog(context, null),
       ),
       bottomNavigationBar: _selectionMode
           ? SafeArea(

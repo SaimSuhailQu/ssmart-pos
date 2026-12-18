@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/widgets/frosted_surface.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/core/utils/pending_write_dialog.dart';
@@ -74,26 +75,10 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
           ),
         ],
       ),
-      floatingActionButton: Container(
-        decoration: GraphiteTheme.floatingButtonDecoration,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: () => _showAddExpenseDialog(context),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(CupertinoIcons.plus, color: GraphiteTheme.platinum, size: 20),
-                  const SizedBox(width: 8),
-                  Text('Log Expense', style: GraphiteTheme.floatingButtonText.copyWith(fontSize: 14)),
-                ],
-              ),
-            ),
-          ),
-        ),
+      floatingActionButton: FloatingActionPill(
+        icon: CupertinoIcons.plus,
+        label: 'Log Expense',
+        onTap: () => _showAddExpenseDialog(context),
       ),
       body: ValueListenableBuilder<int>(
         // Pending outbox (v2.7.183): rebuild when a write is queued
@@ -286,7 +271,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                           )
                         : null,
                     filled: true,
-                    fillColor: AppTheme.cardBackground,
+                    fillColor: GraphiteTheme.inputFill,
                     contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppTheme.radiusM), borderSide: const BorderSide(color: AppTheme.borderColor)),
                     enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppTheme.radiusM), borderSide: const BorderSide(color: AppTheme.borderColor)),
@@ -437,11 +422,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> {
                               delay: Duration(milliseconds: (index % 12) * 35),
                               child: Container(
                           padding: const EdgeInsets.all(AppTheme.spacingM),
-                          decoration: BoxDecoration(
-                            color: GraphiteTheme.graphiteCard,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: GraphiteTheme.cardBorder),
-                          ),
+                          // v2.7.218: shared card surface.
+                          decoration:
+                              GraphiteTheme.surfaceCardDecoration(),
                           child: Row(
                             children: [
                               Container(

@@ -4,6 +4,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/closing_anomalies.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
@@ -735,7 +736,7 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                   hintText: 'e.g. 85000',
                   prefixIcon: const Icon(CupertinoIcons.money_dollar_circle, color: AppTheme.successGreen),
                   filled: true,
-                  fillColor: AppTheme.cardBackground,
+                  fillColor: GraphiteTheme.inputFill,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(AppTheme.radiusM),
                     borderSide: const BorderSide(color: Colors.white12),
@@ -777,7 +778,7 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                         hintText: 'Optional',
                         prefixIcon: const Icon(CupertinoIcons.money_dollar, color: AppTheme.warningOrange, size: 18),
                         filled: true,
-                        fillColor: AppTheme.cardBackground,
+                        fillColor: GraphiteTheme.inputFill,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(AppTheme.radiusM),
                           borderSide: const BorderSide(color: Colors.white12),
@@ -806,7 +807,7 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                         hintText: 'Optional',
                         prefixIcon: const Icon(CupertinoIcons.creditcard, color: AppTheme.primaryBlue, size: 18),
                         filled: true,
-                        fillColor: AppTheme.cardBackground,
+                        fillColor: GraphiteTheme.inputFill,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(AppTheme.radiusM),
                           borderSide: const BorderSide(color: Colors.white12),
@@ -887,7 +888,7 @@ class _ManualClosingDialogState extends State<ManualClosingDialog> {
                   hintText: 'e.g. End of day register reconciliation',
                   prefixIcon: const Icon(CupertinoIcons.pencil_ellipsis_rectangle, color: AppTheme.textSecondary, size: 18),
                   filled: true,
-                  fillColor: AppTheme.cardBackground,
+                  fillColor: GraphiteTheme.inputFill,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(AppTheme.radiusM),
                     borderSide: const BorderSide(color: Colors.white12),

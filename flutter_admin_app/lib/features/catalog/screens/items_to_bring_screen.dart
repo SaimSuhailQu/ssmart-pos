@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/widgets/frosted_surface.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/widgets/app_loading_indicator.dart';
 import 'package:ssmart_pos_admin/core/widgets/graphite_empty_state.dart';
@@ -255,16 +256,10 @@ class _ItemsToBringScreenState extends State<ItemsToBringScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: GraphiteTheme.graphiteCard.withValues(alpha: 0.55),
-        foregroundColor: GraphiteTheme.platinum,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: GraphiteTheme.cardBorderHi),
-        ),
-        icon: const Icon(CupertinoIcons.plus, size: 20),
-        label: const Text('Add Item', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-        onPressed: () => _showAddOrEditDialog(context),
+      floatingActionButton: FloatingActionPill(
+        icon: CupertinoIcons.plus,
+        label: 'Add Item',
+        onTap: () => _showAddOrEditDialog(context),
       ),
       body: StreamBuilder<List<ItemToBring>>(
         stream: _itemsStream,

@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.218] - 2026-12-18
+
+### Changed
+
+- **One surface system — gradient, blur and transparency uniform app-wide (your message with the screen recording: "See This video and check if the same theme gradient blurness and transparency is applied overall").** It was not: card fills ran 70% flat (POS GlassCard), 88% flat (Customers) and 100% flat (Vendors, Expenses) against the dashboard hero gradient, the bottom pill sat at 45% while floating buttons and the POS cart bar sat at 55%, search fields and chips were opaque, Quick Entry's input had no hairline and its chips a bright white border, and nothing blurred. Now named tokens rule every surface: cards everywhere (hero, tiles, POS, Customers, Expenses, Vendors, Quick Entry preview, alert card) share the hero gradient stops at 82% alpha with the same hairline and radius, sheets/dialogs share 90%, search/input fields and unselected chips share 65%, and the bottom pill, every floating Add/Log/New button and the POS cart bar share one 50% transparency with backdrop blur (sigma 12, repaint-boundaried; list cards never blur, so scrolling and the .209 performance work cannot regress). Alert cards keep their red/amber accent border — warning semantics unchanged; green = good / red = bad kept. Display-only: layout, figures and behaviour unchanged; dashboard TOTAL SALE hero, the 4 PERFORMANCE tiles and histogram/sparkline layout/content untouched; bill logo and receipt unchanged. New token-consistency tests pin the shared gradient/alphas and the floating-bar blur; the .217 pill/GlassCard tests updated to the new tokens. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.217] - 2026-12-18
 
 ### Changed

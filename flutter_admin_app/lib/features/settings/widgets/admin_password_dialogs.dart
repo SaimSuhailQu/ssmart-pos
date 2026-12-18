@@ -211,7 +211,7 @@ class AdminPasswordGate {
                     labelText: 'Admin password',
                     prefixIcon: const Icon(Icons.lock_outline),
                     filled: true,
-                    fillColor: AppTheme.cardBackground,
+                    fillColor: GraphiteTheme.inputFill,
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12)),
                     errorText: errorText.isEmpty ? null : errorText,
@@ -357,7 +357,7 @@ class AdminPasswordGate {
                     labelText: 'New admin password',
                     prefixIcon: const Icon(Icons.lock_outline),
                     filled: true,
-                    fillColor: AppTheme.cardBackground,
+                    fillColor: GraphiteTheme.inputFill,
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12)),
                   ),
@@ -371,7 +371,7 @@ class AdminPasswordGate {
                     labelText: 'Confirm admin password',
                     prefixIcon: const Icon(Icons.lock_outline),
                     filled: true,
-                    fillColor: AppTheme.cardBackground,
+                    fillColor: GraphiteTheme.inputFill,
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12)),
                     errorText: errorText.isEmpty ? null : errorText,
@@ -507,7 +507,7 @@ class AdminPasswordGate {
                     labelText: 'Current admin password',
                     prefixIcon: const Icon(Icons.lock_outline),
                     filled: true,
-                    fillColor: AppTheme.cardBackground,
+                    fillColor: GraphiteTheme.inputFill,
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12)),
                   ),
@@ -521,7 +521,7 @@ class AdminPasswordGate {
                     labelText: 'New admin password',
                     prefixIcon: const Icon(Icons.lock_outline),
                     filled: true,
-                    fillColor: AppTheme.cardBackground,
+                    fillColor: GraphiteTheme.inputFill,
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12)),
                   ),
@@ -535,7 +535,7 @@ class AdminPasswordGate {
                     labelText: 'Confirm new admin password',
                     prefixIcon: const Icon(Icons.lock_outline),
                     filled: true,
-                    fillColor: AppTheme.cardBackground,
+                    fillColor: GraphiteTheme.inputFill,
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12)),
                     errorText: errorText.isEmpty ? null : errorText,

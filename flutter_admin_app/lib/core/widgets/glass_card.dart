@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 
 /// quickLiquid material density levels based on Apple Liquid Glass design specifications
 enum LiquidMaterial {
@@ -106,30 +107,35 @@ class _GlassCardState extends State<GlassCard> with SingleTickerProviderStateMix
     super.dispose();
   }
 
-  Color _resolveSurfaceColor() {
-    if (widget.backgroundColor != null) return widget.backgroundColor!;
+  /// v2.7.218: every material resolves to the shared surface
+  /// system — hero gradient stops at the token alpha for its tier
+  /// (card / modal / input), so POS cards, dashboard cards and
+  /// sheets share gradient and transparency exactly. Flat fills
+  /// (70% regular, white washes) are gone.
+  Gradient _resolveSurfaceGradient() {
     switch (widget.material) {
       case LiquidMaterial.clear:
-        return const Color(0x0EFFFFFF); // 5% white
+        return LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            GraphiteTheme.graphiteCard
+                .withValues(alpha: GraphiteTheme.inputAlpha),
+            GraphiteTheme.graphiteCardEnd
+                .withValues(alpha: GraphiteTheme.inputAlpha),
+          ],
+        );
       case LiquidMaterial.thin:
-        return const Color(0x1AFFFFFF); // 10% white
       case LiquidMaterial.regular:
-        // v2.7.217: was 0xB2121726, a navy-tinted obsidian that read
-        // blue against the dashboard's neutral Noir Graphite cards
-        // (user: POS "Not marching the dashboard theme"). Same 70%
-        // alpha over the dashboard graphite token, so the ASCII
-        // background still shows in the gaps and cards match.
-        return const Color(0xB217171A); // 70% graphite glass
+        return GraphiteTheme.cardGradient;
       case LiquidMaterial.thick:
-        // v2.7.217: was 0xE60F1422 (navy); now the modal surface
-        // token at the same 90% alpha.
-        return const Color(0xE6151518); // 90% modal graphite
+        return GraphiteTheme.modalGradient;
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final surfaceColor = _resolveSurfaceColor();
+    final surfaceGradient = _resolveSurfaceGradient();
     final glow = widget.glowColor ?? AppTheme.primaryCyan;
 
     return AnimatedBuilder(
@@ -157,8 +163,9 @@ class _GlassCardState extends State<GlassCard> with SingleTickerProviderStateMix
         Widget content = Container(
           padding: widget.padding ?? const EdgeInsets.all(AppTheme.spacingM),
           decoration: BoxDecoration(
-            color: widget.gradient == null ? surfaceColor : null,
-            gradient: widget.gradient,
+            color: widget.backgroundColor,
+            gradient: widget.gradient ??
+                (widget.backgroundColor == null ? surfaceGradient : null),
             borderRadius: BorderRadius.circular(widget.borderRadius),
             boxShadow: widget.enableGlow
                 ? [

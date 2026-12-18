@@ -601,7 +601,7 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
                   labelText: 'Online method',
                   prefixIcon: const Icon(CupertinoIcons.creditcard),
                   filled: true,
-                  fillColor: AppTheme.cardBackground,
+                  fillColor: GraphiteTheme.inputFill,
                   border: OutlineInputBorder(
                     borderRadius: BorderRadius.circular(12),
                     borderSide:
@@ -1122,7 +1122,7 @@ class _KhataPersonPickerState extends State<KhataPersonPicker> {
                 prefixIcon:
                     const Icon(CupertinoIcons.search, color: GraphiteTheme.slate),
                 filled: true,
-                fillColor: AppTheme.cardBackground,
+                fillColor: GraphiteTheme.inputFill,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide:

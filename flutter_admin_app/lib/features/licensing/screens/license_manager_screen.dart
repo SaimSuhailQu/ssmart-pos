@@ -5,6 +5,7 @@ import 'package:firebase_database/firebase_database.dart';
 import 'package:intl/intl.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/widgets/frosted_surface.dart';
 import 'package:ssmart_pos_admin/core/utils/plain_errors.dart';
 
 /// Admin screen for managing device licenses from the mobile app.
@@ -552,19 +553,10 @@ class _LicenseManagerScreenState extends State<LicenseManagerScreen> {
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _showActivateDialog,
-        backgroundColor: GraphiteTheme.graphiteCard.withValues(alpha: 0.55),
-        foregroundColor: GraphiteTheme.platinum,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(14),
-          side: const BorderSide(color: GraphiteTheme.cardBorderHi),
-        ),
-        icon: const Icon(CupertinoIcons.add, size: 18),
-        label: Text(
-          'Activate',
-          style: AppTheme.labelLarge.copyWith(color: GraphiteTheme.platinum),
-        ),
+      floatingActionButton: FloatingActionPill(
+        icon: CupertinoIcons.add,
+        label: 'Activate',
+        onTap: _showActivateDialog,
       ),
       body: Column(
         children: [

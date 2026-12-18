@@ -18,12 +18,16 @@ void main() {
       ),
     );
     await tester.pump();
-    // The surface colour lives on the decorated containers inside.
+    // v2.7.218: surface is the shared gradient; its first stop is
+    // the surface colour at the tier alpha.
     final containers = tester.widgetList<Container>(find.byType(Container));
     for (final c in containers) {
       final d = c.decoration;
-      if (d is BoxDecoration && d.color != null && d.color!.a > 0.5) {
-        return d.color;
+      if (d is BoxDecoration && d.gradient is LinearGradient) {
+        final g = d.gradient! as LinearGradient;
+        if (g.colors.length == 2 && g.colors.first.a > 0.5) {
+          return g.colors.first;
+        }
       }
     }
     return null;
@@ -36,7 +40,7 @@ void main() {
     // Same hue family as the dashboard card token: channels near-equal.
     expect((color!.r - color.b).abs(), lessThan(0.05),
         reason: 'surface must not carry a blue/navy tint');
-    expect(color.a, closeTo(0.70, 0.02));
+    expect(color.a, closeTo(GraphiteTheme.cardAlpha, 0.02));
   });
 
   testWidgets('GlassCard thick surface is neutral graphite, not navy',

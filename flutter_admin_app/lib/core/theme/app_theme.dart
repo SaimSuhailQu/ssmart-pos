@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 
 /// Sleek Monochrome Dark Theme for the POS Admin App
 /// Matches the Electron POS application's modern visual system
@@ -24,7 +25,10 @@ class AppTheme {
   static const Color cardBackground = Color(0xFF121215); // Noir Card Surface
   static const Color glassSurface = Color(0x08FFFFFF); // ~3% White glass
   static const Color glassSurfaceLight = Color(0x14EDEDEA); // ~8% Platinum wash
-  static const Color surfaceDark = Color(0xFF151518); // Modal & Dialog Surface
+  // Modal & Dialog Surface. v2.7.218: graphiteCard at the shared
+  // modalAlpha (0.90) instead of opaque 0xFF151518, so every
+  // sheet/dialog shares the modal transparency.
+  static const Color surfaceDark = Color(0xE617171A);
   static const Color borderColor = Color(0x14FFFFFF); // ~8% White border
   static const Color borderHighlight = Color(0x21EDEDEA); // Hairline Platinum
   static const Color glassBorder = Color(0x14FFFFFF); // Frosted border
@@ -142,7 +146,10 @@ class AppTheme {
       ),
 
       cardTheme: CardThemeData(
-        color: cardBackground,
+        // v2.7.218: shared card alpha (gradient where custom
+        // decorations are used; Material Card takes a flat fill).
+        color: GraphiteTheme.graphiteCard
+            .withValues(alpha: GraphiteTheme.cardAlpha),
         elevation: 0,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
@@ -163,7 +170,9 @@ class AppTheme {
       ),
 
       dialogTheme: DialogThemeData(
-        backgroundColor: surfaceDark,
+        // v2.7.218: modal alpha, same family as sheets.
+        backgroundColor: GraphiteTheme.graphiteCard
+            .withValues(alpha: GraphiteTheme.modalAlpha),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(16),
         ),
@@ -215,7 +224,8 @@ class AppTheme {
 
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: cardBackground,
+        // v2.7.218: shared input alpha everywhere.
+        fillColor: GraphiteTheme.inputFill,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(10),
           borderSide: const BorderSide(color: borderColor),
@@ -237,7 +247,8 @@ class AppTheme {
       ),
 
       chipTheme: ChipThemeData(
-        backgroundColor: backgroundLight,
+        // v2.7.218: shared chip alpha.
+        backgroundColor: GraphiteTheme.chipFill,
         selectedColor: primaryCyan.withValues(alpha: 0.2),
         secondarySelectedColor: secondaryPurple.withValues(alpha: 0.2),
         labelStyle: bodyMedium.copyWith(color: textPrimary),

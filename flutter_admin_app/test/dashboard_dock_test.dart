@@ -93,8 +93,9 @@ void main() {
       final icon = tester.widget<Icon>(find.byIcon(action.icon));
       expect(icon.color, GraphiteTheme.platinumLight);
     }
-    expect(find.byType(BackdropFilter), findsNothing,
-        reason: 'simple alpha fill only, no blur frame cost');
+    // v2.7.218: pill is backdrop-blurred like every floating bar
+    // (shared frostBlurSigma); blur stays off list cards.
+    expect(find.byType(BackdropFilter), findsOneWidget);
   });
 
   testWidgets('five actions in order, tapping each fires its action',

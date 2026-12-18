@@ -27,7 +27,7 @@ Future<void> showPendingWriteDialog(
   final action = await showDialog<String>(
     context: context,
     builder: (dialogCtx) => AlertDialog(
-      backgroundColor: AppTheme.cardBackground,
+      backgroundColor: GraphiteTheme.modalFill,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       title: Row(
         children: [

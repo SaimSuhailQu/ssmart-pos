@@ -71,7 +71,7 @@ class CashSourceSelector extends StatelessWidget {
               label: Text(label),
               selected: isSelected,
               selectedColor: AppTheme.primaryTeal.withValues(alpha: 0.3),
-              backgroundColor: AppTheme.cardBackground,
+              backgroundColor: GraphiteTheme.chipFill,
               labelStyle: TextStyle(
                 color: isSelected
                     ? AppTheme.primaryTeal

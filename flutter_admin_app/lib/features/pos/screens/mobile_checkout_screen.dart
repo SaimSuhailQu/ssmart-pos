@@ -8,6 +8,7 @@ import 'package:ssmart_pos_admin/core/printing/print_relay_client.dart';
 import 'package:ssmart_pos_admin/core/printing/usb_printer_service.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/widgets/frosted_surface.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
@@ -611,7 +612,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                         label: Text(method),
                         selected: isSelected,
                         selectedColor: AppTheme.primaryCyan.withValues(alpha: 0.3),
-                        backgroundColor: AppTheme.cardBackground,
+                        backgroundColor: GraphiteTheme.chipFill,
                         labelStyle: TextStyle(
                           color: isSelected ? AppTheme.primaryCyan : AppTheme.textTertiary,
                           fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
@@ -1158,12 +1159,15 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
           ),
         ],
       ),
-      bottomNavigationBar: Container(
+      // v2.7.218: frosted like the pill — shared floatingAlpha +
+      // backdrop blur, so transparency/blur match app-wide.
+      bottomNavigationBar: FrostedSurface(
+        borderRadius: BorderRadius.zero,
+        child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
         decoration: BoxDecoration(
-          // v2.7.217: translucent graphite like the dashboard pill,
-          // so the ASCII background shows through the cart bar.
-          color: GraphiteTheme.graphiteCard.withValues(alpha: 0.55),
+          color: GraphiteTheme.graphiteCard
+              .withValues(alpha: GraphiteTheme.floatingAlpha),
           border: const Border(top: BorderSide(color: GraphiteTheme.cardBorderHi)),
           boxShadow: [
             BoxShadow(
@@ -1219,6 +1223,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
               ),
             ],
           ),
+        ),
         ),
       ),
       body: Column(
@@ -1302,7 +1307,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                                 )
                               : null,
                           filled: true,
-                          fillColor: AppTheme.cardBackground,
+                          fillColor: GraphiteTheme.inputFill,
                           contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
                           border: OutlineInputBorder(borderRadius: BorderRadius.circular(AppTheme.radiusM), borderSide: const BorderSide(color: AppTheme.borderColor)),
                           enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(AppTheme.radiusM), borderSide: const BorderSide(color: AppTheme.borderColor)),
@@ -1334,7 +1339,7 @@ class _MobileCheckoutScreenState extends State<MobileCheckoutScreen> {
                         label: Text(cat),
                         selected: isSelected,
                         selectedColor: AppTheme.primaryCyan.withValues(alpha: 0.3),
-                        backgroundColor: AppTheme.cardBackground,
+                        backgroundColor: GraphiteTheme.chipFill,
                         labelStyle: TextStyle(
                           color: isSelected ? AppTheme.primaryCyan : AppTheme.textTertiary,
                           fontSize: 11,

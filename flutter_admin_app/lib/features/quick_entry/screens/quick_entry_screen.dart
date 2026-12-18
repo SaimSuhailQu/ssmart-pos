@@ -917,7 +917,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
         centerTitle: true,
         actions: [
           IconButton(
-            icon: const Icon(Icons.settings, color: Colors.white54),
+            icon: const Icon(Icons.settings, color: GraphiteTheme.slate),
             tooltip: 'Quick Entry settings',
             onPressed: () => Navigator.of(context).push(
               MaterialPageRoute(
@@ -939,16 +939,31 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                 hintText: 'e.g. jamshad mamu loan 700 · pay falak naz 3000 cash · sold 2 atta for 500 cash',
                 hintStyle: TextStyle(color: Colors.white.withOpacity(0.35)),
                 filled: true,
-                fillColor: GraphiteTheme.graphiteCard,
+                // v2.7.218: shared input alpha + theme hairline
+                // (was opaque fill, bright/no border vs the
+                // hairlines elsewhere).
+                fillColor: GraphiteTheme.inputFill,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
-                  borderSide: BorderSide.none,
+                  borderSide:
+                      const BorderSide(color: GraphiteTheme.cardBorder),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide:
+                      const BorderSide(color: GraphiteTheme.cardBorder),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: BorderSide(
+                      color:
+                          GraphiteTheme.platinum.withValues(alpha: 0.45)),
                 ),
                 prefixIcon:
                     const Icon(Icons.bolt, color: Color(0xFFEDEDEA)),
                 suffixIcon: _ctrl.text.isNotEmpty
                     ? IconButton(
-                        icon: const Icon(Icons.clear, color: Colors.white54),
+                        icon: const Icon(Icons.clear, color: GraphiteTheme.slate),
                         onPressed: () {
                           _ctrl.clear();
                           setState(() {
@@ -1034,10 +1049,16 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
         decoration: BoxDecoration(
-          color: selected ? const Color(0xFFEDEDEA) : Colors.transparent,
+          // v2.7.218: shared chip fill + hairline border (was
+          // transparent fill, bright white54 border).
+          color: selected
+              ? const Color(0xFFEDEDEA)
+              : GraphiteTheme.chipFill,
           borderRadius: BorderRadius.circular(20),
           border: Border.all(
-            color: selected ? const Color(0xFFEDEDEA) : Colors.white54,
+            color: selected
+                ? const Color(0xFFEDEDEA)
+                : GraphiteTheme.cardBorderHi,
           ),
         ),
         child: Text(
@@ -1075,14 +1096,12 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
     final ok = p.confident;
     return Container(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: GraphiteTheme.graphiteCard,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: ok
-              ? const Color(0xFF34D399).withOpacity(0.4)
-              : const Color(0xFFFBBF24).withOpacity(0.4),
-        ),
+      // v2.7.218: shared card gradient/alpha; semantic border kept.
+      decoration: GraphiteTheme.surfaceCardDecoration(
+        radius: 12,
+        borderColor: ok
+            ? const Color(0xFF34D399).withOpacity(0.4)
+            : const Color(0xFFFBBF24).withOpacity(0.4),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1096,7 +1115,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
               ),
               const SizedBox(width: 8),
               const Text('Live preview',
-                  style: TextStyle(color: Colors.white54, fontSize: 12)),
+                  style: TextStyle(color: GraphiteTheme.slate, fontSize: 12)),
             ],
           ),
           const SizedBox(height: 8),
@@ -1115,7 +1134,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
               Row(
                 children: [
                   const Text('Received as: ',
-                      style: TextStyle(color: Colors.white54, fontSize: 13)),
+                      style: TextStyle(color: GraphiteTheme.slate, fontSize: 13)),
                   const SizedBox(width: 6),
                   _channelChip(
                     channel: 'cash',
@@ -1145,7 +1164,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                 children: [
                   const Text('Payment method: ',
                       style:
-                          TextStyle(color: Colors.white54, fontSize: 13)),
+                          TextStyle(color: GraphiteTheme.slate, fontSize: 13)),
                   const SizedBox(width: 6),
                   DropdownButton<String>(
                     value: _paymentMethod,
@@ -1219,7 +1238,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
               Row(
                 children: [
                   const Text('Paid as: ',
-                      style: TextStyle(color: Colors.white54, fontSize: 13)),
+                      style: TextStyle(color: GraphiteTheme.slate, fontSize: 13)),
                   const SizedBox(width: 6),
                   _channelChip(
                     channel: 'cash',
@@ -1241,7 +1260,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                   children: [
                     const Text('Channel: ',
                         style:
-                            TextStyle(color: Colors.white54, fontSize: 13)),
+                            TextStyle(color: GraphiteTheme.slate, fontSize: 13)),
                     const SizedBox(width: 6),
                     DropdownButton<String>(
                       value: _saleOnlineMethod,
@@ -1273,7 +1292,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
             Row(
               children: [
                 const Text('Method: ',
-                    style: TextStyle(color: Colors.white54, fontSize: 13)),
+                    style: TextStyle(color: GraphiteTheme.slate, fontSize: 13)),
                 const SizedBox(width: 6),
                 DropdownButton<String>(
                   value: _vendorMethod,
@@ -1312,7 +1331,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
             Row(
               children: [
                 const Text('Paid via: ',
-                    style: TextStyle(color: Colors.white54, fontSize: 13)),
+                    style: TextStyle(color: GraphiteTheme.slate, fontSize: 13)),
                 const SizedBox(width: 6),
                 DropdownButton<String>(
                   value: _expenseMethod,
@@ -1351,7 +1370,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
               child: Row(
                 children: [
                   const Icon(Icons.calendar_today,
-                      size: 14, color: Colors.white54),
+                      size: 14, color: GraphiteTheme.slate),
                   const SizedBox(width: 6),
                   Text(
                     'Date: ${_fmtDate(_entryDate)}',
@@ -1479,7 +1498,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
                       child: CircularProgressIndicator(strokeWidth: 2)),
                   SizedBox(width: 8),
                   Text('Asking AI…',
-                      style: TextStyle(color: Colors.white54, fontSize: 12)),
+                      style: TextStyle(color: GraphiteTheme.slate, fontSize: 12)),
                 ],
               ),
             ),
@@ -1493,7 +1512,7 @@ class _QuickEntryScreenState extends State<QuickEntryScreen> {
           if (p.candidates.isNotEmpty) ...[
             const SizedBox(height: 10),
             const Text('Did you mean?',
-                style: TextStyle(color: Colors.white54, fontSize: 12)),
+                style: TextStyle(color: GraphiteTheme.slate, fontSize: 12)),
             const SizedBox(height: 6),
             Wrap(
               spacing: 8,

@@ -5,6 +5,7 @@ import 'package:ssmart_pos_admin/core/brain/brain_khata_photo.dart';
 import 'package:ssmart_pos_admin/core/commands/ai_interpreter.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/widgets/frosted_surface.dart';
 import 'package:ssmart_pos_admin/core/utils/checkout_tx.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
@@ -365,26 +366,10 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
           ),
         ],
       ),
-      floatingActionButton: Container(
-        decoration: GraphiteTheme.floatingButtonDecoration,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(14),
-            onTap: () => _showCustomerDialog(context, null),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(CupertinoIcons.plus_app, color: GraphiteTheme.platinum, size: 20),
-                  const SizedBox(width: 8),
-                  Text('Add Customer', style: GraphiteTheme.floatingButtonText.copyWith(fontSize: 14)),
-                ],
-              ),
-            ),
-          ),
-        ),
+      floatingActionButton: FloatingActionPill(
+        icon: CupertinoIcons.plus_app,
+        label: 'Add Customer',
+        onTap: () => _showCustomerDialog(context, null),
       ),
       body: StreamBuilder<List<CustomerModel>>(
         initialData: firebaseService.cachedCustomers,
@@ -799,20 +784,11 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                           return StaggeredEntrance(
                             delay: Duration(milliseconds: (index % 12) * 20),
                             child: Container(
-                          decoration: BoxDecoration(
-                            // v2.7.217: same graphite surface as the
-                            // dashboard cards, faintly translucent so
-                            // the background reads in the gaps; red
-                            // stays on the due amount/badge only, not
-                            // the card frame.
-                            color: GraphiteTheme.graphiteCard
-                                .withValues(alpha: 0.88),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(
-                              color: GraphiteTheme.cardBorder,
-                              width: 1,
-                            ),
-                          ),
+                          // v2.7.218: shared card surface (gradient
+                          // + cardAlpha); red stays on the due
+                          // amount/badge only, not the card frame.
+                          decoration:
+                              GraphiteTheme.surfaceCardDecoration(),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(16),
                             onTap: () => _showKhataDetailsSheet(context, confirmedItem, quickLedger: quickLedger),
@@ -1819,7 +1795,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                         labelText: 'Online method',
                         prefixIcon: const Icon(CupertinoIcons.creditcard),
                         filled: true,
-                        fillColor: AppTheme.cardBackground,
+                        fillColor: GraphiteTheme.inputFill,
                         border: OutlineInputBorder(
                           borderRadius: BorderRadius.circular(12),
                           borderSide: const BorderSide(color: GraphiteTheme.cardBorder),
@@ -1846,7 +1822,7 @@ class _CustomersKhataScreenState extends State<CustomersKhataScreen> {
                     labelText: 'Payment Method',
                     prefixIcon: const Icon(CupertinoIcons.creditcard),
                     filled: true,
-                    fillColor: AppTheme.cardBackground,
+                    fillColor: GraphiteTheme.inputFill,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(12),
                       borderSide: const BorderSide(color: GraphiteTheme.cardBorder),

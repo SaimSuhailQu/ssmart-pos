@@ -953,7 +953,7 @@ class _KhataBatchPasteSheetState extends State<KhataBatchPasteSheet> {
                 labelText: 'Online method',
                 prefixIcon: const Icon(CupertinoIcons.creditcard),
                 filled: true,
-                fillColor: AppTheme.cardBackground,
+                fillColor: GraphiteTheme.inputFill,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(12),
                   borderSide:
@@ -1509,7 +1509,7 @@ class _KhataBatchPasteSheetState extends State<KhataBatchPasteSheet> {
                       prefixIcon:
                           const Icon(CupertinoIcons.doc_on_clipboard),
                       filled: true,
-                      fillColor: AppTheme.cardBackground,
+                      fillColor: GraphiteTheme.inputFill,
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(12),
                         borderSide:

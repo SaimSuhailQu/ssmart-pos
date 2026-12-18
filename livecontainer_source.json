@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.217",
+      "version": "2.7.218",
       "versionDate": "2026-12-18",
-      "versionDescription": "SSmart POS v2.7.217 \u2014 same Noir Graphite theme throughout the application: the bottom pill is translucent so the ASCII background shows through it, POS product cards lose their blue/navy tint, customer cards lose the red frame, floating Add buttons are translucent graphite instead of white slabs, and gold/cyan/orange accents are unified to the dashboard palette (green good / red bad stay). Bill logo unchanged. Dashboard hero, tiles and chart untouched; figures unchanged.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.217/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.218 \u2014 one surface system app-wide: same card gradient and transparency on Dashboard, POS, Customers, Expenses, Vendors and Quick Entry, backdrop blur behind the bottom pill, floating buttons and POS cart bar, search fields and chips at one shared transparency. Bill logo unchanged. Dashboard hero, tiles and chart untouched; figures unchanged.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.218/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+  {
+   "title": "SSmart POS v2.7.218 Released!",
+   "identifier": "release-v2.7.218",
+   "caption": "SSmart POS v2.7.218 Update \\u2014 gradient, blur and transparency now uniform overall: every card shares the dashboard gradient at one transparency, the bottom pill, floating buttons and POS cart bar share one frosted blur, search fields and chips match on every screen. Bill logo unchanged; never install v2.7.210/.212/.213/.215. Dashboard hero, tiles and chart untouched; figures unchanged. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+   "date": "2026-12-18",
+   "tintColor": "E63946",
+   "appID": "com.ssmartpos",
+   "notify": true
+  },
   {
    "title": "SSmart POS v2.7.217 Released!",
    "identifier": "release-v2.7.217",

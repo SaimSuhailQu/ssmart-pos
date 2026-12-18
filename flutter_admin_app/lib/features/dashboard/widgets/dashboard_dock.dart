@@ -3,6 +3,7 @@ import 'dart:async' show unawaited;
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/widgets/frosted_surface.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 
 /// Vertical clearance scrollable content under the dock needs so
@@ -29,16 +30,12 @@ import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 /// the dashboard screen.
 const double kDashboardDockClearance = 86.0;
 
-/// Opacity of the pill's graphite surface (v2.7.217). Translucent
-/// so the ASCII background design shows through the pill, as the
-/// user asked ("Make bottom pill also transparent to show the
-/// background"). 0.45 keeps the faint background characters
-/// (~18% alpha) visible through the fill while the white glyphs
-/// stay fully readable over every design and in daylight; on the
-/// plain Noir background (design Off) the fill + hairline border
-/// still read as an intentional floating pill. Simple alpha fill
-/// only — no BackdropFilter, so frame cost is unchanged.
-const double kDashboardDockPillAlpha = 0.45;
+/// Opacity of the pill's graphite surface. Translucent so the
+/// ASCII background design shows through the pill (v2.7.217 user
+/// ask); since v2.7.218 it is the shared floating-bar token, so
+/// pill, floating buttons and the POS cart bar share one
+/// transparency, backdrop-blurred via FrostedSurface.
+const double kDashboardDockPillAlpha = GraphiteTheme.floatingAlpha;
 
 /// The five dashboard dock destinations, in dock order.
 ///
@@ -93,9 +90,10 @@ extension DockActionDetails on DockAction {
 ///
 /// The pill floats: the outer container is transparent with horizontal
 /// margins, so screen background shows on the left, right, and bottom
-/// and the capsule reads as floating over the page. No live blur —
-/// BackdropFilter stays out of the dock (it was removed from the cards
-/// for the same frame-cost reason). The bar stays a Scaffold
+/// and the capsule reads as floating over the page. Since v2.7.218
+/// the capsule is backdrop-blurred (FrostedSurface, shared sigma) —
+/// blur is restricted to floating bars like this one, never list
+/// cards, so scroll frame cost is unchanged. The bar stays a Scaffold
 /// `bottomNavigationBar`, so it is in layout flow and page content
 /// above it can never hide behind the pill.
 ///
@@ -138,7 +136,9 @@ class _DashboardDockState extends State<DashboardDock> {
         bottom: false,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-          child: Container(
+          child: FrostedSurface(
+            borderRadius: BorderRadius.circular(999),
+            child: Container(
             key: const ValueKey('dockPill'),
             padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
             decoration: BoxDecoration(
@@ -161,6 +161,7 @@ class _DashboardDockState extends State<DashboardDock> {
                 for (var i = 0; i < DockAction.values.length; i++)
                   Expanded(child: _dockSegment(i)),
               ],
+            ),
             ),
           ),
         ),

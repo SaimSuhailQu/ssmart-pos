@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/widgets/frosted_surface.dart';
 import 'package:ssmart_pos_admin/core/utils/admin_password_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/debouncer.dart';
@@ -156,35 +157,18 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
         ],
       ),
       floatingActionButton: (_tabController.index == 0 || _tabController.index == 1)
-          ? Container(
-              decoration: GraphiteTheme.floatingButtonDecoration,
-              child: Material(
-                color: Colors.transparent,
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: () {
-                    if (_tabController.index == 0) {
-                      _showAddEditPODialog(context);
-                    } else {
-                      _showAddEditVendorDialog(context);
-                    }
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(CupertinoIcons.plus, color: GraphiteTheme.platinum, size: 20),
-                        const SizedBox(width: 8),
-                        Text(
-                          _tabController.index == 0 ? 'New Purchase Order' : 'Add New Vendor',
-                          style: GraphiteTheme.floatingButtonText.copyWith(fontSize: 14),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+          ? FloatingActionPill(
+              icon: CupertinoIcons.plus,
+              label: _tabController.index == 0
+                  ? 'New Purchase Order'
+                  : 'Add New Vendor',
+              onTap: () {
+                if (_tabController.index == 0) {
+                  _showAddEditPODialog(context);
+                } else {
+                  _showAddEditVendorDialog(context);
+                }
+              },
             )
           : null,
       body: TabBarView(
@@ -400,7 +384,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           )
                         : null,
                     filled: true,
-                    fillColor: AppTheme.cardBackground,
+                    fillColor: GraphiteTheme.inputFill,
                     contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(AppTheme.radiusM),
@@ -604,13 +588,11 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
     final isCleared = po.balanceDue <= 0;
 
     return Container(
-      decoration: BoxDecoration(
-        color: GraphiteTheme.graphiteCard,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-            color: hasPendingVendor
-                ? AppTheme.warningOrange.withValues(alpha: 0.4)
-                : GraphiteTheme.cardBorder),
+      // v2.7.218: shared card surface; pending amber border kept.
+      decoration: GraphiteTheme.surfaceCardDecoration(
+        borderColor: hasPendingVendor
+            ? AppTheme.warningOrange.withValues(alpha: 0.4)
+            : null,
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
@@ -1079,7 +1061,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                             )
                           : null,
                       filled: true,
-                      fillColor: AppTheme.cardBackground,
+                      fillColor: GraphiteTheme.inputFill,
                       contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 16),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(AppTheme.radiusM),
@@ -1115,7 +1097,7 @@ class _VendorsScreenState extends State<VendorsScreen> with SingleTickerProvider
                           label: Text(cat),
                           selected: isSelected,
                           selectedColor: GraphiteTheme.platinum.withValues(alpha: 0.25),
-                          backgroundColor: AppTheme.cardBackground,
+                          backgroundColor: GraphiteTheme.chipFill,
                           labelStyle: TextStyle(
                             color: isSelected ? AppTheme.primaryTeal : GraphiteTheme.slate,
                             fontSize: 11,

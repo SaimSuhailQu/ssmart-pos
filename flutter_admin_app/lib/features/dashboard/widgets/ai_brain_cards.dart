@@ -237,10 +237,11 @@ class BrainFlagsCard extends StatelessWidget {
         flags.any((f) => f.severity == BrainFlagSeverity.red);
     final accent = worstRed ? GraphiteTheme.danger : _brainAmber;
     return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(18),
-        color: GraphiteTheme.cardSurface,
-        border: Border.all(color: accent.withValues(alpha: 0.5), width: 1.2),
+      // v2.7.218: alert card shares the card gradient/alpha;
+      // red/amber accent border keeps warning semantics.
+      decoration: GraphiteTheme.surfaceCardDecoration(
+        radius: 18,
+        borderColor: accent.withValues(alpha: 0.5),
       ),
       padding: const EdgeInsets.all(AppTheme.spacingM),
       child: Column(
