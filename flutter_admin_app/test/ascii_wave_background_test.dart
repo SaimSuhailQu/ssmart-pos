@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:ssmart_pos_admin/core/printing/usb_receipt_builder.dart';
 import 'package:ssmart_pos_admin/core/theme/ascii_wave_background.dart';
 
 void main() {
@@ -75,34 +74,4 @@ void main() {
     });
   });
 
-  group('slant ASCII receipt header', () {
-    test('80mm (48 cols) gets full SS MART art, every line fits', () {
-      final lines = UsbReceiptBuilder.slantHeaderLines(48);
-      expect(lines.length, 5);
-      for (final line in lines) {
-        expect(line.length, lessThanOrEqualTo(48));
-      }
-      expect(lines.join('\n'), contains('/____/____/'));
-    });
-
-    test('58mm (32 cols) and 38-col text receipt get compact SS art', () {
-      for (final width in [32, 38]) {
-        final lines = UsbReceiptBuilder.slantHeaderLines(width);
-        expect(lines.length, 5);
-        for (final line in lines) {
-          expect(line.length, lessThanOrEqualTo(width));
-        }
-      }
-    });
-
-    test('header is pure printable ASCII at every width', () {
-      for (final width in [32, 38, 48]) {
-        for (final line in UsbReceiptBuilder.slantHeaderLines(width)) {
-          for (final rune in line.runes) {
-            expect(rune, inInclusiveRange(0x20, 0x7E));
-          }
-        }
-      }
-    });
-  });
 }

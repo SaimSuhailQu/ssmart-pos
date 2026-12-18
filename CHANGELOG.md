@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.213] - 2026-12-18
+
+### Changed
+
+- **ASCII wave background only — bill logo unchanged (your correction: "Dont change the print bill logo keep it same as before").** v2.7.212 was already tagged when the correction arrived and a published tag is never moved, so this fix-forward release removes the slant ASCII receipt header entirely: printed and shared bills are byte-identical to before, header, shop name, phones and "THANKS FOR YOUR VISIT" footer exactly as they were. Never install v2.7.212. What ships is design C alone: the soft ASCII character-wave background behind the main screens (dashboard, khata, vendors, sale/checkout, settings), static and cached inside a repaint boundary so scrolling and the .209 performance work cannot regress, with the Settings Appearance toggle "ASCII wave background" default ON, persisted on the phone and applied immediately; off is the plain Noir background. Dashboard TOTAL SALE hero, the 4 PERFORMANCE tiles and histogram/sparkline untouched; money math, write paths and figures unchanged. 6 new tests (wave pattern deterministic/shape/charset, widget paints behind content, toggle-off plain). Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.212] - 2026-12-18
 
 ### Added

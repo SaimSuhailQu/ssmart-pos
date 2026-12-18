@@ -70,40 +70,6 @@ class UsbReceiptBuilder {
     return out.toString();
   }
 
-
-  /// Slant ASCII shop header (v2.7.212): pure keyboard characters,
-  /// figlet "slant" style, so any thermal firmware prints it exactly.
-  /// The full SS MART art is 44 columns — fits 80mm (48 cols) with a
-  /// 2-column margin each side. Narrower paper (58mm, 32 cols; the
-  /// 38-column shared text receipt) gets the compact SS art above
-  /// the plain store name instead of a wrapped, broken banner.
-  static const List<String> slantStoreArt = [
-    r'   __________    __  ______    ____  ______',
-    r'  / ___/ ___/   /  |/  /   |  / __ \/_  __/',
-    r'  \__ \\__ \   / /|_/ / /| | / /_/ / / /',
-    r' ___/ /__/ /  / /  / / ___ |/ _, _/ / /',
-    r'/____/____/  /_/  /_/_/  |_/_/ |_| /_/',
-  ];
-
-  static const List<String> slantCompactArt = [
-    r'   __________',
-    r'  / ___/ ___/',
-    r'  \__ \\__ \',
-    r' ___/ /__/ /',
-    r'/____/____/',
-  ];
-
-  /// Header art lines for a receipt [width] columns wide, each line
-  /// left-padded so the block sits centred as one piece (printer
-  /// centre-align would centre each line separately and break the
-  /// art). Every line fits [width] and is pure printable ASCII.
-  static List<String> slantHeaderLines(int width) {
-    final art = width >= 44 ? slantStoreArt : slantCompactArt;
-    final artWidth = art.fold<int>(0, (m, l) => l.length > m ? l.length : m);
-    final pad = width > artWidth ? (width - artWidth) ~/ 2 : 0;
-    return [for (final line in art) '${' ' * pad}$line'];
-  }
-
   static String money(double amount) => 'Rs. ${amount.toStringAsFixed(2)}';
 
   /// Date + time parts of a sale timestamp, desktop style:
@@ -256,13 +222,6 @@ class UsbReceiptBuilder {
     }
 
     out.addAll(_init());
-    // Slant ASCII header art first (left-aligned with baked-in
-    // padding so the block stays centred as one piece), then the
-    // plain store name block exactly as before.
-    out.addAll(_alignLeft());
-    for (final line in slantHeaderLines(width)) {
-      text(line);
-    }
     out.addAll(_alignCenter());
     out.addAll(_doubleSizeOn());
     text(storeName.toUpperCase());

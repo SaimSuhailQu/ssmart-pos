@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/printing/print_relay_client.dart';
 import 'package:ssmart_pos_admin/core/printing/printer_settings_store.dart';
-import 'package:ssmart_pos_admin/core/printing/usb_receipt_builder.dart';
 import 'package:ssmart_pos_admin/core/printing/usb_printer_service.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
@@ -44,11 +43,6 @@ class ReceiptPrinterHelper {
       return '$col1${' ' * available}$col2';
     }
 
-    // Slant ASCII header art (v2.7.212), same art as the printed
-    // bill; the 38-column shared receipt gets the compact SS art.
-    for (final line in UsbReceiptBuilder.slantHeaderLines(width)) {
-      buffer.writeln(line);
-    }
     buffer.writeln(center(storeName));
     buffer.writeln(center('Old Lakar Mandi'));
     buffer.writeln(center('Opposite Railway Station, Havelian'));
