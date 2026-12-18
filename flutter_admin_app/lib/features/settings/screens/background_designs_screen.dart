@@ -56,25 +56,23 @@ class BackgroundDesignsScreen extends StatelessWidget {
                 ],
               ),
             ),
-            const SizedBox(height: 16),
-            GridView.builder(
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3,
-                mainAxisSpacing: 16,
-                crossAxisSpacing: 12,
-                childAspectRatio: 0.58,
-              ),
-              itemCount: AsciiBackgroundDesign.values.length,
-              itemBuilder: (context, index) {
-                final design = AsciiBackgroundDesign.values[index];
-                return AsciiDesignPreview(
-                  design: design,
-                  selected: design == selected,
-                  onTap: () => AsciiBackgroundSettings.setDesign(design),
-                );
-              },
+            const SizedBox(height: 20),
+            const _SectionHeading('Picture art'),
+            const SizedBox(height: 12),
+            _DesignGrid(
+              designs: AsciiBackgroundDesign.values
+                  .where((d) => d.isPictureArt)
+                  .toList(),
+              selected: selected,
+            ),
+            const SizedBox(height: 24),
+            const _SectionHeading('Patterns'),
+            const SizedBox(height: 12),
+            _DesignGrid(
+              designs: AsciiBackgroundDesign.values
+                  .where((d) => !d.isPictureArt)
+                  .toList(),
+              selected: selected,
             ),
           ],
         ),
@@ -159,6 +157,55 @@ class AsciiDesignPreview extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _SectionHeading extends StatelessWidget {
+  const _SectionHeading(this.title);
+
+  final String title;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      title.toUpperCase(),
+      style: const TextStyle(
+        color: AppTheme.textSecondary,
+        fontSize: 13,
+        fontWeight: FontWeight.bold,
+        letterSpacing: 1.6,
+      ),
+    );
+  }
+}
+
+class _DesignGrid extends StatelessWidget {
+  const _DesignGrid({required this.designs, required this.selected});
+
+  final List<AsciiBackgroundDesign> designs;
+  final AsciiBackgroundDesign selected;
+
+  @override
+  Widget build(BuildContext context) {
+    return GridView.builder(
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: 3,
+        mainAxisSpacing: 16,
+        crossAxisSpacing: 12,
+        childAspectRatio: 0.58,
+      ),
+      itemCount: designs.length,
+      itemBuilder: (context, index) {
+        final design = designs[index];
+        return AsciiDesignPreview(
+          design: design,
+          selected: design == selected,
+          onTap: () => AsciiBackgroundSettings.setDesign(design),
+        );
+      },
     );
   }
 }

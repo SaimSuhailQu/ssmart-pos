@@ -31,13 +31,32 @@ enum AsciiBackgroundDesign {
   diamonds('diamonds', 'Diamonds'),
   textRepeat('text_repeat', 'Text Repeat'),
   sunset('sunset', 'Sunset'),
-  bigS('big_s', 'Big S');
+  bigS('big_s', 'Big S'),
+  greatWave('great_wave', 'Great Wave'),
+  fujiMoon('fuji_moon', 'Fuji & Moon'),
+  pineTree('pine_tree', 'Pine Tree'),
+  koiPond('koi_pond', 'Koi Pond'),
+  mountainValley('mountain_valley', 'Mountain Valley');
 
   const AsciiBackgroundDesign(this.id, this.label);
 
   /// Persisted id; stable across releases.
   final String id;
   final String label;
+
+  /// Picture-art scenes (owner, 2026-12-18, Hokusai Great Wave
+  /// inspiration: "Look how beautiful these are" / "Also add like
+  /// these designs like these") vs character patterns. The picker
+  /// groups them under separate headings.
+  bool get isPictureArt => switch (this) {
+        AsciiBackgroundDesign.greatWave ||
+        AsciiBackgroundDesign.fujiMoon ||
+        AsciiBackgroundDesign.pineTree ||
+        AsciiBackgroundDesign.koiPond ||
+        AsciiBackgroundDesign.mountainValley =>
+          true,
+        _ => false,
+      };
 
   static AsciiBackgroundDesign fromId(String? id) {
     for (final design in values) {
@@ -63,6 +82,11 @@ enum AsciiBackgroundDesign {
         AsciiBackgroundDesign.textRepeat => const Color(0x22A0A0AF),
         AsciiBackgroundDesign.sunset => const Color(0x30FF8C50),
         AsciiBackgroundDesign.bigS => const Color(0x2E3CDC78),
+        AsciiBackgroundDesign.greatWave => const Color(0x345AA8FF),
+        AsciiBackgroundDesign.fujiMoon => const Color(0x38C8D2FF),
+        AsciiBackgroundDesign.pineTree => const Color(0x3050DC8C),
+        AsciiBackgroundDesign.koiPond => const Color(0x30FF965A),
+        AsciiBackgroundDesign.mountainValley => const Color(0x3078DCC8),
       };
 
   /// Characters from empty to dense, per mockup.
@@ -80,6 +104,46 @@ enum AsciiBackgroundDesign {
 double _hash(int a, int b) {
   final v = math.sin(a * 127.1 + b * 311.7) * 43758.5453;
   return v - v.floorToDouble();
+}
+
+
+double _clamp01(double v) => v.clamp(0.0, 1.0).toDouble();
+
+/// Soft disc in screen space (y stretched: character cells are
+/// taller than wide, so shapes need the 1.9 correction to read
+/// round on the grid).
+double _disc(double x, double y, double cx, double cy, double r) =>
+    _clamp01(1 - math.sqrt(math.pow(x - cx, 2) + math.pow((y - cy) * 1.9, 2)) / r);
+
+double _ellipse(
+        double x, double y, double cx, double cy, double rx, double ry) =>
+    _clamp01(1 - math.sqrt(math.pow((x - cx) / rx, 2) + math.pow((y - cy) / ry, 2)));
+
+/// Filled triangle (mountain) between [peakY] and [baseY].
+double _triangle(
+    double x, double y, double cx, double peakY, double baseY, double halfW) {
+  if (y < peakY || y > baseY) return 0;
+  final w = halfW * (y - peakY) / (baseY - peakY);
+  return (x - cx).abs() < w ? 1 : 0;
+}
+
+/// One koi: rotated elongated body + tail fan, eye punched out.
+double _koi(double x, double y, double cx, double cy, double angle,
+    double scale) {
+  final dx = x - cx;
+  final dy = (y - cy) * 1.9;
+  final u = dx * math.cos(angle) + dy * math.sin(angle);
+  final v = -dx * math.sin(angle) + dy * math.cos(angle);
+  final body = _clamp01(1 -
+      math.sqrt(math.pow(u / (0.20 * scale), 2) +
+          math.pow(v / (0.055 * scale), 2)));
+  var tail = 0.0;
+  if (u > -0.34 * scale && u < -0.18 * scale) {
+    tail = _clamp01(
+        1 - v.abs() / (0.09 * scale * (1 - (-u - 0.18 * scale) / (0.16 * scale) + 0.2)));
+  }
+  final eye = _disc(u, v, 0.13 * scale, 0.02 * scale, 0.018 * scale);
+  return math.max(body, tail * 0.8) - eye * 0.9;
 }
 
 /// One cell's brightness in 0..1. [x]/[y] are 0..1 screen space,
@@ -156,6 +220,98 @@ double asciiBackgroundBrightness(
       final sun = math.max(0.0, 1 - math.sqrt(dx * dx + dy * dy) * 2.6);
       final bands = 0.5 + 0.5 * math.sin(y * 70);
       return math.min(1.0, sun * 0.95 + (y > 0.45 ? bands * 0.30 : 0));
+
+    case AsciiBackgroundDesign.greatWave:
+      // Hokusai-inspired (public domain), drawn procedurally:
+      // curling crest ring + claw fingers, striped body, foam,
+      // Mt Fuji centre, sea bands below. No bundled image.
+      var b = 0.0;
+      final dx = x - 0.30;
+      final dy = (y - 0.36) * 1.55;
+      final d = math.sqrt(dx * dx + dy * dy);
+      final ang = math.atan2(dy, dx);
+      if (ang > -2.9 && ang < 0.9) {
+        b = math.max(b, _clamp01(1 - (d - 0.30).abs() / 0.085) * 0.95);
+      }
+      for (var i = 0; i < 7; i++) {
+        final a = -2.7 + i * 0.5;
+        b = math.max(
+            b,
+            _disc(x, y, 0.30 + math.cos(a) * 0.40,
+                    0.36 + math.sin(a) * 0.40 / 1.55, 0.055) *
+                0.9);
+      }
+      final stripes = 0.55 + 0.45 * math.sin(x * 14 + y * 22);
+      b = math.max(b, _ellipse(x, y, 0.22, 0.62, 0.30, 0.30) * stripes * 0.75);
+      b = math.max(
+          b,
+          _clamp01(_disc(x, y, 0.62, 0.20, 0.03) +
+              _disc(x, y, 0.70, 0.28, 0.025) +
+              _disc(x, y, 0.55, 0.14, 0.02)));
+      b = math.max(b, _triangle(x, y, 0.58, 0.52, 0.78, 0.20) * 0.45);
+      b = math.max(b, _triangle(x, y, 0.58, 0.52, 0.60, 0.065) * 0.95);
+      if (y > 0.78) {
+        b = math.max(
+            b, (0.5 + 0.5 * math.sin(y * 90 + math.sin(x * 12) * 2)) * 0.55);
+      }
+      return _clamp01(b);
+    case AsciiBackgroundDesign.fujiMoon:
+      var b = _disc(x, y, 0.74, 0.20, 0.13) * 0.95;
+      final shade = x < 0.46 ? 0.75 : 0.35;
+      b = math.max(b, _triangle(x, y, 0.46, 0.34, 0.86, 0.46) * shade);
+      b = math.max(b, _triangle(x, y, 0.46, 0.34, 0.47, 0.12) * 0.95);
+      for (final cy in const [0.44, 0.58]) {
+        b = math.max(b, _ellipse(x, y, 0.5, cy, 0.55, 0.035) * 0.5);
+      }
+      if (y > 0.86) {
+        b = math.max(b, (0.5 + 0.5 * math.sin(y * 80)) * 0.4);
+      }
+      return _clamp01(b);
+    case AsciiBackgroundDesign.pineTree:
+      var b = 0.0;
+      final tx = 0.5 + 0.06 * math.sin(y * 5);
+      if (y > 0.42 && y < 0.92) {
+        b = math.max(b, _clamp01(1 - (x - tx).abs() / 0.022) * 0.9);
+      }
+      const pads = [
+        (0.5, 0.20, 0.30, 0.10),
+        (0.34, 0.34, 0.26, 0.09),
+        (0.66, 0.36, 0.26, 0.09),
+        (0.42, 0.48, 0.22, 0.08),
+        (0.62, 0.52, 0.20, 0.07),
+      ];
+      for (final (cx, cy, rx, ry) in pads) {
+        final texture = 0.6 + 0.4 * math.sin(x * 90 + y * 40);
+        b = math.max(b, _ellipse(x, y, cx, cy, rx, ry) * texture * 0.9);
+      }
+      if (y > 0.92) b = math.max(b, 0.5);
+      return _clamp01(b);
+    case AsciiBackgroundDesign.koiPond:
+      var b = 0.0;
+      for (final (cx, cy) in const [(0.35, 0.35), (0.68, 0.66)]) {
+        final d = math.sqrt(
+            math.pow(x - cx, 2) + math.pow((y - cy) * 1.9, 2));
+        b = math.max(b, _clamp01(1 - ((d * 7) % 1 - 0.5).abs() * 2) * 0.16);
+      }
+      b = math.max(b, _koi(x, y, 0.38, 0.38, 0.7, 1.25));
+      b = math.max(b, _koi(x, y, 0.66, 0.68, -2.2, 1.0));
+      b = math.max(b, _ellipse(x, y, 0.82, 0.22, 0.11, 0.05) * 0.7);
+      b = math.max(b, _ellipse(x, y, 0.16, 0.80, 0.09, 0.04) * 0.7);
+      return _clamp01(b);
+    case AsciiBackgroundDesign.mountainValley:
+      var b = _disc(x, y, 0.24, 0.18, 0.10) * 0.9;
+      const ridges = [(0.42, 0.10, 0.45), (0.58, 0.14, 0.65), (0.74, 0.12, 0.85)];
+      for (final (base, amp, bright) in ridges) {
+        final r = base + amp * math.sin(x * 6 + base * 20) + amp * 0.5 * math.sin(x * 13);
+        if (y > r) {
+          b = math.max(b, bright * (0.85 + 0.15 * math.sin(x * 18 + y * 12)));
+        }
+      }
+      final rx = 0.5 + 0.16 * math.sin(y * 7);
+      if (y > 0.55) {
+        b = math.max(b, _clamp01(1 - (x - rx).abs() / 0.035) * 0.95);
+      }
+      return _clamp01(b);
   }
 }
 

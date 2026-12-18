@@ -92,8 +92,8 @@ void main() {
       }
     });
 
-    test('picker offers all 13 choices (v2.7.220 five added)', () {
-      expect(AsciiBackgroundDesign.values.length, 13);
+    test('picker offers all 18 choices (v2.7.220 five + picture art)', () {
+      expect(AsciiBackgroundDesign.values.length, 18);
       expect(
         AsciiBackgroundDesign.values.map((d) => d.label),
         containsAll([
@@ -102,6 +102,11 @@ void main() {
           'Text Repeat',
           'Sunset',
           'Big S',
+          'Great Wave',
+          'Fuji & Moon',
+          'Pine Tree',
+          'Koi Pond',
+          'Mountain Valley',
         ]),
       );
     });
@@ -113,6 +118,11 @@ void main() {
         AsciiBackgroundDesign.textRepeat,
         AsciiBackgroundDesign.sunset,
         AsciiBackgroundDesign.bigS,
+        AsciiBackgroundDesign.greatWave,
+        AsciiBackgroundDesign.fujiMoon,
+        AsciiBackgroundDesign.pineTree,
+        AsciiBackgroundDesign.koiPond,
+        AsciiBackgroundDesign.mountainValley,
       ]) {
         expect(AsciiBackgroundSettings.resolve(design.id, null), design);
       }
@@ -195,7 +205,7 @@ void main() {
       }
     });
 
-    testWidgets('dedicated page lists all 13, tap applies at once',
+    testWidgets('dedicated page lists all 18 in two sections, tap applies',
         (tester) async {
       AsciiBackgroundSettings.design.value = AsciiBackgroundDesign.waves;
       addTearDown(() =>
@@ -204,7 +214,11 @@ void main() {
         const MaterialApp(home: BackgroundDesignsScreen()),
       );
       expect(find.text('Background designs'), findsOneWidget);
-      expect(find.byType(AsciiDesignPreview), findsNWidgets(13));
+      expect(find.byType(AsciiDesignPreview), findsNWidgets(18));
+      expect(find.text('PICTURE ART'), findsOneWidget);
+      expect(find.text('PATTERNS'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Sunset'), 120);
+      await tester.pump();
       await tester.tap(find.text('Sunset'));
       await tester.pump();
       expect(AsciiBackgroundSettings.design.value,
