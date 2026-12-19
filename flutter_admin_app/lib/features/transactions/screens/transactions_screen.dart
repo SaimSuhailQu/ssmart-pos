@@ -23,6 +23,7 @@ import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 import 'package:ssmart_pos_admin/core/widgets/pressable.dart';
 import 'package:ssmart_pos_admin/core/widgets/shimmer.dart';
 import 'package:ssmart_pos_admin/core/widgets/staggered_entrance.dart';
+import 'package:ssmart_pos_admin/core/widgets/themed_sheet_surface.dart';
 
 /// Screen displaying all transactions with filtering and search
 class TransactionsScreen extends StatefulWidget {
@@ -228,7 +229,7 @@ class _TransactionsScreenState extends State<TransactionsScreen> {
         children: [
           // Search and filter bar
           Container(
-            color: AppTheme.cardBackground,
+            color: Colors.transparent,
             padding: const EdgeInsets.all(AppTheme.spacingM),
             child: Column(
               children: [
@@ -643,7 +644,9 @@ class _TransactionDetailsSheet extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return ThemedSheetSurface(
+      topRadius: 16,
+      child: Container(
       height: MediaQuery.of(context).size.height * 0.75,
       decoration: const BoxDecoration(
         color: AppTheme.cardBackground,
@@ -830,7 +833,7 @@ class _TransactionDetailsSheet extends StatelessWidget {
           ),
         ],
       ),
-    );
+    ));
   }
 
   /// Shows the delete confirmation and deletes the sale.

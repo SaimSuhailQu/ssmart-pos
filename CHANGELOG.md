@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.233] - 2026-12-19
+
+### Changed
+
+- **Same theme in the Offline Cash / Online Cash sheets (your message: "Apply same theme in these screens as well", with screenshots of both sheets plain black).** Those two sheets were opaque plain black while the rest of the app carries your selected ASCII design behind graphite-gradient cards. They now recreate the app surface inside the sheet — your chosen design plus the shared card gradient — and respect the **Pattern inside cards** toggle: on, the artwork flows through the sheet like the cards; off, the denser look returns; design Off stays plain. Sibling audit: Daily Closing, Total Sale History and Day Udhaar screens and the expense/vendor detail sheets were already themed; the remaining plain-black sheets got the same treatment — customer khata detail, transaction detail, brain Ask sheet and its bill-photo picker, khata person picker (batch paste and photo review), khata photo picker, sync & backup sheet, promote-repair sheet and the product-key sheet. Display-only: figures, rows, wording and behaviour unchanged; amounts stay readable over every design; no new blur over scrolling content and the .232 performance fixes untouched (static/cached pattern). Bill logo and receipt unchanged; dashboard TOTAL SALE hero, the 4 PERFORMANCE tiles and histogram/sparkline layout/content untouched; money math and write paths unchanged. New tests pin the themed surface on both cash sheets, gradient alpha in both toggle states, design-Off plain, toggle rebuild on an open sheet, and figures unchanged. Dec 7 locked (sale 28,330, closing 16,810 cash + 14,400 online); Dec 8 sale 27,770, pile 2,340, closing 22,320 cash + 17,400 online; Dec 9 opens 22,320 cash / 17,400 online.
+
 ## [2.7.232] - 2026-12-19
 
 ### Changed

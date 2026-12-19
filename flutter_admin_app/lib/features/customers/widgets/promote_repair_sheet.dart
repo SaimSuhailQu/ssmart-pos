@@ -8,6 +8,7 @@ import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/utils/ledger_shape.dart';
 import 'package:ssmart_pos_admin/core/utils/promote_restore.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
+import 'package:ssmart_pos_admin/core/widgets/themed_sheet_surface.dart';
 
 /// Repair sheet for the 2026-12-11 promote disaster (v2.7.168).
 ///
@@ -321,9 +322,11 @@ class _PromoteRepairSheetState extends State<PromoteRepairSheet> {
     final anyUnsafe =
         plans?.any((p) => !p.isSafeToExecute) ?? false;
     final anyWork = plans?.any((p) => p.hasWork) ?? false;
-    return Container(
+    return ThemedSheetSurface(
+      topRadius: 24,
+      child: Container(
       decoration: const BoxDecoration(
-        color: GraphiteTheme.graphiteDeep,
+        color: Colors.transparent,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       padding: EdgeInsets.only(
@@ -481,7 +484,7 @@ class _PromoteRepairSheetState extends State<PromoteRepairSheet> {
           ],
         ),
       ),
-    );
+    ));
   }
 
   Widget _planRow(PromoteRepairPlan plan) {

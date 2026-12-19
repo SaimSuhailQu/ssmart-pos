@@ -10,6 +10,7 @@ import '../utils/backup_status.dart';
 import '../utils/sheet_completion.dart';
 import 'graphite_page_route.dart';
 import 'haptics.dart';
+import 'themed_sheet_surface.dart';
 import '../../features/backup/screens/drive_backup_screen.dart';
 import '../../services/firebase_service.dart';
 
@@ -325,12 +326,13 @@ class HeaderStatusCluster extends StatelessWidget {
 
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: GraphiteTheme.graphiteCard,
+      backgroundColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (sheetContext) {
-        return SafeArea(
+        return ThemedSheetSurface(
+          child: SafeArea(
           top: false,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
@@ -416,6 +418,7 @@ class HeaderStatusCluster extends StatelessWidget {
                 ),
               ],
             ),
+          ),
           ),
         );
       },

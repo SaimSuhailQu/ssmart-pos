@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
+import 'package:ssmart_pos_admin/core/widgets/themed_sheet_surface.dart';
 import 'package:ssmart_pos_admin/features/dashboard/widgets/cash_detail_view.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
@@ -79,7 +80,9 @@ Future<void> showCashDetailSheet(
   await showModalBottomSheet(
     context: context,
     isScrollControlled: true,
-    backgroundColor: GraphiteTheme.screenBase,
+    // v2.7.233: themed surface inside (ASCII design + card
+    // gradient, pattern-in-cards respected) — no opaque fill.
+    backgroundColor: Colors.transparent,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
@@ -139,7 +142,8 @@ class _CashDetailSheetBodyState extends State<CashDetailSheetBody> {
             initialChildSize: 0.92,
             minChildSize: 0.5,
             maxChildSize: 1.0,
-            builder: (ctx, scrollController) => GestureDetector(
+            builder: (ctx, scrollController) => ThemedSheetSurface(
+              child: GestureDetector(
               onHorizontalDragStart: (details) {
                 _edgeSwipe = details.globalPosition.dx <= _edgeWidth;
                 _edgeSwipeDx = 0;
@@ -202,6 +206,7 @@ class _CashDetailSheetBodyState extends State<CashDetailSheetBody> {
                     widget.child,
                   ],
                 ),
+              ),
               ),
             ),
           ),

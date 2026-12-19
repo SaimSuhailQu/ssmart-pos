@@ -27,6 +27,7 @@ import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
+import 'package:ssmart_pos_admin/core/widgets/themed_sheet_surface.dart';
 
 /// Amber used for "look at this" flags (the same amber as the
 /// items-to-bring banner).
@@ -880,17 +881,17 @@ Future<void> showBrainAskSheet(
     context: context,
     isScrollControlled: true,
     useSafeArea: true,
-    backgroundColor: GraphiteTheme.screenBase,
+    backgroundColor: Colors.transparent,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (context) => _BrainAskSheet(
+    builder: (context) => ThemedSheetSurface(child: _BrainAskSheet(
       onAsk: onAsk,
       initialQuestion: initialQuestion,
       onConfirmEntry: onConfirmEntry,
       onBillPhoto: onBillPhoto,
       onOpenSearchResult: onOpenSearchResult,
-    ),
+    )),
   );
 }
 
@@ -1244,11 +1245,13 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
     if (read == null || _billReading) return;
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
-      backgroundColor: GraphiteTheme.cardSurface,
+      backgroundColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
-      builder: (ctx) => SafeArea(
+      builder: (ctx) => ThemedSheetSurface(
+        topRadius: 16,
+        child: SafeArea(
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
           child: Column(
@@ -1296,6 +1299,7 @@ class _BrainAskSheetState extends State<_BrainAskSheet> {
               ),
             ],
           ),
+        ),
         ),
       ),
     );

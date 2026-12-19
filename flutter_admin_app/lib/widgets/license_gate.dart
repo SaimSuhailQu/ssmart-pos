@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:ssmart_pos_admin/core/licensing/license_state.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
+import 'package:ssmart_pos_admin/core/widgets/themed_sheet_surface.dart';
 import 'package:ssmart_pos_admin/services/license_service.dart';
 
 /// Mobile license gate — mirrors the desktop `LicenseGate.tsx`.
@@ -73,11 +74,12 @@ class _MobileLicenseGateState extends State<MobileLicenseGate> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: AppTheme.cardBackground,
+      backgroundColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => StatefulBuilder(
+      builder: (ctx) => ThemedSheetSurface(
+        child: StatefulBuilder(
         builder: (ctx, setSheetState) => Padding(
           padding: EdgeInsets.only(
             left: 20,
@@ -173,6 +175,7 @@ class _MobileLicenseGateState extends State<MobileLicenseGate> {
               ),
             ],
           ),
+        ),
         ),
       ),
     );

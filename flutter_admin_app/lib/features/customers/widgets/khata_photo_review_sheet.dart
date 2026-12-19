@@ -12,6 +12,7 @@ import 'package:ssmart_pos_admin/core/utils/date_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/khata_utils.dart';
 import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
+import 'package:ssmart_pos_admin/core/widgets/themed_sheet_surface.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
@@ -207,14 +208,17 @@ class _KhataPhotoReviewSheetState extends State<KhataPhotoReviewSheet> {
     return showModalBottomSheet<CustomerModel>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: GraphiteTheme.graphiteDeep,
+      backgroundColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (_) => KhataPersonPicker(
-        customers: widget.allCustomers,
-        knownCustomer: widget.knownCustomer,
-        current: group.customer,
+      builder: (_) => ThemedSheetSurface(
+        topRadius: 24,
+        child: KhataPersonPicker(
+          customers: widget.allCustomers,
+          knownCustomer: widget.knownCustomer,
+          current: group.customer,
+        ),
       ),
     );
   }

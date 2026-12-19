@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.232",
+      "version": "2.7.233",
       "versionDate": "2026-12-19",
-      "versionDescription": "SSmart POS v2.7.232 \u2014 hangs and delays refinement: khata and vendor balances move instantly on tap with pending honesty, payment-done message no longer blocks, whole-khata data parsed once and shared instead of per screen, POS search debounced, faster startup. Bill logo unchanged. Dashboard hero, tiles and chart untouched; figures unchanged.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.232/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.233 \u2014 same theme in the Offline Cash and Online Cash sheets: the selected ASCII design and graphite gradient now show inside them like the rest of the app, respecting the Pattern inside cards toggle; other plain-black detail sheets themed the same way. Bill logo unchanged. Dashboard hero, tiles and chart untouched; figures unchanged.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.233/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.233 Released!",
+      "identifier": "release-v2.7.233",
+      "caption": "SSmart POS v2.7.233 Update \\u2014 same theme in the Offline Cash and Online Cash sheets: selected ASCII design + graphite gradient inside them, Pattern inside cards toggle respected, other plain-black detail sheets themed too. Bill logo unchanged; never install v2.7.210/.212/.213/.215/.218/.220/.221/.222/.223/.226/.227/.229/.231. Dashboard hero, tiles and chart untouched; figures unchanged. Dec 7 stays 28,330; Dec 8 reads 27,770.",
+      "date": "2026-12-19",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
   {
    "title": "SSmart POS v2.7.232 Released!",
    "identifier": "release-v2.7.232",

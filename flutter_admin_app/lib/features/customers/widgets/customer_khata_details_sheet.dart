@@ -19,6 +19,7 @@ import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/models/daily_cash.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 import 'package:ssmart_pos_admin/widgets/cash_source_selector.dart';
+import 'package:ssmart_pos_admin/core/widgets/themed_sheet_surface.dart';
 
 /// Full Customer Khata Statement & Details Modal Sheet.
 /// For a name-only quick ledger, [customer] is the synthetic row built
@@ -171,10 +172,12 @@ class _CustomerKhataDetailsSheetState
     final firebaseService = context.read<FirebaseService>();
     final hasDebt = customer.balance > 0;
 
-    return Container(
+    return ThemedSheetSurface(
+      topRadius: 24,
+      child: Container(
       height: MediaQuery.of(context).size.height * 0.85,
       decoration: const BoxDecoration(
-        color: GraphiteTheme.graphiteDeep,
+        color: Colors.transparent,
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
       child: Column(
@@ -1073,7 +1076,7 @@ class _CustomerKhataDetailsSheetState
           ),
         ],
       ),
-    );
+    ));
   }
 
   /// Compact filled action button (WhatsApp / PDF / Add) that shrink-wraps to

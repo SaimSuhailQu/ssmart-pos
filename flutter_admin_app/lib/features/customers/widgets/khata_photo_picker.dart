@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:ssmart_pos_admin/core/theme/app_theme.dart';
 import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
+import 'package:ssmart_pos_admin/core/widgets/themed_sheet_surface.dart';
 
 /// Pick a khata page photo (v2.7.161): the camera/gallery source
 /// sheet, then the image itself. Shared by the customer detail sheet
@@ -13,11 +14,12 @@ import 'package:ssmart_pos_admin/core/theme/graphite_theme.dart';
 Future<List<int>?> pickKhataPhotoImage(BuildContext context) async {
   final source = await showModalBottomSheet<ImageSource>(
     context: context,
-    backgroundColor: GraphiteTheme.graphiteDeep,
+    backgroundColor: Colors.transparent,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
     ),
-    builder: (ctx) => SafeArea(
+    builder: (ctx) => ThemedSheetSurface(
+      child: SafeArea(
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -64,6 +66,7 @@ Future<List<int>?> pickKhataPhotoImage(BuildContext context) async {
           ),
           const SizedBox(height: 8),
         ],
+      ),
       ),
     ),
   );

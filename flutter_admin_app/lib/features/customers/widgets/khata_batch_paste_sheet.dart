@@ -14,6 +14,7 @@ import 'package:ssmart_pos_admin/core/utils/pending_outbox.dart';
 import 'package:ssmart_pos_admin/core/utils/quick_khata.dart';
 import 'package:ssmart_pos_admin/core/utils/sheet_completion.dart';
 import 'package:ssmart_pos_admin/features/customers/widgets/khata_photo_review_sheet.dart';
+import 'package:ssmart_pos_admin/core/widgets/themed_sheet_surface.dart';
 import 'package:ssmart_pos_admin/models/customer.dart';
 import 'package:ssmart_pos_admin/services/firebase_service.dart';
 
@@ -400,14 +401,17 @@ class _KhataBatchPasteSheetState extends State<KhataBatchPasteSheet> {
     final picked = await showModalBottomSheet<CustomerModel>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: GraphiteTheme.graphiteDeep,
+      backgroundColor: Colors.transparent,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (_) => KhataPersonPicker(
-        customers: _people,
-        knownCustomer: null,
-        current: review.customer,
+      builder: (_) => ThemedSheetSurface(
+        topRadius: 24,
+        child: KhataPersonPicker(
+          customers: _people,
+          knownCustomer: null,
+          current: review.customer,
+        ),
       ),
     );
     if (picked != null && mounted) {
