@@ -1,0 +1,38 @@
+name: Build Tauri Desktop App (Phase 1 preview)
+
+# Rust/Tauri desktop rebuild, phased. Branch/manual ONLY — never on
+# v* release tags, so it cannot interfere with Electron releases.
+on:
+  push:
+    branches:
+      - 'feat/tauri-desktop-*'
+    paths:
+      - 'tauri_desktop/**'
+      - '.github/workflows/tauri-desktop-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build_tauri_windows:
+    name: Build Tauri Windows installer (preview)
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: tauri_desktop/src-tauri
+      - name: Install Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Build
+        working-directory: tauri_desktop
+        run: cargo tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ssmart-tauri-preview-windows
+          path: |
+            tauri_desktop/src-tauri/target/release/bundle/nsis/*.exe
+            tauri_desktop/src-tauri/target/release/ssmart-tauri.exe

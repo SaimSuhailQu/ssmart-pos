@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SS Mart — Tauri preview</title>
+<style>
+  :root{--deep:#0a0a0b;--card:rgba(23,23,26,.42);--ink:#f5f5f4;--slate:#8e8e93;
+        --green:#10b981;--red:#ef4444;--border:rgba(255,255,255,.08)}
+  *{box-sizing:border-box} body{margin:0;background:var(--deep);color:var(--ink);
+    font-family:system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:hidden}
+  #ascii{position:fixed;inset:0;white-space:pre;font:11px/18px ui-monospace,monospace;
+    color:rgba(237,237,234,.10);pointer-events:none;overflow:hidden}
+  main{position:relative;max-width:1100px;margin:0 auto;padding:24px 24px 120px}
+  .card{background:linear-gradient(rgba(23,23,26,.42),rgba(16,16,18,.42));
+    border:1px solid var(--border);border-radius:16px;padding:18px}
+  header{display:flex;align-items:center;gap:12px;margin-bottom:16px}
+  .logo{width:40px;height:40px;border-radius:10px;background:#ededea;color:#000;
+    display:grid;place-items:center;font-weight:800}
+  .eyebrow{font-size:12px;font-weight:700;letter-spacing:2px;color:var(--slate)}
+  .hero-total{font-size:64px;font-weight:800;color:var(--green);line-height:1.05}
+  .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:12px}
+  @media(min-width:900px){.grid{grid-template-columns:repeat(4,1fr)}}
+  .tile b{font-size:22px;display:block;margin-top:6px}
+  .quick{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+  .quick div{padding:14px}.quick small{color:var(--slate);display:block}
+  #dock{position:fixed;left:50%;transform:translateX(-50%);bottom:14px;display:flex;
+    gap:4px;padding:8px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.1);
+    background:rgba(23,23,26,.5);backdrop-filter:blur(8px)}
+  #dock span{width:84px;text-align:center;font-size:11px;font-weight:600;padding:6px 0}
+  #dock i{display:block;font-style:normal;font-size:18px}
+  .muted{color:var(--slate)} .err{color:var(--red)}
+</style>
+</head>
+<body>
+<div id="ascii"></div>
+<main>
+  <header><div class="logo">SS</div><h2 style="margin:0">SS MART</h2>
+    <span style="flex:1"></span><span class="muted" id="status">Loading…</span></header>
+  <section class="card">
+    <div class="eyebrow">TOTAL SALE · BILLS TODAY (PREVIEW)</div>
+    <div class="hero-total">Rs. <span id="total">—</span></div>
+    <div id="split">Bills — · Cash — · Online —</div>
+    <div class="muted" id="udhaar">of which Udhaar — on credit</div>
+    <div id="delta"></div>
+  </section>
+  <section class="grid">
+    <div class="card tile"><span class="eyebrow">BILLS</span><b id="t-count">—</b></div>
+    <div class="card tile"><span class="eyebrow">CASH</span><b id="t-cash">—</b></div>
+    <div class="card tile"><span class="eyebrow">ONLINE</span><b id="t-online">—</b></div>
+    <div class="card tile"><span class="eyebrow">UDHAAR</span><b id="t-udhaar">—</b></div>
+  </section>
+  <h3>Quick work</h3>
+  <section class="quick">
+    <div class="card"><b>New Bill</b><small>Customer ko bill</small></div>
+    <div class="card"><b>Khata</b><small>Udhaar / wasool</small></div>
+    <div class="card"><b>Kharcha</b><small>Expense likho</small></div>
+    <div class="card"><b>Vendor</b><small>Stock / payment</small></div>
+  </section>
+  <p class="muted">Tauri preview — read-only. Bills today only; full TOTAL SALE day
+  model, khata, vendor, billing and local DB land in the next phases.
+  Electron app stays the live desktop app.</p>
+</main>
+<nav id="dock">
+  <span><i>🛒</i>Bill</span><span><i>⚡</i>Entry</span><span><i>📖</i>Khata</span>
+  <span><i>💵</i>Kharcha</span><span><i>📦</i>Vendor</span>
+</nav>
+<script>
+  // Static ASCII wave layer (drawn once, no per-frame cost).
+  (()=>{const chars=" .:-=+*#%@";let out="";
+    for(let y=0;y<60;y++){for(let x=0;x<160;x++){
+      const w=Math.sin(x/6.4+y/7.8)+Math.sin(x/3.4-y/11.7);
+      out+=chars[Math.max(0,Math.min(9,Math.floor((w+2)/4*10)))];}out+="\n";}
+    document.getElementById('ascii').textContent=out;})();
+  const fmt=n=>Math.round(n).toLocaleString('en-PK');
+  async function load(){
+    try{
+      const s=await window.__TAURI__.core.invoke('dashboard_summary');
+      const t=s.today,y=s.yesterday;
+      total.textContent=fmt(t.total);
+      split.textContent=`Bills ${fmt(t.total)} · Cash ${fmt(t.cash)} · Online ${fmt(t.online)}`;
+      udhaar.textContent=`of which Udhaar ${fmt(t.udhaar)} on credit`;
+      document.getElementById('t-count').textContent=t.count;
+      document.getElementById('t-cash').textContent='Rs. '+fmt(t.cash);
+      document.getElementById('t-online').textContent='Rs. '+fmt(t.online);
+      document.getElementById('t-udhaar').textContent='Rs. '+fmt(t.udhaar);
+      if(y.total>0){const p=(t.total-y.total)/y.total*100;
+        delta.textContent=`${p>=0?'▲':'▼'} ${Math.abs(p).toFixed(1)}% vs yesterday`;
+        delta.style.color=p>=0?'var(--green)':'var(--red)';delta.style.fontWeight='700';}
+      status.textContent='● Live';
+    }catch(e){status.innerHTML='<span class="err">Could not load shop data</span>';}
+  }
+  load(); setInterval(load,60000);
+</script>
+</body>
+</html>
