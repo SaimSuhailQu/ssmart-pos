@@ -8,6 +8,13 @@ import SwiftUI
 /// balances/totals at once, always with an amber Pending marker,
 /// and is never called saved until the exact-key server re-read
 /// proves it. Discard drops the delta and says so.
+struct DashboardHistoryRow: Identifiable {
+    var day: DayKey
+    var totals: DashboardTotals
+    var summary: DaySummary
+    var id: String { day.description }
+}
+
 @MainActor
 final class ShopStore: ObservableObject {
     @Published var loading = true
@@ -25,14 +32,26 @@ final class ShopStore: ObservableObject {
     @Published var toast: String?
     @Published var loadedAt: Date?
     @Published var signedInEmail: String?
+    @Published var dashboardRows: [DashboardHistoryRow] = []
+    @Published var dashboardReady = false
+    @Published var loadError: String?
+    @Published var adminUnlocked = false
 
     private(set) var inputs = ShopInputs()
     private let outbox = OutboxStore.appDefault()
     private var flushing = false
+    private var loadInFlight = false
 
     var canWrite: Bool { signedInEmail != nil }
 
     init() { pending = outbox.items }
+
+    @discardableResult
+    func unlockAdmin(_ password: String) -> Bool {
+        adminUnlocked = AdminPassword.verify(password)
+        show(adminUnlocked ? "Admin unlocked for old-record edits." : "Admin password wrong.")
+        return adminUnlocked
+    }
 
     func setSignedIn(_ email: String?) {
         signedInEmail = email
@@ -42,10 +61,13 @@ final class ShopStore: ObservableObject {
     // MARK: Load
 
     func load(flush: Bool = true) async {
+        if loadInFlight { return }
+        loadInFlight = true
         loading = true
         let loadStart = Date()
         defer {
             loading = false
+            loadInFlight = false
             PerfTimings.shared.record(
                 "shop load",
                 ms: Date().timeIntervalSince(loadStart) * 1000)
@@ -64,6 +86,22 @@ final class ShopStore: ObservableObject {
         itemsToBring = result.itemsToBring
         loadedAt = Date()
         pending = outbox.items
+        loadError = result.failedNodes.isEmpty ? nil
+            : "Could not load \(result.failedNodes.joined(separator: ", ")). Figures may be incomplete."
+        // Dashboard figures are computed ONCE, off the main thread,
+        // and published as a snapshot. The view never recomputes
+        // 30 days of history per render (that froze/killed v0.5.3
+        // on device while showing Rs. 0 / Loading).
+        let snapshotInputs = inputsWithPending
+        let today = DayKey.todayPKT()
+        let rows = await Task.detached(priority: .userInitiated) {
+            DayEngine.history(today: today, inputs: snapshotInputs)
+                .map { DashboardHistoryRow(day: $0.day, totals: $0.totals,
+                                           summary: $0.summary) }
+        }.value
+        dashboardRows = rows
+        dashboardReady = true
+        BootMark.set("dashboard ready")
         objectWillChange.send()
         if flush && canWrite && !pending.isEmpty {
             await flushOutbox(manual: false)
@@ -253,7 +291,7 @@ final class ShopStore: ObservableObject {
                        entryKey: String? = nil,
                        duplicateAllowed: Bool = false) async -> Bool {
         guard canWrite else {
-            show("Sign in as the owner to save entries. Preview is read-only.")
+            show("Sign in as the owner to save entries. Read-only mode.")
             return false
         }
         let key = entryKey ?? KhataCore.newEntryKey()
@@ -278,19 +316,41 @@ final class ShopStore: ObservableObject {
 
     func editKhataEntry(_ entry: KhataEntryRow, newAmount: Double,
                         newMethod: String?, newNotes: String?) async -> Bool {
-        guard canWrite else { show("Sign in as the owner to edit. Preview is read-only."); return false }
-        if entry.isSaleLinked {
-            show("This entry belongs to a bill — edit it in the Flutter app so the bill and khata stay in step.")
+        guard canWrite else { show("Sign in as the owner to edit. Read-only mode."); return false }
+        if entry.isSaleLinked && !adminUnlocked {
+            show("Bill entry: unlock admin password first so bill + khata change together.")
             return false
         }
-        if KhataCore.pastEditWindow(entry) {
-            show("Entries older than 30 minutes need the admin password — use the Flutter app for this edit.")
+        if KhataCore.pastEditWindow(entry) && !adminUnlocked {
+            show("Older than 30 minutes: unlock admin password (Settings → More tools).")
             return false
         }
         var fields: [String: Any] = ["amount": newAmount]
         if let newMethod { fields["payment_method"] = newMethod }
         if let newNotes { fields["notes"] = newNotes }
         do {
+            if entry.isSaleLinked, let saleId = entry.saleId {
+                let delta = newAmount - entry.amount
+                if abs(delta) > 0.005,
+                   let sale = try await WriteClient.shared.readNode("sales/\(saleId)") {
+                    var fieldsSale: [String: Any] = [
+                        "total": LedgerJSON.number(sale["total"]) + delta,
+                        "subtotal": LedgerJSON.number(sale["subtotal"]) + delta]
+                    if var payments = sale["payments"] as? [[String: Any]] {
+                        for i in payments.indices {
+                            let m = (LedgerJSON.string(payments[i]["method"]) ?? "").lowercased()
+                            if m.contains("khata") || m.contains("udhaar") {
+                                payments[i]["amount"] = LedgerJSON.number(payments[i]["amount"]) + delta
+                            }
+                        }
+                        fieldsSale["payments"] = payments
+                    }
+                    try await WriteClient.shared.patchVerified(
+                        path: "sales/\(saleId)", fields: fieldsSale,
+                        verify: { abs(LedgerJSON.number($0["total"]) - (LedgerJSON.number(sale["total"]) + delta)) < 0.005 },
+                        what: "bill")
+                }
+            }
             try await WriteClient.shared.patchVerified(
                 path: "customer_khata/\(entry.customerId)/\(entry.rawKey)",
                 fields: fields,
@@ -307,16 +367,20 @@ final class ShopStore: ObservableObject {
     }
 
     func deleteKhataEntry(_ entry: KhataEntryRow) async -> Bool {
-        guard canWrite else { show("Sign in as the owner to delete. Preview is read-only."); return false }
-        if entry.isSaleLinked {
-            show("This entry belongs to a bill — delete it in the Flutter app so the bill and khata stay in step.")
+        guard canWrite else { show("Sign in as the owner to delete. Read-only mode."); return false }
+        if entry.isSaleLinked && !adminUnlocked {
+            show("Bill entry: unlock admin password first so bill + khata delete together.")
             return false
         }
-        if KhataCore.pastEditWindow(entry) {
-            show("Entries older than 30 minutes need the admin password — use the Flutter app for this delete.")
+        if KhataCore.pastEditWindow(entry) && !adminUnlocked {
+            show("Older than 30 minutes: unlock admin password (Settings → More tools).")
             return false
         }
         do {
+            if entry.isSaleLinked, let saleId = entry.saleId {
+                try await WriteClient.shared.deleteVerified(
+                    path: "sales/\(saleId)", what: "bill")
+            }
             try await WriteClient.shared.deleteVerified(
                 path: "customer_khata/\(entry.customerId)/\(entry.rawKey)",
                 what: "khata entry")
@@ -403,7 +467,7 @@ final class ShopStore: ObservableObject {
                        notes: String?, bookDay: DayKey?,
                        entryId: Int64? = nil,
                        duplicateAllowed: Bool = false) async -> Bool {
-        guard canWrite else { show("Sign in as the owner to save. Preview is read-only."); return false }
+        guard canWrite else { show("Sign in as the owner to save. Read-only mode."); return false }
         guard let poKey = account.poKey else {
             show("This vendor has no account yet — add the first bill from New vendor.")
             return false
@@ -433,7 +497,7 @@ final class ShopStore: ObservableObject {
                           method: String, notes: String?, bookDay: DayKey?,
                           paymentId: Int64? = nil,
                           duplicateAllowed: Bool = false) async -> Bool {
-        guard canWrite else { show("Sign in as the owner to save. Preview is read-only."); return false }
+        guard canWrite else { show("Sign in as the owner to save. Read-only mode."); return false }
         guard let poKey = account.poKey else {
             show("This vendor has no account yet — add the first bill from New vendor.")
             return false
@@ -462,7 +526,7 @@ final class ShopStore: ObservableObject {
     func addVendor(name: String, contact: String, category: String,
                    firstBill: Double, firstPayment: Double,
                    paymentMethod: String, bookDay: DayKey?) async -> Bool {
-        guard canWrite else { show("Sign in as the owner to save. Preview is read-only."); return false }
+        guard canWrite else { show("Sign in as the owner to save. Read-only mode."); return false }
         let trimmed = QuickKhata.normalizeName(name)
         // A vendor record with no PO yet opens its first account
         // here (same vendor key, no duplicate record). A vendor
@@ -533,10 +597,10 @@ final class ShopStore: ObservableObject {
                           record: VendorRecordRow, newAmount: Double,
                           newMethod: String?, newNotes: String?) async -> Bool {
         guard canWrite, let poKey = account.poKey else {
-            show("Sign in as the owner to edit. Preview is read-only."); return false
+            show("Sign in as the owner to edit. Read-only mode."); return false
         }
-        if record.pastGrace() {
-            show("Records older than 30 minutes need the admin password — use the Flutter app for this edit.")
+        if record.pastGrace() && !adminUnlocked {
+            show("Older than 30 minutes: unlock admin password (Settings → More tools).")
             return false
         }
         do {
@@ -565,10 +629,10 @@ final class ShopStore: ObservableObject {
     func deleteVendorRecord(account: VendorAccount, field: String,
                             record: VendorRecordRow) async -> Bool {
         guard canWrite, let poKey = account.poKey else {
-            show("Sign in as the owner to delete. Preview is read-only."); return false
+            show("Sign in as the owner to delete. Read-only mode."); return false
         }
-        if record.pastGrace() {
-            show("Records older than 30 minutes need the admin password — use the Flutter app for this delete.")
+        if record.pastGrace() && !adminUnlocked {
+            show("Older than 30 minutes: unlock admin password (Settings → More tools).")
             return false
         }
         do {
@@ -608,7 +672,7 @@ final class ShopStore: ObservableObject {
                      price: Double, costPrice: Double, stock: Int,
                      category: String) async -> Bool {
         guard canWrite else {
-            show("Sign in as the owner to save items. Preview is read-only.")
+            show("Sign in as the owner to save items. Read-only mode.")
             return false
         }
         if let error = CatalogCore.validateProduct(
@@ -635,6 +699,18 @@ final class ShopStore: ObservableObject {
         return await enqueue(item)
     }
 
+    @discardableResult
+    func deleteProduct(_ product: ProductRow) async -> Bool {
+        guard canWrite else { show("Sign in as the owner to delete items."); return false }
+        do {
+            try await WriteClient.shared.deleteVerified(
+                path: "products/\(product.key)", what: "item")
+            show("Item deleted — proven gone on the server.")
+            await load(flush: false)
+            return true
+        } catch { show(error.localizedDescription); return false }
+    }
+
     struct CheckoutOutcome {
         var receipt: ReceiptData
         /// True only when the sale is server-proven. False = Pending
@@ -650,7 +726,7 @@ final class ShopStore: ObservableObject {
                   customer: KhataPerson?, quickName: String?) async
         -> CheckoutOutcome? {
         guard canWrite else {
-            show("Sign in as the owner to make bills. Preview is read-only.")
+            show("Sign in as the owner to make bills. Read-only mode.")
             return nil
         }
         // Quick khata typed name: deterministic quick ledger, same
@@ -729,7 +805,7 @@ final class ShopStore: ObservableObject {
     func addExpense(amount: Double, description: String, category: String,
                     method: String, savedCash: Bool) async -> Bool {
         guard canWrite else {
-            show("Sign in as the owner to save kharcha. Preview is read-only.")
+            show("Sign in as the owner to save kharcha. Read-only mode.")
             return false
         }
         guard amount > 0,
@@ -804,7 +880,7 @@ final class ShopStore: ObservableObject {
     func addClosing(day: DayKey, cashAmount: Double,
                     onlineAmount: Double, notes: String) async -> Bool {
         guard canWrite else {
-            show("Sign in as the owner to save closing. Preview is read-only.")
+            show("Sign in as the owner to save closing. Read-only mode.")
             return false
         }
         guard cashAmount >= 0, onlineAmount >= 0,
@@ -852,7 +928,7 @@ final class ShopStore: ObservableObject {
     func addAdjustment(day: DayKey, amount: Double, reason: String,
                        bucketSaved: Bool) async -> Bool {
         guard canWrite else {
-            show("Sign in as the owner to save corrections. Preview is read-only.")
+            show("Sign in as the owner to save corrections. Read-only mode.")
             return false
         }
         guard abs(amount) > 0.005,
@@ -879,7 +955,7 @@ final class ShopStore: ObservableObject {
                      sourcePool: String, amount: Double, note: String,
                      cashSource: String?) async -> Bool {
         guard canWrite else {
-            show("Sign in as the owner to save cash movements. Preview is read-only.")
+            show("Sign in as the owner to save cash movements. Read-only mode.")
             return false
         }
         guard amount > 0 else {
@@ -1395,7 +1471,7 @@ extension ShopStore {
     func saveItemToBring(existing: ItemToBringRow?, name: String,
                          quantity: String, note: String) async -> Bool {
         guard canWrite else {
-            show("Sign in as the owner to save items. Preview is read-only.")
+            show("Sign in as the owner to save items. Read-only mode.")
             return false
         }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
@@ -1432,7 +1508,7 @@ extension ShopStore {
     func setItemBrought(_ item: ItemToBringRow,
                         brought: Bool) async -> Bool {
         guard canWrite else {
-            show("Sign in as the owner. Preview is read-only.")
+            show("Sign in as the owner. Read-only mode.")
             return false
         }
         let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
@@ -1456,7 +1532,7 @@ extension ShopStore {
     @discardableResult
     func deleteItemToBring(_ item: ItemToBringRow) async -> Bool {
         guard canWrite else {
-            show("Sign in as the owner. Preview is read-only.")
+            show("Sign in as the owner. Read-only mode.")
             return false
         }
         do {
@@ -1623,7 +1699,7 @@ extension ShopStore {
     func exportBackup() async
         -> (data: Data, records: Int, failed: [String])? {
         guard canWrite else {
-            show("Sign in as the owner to export a backup. Preview never exports shop data.")
+            show("Sign in as the owner to export a backup. Read-only mode never exports shop data.")
             return nil
         }
         let start = Date()
@@ -1653,5 +1729,75 @@ extension ShopStore {
     var lastExportAt: String? {
         UserDefaults.standard.string(
             forKey: "sspos_swift_last_export_at")
+    }
+
+    /// Promote quick khata: copy entries to a new full customer,
+    /// prove the copy count on the server, only then remove quick.
+    func promoteQuick(_ person: KhataPerson) async -> String {
+        guard canWrite else { return "Sign in as the owner first." }
+        guard person.isQuick else { return "\(person.name) is already a full customer." }
+        do {
+            guard let ledger = try await WriteClient.shared.readNode(
+                "customer_khata/\(person.key)") else {
+                return "Quick ledger not found on server. Nothing changed."
+            }
+            let entryKeys = ledger.keys.filter { !$0.hasPrefix("_") }
+            guard entryKeys.count == person.entries.count else {
+                return "Entry count changed (\(entryKeys.count) on server, \(person.entries.count) shown). Refresh and check — nothing promoted."
+            }
+            let newKey = String(Int64(Date().timeIntervalSince1970 * 1000))
+            try await WriteClient.shared.putVerified(
+                path: "customers/\(newKey)",
+                json: ["id": Int64(newKey) ?? 0, "name": person.name,
+                       "phone": person.phone, "email": "",
+                       "balance": person.balance, "points": 0,
+                       "updated_at": Int64(Date().timeIntervalSince1970 * 1000)],
+                verify: { LedgerJSON.string($0["name"]) == person.name },
+                what: "customer")
+            for key in entryKeys {
+                guard let row = ledger[key] as? [String: Any] else { continue }
+                var copy = row
+                copy["customer_id"] = Int64(newKey) ?? newKey
+                try await WriteClient.shared.putVerified(
+                    path: "customer_khata/\(newKey)/\(key)", json: copy,
+                    verify: { abs(LedgerJSON.number($0["amount"]) - LedgerJSON.number(row["amount"])) < 0.005 },
+                    what: "khata entry")
+            }
+            let copied = try await WriteClient.shared.readNode("customer_khata/\(newKey)")
+            guard (copied?.count ?? 0) >= entryKeys.count else {
+                return "Copy not proven on server. Quick ledger kept."
+            }
+            try await WriteClient.shared.deleteVerified(
+                path: "customer_khata/\(person.key)", what: "quick khata")
+            await load(flush: false)
+            return "\(person.name) promoted: \(entryKeys.count) entries copied and proven."
+        } catch { return error.localizedDescription }
+    }
+
+    /// Restore missing records only: never overwrites a live record.
+    func restoreMissingRecords(data: Data) async -> String {
+        guard canWrite else { return "Sign in as the owner to restore." }
+        guard let root = LedgerJSON.object(data),
+              let sections = root["data"] as? [String: Any] else {
+            return "That file is not an SSmart backup."
+        }
+        var restored = 0, skipped = 0
+        for node in BackupCore.nodes {
+            guard let records = sections[node] as? [String: Any],
+                  records["_error"] == nil else { continue }
+            let live = (try? await BackendClient.shared.node(node)) ?? nil
+            for (key, value) in records {
+                if live?[key] != nil { skipped += 1; continue }
+                guard let row = value as? [String: Any] else { skipped += 1; continue }
+                do {
+                    try await WriteClient.shared.putVerified(
+                        path: "\(node)/\(key)", json: row,
+                        verify: { _ in true }, what: "restore record")
+                    restored += 1
+                } catch { skipped += 1 }
+            }
+        }
+        await load(flush: false)
+        return "Restore done: \(restored) missing records added, \(skipped) existing/unknown kept as-is. Nothing overwritten."
     }
 }

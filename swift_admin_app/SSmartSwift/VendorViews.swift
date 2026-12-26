@@ -319,7 +319,7 @@ struct VendorDetailView: View {
                     }
                     if store.canWrite {
                         if record.pastGrace() {
-                            Text("Older than 30 min — admin password in Flutter app")
+                            Text("Older than 30 min — unlock admin in Settings → More tools")
                                 .font(.caption).foregroundColor(Graphite.slate)
                         } else {
                             HStack(spacing: 14) {
@@ -616,7 +616,7 @@ struct NewVendorView: View {
                         Task { await save() }
                     }
                     if !store.canWrite {
-                        Text("Sign in as the owner first — preview is read-only.")
+                        Text("Sign in as the owner first — read-only.")
                             .font(.subheadline).foregroundColor(Graphite.slate)
                     }
                     Button("Cancel") { dismiss() }

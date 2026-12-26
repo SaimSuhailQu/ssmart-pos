@@ -154,7 +154,7 @@ struct ReceiptView: View {
     var landed: Bool
     @State private var status: String?
     @State private var printing = false
-    @State private var printerHost = ""
+    @AppStorage("printer_host") private var printerHost = ""
     @State private var paper80 = true
     @State private var shareURL: URL?
 
@@ -197,6 +197,9 @@ struct ReceiptView: View {
                             shareURL = ReceiptPrint.shareFile(
                                 receipt, kind: "pdf")
                         }
+                    }
+                    actionButton("WhatsApp receipt", "message.fill") {
+                        WhatsAppReceipt.open(text: ReceiptText.make(receipt))
                     }
                     HStack(spacing: 10) {
                         actionButton("Share text", "doc.text") {

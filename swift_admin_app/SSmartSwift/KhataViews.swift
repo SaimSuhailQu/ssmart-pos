@@ -283,8 +283,9 @@ struct KhataDetailView: View {
     }
 
     private func entryRow(_ entry: KhataEntryRow) -> some View {
-        let editable = store.canWrite && !entry.isSaleLinked
-            && !KhataCore.pastEditWindow(entry)
+        let editable = store.canWrite
+            && (store.adminUnlocked || (!entry.isSaleLinked
+                && !KhataCore.pastEditWindow(entry)))
         return VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(entry.kindLabel).font(.subheadline.bold())
@@ -309,8 +310,8 @@ struct KhataDetailView: View {
                             .font(.subheadline.bold()).foregroundColor(Graphite.danger)
                     } else {
                         Text(entry.isSaleLinked
-                             ? "Bill entry — change in Flutter app"
-                             : "Older than 30 min — admin password in Flutter app")
+                             ? "Bill entry — unlock admin in Settings → More tools"
+                             : "Older than 30 min — unlock admin in Settings → More tools")
                             .font(.caption).foregroundColor(Graphite.slate)
                     }
                 }
@@ -598,7 +599,7 @@ struct NewPersonView: View {
                         Task { await create() }
                     }
                     if !store.canWrite {
-                        Text("Sign in as the owner first — preview is read-only.")
+                        Text("Sign in as the owner first — read-only.")
                             .font(.subheadline).foregroundColor(Graphite.slate)
                     }
                     Button("Cancel") { dismiss() }

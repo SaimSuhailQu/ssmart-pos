@@ -3,6 +3,13 @@ import SwiftUI
 /// Easy labels + shared pieces for Phase 3 screens. Same Noir
 /// Graphite design: ASCII background, pattern-in-cards, green =
 /// good / money in, red = bad / money out, amber = Pending only.
+enum AppVersion {
+    static var label: String {
+        let v = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
+        return "SS Mart Swift v\(v)"
+    }
+}
+
 enum Money {
     static func fmt(_ value: Double) -> String {
         let f = NumberFormatter()
@@ -160,7 +167,8 @@ struct SearchField: View {
                 .autocorrectionDisabled()
             if !text.isEmpty {
                 Button { text = "" } label: {
-                    Image(systemName: "xmark.circle.fill")
+                    Label("Clear", systemImage: "xmark.circle.fill")
+                        .font(.caption.bold())
                         .foregroundColor(Graphite.slate)
                 }
             }
@@ -238,7 +246,7 @@ struct ReadOnlyNote: View {
     @EnvironmentObject var store: ShopStore
     var body: some View {
         if !store.canWrite {
-            Text("Read-only preview — sign in as the owner to add or change entries. Nothing here writes shop data.")
+            Text("Read-only — sign in as the owner to add or change entries. Nothing here writes shop data.")
                 .font(.subheadline).foregroundColor(Graphite.slate)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)

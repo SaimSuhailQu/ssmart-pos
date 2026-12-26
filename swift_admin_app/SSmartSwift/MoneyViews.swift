@@ -464,7 +464,7 @@ struct ClosingEditView: View {
                                 text: $onlineText)
                     NoteField(label: "Note (optional)", text: $notes)
                     HStack {
-                        Text("Closing total").font(.headline)
+                        Text("Workings: cash \(Money.fmt(Double(cashText) ?? 0)) + online \(Money.fmt(Double(onlineText) ?? 0)) = closing total").font(.headline)
                             .foregroundColor(Graphite.ink)
                         Spacer()
                         Text(Money.rs((Double(cashText) ?? 0)

@@ -28,7 +28,7 @@ struct SSmartSwiftApp: App {
                     // closed on device while simulator passed.
                     VStack(spacing: 18) {
                         Text("SS MART").font(.largeTitle.bold())
-                        Text("Swift preview v0.5.3")
+                        Text(AppVersion.label)
                             .foregroundColor(.gray)
                         Button("Open app") {
                             BootMark.set("opening gate")
@@ -65,6 +65,12 @@ struct SSmartSwiftApp: App {
                 }
             }
             .preferredColorScheme(.dark)
+            .onOpenURL { url in
+                // Deep links: ssmart://bill|khata|kharcha|vendor|dashboard
+                let host = url.host ?? url.lastPathComponent
+                UserDefaults.standard.set(host, forKey: "deep_link_tab")
+                previewMode = previewMode || signedInEmail == nil
+            }
             .task(id: opened) {
                 guard opened, !checkedSession else { return }
                 BootMark.set("checking session")
@@ -126,13 +132,19 @@ struct RootView: View {
         .sheet(isPresented: $showAsk) {
             AskView().environmentObject(store)
         }
+        .onAppear {
+            if let deep = UserDefaults.standard.string(forKey: "deep_link_tab"),
+               ["bill", "khata", "kharcha", "vendor", "dashboard"].contains(deep) {
+                tab = deep
+            }
+        }
         .task {
             store.setSignedIn(signedInEmail)
             await store.load()
-            // Live-ish: re-read nodes every 45s (REST polling until
+            // Live-ish: re-read nodes every 15s (REST polling until
             // the Firebase SDK phase). Flush rides each load.
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 45_000_000_000)
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
                 if Task.isCancelled { break }
                 await store.load()
             }

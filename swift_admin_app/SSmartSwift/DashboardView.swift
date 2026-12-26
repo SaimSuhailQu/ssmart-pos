@@ -13,36 +13,30 @@ struct DashboardView: View {
     @State private var showBatch = false
     @State private var showAsk = false
     @State private var showSettings = false
+    @AppStorage("dash_show_brain") private var showBrain = true
+    @AppStorage("dash_show_history") private var showHistory = true
+    @AppStorage("dash_show_quick") private var showQuick = true
 
-    private var inputs: ShopInputs { store.inputsWithPending }
-    private var summary: DaySummary {
-        DayEngine.summarize(day: selectedDay, inputs: inputs)
+    // Snapshot only — computed once in ShopStore off-main.
+    private var row: DashboardHistoryRow? {
+        store.dashboardRows.first { $0.day == selectedDay }
+            ?? store.dashboardRows.first
     }
-    private var totals: DashboardTotals {
-        let s = summary
-        return DayEngine.dashboardTotals(
-            day: selectedDay, inputs: inputs,
-            openingCash: s.openingCash, openingOnline: s.openingOnline)
-    }
+    private var summary: DaySummary? { row?.summary }
+    private var totals: DashboardTotals? { row?.totals }
     private var yesterdaySale: Double {
-        let yesterday = selectedDay.adding(days: -1)
-        let ys = DayEngine.summarize(day: yesterday, inputs: inputs)
-        return DayEngine.dashboardTotals(
-            day: yesterday, inputs: inputs,
-            openingCash: ys.openingCash,
-            openingOnline: ys.openingOnline).totalSale
+        store.dashboardRows.first {
+            $0.day == selectedDay.adding(days: -1)
+        }?.totals.totalSale ?? 0
     }
-    private var history: [(day: DayKey, totals: DashboardTotals, summary: DaySummary)] {
-        DayEngine.history(today: DayKey.todayPKT(), inputs: inputs)
-    }
+    private var history: [DashboardHistoryRow] { store.dashboardRows }
     private var isToday: Bool { selectedDay == DayKey.todayPKT() }
-
-    // Compatibility shims for the sections below.
     private var model: DashboardShim {
-        DashboardShim(loading: store.loading,
+        DashboardShim(loading: store.loading || !store.dashboardReady,
                       failedNodes: store.failedNodes,
-                      selectedDay: selectedDay, totals: totals,
-                      summary: summary, yesterdaySale: yesterdaySale,
+                      selectedDay: row?.day ?? selectedDay,
+                      totals: totals, summary: summary,
+                      yesterdaySale: yesterdaySale,
                       history: history, isToday: isToday)
     }
 
@@ -86,11 +80,27 @@ struct DashboardView: View {
                         .padding(12)
                         .graphiteCard()
                     }
-                    hero
-                    performanceTiles
-                    quickWork
-                    statement
-                    historySection
+                    if !store.dashboardReady {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Loading shop figures…").font(.headline)
+                                .foregroundColor(Graphite.ink)
+                            Text("Reading sales, khata, closing and cash from the shop account. Rs. 0 is not shown as a figure until the real numbers arrive.")
+                                .foregroundColor(Graphite.slate)
+                            ProgressView().tint(Graphite.success)
+                            Button("Retry loading") {
+                                Task { await store.load() }
+                            }.foregroundColor(Graphite.success).bold()
+                        }
+                        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                        .graphiteCard()
+                    } else {
+                        hero
+                        performanceTiles
+                        if showQuick { quickWork }
+                        if showBrain { brainCards }
+                        statement
+                        if showHistory { historySection }
+                    }
                     Text(footerText)
                         .font(.footnote)
                         .foregroundColor(Graphite.slate)
@@ -115,10 +125,8 @@ struct DashboardView: View {
 
     private var footerText: String {
         let who = signedInEmail.map { "Signed in as \($0)." }
-            ?? "Read-only preview (not signed in)."
-        return "Swift preview Phase 5 · v0.5.0 — Ask, reports, "
-            + "designs, backup preview, items, settings. "
-            + who + " Flutter app stays the live shop app until proven."
+            ?? "Read-only (not signed in)."
+        return "\(AppVersion.label) — complete Swift app. " + who
     }
 
     private var header: some View {
@@ -139,7 +147,8 @@ struct DashboardView: View {
                 .font(.subheadline)
                 .foregroundColor(Graphite.slate)
             Button { showSettings = true } label: {
-                Image(systemName: "gearshape.fill")
+                Label("Settings", systemImage: "gearshape.fill")
+                    .font(.subheadline.bold())
                     .foregroundColor(Graphite.platinum)
             }
             if signedInEmail != nil {
@@ -316,7 +325,7 @@ struct DashboardView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .graphiteCard()
             }
-            ForEach(model.history, id: \.day.description) { entry in
+            ForEach(model.history) { entry in
                 Button {
                     selectedDay = entry.day
                 } label: {
@@ -344,6 +353,48 @@ struct DashboardView: View {
                 .buttonStyle(.plain)
             }
         }
+    }
+
+
+    /// Local brain cards with workings (labels + arithmetic shown).
+    private var brainCards: some View {
+        let debtors = store.people.filter { store.shownBalance($0) > 0 }
+            .sorted { store.shownBalance($0) > store.shownBalance($1) }
+        let dueVendors = store.vendors.filter { store.shownDue($0) > 0 }
+            .sorted { store.shownDue($0) > store.shownDue($1) }
+        let lowStock = store.products.filter { $0.stock <= 5 }
+            .sorted { $0.stock < $1.stock }
+        let totalKhata = debtors.reduce(0) { $0 + store.shownBalance($1) }
+        let totalVendorDue = dueVendors.reduce(0) { $0 + store.shownDue($1) }
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("SHOP BRAIN — TODAY").font(.caption.bold()).tracking(2)
+                .foregroundColor(Graphite.slate)
+            brainCard("Morning brief",
+                      "Sale Rs. \(format(model.totals?.totalSale ?? 0)) · Closing cash Rs. \(format(model.summary?.closingCashBalance ?? 0)) · Online Rs. \(format(model.summary?.closingOnlineBalance ?? 0))")
+            brainCard("Khata due — workings",
+                      debtors.isEmpty ? "No khata due."
+                      : debtors.prefix(3).map { "\($0.name) Rs. \(format(store.shownBalance($0)))" }.joined(separator: " + ")
+                        + " · Total due Rs. \(format(totalKhata)) from \(debtors.count) people")
+            brainCard("Vendor due — workings",
+                      dueVendors.isEmpty ? "No vendor due."
+                      : dueVendors.prefix(3).map { "\($0.name) Rs. \(format(store.shownDue($0)))" }.joined(separator: " + ")
+                        + " · Total due Rs. \(format(totalVendorDue))")
+            brainCard("Low stock / smart order",
+                      lowStock.isEmpty ? "No item at 5 or below."
+                      : lowStock.prefix(5).map { "\($0.name): \(format(Double($0.stock))) left" }.joined(separator: " · "))
+            brainCard("Self-check",
+                      store.failedNodes.isEmpty
+                      ? "All shop sections loaded. Figures above are from the server snapshot."
+                      : "Missing: \(store.failedNodes.joined(separator: ", ")). Tap Retry loading above.")
+        }
+    }
+    private func brainCard(_ title: String, _ body: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.subheadline.bold()).foregroundColor(Graphite.ink)
+            Text(body).font(.subheadline).foregroundColor(Graphite.slate)
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .graphiteCard()
     }
 
     private var quickWork: some View {
@@ -415,6 +466,6 @@ struct DashboardShim {
     var totals: DashboardTotals?
     var summary: DaySummary?
     var yesterdaySale: Double
-    var history: [(day: DayKey, totals: DashboardTotals, summary: DaySummary)]
+    var history: [DashboardHistoryRow]
     var isToday: Bool
 }

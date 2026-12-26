@@ -11,6 +11,7 @@ struct BillView: View {
     @State private var showCatalog = false
     @State private var showManual = false
     @State private var receiptOutcome: ShopStore.CheckoutOutcome?
+    @State private var showScanner = false
 
     private var shown: [ProductRow] {
         Array(CatalogCore.search(store.shownProducts, query: query)
@@ -46,6 +47,11 @@ struct BillView: View {
                     }
                     SearchField(placeholder: "Search item, barcode, category",
                                 text: $query)
+                    Button { showScanner = true } label: {
+                        Label("Scan barcode with camera", systemImage: "barcode.viewfinder")
+                            .font(.subheadline.bold()).frame(maxWidth: .infinity).padding(12)
+                            .graphiteCard().foregroundColor(Graphite.success)
+                    }
                     if !lines.isEmpty { cartSection }
                     if store.loading && store.products.isEmpty {
                         Text("Loading catalog…").foregroundColor(Graphite.slate)
@@ -81,6 +87,20 @@ struct BillView: View {
         }
         .sheet(isPresented: $showCatalog) {
             CatalogView().environmentObject(store)
+        }
+                .sheet(isPresented: $showScanner) {
+            VStack(spacing: 12) {
+                Text("Scan barcode").font(.headline)
+                Text("Point camera at barcode. Item adds to cart; unknown barcode goes to search.")
+                    .font(.subheadline).foregroundColor(.gray)
+                BarcodeScannerView { code in
+                    showScanner = false
+                    if let product = store.shownProducts.first(where: { $0.barcode == code }) {
+                        add(product)
+                    } else { query = code }
+                }
+                Button("Cancel scanning") { showScanner = false }.bold()
+            }.padding()
         }
         .sheet(isPresented: $showManual) {
             ManualItemView { line in lines.append(line) }
@@ -122,7 +142,7 @@ struct BillView: View {
                 }
                 Text(Money.rs(product.price))
                     .font(.headline).foregroundColor(Graphite.ink)
-                Image(systemName: "plus.circle.fill")
+                Label("Add", systemImage: "plus.circle.fill").font(.caption.bold())
                     .foregroundColor(Graphite.success)
             }
             .padding(14)
@@ -160,11 +180,11 @@ struct BillView: View {
                             .font(.caption).foregroundColor(Graphite.slate)
                     }
                     Spacer()
-                    qtyButton("minus") { changeQty(line, delta: -1) }
+                    qtyButton("minus", "Less") { changeQty(line, delta: -1) }
                     Text("\(line.qty)").font(.headline)
                         .foregroundColor(Graphite.ink)
                         .frame(minWidth: 28)
-                    qtyButton("plus") { changeQty(line, delta: 1) }
+                    qtyButton("plus", "More") { changeQty(line, delta: 1) }
                     Text(Money.rs(line.total))
                         .font(.subheadline.bold())
                         .foregroundColor(Graphite.ink)
@@ -176,10 +196,11 @@ struct BillView: View {
         }
     }
 
-    private func qtyButton(_ icon: String,
+    private func qtyButton(_ icon: String, _ label: String,
                            action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon)
+            Label(label, systemImage: icon).labelStyle(.iconOnly)
+                .accessibilityLabel(label)
                 .font(.subheadline.bold())
                 .foregroundColor(Graphite.success)
                 .frame(width: 34, height: 34)
@@ -505,6 +526,7 @@ struct CatalogView: View {
     @State private var query = ""
     @State private var editingKey: String?
     @State private var showNew = false
+    @State private var showScanner = false
 
     private var shown: [ProductRow] {
         Array(CatalogCore.search(store.shownProducts, query: query)
@@ -532,6 +554,11 @@ struct CatalogView: View {
                     .buttonStyle(.plain)
                     SearchField(placeholder: "Search item, barcode, category",
                                 text: $query)
+                    Button { showScanner = true } label: {
+                        Label("Scan barcode with camera", systemImage: "barcode.viewfinder")
+                            .font(.subheadline.bold()).frame(maxWidth: .infinity).padding(12)
+                            .graphiteCard().foregroundColor(Graphite.success)
+                    }
                     ForEach(shown, id: \.key) { product in
                         Button { editingKey = product.key } label: {
                             HStack(spacing: 12) {
@@ -577,6 +604,13 @@ struct CatalogView: View {
                 .padding(16)
             }
             .refreshable { await store.load() }
+        }
+        .sheet(isPresented: $showScanner) {
+            VStack(spacing: 12) {
+                Text("Scan barcode").font(.headline)
+                BarcodeScannerView { code in showScanner = false; query = code }
+                Button("Cancel scanning") { showScanner = false }.bold()
+            }.padding()
         }
         .sheet(isPresented: $showNew) {
             ProductEditView(existing: nil).environmentObject(store)
@@ -640,6 +674,13 @@ struct ProductEditView: View {
                             saving = false
                             if ok { dismiss() }
                         }
+                    }
+                    if let existing {
+                        Button("Delete item") {
+                            Task { if await store.deleteProduct(existing) { dismiss() } }
+                        }
+                        .font(.headline).foregroundColor(Graphite.danger)
+                        .frame(maxWidth: .infinity).padding(12).graphiteCard()
                     }
                     Button("Cancel") { dismiss() }
                         .font(.subheadline.bold())

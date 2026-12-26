@@ -2,27 +2,39 @@ import Foundation
 
 /// RTDB REST reads of the same nodes the Flutter app uses.
 /// Signed-in owner/allowed token when present, else the anonymous
-/// session (read-only preview). Writes live in WriteClient and
+/// session (read-only mode). Writes live in WriteClient and
 /// require the signed-in token — preview never writes.
 actor BackendClient {
     static let shared = BackendClient()
     private var anonymousToken: String?
+    private var tokenTask: Task<String, Error>?
 
     private func token() async throws -> String {
         if let signedIn = await AuthSession.shared.validIdToken() {
             return signedIn
         }
         if let anonymousToken { return anonymousToken }
-        var req = URLRequest(url: URL(string:
-            "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=\(BackendConfig.apiKey)")!)
-        req.httpMethod = "POST"
-        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        req.httpBody = Data(#"{"returnSecureToken":true}"#.utf8)
-        let (data, _) = try await URLSession.shared.data(for: req)
-        struct Resp: Decodable { let idToken: String }
-        let resp = try JSONDecoder().decode(Resp.self, from: data)
-        anonymousToken = resp.idToken
-        return resp.idToken
+        if let tokenTask { return try await tokenTask.value }
+        let task = Task<String, Error> {
+            var req = URLRequest(url: URL(string:
+                "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=\(BackendConfig.apiKey)")!)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 20
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = Data(#"{"returnSecureToken":true}"#.utf8)
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+                throw NSError(domain: "SSmartSwift", code: 401, userInfo: [
+                    NSLocalizedDescriptionKey: "Shop sign-in for reading failed. Check internet and tap Retry."])
+            }
+            struct Resp: Decodable { let idToken: String }
+            return try JSONDecoder().decode(Resp.self, from: data).idToken
+        }
+        tokenTask = task
+        defer { tokenTask = nil }
+        let value = try await task.value
+        anonymousToken = value
+        return value
     }
 
     /// GET one RTDB node as raw JSON object (nil when empty).
@@ -31,7 +43,17 @@ actor BackendClient {
         let encoded = path.addingPercentEncoding(
             withAllowedCharacters: .urlPathAllowed) ?? path
         let url = URL(string: "\(BackendConfig.databaseURL)/\(encoded).json?auth=\(auth)")!
-        let (data, response) = try await URLSession.shared.data(from: url)
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 25
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response): (Data, URLResponse)
+        do {
+            (data, response) = try await URLSession.shared.data(for: req)
+        } catch {
+            // One retry for a dropped connection; never retry a
+            // permission refusal (handled by status below).
+            (data, response) = try await URLSession.shared.data(for: req)
+        }
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             throw NSError(domain: "SSmartSwift", code: http.statusCode,
                           userInfo: [NSLocalizedDescriptionKey:

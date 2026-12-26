@@ -47,7 +47,7 @@ struct PhotoKhataView: View {
                         title: "Photo khata",
                         subtitle: "Photo → read on this phone → check every line → Confirm. Nothing writes before Confirm.")
                     ReadOnlyNote()
-                    Text("On-device OCR only in this preview. Handwriting reads badly — every line below is marked ? until you check it. For a page that matters, type/paste the lines in the box and review the same way.")
+                    Text("On-device OCR. Handwriting reads badly — every line below is marked ? until you check it. For a page that matters, type/paste the lines in the box and review the same way.")
                         .font(.subheadline).foregroundColor(Graphite.slate)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)

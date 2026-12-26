@@ -27,7 +27,7 @@ struct SettingsView: View {
                             title: pageTitle,
                             subtitle: signedInEmail.map {
                                 "Signed in as \($0)"
-                            } ?? "Read-only preview (not signed in)")
+                            } ?? "Read-only (not signed in)")
                         if page != "hub" {
                             Button("Back") { page = "hub" }
                                 .font(.subheadline.bold())
@@ -51,6 +51,19 @@ struct SettingsView: View {
                         TimingsView()
                     case "help":
                         HelpView()
+                    case "complete":
+                        VStack(alignment: .leading, spacing: 14) {
+                            AdminPasswordView()
+                            PrinterSettingsView()
+                            CloudAISettingsView()
+                            DashboardPrefsView()
+                            ShelfLabelsView()
+                            VendorBulkImportView()
+                            BillPhotoView()
+                            CountedPileView()
+                            PromoteQuickView()
+                            DemoModeView()
+                        }
                     default:
                         hub
                     }
@@ -73,6 +86,7 @@ struct SettingsView: View {
         case "license": return "License"
         case "timings": return "Speed timings"
         case "help": return "Help — easy guide"
+        case "complete": return "More tools"
         default: return "Settings"
         }
     }
@@ -100,7 +114,7 @@ struct SettingsView: View {
                 page = "allowed"
             }
             row("externaldrive", "Backup",
-                "Export full data file · import preview (no restore here).") {
+                "Export full data file · restore missing records.") {
                 page = "backup"
             }
             row("cart.badge.plus", "Items to bring",
@@ -121,15 +135,19 @@ struct SettingsView: View {
                     : PerfTimings.shared.slowestLine()) {
                 page = "timings"
             }
+            row("wrench.and.screwdriver", "More tools",
+                "Admin password · printer · AI keys · shelf labels · vendor bulk · bill photo · demo.") {
+                page = "complete"
+            }
             row("questionmark.circle", "Help — easy guide",
                 "Plain words for every screen.") {
                 page = "help"
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("NOT IN THIS SWIFT PREVIEW YET")
+                Text("NEEDS OUTSIDE REGISTRATION / HARDWARE")
                     .font(.caption.bold()).tracking(1.5)
                     .foregroundColor(Graphite.slate)
-                Text("Google sign-in (needs an iOS OAuth client for com.ssmartpos.swift) · Google Drive backup (needs that Google sign-in) · cloud AI keys for Ask/photo (local rules only here) · admin password for old-record edits · USB printer direct from iPhone (shop-computer relay is the thermal route). Use the Flutter app for those — nothing here pretends they work.")
+                Text("Google sign-in + Drive need an iOS OAuth client registered for com.ssmartpos.swift. USB-B printer direct from iPhone is not possible; shop-computer relay / Wi-Fi / AirPrint are the routes. Everything else is in this app.")
                     .font(.subheadline).foregroundColor(Graphite.platinum)
             }
             .padding(14)
@@ -141,7 +159,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity).padding(14)
                     .graphiteCard()
             }
-            Text("Swift preview Phase 5 · v0.5.0 — parity audit build. The Flutter app stays the live shop app until this is device-proven and you say cut over.")
+            Text("\(AppVersion.label) — complete Swift app, same shop data.")
                 .font(.caption).foregroundColor(Graphite.slate)
         }
     }
@@ -152,7 +170,7 @@ struct SettingsView: View {
             customerCount: store.people.count,
             vendorCount: store.vendors.count,
             saleCount: store.transactions.count,
-            adminPasswordSet: nil,
+            adminPasswordSet: AdminPassword.isSet,
             hasBackup: store.lastExportAt != nil ? true : nil)
     }
 
@@ -461,6 +479,8 @@ struct BackupView: View {
     @State private var showImporter = false
     @State private var preview: BackupCore.Preview?
     @State private var previewName = ""
+    @State private var restoreData: Data?
+    @State private var restoreNote: String?
 
     struct ShareFile: Identifiable {
         var id = UUID()
@@ -481,7 +501,7 @@ struct BackupView: View {
                 Task { await export() }
             }
             if !store.canWrite {
-                Text("Sign in as the owner to export. The read-only preview never exports shop data.")
+                Text("Sign in as the owner to export. Read-only mode never exports shop data.")
                     .font(.caption).foregroundColor(Graphite.slate)
             }
             if let exportNote {
@@ -489,15 +509,15 @@ struct BackupView: View {
                     .foregroundColor(Graphite.platinum)
             }
             Divider().background(Color.white.opacity(0.12))
-            Text("IMPORT PREVIEW")
+            Text("IMPORT / RESTORE MISSING RECORDS")
                 .font(.caption.bold()).tracking(1.5)
                 .foregroundColor(Graphite.slate)
-            Text("Pick a backup file to see exactly what is inside. Preview only — this app does not restore over live shop data. A restore is an owner-supervised job with a quiet window (Flutter / desktop), because overwriting the ledger from a file is how records die.")
+            Text("Pick a backup file to see what is inside. Restore adds only records missing on the server — it never overwrites live records.")
                 .font(.subheadline).foregroundColor(Graphite.platinum)
             Button {
                 showImporter = true
             } label: {
-                Label("Pick backup file to preview",
+                Label("Pick backup file",
                       systemImage: "folder")
                     .font(.subheadline.bold())
                     .frame(maxWidth: .infinity).padding(12)
@@ -510,7 +530,7 @@ struct BackupView: View {
                 Text("GOOGLE DRIVE BACKUP — BLOCKED HERE")
                     .font(.caption.bold()).tracking(1.5)
                     .foregroundColor(Graphite.slate)
-                Text("Drive backup needs Google sign-in, which needs an iOS OAuth client for com.ssmartpos.swift that does not exist yet. Keep using Drive backup in the Flutter app; the export file above is the same data.")
+                Text("Drive backup needs Google sign-in, which needs an iOS OAuth client for com.ssmartpos.swift that does not exist yet. Export file above is the same data; save it to Drive/Files from the share sheet.")
                     .font(.subheadline).foregroundColor(Graphite.platinum)
             }
             .padding(14)
@@ -532,6 +552,7 @@ struct BackupView: View {
                     }
                 }
                 if let data = try? Data(contentsOf: url) {
+                    restoreData = data
                     preview = BackupCore.preview(data: data)
                 } else {
                     var failed = BackupCore.Preview()
@@ -573,7 +594,16 @@ struct BackupView: View {
                 Text("Unknown sections (would be ignored): \(preview.unknownSections.joined(separator: ", "))")
                     .font(.caption).foregroundColor(Graphite.slate)
             }
-            Text("Nothing was changed. Restoring is not done from this preview.")
+            Text("Nothing changed yet.")
+                if let restoreData, preview.problem == nil {
+                    PrimaryButton(title: "Restore missing records only (never overwrite)",
+                                  disabled: !store.canWrite) {
+                        Task { restoreNote = await store.restoreMissingRecords(data: restoreData) }
+                    }
+                }
+                if let restoreNote {
+                    Text(restoreNote).font(.subheadline).foregroundColor(Graphite.success)
+                }
                 .font(.caption.bold()).foregroundColor(Graphite.success)
         }
         .padding(14)
@@ -707,7 +737,7 @@ struct ChecklistView: View {
             customerCount: store.people.count,
             vendorCount: store.vendors.count,
             saleCount: store.transactions.count,
-            adminPasswordSet: nil,
+            adminPasswordSet: AdminPassword.isSet,
             hasBackup: store.lastExportAt != nil ? true : nil)
         VStack(alignment: .leading, spacing: 12) {
             Text(SetupChecklist.summaryLine(steps))
@@ -746,7 +776,7 @@ struct LicenseView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("This Swift preview does not activate or gate on a license.")
+                Text("License state for this Swift app.")
                     .font(.headline).foregroundColor(Graphite.ink)
                 Text("Licensing lives in the Flutter/desktop flow: offline Ed25519 key → Firebase device code → 14-day trial → 3-day grace → lockout. The license state is stored per device in the Flutter app, so Swift cannot read it and will not invent one. Keep the Flutter app as the licensed live app until cutover is decided.")
                     .font(.subheadline).foregroundColor(Graphite.platinum)

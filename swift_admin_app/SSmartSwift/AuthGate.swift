@@ -103,11 +103,19 @@ actor AuthSession {
         if !OwnerConfig.isOwner(signedEmail) {
             let allowed = await isOnAllowlist(email: signedEmail, token: resp.idToken)
             if !allowed {
+                // Record access request for owner approval.
+                let key = OwnerConfig.encodeKey(signedEmail)
+                var req = URLRequest(url: URL(string:
+                    "\(BackendConfig.databaseURL)/access_requests/\(key).json?auth=\(resp.idToken)")!)
+                req.httpMethod = "PUT"
+                req.httpBody = try? JSONSerialization.data(withJSONObject: [
+                    "email": signedEmail,
+                    "requestedAt": Int64(Date().timeIntervalSince1970 * 1000)])
+                _ = try? await URLSession.shared.data(for: req)
                 throw NSError(domain: "SSmartSwift", code: 403, userInfo: [
                     NSLocalizedDescriptionKey:
                         "\(signedEmail) is not on this shop's allowed list. "
-                        + "Ask the owner to add it in the Flutter app "
-                        + "(Settings → Allowed accounts), then sign in again."])
+                        + "Access request sent. Ask the owner to approve it in Settings → Allowed accounts, then sign in again."])
             }
         }
         idToken = resp.idToken
@@ -196,7 +204,7 @@ struct AuthGateView: View {
                     }
                     Text("Owner sign-in")
                         .font(.title2.bold()).foregroundColor(Graphite.ink)
-                    Text("Swift preview Phase 5 — Ask, billing, kharcha, closing, khata + vendor, settings. The Flutter app stays the live shop app.")
+                    Text("Complete Swift app — bill, khata, kharcha, vendor, closing, Ask, settings. Same shop data.")
                         .foregroundColor(Graphite.slate)
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("Owner email", text: $email)
@@ -237,7 +245,7 @@ struct AuthGateView: View {
                     }
                     .padding(16)
                     .graphiteCard()
-                    Button("Continue as read-only preview (no sign-in)") {
+                    Button("Continue read-only (no sign-in)") {
                         previewMode = true
                     }
                     .foregroundColor(Graphite.platinum)

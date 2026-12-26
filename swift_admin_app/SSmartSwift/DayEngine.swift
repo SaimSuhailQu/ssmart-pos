@@ -75,6 +75,19 @@ public struct DayKey: Hashable, Comparable, CustomStringConvertible {
                 : Date(timeIntervalSince1970: TimeInterval(n) / 1000)
             return todayPKT(now: date)
         }
+        // Fast path: naive ISO wall clock (the common stored shape)
+        // never pays for a regex / formatter.
+        if s.count >= 10 {
+            let c = Array(s.prefix(10))
+            if c[4] == "-", c[7] == "-",
+               let y = Int(String(c[0..<4])), let m = Int(String(c[5..<7])),
+               let d = Int(String(c[8..<10])), (1...12).contains(m),
+               (1...31).contains(d),
+               !(s.hasSuffix("Z") || s.contains("+")
+                 || s.dropFirst(10).contains("-")) {
+                return DayKey(y, m, d)
+            }
+        }
         // Offset-bearing ISO: convert the instant to PKT wall clock.
         if s.hasSuffix("Z") || s.range(of: #"[+-]\d{2}:?\d{2}$"#, options: .regularExpression) != nil {
             let iso = ISO8601DateFormatter()
@@ -886,12 +899,12 @@ extension DayEngine {
         -> (cash: [FlowEvent], online: [FlowEvent]) {
         // Wasool period per entry across every day present.
         var wasoolToday: [String: Bool] = [:]
-        var days: Set<DayKey> = []
+        var byDay: [DayKey: [KhataEntryInput]] = [:]
         for k in inputs.khata {
-            if let d = DayKey.parse(k.timestamp) { days.insert(d) }
+            if let d = DayKey.parse(k.timestamp) { byDay[d, default: []].append(k) }
         }
-        for d in days {
-            for (k, v) in sameDayWasoolByKey(inputs.khata, day: d) { wasoolToday[k] = v }
+        for (d, entries) in byDay {
+            for (k, v) in sameDayWasoolByKey(entries, day: d) { wasoolToday[k] = v }
         }
         var cash: [FlowEvent] = []
         var online: [FlowEvent] = []

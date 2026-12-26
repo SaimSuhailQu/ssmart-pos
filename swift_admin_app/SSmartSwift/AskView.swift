@@ -113,7 +113,7 @@ struct AskView: View {
                                 .graphiteCard().foregroundColor(Graphite.ink)
                         }
                     }
-                    Text("Cloud AI (Gemini/NVIDIA) is not wired in this Swift preview — the local rules above are the whole brain here, and they never guess a name, amount, or method.")
+                    Text("Local Ask rules never guess a name, amount, or method. Optional cloud AI keys: Settings → More tools.")
                         .font(.caption).foregroundColor(Graphite.slate)
                     Button("Close") { dismiss() }
                         .foregroundColor(Graphite.platinum)
@@ -370,7 +370,7 @@ struct AskView: View {
                 Task { await confirm(duplicateAllowed: false) }
             }
             if !store.canWrite {
-                Text("Read-only preview — sign in as the owner to save. The parse above is real; only the write is blocked.")
+                Text("Read-only — sign in as the owner to save.")
                     .font(.caption).foregroundColor(Graphite.slate)
             }
         }
