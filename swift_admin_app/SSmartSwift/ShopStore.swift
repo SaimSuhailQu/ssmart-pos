@@ -1708,7 +1708,7 @@ extension ShopStore {
         }
     }
 
-    // MARK: Backup export (import is preview-only, see BackupCore)
+    // MARK: Backup export + restore (missing-only and full)
 
     /// Returns (file data, record count, failed sections) or nil
     /// with a toast. Signed-in only: a full shop export is not a
@@ -1789,6 +1789,80 @@ extension ShopStore {
             await load(flush: false)
             return "\(person.name) promoted: \(entryKeys.count) entries copied and proven."
         } catch { return error.localizedDescription }
+    }
+
+    /// Full restore: replace each backup section on the server.
+    /// Safety order is fixed — (1) fresh backup of the LIVE data is
+    /// written to this phone first and must succeed, (2) the owner
+    /// already confirmed on screen, (3) each section is replaced
+    /// and proven by a fresh server read with matching record
+    /// count, (4) sections missing/unreadable in the file are kept
+    /// live and named. Returns plain words either way.
+    func fullRestore(data: Data) async -> String {
+        guard canWrite else { return "Sign in as the owner to restore." }
+        guard let root = LedgerJSON.object(data),
+              let sections = root["data"] as? [String: Any] else {
+            return "That file is not an SSmart backup. Nothing changed."
+        }
+        let preview = BackupCore.preview(data: data)
+        if let problem = preview.problem {
+            return problem + " Nothing changed."
+        }
+        let plan = RestoreCore.plan(
+            sections: sections, knownNodes: BackupCore.nodes)
+        guard !plan.replace.isEmpty else {
+            return "That backup has no readable sections. Nothing changed."
+        }
+        // 1. Backup-first: live data to a file on this phone.
+        guard let safety = await exportBackup() else {
+            return "Could not take the safety backup of live data, "
+                + "so the restore did not start. Nothing changed."
+        }
+        if !safety.failed.isEmpty {
+            return "Safety backup could not read: "
+                + safety.failed.joined(separator: ", ")
+                + " — restore did not start. Nothing changed."
+        }
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyyMMdd-HHmmss"
+        let safetyName = "ssmart-pre-restore-backup-"
+            + stamp.string(from: Date()) + ".json"
+        let safetyURL = FileManager.default.urls(
+            for: .documentDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent(safetyName)
+        do {
+            try safety.data.write(to: safetyURL, options: [.atomic])
+        } catch {
+            return "Safety backup file could not be saved, so the "
+                + "restore did not start. Nothing changed."
+        }
+        // 2+3. Replace + server-verify each section.
+        var done: [String] = []
+        for section in plan.replace {
+            guard let value = sections[section.node] else { continue }
+            do {
+                try await WriteClient.shared.putNodeVerified(
+                    path: section.node, value: value,
+                    expectedRecords: section.records)
+                done.append("\(section.node) (\(section.records))")
+            } catch {
+                await load(flush: false)
+                return "Restore stopped at \(section.node): "
+                    + error.localizedDescription
+                    + " Sections already restored and proven: "
+                    + (done.isEmpty ? "none" : done.joined(separator: ", "))
+                    + ". Safety backup saved on this phone as "
+                    + safetyName + "."
+            }
+        }
+        await load(flush: false)
+        return "Full restore done and proven on the server: "
+            + done.joined(separator: ", ")
+            + " — \(plan.totalRecords) records. "
+            + (plan.skipped.isEmpty ? ""
+               : "Kept live: " + plan.skipped.joined(separator: "; ") + ". ")
+            + "Safety backup of the old live data is on this phone as "
+            + safetyName + "."
     }
 
     /// Restore missing records only: never overwrites a live record.

@@ -8,9 +8,9 @@ import Vision
 /// Honest limits, stated on screen: handwriting OCR is weak, so
 /// every line starts unsure ("?") and Confirm stays blocked until
 /// each line is checked; a line with no readable amount is named
-/// as not added, never guessed. This is NOT the Flutter cloud
-/// vision read (Gemini/NVIDIA keys are not wired in Swift) — the
-/// manual paste box below is the reliable path today.
+/// as not added, never guessed. Cloud vision (Gemini / NVIDIA key
+/// in Keychain) can read the photo instead — its lines land in the
+/// same review box and still need your check + Confirm.
 struct PhotoKhataView: View {
     @EnvironmentObject var store: ShopStore
     @Environment(\.dismiss) var dismiss
@@ -75,6 +75,18 @@ struct PhotoKhataView: View {
                             .resizable().scaledToFit()
                             .frame(maxHeight: 260)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
+                        Button {
+                            Task { await readCloudVision(image) }
+                        } label: {
+                            Label(reading
+                                  ? "Cloud AI is reading the photo…"
+                                  : "Read photo with cloud AI (Gemini / NVIDIA)",
+                                  systemImage: "sparkles")
+                                .font(.subheadline.bold())
+                                .frame(maxWidth: .infinity).padding(12)
+                                .graphiteCard().foregroundColor(Graphite.ink)
+                        }
+                        .disabled(reading)
                     }
                     if reading {
                         Text("Reading the photo on this phone…")
@@ -289,6 +301,34 @@ struct PhotoKhataView: View {
     }
 
     /// On-device Vision OCR. Failure is named, never faked.
+    /// Cloud vision read: lines land in the same review box,
+    /// still unsure until checked. Never writes anything.
+    private func readCloudVision(_ image: UIImage) async {
+        guard let jpeg = image.jpegData(compressionQuality: 0.8) else {
+            errorNote = "That photo could not be prepared for cloud AI."
+            return
+        }
+        reading = true
+        errorNote = nil
+        defer { reading = false }
+        do {
+            let reply = try await CloudAI.ask(
+                system: "You read a Pakistani shop paper khata page. "
+                    + "Reply with one line per entry only, format: "
+                    + "Name Amount. Add wasool after the amount when "
+                    + "the line is a payment received. If a name or "
+                    + "amount is unsure, write ? in its place. "
+                    + "Never invent a name or amount.",
+                user: "Read every khata line in this photo.",
+                imageJPEG: jpeg)
+            ocrText = reply.trimmingCharacters(
+                in: .whitespacesAndNewlines)
+            review()
+        } catch {
+            errorNote = error.localizedDescription
+        }
+    }
+
     private func readOCR(_ image: UIImage) async {
         guard let cgImage = image.cgImage else {
             errorNote = "That photo could not be read. Type the lines in the box instead."

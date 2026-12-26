@@ -143,6 +143,43 @@ actor WriteClient {
         }
     }
 
+    /// Raw server read of one node (any JSON shape). Nil = absent.
+    func readRaw(_ path: String) async throws -> Any? {
+        let resp = try await request(method: "GET", path: path, body: nil)
+        try check(resp, what: "read")
+        if resp.data == Data("null".utf8) { return nil }
+        return try? JSONSerialization.jsonObject(with: resp.data)
+    }
+
+    /// Replace one whole node (full restore), then prove the stored
+    /// record count matches on a fresh server read. An empty backup
+    /// section deletes the node and proves it is gone.
+    func putNodeVerified(path: String, value: Any,
+                         expectedRecords: Int) async throws {
+        if expectedRecords == 0 {
+            try await deleteVerified(path: path, what: "restore section")
+            return
+        }
+        let body = try JSONSerialization.data(withJSONObject: value)
+        let resp = try await request(method: "PUT", path: path, body: body)
+        try check(resp, what: "restore section")
+        let stored = try await readRaw(path)
+        let count: Int
+        if let map = stored as? [String: Any] {
+            count = map.count
+        } else if let list = stored as? [Any] {
+            count = list.filter { !($0 is NSNull) }.count
+        } else {
+            count = -1
+        }
+        guard count == expectedRecords else {
+            throw WriteError.unconfirmed(
+                "Restore of \(path) could not be proven "
+                + "(\(count) records on server, \(expectedRecords) in backup). "
+                + "Your pre-restore backup file is saved on this phone.")
+        }
+    }
+
     /// Atomic node mutation via ETag compare-and-swap, proven by an
     /// exact-key re-read. `mutate` returns nil to refuse (record
     /// absent) — nothing is written then. A stale copy can never

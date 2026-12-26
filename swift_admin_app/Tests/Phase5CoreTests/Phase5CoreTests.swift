@@ -323,4 +323,94 @@ final class Phase5CoreTests: XCTestCase {
         XCTAssertEqual(info?.daysRemaining, 9)
         XCTAssertTrue(info!.summary.contains("trial"))
     }
+
+    // MARK: v1.1.0 completion core
+
+    func testSSEParserPutPatchKeepAlive() {
+        var parser = SSEParser()
+        let chunk = "event: put\ndata: {\"path\":\"/\",\"data\":{\"a\":1}}\n\n"
+            + "event: keep-alive\ndata: null\n\n"
+            + "event: patch\ndata: {\"path\":\"/x\",\"data\":2}\n\n"
+        let events = parser.feed(chunk)
+        XCTAssertEqual(events.count, 3)
+        XCTAssertTrue(events[0].isDataChange)
+        XCTAssertFalse(events[1].isDataChange)
+        XCTAssertTrue(events[2].isDataChange)
+        // Split across chunks still parses.
+        var split = SSEParser()
+        XCTAssertTrue(split.feed("event: put\nda").isEmpty)
+        let rest = split.feed("ta: {}\n\n")
+        XCTAssertEqual(rest.first?.name, "put")
+        var revoked = SSEParser()
+        let auth = revoked.feed("event: auth_revoked\ndata: \"expired\"\n\n")
+        XCTAssertTrue(auth.first?.needsReconnect ?? false)
+    }
+
+    func testCloudAIEntryCanonicalMapping() {
+        XCTAssertEqual(
+            CloudAIEntry.canonicalText(json: [
+                "kind": "khata_wasool", "name": "MQ",
+                "amount": 500, "method": "cash"]),
+            "wasool MQ 500 cash")
+        XCTAssertEqual(
+            CloudAIEntry.canonicalText(json: [
+                "kind": "vendor_bill", "name": "Falak Naz",
+                "amount": "8,520"]),
+            "Falak Naz bill 8520")
+        XCTAssertNil(CloudAIEntry.canonicalText(json: [
+            "kind": "khata_loan", "name": "", "amount": 100]))
+        XCTAssertNil(CloudAIEntry.canonicalText(json: [
+            "kind": "question", "amount": 0]))
+        // The mapped text must pass the local parser gate.
+        let canonical = CloudAIEntry.canonicalText(json: [
+            "kind": "khata_loan", "name": "Jamshad Mamu",
+            "amount": 700])!
+        let entry = parse(canonical)
+        XCTAssertEqual(entry.action, .khataLoan)
+        XCTAssertEqual(entry.entityKey, "c1")
+        XCTAssertTrue(entry.confident)
+        let extracted = CloudAIEntry.extractJSON(
+            "```json\n{\"kind\":\"expense\",\"name\":\"bijli\",\"amount\":2500}\n```")
+        XCTAssertEqual(extracted?["kind"] as? String, "expense")
+    }
+
+    func testGoogleOAuthCore() {
+        let id = "3113728357-abc123.apps.googleusercontent.com"
+        XCTAssertEqual(GoogleOAuthCore.reversedScheme(clientId: id),
+                       "com.googleusercontent.apps.3113728357-abc123")
+        XCTAssertEqual(GoogleOAuthCore.redirectURI(clientId: id),
+                       "com.googleusercontent.apps.3113728357-abc123:/oauth2redirect")
+        let url = GoogleOAuthCore.authorizationURL(
+            clientId: id, codeChallenge: "challenge", state: "state")
+        XCTAssertTrue(url?.absoluteString.contains("drive.appdata") ?? false)
+        XCTAssertTrue(GoogleOAuthCore.looksLikeClientId(id))
+        XCTAssertFalse(GoogleOAuthCore.looksLikeClientId("not a client"))
+    }
+
+    func testRestorePlanKeepsMissingAndErrorSectionsLive() {
+        let plan = RestoreCore.plan(sections: [
+            "sales": ["s1": [:], "s2": [:]],
+            "expenses": ["_error": "read failed"],
+            "unknown_node": ["x": [:]],
+        ], knownNodes: BackupCore.nodes)
+        XCTAssertEqual(plan.replace.count, 1)
+        XCTAssertEqual(plan.replace.first?.node, "sales")
+        XCTAssertEqual(plan.totalRecords, 2)
+        XCTAssertTrue(plan.skipped.contains {
+            $0.contains("expenses") && $0.contains("kept live")
+        })
+        XCTAssertTrue(plan.skipped.contains {
+            $0.contains("customers") && $0.contains("kept live")
+        })
+    }
+
+    func testDriveRetention() {
+        XCTAssertEqual(
+            DriveBackupCore.idsToDelete(
+                idsNewestFirst: ["a", "b", "c"], keep: 2), ["c"])
+        XCTAssertTrue(DriveBackupCore.idsToDelete(
+            idsNewestFirst: ["a"], keep: 10).isEmpty)
+        XCTAssertEqual(DriveBackupCore.fileName(stamp: "20261227-0100"),
+                       "ssmart-pos-backup-20261227-0100.json")
+    }
 }

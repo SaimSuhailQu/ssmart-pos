@@ -101,6 +101,12 @@ jobs:
           strings "$APP/$BEXEC" | grep -q 'Loading shop figures'
           strings "$APP/$BEXEC" | grep -q 'Scan barcode with camera'
           strings "$APP/$BEXEC" | grep -q 'SHOP BRAIN'
+          strings "$APP/$BEXEC" | grep -q 'Sign in with Google'
+          strings "$APP/$BEXEC" | grep -q 'Back up to Google Drive now'
+          strings "$APP/$BEXEC" | grep -q 'Ask cloud AI'
+          strings "$APP/$BEXEC" | grep -q 'Full restore'
+          strings "$APP/$BEXEC" | grep -q 'text/event-stream'
+          strings "$APP/$BEXEC" | grep -q 'Print via LAN relay'
       - uses: actions/upload-artifact@v4
         with:
           name: ssmart-swift-complete-ipa

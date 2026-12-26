@@ -155,6 +155,7 @@ struct ReceiptView: View {
     @State private var status: String?
     @State private var printing = false
     @AppStorage("printer_host") private var printerHost = ""
+    @AppStorage("printer_relay") private var printerRelay = ""
     @State private var paper80 = true
     @State private var shareURL: URL?
 
@@ -244,6 +245,21 @@ struct ReceiptView: View {
                         }
                         .font(.subheadline.bold())
                         .foregroundColor(Graphite.success)
+                        if !printerRelay.isEmpty {
+                            Button("Print via LAN relay (\(printerRelay))") {
+                                status = "Sending to relay…"
+                                let target = PrintRelay.parseRelay(printerRelay)
+                                PrintRelay.send(
+                                    bytes: EscPosReceipt.make(
+                                        receipt,
+                                        columns: paper80 ? 48 : 32),
+                                    host: target.host, port: target.port) {
+                                        message in status = message
+                                    }
+                            }
+                            .font(.subheadline.bold())
+                            .foregroundColor(Graphite.success)
+                        }
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)

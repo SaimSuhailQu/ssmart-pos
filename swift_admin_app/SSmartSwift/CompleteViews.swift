@@ -169,8 +169,19 @@ struct PrinterSettingsView: View {
             TextField("Shop-computer relay address (optional)", text: $relay)
                 .padding(12).background(Graphite.cardStart).clipShape(RoundedRectangle(cornerRadius: 10))
             PrimaryButton(title: "Save printer settings") { note = "Printer settings saved: \(host):\(port)" }
+            PrimaryButton(title: "Send test print to relay / Wi-Fi printer") {
+                let target: (host: String, port: Int) = relay.isEmpty
+                    ? (host: host, port: Int(port) ?? 9100)
+                    : PrintRelay.parseRelay(relay)
+                note = "Sending test print…"
+                let test = Data("SS MART\nTest print from Swift app\n\n\n".utf8)
+                PrintRelay.send(bytes: test, host: target.host,
+                                port: target.port) { message in
+                    note = message
+                }
+            }
             if !note.isEmpty { Text(note).foregroundColor(Graphite.success) }
-            Text("iPhone cannot drive the USB-B shop printer directly. Use shop-computer relay, Wi-Fi printer, AirPrint, or share PDF.")
+            Text("iPhone cannot drive the USB-B shop printer directly. Print on shop computer (Firebase relay to the laptop/Android), LAN relay address above, Wi-Fi printer, AirPrint, or share PDF.")
                 .font(.caption).foregroundColor(Graphite.slate)
         }.padding(14).graphiteCard()
     }
@@ -183,7 +194,7 @@ struct CloudAISettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Cloud AI keys (optional)").font(.headline).foregroundColor(Graphite.ink)
-            Text("Local Ask rules work without keys and never guess. Add your own key only if you want cloud help; keys stay in this phone's Keychain.")
+            Text("Local Ask rules work without keys and never guess. With a key, Ask and Photo khata can call cloud AI — it only proposes, you still Confirm. Keys stay in this phone's Keychain.")
                 .font(.subheadline).foregroundColor(Graphite.slate)
             SecureField(Keychain.load("geminiKey") == nil ? "Gemini API key" : "Gemini key saved — type to replace", text: $gemini)
                 .padding(12).background(Graphite.cardStart).clipShape(RoundedRectangle(cornerRadius: 10))
@@ -193,6 +204,21 @@ struct CloudAISettingsView: View {
                 if !gemini.isEmpty { Keychain.save(gemini, for: "geminiKey"); gemini = "" }
                 if !nvidia.isEmpty { Keychain.save(nvidia, for: "nvidiaKey"); nvidia = "" }
                 note = "AI keys saved in Keychain."
+            }
+            PrimaryButton(title: "Test cloud AI now") {
+                note = "Testing cloud AI…"
+                Task {
+                    do {
+                        let reply = try await CloudAI.ask(
+                            system: "Reply with exactly: AI OK",
+                            user: "test")
+                        note = "Cloud AI works (\(CloudAI.providerName)): "
+                            + reply.trimmingCharacters(
+                                in: .whitespacesAndNewlines)
+                    } catch {
+                        note = error.localizedDescription
+                    }
+                }
             }
             if !note.isEmpty { Text(note).foregroundColor(Graphite.success) }
         }.padding(14).graphiteCard()

@@ -1,11 +1,11 @@
 import SwiftUI
 
-/// Ask (Phase 5): the Flutter brain's on-device paths in Swift —
-/// local rule-parser entries with an explicit Confirm card,
-/// reports by words, and search by words. No cloud AI is called
-/// and none is faked: a question the local rules cannot answer
-/// says so plainly. Nothing writes before Confirm; every write
-/// goes through the Phase 3/4 server-verified paths (or Pending).
+/// Ask: local rule-parser entries with an explicit Confirm card,
+/// reports by words, search by words — plus cloud AI (Gemini /
+/// NVIDIA keys in Keychain) for words the local rules cannot read.
+/// Cloud AI only proposes: its JSON is mapped back to the local
+/// Ask grammar, re-parsed locally, and shown on the same Confirm
+/// card. Nothing writes before Confirm, ever.
 struct AskView: View {
     @EnvironmentObject var store: ShopStore
     @Environment(\.dismiss) var dismiss
@@ -23,6 +23,8 @@ struct AskView: View {
     @State private var busy = false
     @State private var duplicateNote: String?
     @State private var doneNote: String?
+    @State private var cloudBusy = false
+    @State private var cloudNote: String?
 
     private let examples = [
         "jamshad mamu loan 700",
@@ -42,7 +44,7 @@ struct AskView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     ScreenHeader(
                         title: "Ask",
-                        subtitle: "Type it like you say it. Local rules only — nothing is written until you Confirm.")
+                        subtitle: "Type it like you say it. Nothing is written until you Confirm.")
                     ReadOnlyNote()
                     HStack(spacing: 8) {
                         TextField("e.g. jamshad mamu loan 700", text: $text)
@@ -113,7 +115,29 @@ struct AskView: View {
                                 .graphiteCard().foregroundColor(Graphite.ink)
                         }
                     }
-                    Text("Local Ask rules never guess a name, amount, or method. Optional cloud AI keys: Settings → More tools.")
+                    Button {
+                        Task { await askCloudAI() }
+                    } label: {
+                        Label(cloudBusy
+                              ? "Asking cloud AI…"
+                              : "Ask cloud AI (Gemini / NVIDIA)",
+                              systemImage: "sparkles")
+                            .font(.subheadline.bold())
+                            .frame(maxWidth: .infinity).padding(12)
+                            .graphiteCard().foregroundColor(Graphite.ink)
+                    }
+                    .disabled(cloudBusy
+                              || text.trimmingCharacters(
+                                  in: .whitespaces).isEmpty)
+                    if let cloudNote {
+                        Text(cloudNote)
+                            .font(.subheadline)
+                            .foregroundColor(Graphite.platinum)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .graphiteCard()
+                    }
+                    Text("Local Ask rules never guess a name, amount, or method. Cloud AI only proposes — you still check and Confirm. Keys: Settings → More tools → Cloud AI keys.")
                         .font(.caption).foregroundColor(Graphite.slate)
                     Button("Close") { dismiss() }
                         .foregroundColor(Graphite.platinum)
@@ -127,6 +151,53 @@ struct AskView: View {
         }
         .sheet(isPresented: $showPhoto) {
             PhotoKhataView().environmentObject(store)
+        }
+    }
+
+    /// Cloud AI call: proposal JSON -> canonical Ask text -> the
+    /// same local parser + Confirm card as typed entries. A
+    /// question gets a plain answer using only figures supplied
+    /// from the loaded shop data.
+    private func askCloudAI() async {
+        let query = text.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return }
+        cloudBusy = true
+        cloudNote = nil
+        defer { cloudBusy = false }
+        let debtors = store.people
+            .map { "\($0.name): Rs. \(Money.fmt(store.shownBalance($0)))" }
+            .joined(separator: "; ")
+        let vendors = store.vendors
+            .map { "\($0.name): due Rs. \(Money.fmt(store.shownBilled($0) - store.shownPaid($0)))" }
+            .joined(separator: "; ")
+        let context = "Khata balances: \(debtors). Vendor dues: \(vendors). "
+            + "Use only these figures; never invent a figure."
+        do {
+            let reply = try await CloudAI.ask(
+                system: CloudAI.entrySystem + " " + context,
+                user: query)
+            if let json = CloudAIEntry.extractJSON(reply),
+               let canonical = CloudAIEntry.canonicalText(json: json) {
+                cloudNote = "Cloud AI read it as: \(canonical). "
+                    + "Check the card below, then Confirm — nothing saved yet."
+                let savedText = text
+                text = canonical
+                run()
+                if entry == nil {
+                    text = savedText
+                    cloudNote = "Cloud AI proposed \"\(canonical)\" but "
+                        + "the local rules could not match it safely. "
+                        + "Nothing was guessed or saved."
+                }
+            } else if let json = CloudAIEntry.extractJSON(reply),
+                      let answerText = LedgerJSON.string(json["answer"]),
+                      !answerText.isEmpty {
+                cloudNote = answerText
+            } else {
+                cloudNote = reply
+            }
+        } catch {
+            cloudNote = error.localizedDescription
         }
     }
 

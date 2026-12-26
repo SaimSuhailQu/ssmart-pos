@@ -4,20 +4,13 @@ import SwiftUI
 
 /// Owner / allowlist gate (Phase 2, writes gated on it in Phase 3).
 ///
-/// Google sign-in is NOT faked here: it needs an iOS OAuth client
-/// registered for bundle id `com.ssmartpos.swift` in the Firebase /
-/// Google Cloud project. The Flutter app's iOS client id is injected
-/// in CI from the GOOGLE_SERVICE_INFO_PLIST secret and belongs to
-/// bundle `com.ssmartpos` — it cannot be reused for this bundle, and
-/// no client id for the Swift bundle exists in the repo. Until that
-/// registration exists, this gate offers the other real Firebase Auth
-/// path the Flutter app also supports — email + password via Identity
-/// Toolkit REST — with the same allowlist enforcement: the hardcoded
-/// owner email always passes, anyone else needs an entry under the
-/// `allowed_admins` RTDB node (checked with their own token). A
-/// non-allowed account is signed out and told plainly; no access
-/// request is written. Phase 3 writes require this signed-in
-/// session — the anonymous preview below is read-only.
+/// Two real Firebase Auth paths, same allowlist enforcement (owner
+/// email always passes, anyone else needs `allowed_admins`):
+/// email + password via Identity Toolkit REST, and Google via
+/// ASWebAuthenticationSession + PKCE -> `signInWithIdp` (see
+/// GoogleAuth in CompleteServices.swift for the one-time iOS OAuth
+/// client registration Google requires). Writes require this
+/// signed-in session — the anonymous preview below is read-only.
 enum OwnerConfig {
     static let ownerEmail = "saim.suhail.5@gmail.com"
     static func normalize(_ email: String) -> String {
@@ -100,6 +93,43 @@ actor AuthSession {
                     "Sign-in failed. Check the email and password for the owner account."])
         }
         let signedEmail = resp.email ?? OwnerConfig.normalize(rawEmail)
+        return try await finishSignIn(resp: resp, signedEmail: signedEmail)
+    }
+
+    /// Google sign-in: exchange the Google id token for a Firebase
+    /// session via Identity Toolkit signInWithIdp, then the same
+    /// owner/allowlist gate as email sign-in.
+    func signInWithGoogle(googleIdToken: String) async throws -> String {
+        var req = URLRequest(url: URL(string:
+            "https://identitytoolkit.googleapis.com/v1/accounts:signInWithIdp?key=\(BackendConfig.apiKey)")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let postBody = "id_token="
+            + (googleIdToken.addingPercentEncoding(
+                withAllowedCharacters: .alphanumerics) ?? googleIdToken)
+            + "&providerId=google.com"
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "postBody": postBody,
+            "requestUri": "https://\(BackendConfig.authDomain)/__/auth/handler",
+            "returnSecureToken": true,
+            "returnIdpCredential": true,
+        ])
+        let (data, response) = try await URLSession.shared.data(for: req)
+        guard (response as? HTTPURLResponse)?.statusCode == 200,
+              let resp = try? JSONDecoder().decode(SignInResponse.self, from: data),
+              let signedEmail = resp.email
+        else {
+            throw NSError(domain: "SSmartSwift", code: 401, userInfo: [
+                NSLocalizedDescriptionKey:
+                    "Google sign-in was refused by Firebase. "
+                    + "Email sign-in still works."])
+        }
+        return try await finishSignIn(
+            resp: resp, signedEmail: OwnerConfig.normalize(signedEmail))
+    }
+
+    private func finishSignIn(resp: SignInResponse,
+                              signedEmail: String) async throws -> String {
         if !OwnerConfig.isOwner(signedEmail) {
             let allowed = await isOnAllowlist(email: signedEmail, token: resp.idToken)
             if !allowed {
@@ -179,8 +209,8 @@ enum Keychain {
     }
 }
 
-/// The gate screen: owner email sign-in + the plain Google blocker +
-/// read-only anonymous preview (Phase 1 access, clearly labelled).
+/// The gate screen: owner email sign-in, Google sign-in, and the
+/// read-only anonymous preview (clearly labelled).
 struct AuthGateView: View {
     @Binding var signedInEmail: String?
     @Binding var previewMode: Bool
@@ -237,11 +267,23 @@ struct AuthGateView: View {
                     }
                     .padding(16)
                     .graphiteCard()
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Google sign-in — not yet")
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Google sign-in")
                             .font(.headline).foregroundColor(Graphite.ink)
-                        Text("Google sign-in needs an iOS OAuth client registered for this app's bundle id (com.ssmartpos.swift) in Firebase/Google Cloud. That registration does not exist yet, so there is no Google button here — a fake one would only fail. Email + password above is the real Firebase sign-in, with the same owner/allowed-list check as the Flutter app.")
+                        Text(GoogleAuth.isConfigured
+                             ? "Google is set up on this phone. Sign in with the owner Google account — same allowed-list check."
+                             : "One-time setup first: register this app in Firebase Console (Add app → iOS → bundle com.ssmartpos.swift), then paste the iOS client id in Settings → Google & Drive after email sign-in. Until then Google will refuse this app; email above works now.")
                             .font(.subheadline).foregroundColor(Graphite.slate)
+                        Button(busy ? "Opening Google…" : "Sign in with Google") {
+                            Task { await googleSignIn() }
+                        }
+                        .disabled(busy)
+                        .font(.headline)
+                        .frame(maxWidth: .infinity)
+                        .padding(14)
+                        .background(Graphite.platinum)
+                        .foregroundColor(.black)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     .padding(16)
                     .graphiteCard()
@@ -255,6 +297,17 @@ struct AuthGateView: View {
                 }
                 .padding(16)
             }
+        }
+    }
+
+    private func googleSignIn() async {
+        busy = true
+        defer { busy = false }
+        do {
+            signedInEmail = try await GoogleAuth.signIn()
+            errorText = nil
+        } catch {
+            errorText = error.localizedDescription
         }
     }
 

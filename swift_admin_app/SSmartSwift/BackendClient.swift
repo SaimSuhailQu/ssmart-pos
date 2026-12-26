@@ -37,6 +37,12 @@ actor BackendClient {
         return value
     }
 
+    /// Current auth token for the live SSE streams (signed-in when
+    /// present, else the anonymous read session).
+    func currentToken() async -> String? {
+        try? await token()
+    }
+
     /// GET one RTDB node as raw JSON object (nil when empty).
     func node(_ path: String) async throws -> [String: Any]? {
         let auth = try await token()

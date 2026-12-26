@@ -89,6 +89,7 @@ struct SSmartSwiftApp: App {
 /// Entry opens Ask (local entries, batch paste, photo khata).
 struct RootView: View {
     @StateObject private var store = ShopStore()
+    @State private var liveSync = LiveSync()
     @State private var tab = "dashboard"
     @State private var showAsk = false
     @AppStorage("pill_icons") private var pillIcons = true
@@ -142,13 +143,22 @@ struct RootView: View {
         .task {
             store.setSignedIn(signedInEmail)
             await store.load()
-            // Live-ish: re-read nodes every 15s (REST polling until
-            // the Firebase SDK phase). Flush rides each load.
+            // Live: RTDB REST streaming (SSE) per shop node — a
+            // change on any device reloads here within about a
+            // second. The 60s poll is only a backstop if a stream
+            // dies silently; flush rides each load.
+            let liveStore = store
+            liveSync.start {
+                Task { @MainActor in
+                    await liveStore.load(flush: false)
+                }
+            }
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
                 if Task.isCancelled { break }
                 await store.load()
             }
+            liveSync.stop()
         }
     }
 

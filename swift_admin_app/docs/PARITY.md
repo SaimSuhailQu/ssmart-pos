@@ -1,10 +1,21 @@
-# SSmart POS — Flutter vs Swift parity matrix (complete v1.0.0)
+# SSmart POS — Flutter vs Swift parity matrix (complete v1.1.0)
 
 Audit date: 2026-12-26. Flutter = `flutter_admin_app` (live shop
 app, v2.7.235). Swift = this preview (`com.ssmartpos.swift`),
 installs beside Flutter on the same Firebase backend.
 
-Complete Swift app v1.0.0: dashboard snapshot fix (no Rs.0-as-fact,
+Complete Swift app v1.1.0 (on v1.0.0): Google sign-in + Drive
+backup/restore fully wired (ASWebAuthenticationSession PKCE ->
+Firebase signInWithIdp -> Drive appDataFolder REST; one-time owner
+step: register iOS app for com.ssmartpos.swift in Firebase Console
+and paste the iOS client id in Settings → Google & Drive — Google
+rejects the repo web client for the iOS redirect, verified live),
+cloud AI calls (Gemini/NVIDIA keys in Keychain; Ask proposal ->
+local parser -> Confirm; photo-khata cloud vision -> review),
+live RTDB SSE streaming per node (60s poll backstop only), LAN
+print relay + test print (shop-computer Firebase relay already in),
+full restore (safety backup first + confirm + server count proof)
+beside missing-only restore. v1.0.0: dashboard snapshot fix (no Rs.0-as-fact,
 no per-render history recompute), brain cards with workings, barcode
 camera, product delete, vendor bulk import + bill photo OCR, WhatsApp
 receipt, shelf labels, printer settings, admin password (Flutter
@@ -54,7 +65,7 @@ keys, hardware, owner decision).
 | Daily closing entry, drawer/saved corrections | yes | Phase 4 | Done |
 | Counted-pile entry, manual closing-sale | yes | no | Gap |
 | Offline outbox: Pending counted, same-key retry, Possible-duplicate hold | yes | Phase 3–4 (items/access writes are direct verified, fail plainly offline) | Partial |
-| Live listeners | yes | 45s REST polling + pull-to-refresh | Partial (Firebase SDK not added) |
+| Live listeners | yes | RTDB REST SSE streaming per node + 60s backstop poll | Done (device proof owed) |
 
 ## Brain / Ask
 
@@ -66,10 +77,10 @@ keys, hardware, owner decision).
 | Corrections/alias memory | yes (secure store, seeded+learned) | local learned aliases only, not shared with Flutter store | Partial |
 | Reports by words (sale window, biggest debtor, vendor paid, kharcha, cash taken, best day, outstanding) | yes | Phase 5 scoped port, range+method stated | Partial (fewer intents than Flutter) |
 | Search by words (find bill/wasool/order, amount/date/type/name gates) | yes | Phase 5 scoped port, top 5 | Partial (results list; no tap-to-record deep link) |
-| Cloud AI interpreter (Gemini/NVIDIA) + AI settings keys | yes | not wired, named on screen | Blocker (keys + owner decision) |
+| Cloud AI interpreter (Gemini/NVIDIA) + AI settings keys | yes | real HTTPS calls, Keychain keys, proposal re-parsed locally + Confirm | Done (needs owner's key) |
 | Morning brief, anomaly alerts, due reminders, price watch, smart order, self-check cards | yes | no | Gap |
-| Bill photo (vision read vendor bill) | yes | no | Blocker (cloud vision keys) |
-| Photo khata | cloud vision + review card | Phase 5: on-device Vision OCR + manual paste + same review rules (checked lines, wasool picks, never guessed) | Partial — handwriting OCR weak, stated on screen |
+| Bill photo (vision read vendor bill) | yes | cloud vision via Gemini/NVIDIA key + review | Done (needs owner's key) |
+| Photo khata | cloud vision + review card | on-device OCR + cloud vision (Gemini/NVIDIA) + manual paste, same review rules | Done (cloud needs owner's key) |
 | Quick Entry settings | yes | no | Gap |
 
 ## Settings / accounts / backup
@@ -82,10 +93,10 @@ keys, hardware, owner decision).
 | Access requests approve/deny | yes | Phase 5 | Done — same Console-rules gate |
 | Request access from a non-allowed account | yes | store path exists; sign-in gate still refuses + names Flutter route | Partial |
 | Email+password sign-in, owner/allowlist gate | yes | Phase 2 | Done |
-| Google sign-in | yes | no iOS OAuth client for `com.ssmartpos.swift` | Blocker (Firebase/Google Cloud registration) |
+| Google sign-in | yes | full PKCE flow built; paste iOS client id in Settings | Owner one-time registration, then Done |
 | Export full data backup file (13 nodes) | yes | Phase 5, same shape, signed-in only | Done |
-| Import backup | Drive restore | Phase 5 preview only (counts, failed/unknown sections) — restore deliberately not built | Partial / safety hold |
-| Google Drive backup (manual + auto) | yes | needs Google sign-in | Blocker (same OAuth registration) |
+| Import backup | Drive restore | preview + missing-only restore + full restore (safety backup first, confirm, server proof) | Done |
+| Google Drive backup (manual + auto) | yes | manual backup/list/download/restore built; auto not scheduled | Partial (same registration; manual Done) |
 | Admin password set/change | yes | no | Gap |
 | Test/demo mode | yes | no (read-only preview is not demo data) | Gap |
 | Dashboard section prefs | yes | no | Gap |
@@ -104,20 +115,21 @@ keys, hardware, owner decision).
 ## Cutover checklist (all must be true, owner decides)
 
 - [ ] Google sign-in: iOS OAuth client registered for
-      `com.ssmartpos.swift`, sign-in proven on device.
-- [ ] Drive backup working in Swift, or owner accepts export-only.
+      `com.ssmartpos.swift`, client id pasted in Settings,
+      sign-in proven on device.
+- [ ] Drive backup proven in Swift after that registration.
 - [ ] Firebase Console node rules for `allowed_admins` /
       `access_requests` in place; approve/deny proven live.
 - [ ] Licensing ported (activation, trial, grace, lockout) and
       device-proven, or owner waives licensing for Swift.
 - [ ] Admin-password path for >30-minute edits, or owner accepts
       Flutter for those edits during transition.
-- [ ] Cloud AI decision: wire Gemini/NVIDIA keys in Swift, or
-      owner accepts local-rules-only Ask/photo.
+- [x] Cloud AI wired in Swift (Gemini/NVIDIA, Confirm-gated);
+      owner key + device proof owed.
 - [ ] Brain cards (morning brief/anomaly/due/price/smart-order/
       self-check) ported or explicitly waived.
-- [ ] Restore path designed + proven on a copy with a quiet
-      window (never first-tried on live data).
+- [ ] Full restore proven on a copy with a quiet window
+      (never first-tried on live data).
 - [ ] Device proof on the owner's phone, side by side with
       Flutter: dashboard figures match, bill+print, khata
       udhaar/wasool, vendor bill/payment, kharcha+closing,

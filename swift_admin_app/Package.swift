@@ -14,7 +14,7 @@ let package = Package(
         .target(name: "SSmartDayEngine", path: "SSmartSwift",
                 sources: ["DayEngine.swift", "LedgerCore.swift",
                           "PosCore.swift", "Outbox.swift",
-                          "Phase5Core.swift"]),
+                          "Phase5Core.swift", "CompleteCore.swift"]),
         .testTarget(name: "DayEngineTests", dependencies: ["SSmartDayEngine"],
                     path: "Tests/DayEngineTests"),
         .testTarget(name: "LedgerCoreTests", dependencies: ["SSmartDayEngine"],

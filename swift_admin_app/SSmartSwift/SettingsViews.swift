@@ -1,12 +1,10 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Settings (Phase 5): appearance/designs, allowed accounts +
-/// access requests, backup export + import preview, items to
-/// bring, setup checklist, licensing state, speed timings, help.
-/// Blocked Flutter surfaces (Drive backup, Google sign-in, cloud
-/// AI keys, admin password, USB printer) are named as blockers,
-/// never faked.
+/// Settings: appearance/designs, allowed accounts + access
+/// requests, Google & Drive, backup export + restore (missing-only
+/// and full), items to bring, setup checklist, licensing, speed
+/// timings, help. Every button carries a plain word label.
 struct SettingsView: View {
     @EnvironmentObject var store: ShopStore
     @Environment(\.dismiss) var dismiss
@@ -41,6 +39,8 @@ struct SettingsView: View {
                         AllowedAccountsView()
                     case "backup":
                         BackupView()
+                    case "google":
+                        GoogleDriveView()
                     case "items":
                         ItemsToBringView()
                     case "checklist":
@@ -83,6 +83,7 @@ struct SettingsView: View {
         case "designs": return "Background designs"
         case "allowed": return "Allowed accounts"
         case "backup": return "Backup"
+        case "google": return "Google & Drive"
         case "items": return "Items to bring"
         case "checklist": return "Setup checklist"
         case "license": return "License"
@@ -116,8 +117,14 @@ struct SettingsView: View {
                 page = "allowed"
             }
             row("externaldrive", "Backup",
-                "Export full data file · restore missing records.") {
+                "Export file · Drive backup · restore missing or full.") {
                 page = "backup"
+            }
+            row("person.crop.circle", "Google & Drive",
+                GoogleAuth.isConfigured
+                    ? "Google set up on this phone · Drive backup."
+                    : "One-time iOS client setup, then Google sign-in + Drive.") {
+                page = "google"
             }
             row("cart.badge.plus", "Items to bring",
                 "\(store.itemsToBring.filter { !$0.isBrought }.count) still to bring.") {
@@ -146,10 +153,10 @@ struct SettingsView: View {
                 page = "help"
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("NEEDS OUTSIDE REGISTRATION / HARDWARE")
+                Text("GOOGLE SETUP + PRINTER — PLAIN WORDS")
                     .font(.caption.bold()).tracking(1.5)
                     .foregroundColor(Graphite.slate)
-                Text("Google sign-in + Drive need an iOS OAuth client registered for com.ssmartpos.swift. USB-B printer direct from iPhone is not possible; shop-computer relay / Wi-Fi / AirPrint are the routes. Everything else is in this app.")
+                Text("Google sign-in + Drive are built in. Google needs a one-time iOS client registration for com.ssmartpos.swift — steps in Google & Drive above; email sign-in works without it. USB-B printer direct from iPhone is not possible; shop-computer relay / LAN relay / Wi-Fi / AirPrint are the routes.")
                     .font(.subheadline).foregroundColor(Graphite.platinum)
             }
             .padding(14)
@@ -483,6 +490,8 @@ struct BackupView: View {
     @State private var previewName = ""
     @State private var restoreData: Data?
     @State private var restoreNote: String?
+    @State private var confirmFullRestore = false
+    @State private var restoring = false
 
     struct ShareFile: Identifiable {
         var id = UUID()
@@ -514,7 +523,7 @@ struct BackupView: View {
             Text("IMPORT / RESTORE MISSING RECORDS")
                 .font(.caption.bold()).tracking(1.5)
                 .foregroundColor(Graphite.slate)
-            Text("Pick a backup file to see what is inside. Restore adds only records missing on the server — it never overwrites live records.")
+            Text("Pick a backup file to see what is inside. Two restores: missing records only (never overwrites), or full restore (replaces each section — a safety backup of live data is saved on this phone first, then every section is proven on the server).")
                 .font(.subheadline).foregroundColor(Graphite.platinum)
             Button {
                 showImporter = true
@@ -528,19 +537,27 @@ struct BackupView: View {
             if let preview {
                 previewCard(preview)
             }
-            VStack(alignment: .leading, spacing: 6) {
-                Text("GOOGLE DRIVE BACKUP — BLOCKED HERE")
-                    .font(.caption.bold()).tracking(1.5)
-                    .foregroundColor(Graphite.slate)
-                Text("Drive backup needs Google sign-in, which needs an iOS OAuth client for com.ssmartpos.swift that does not exist yet. Export file above is the same data; save it to Drive/Files from the share sheet.")
-                    .font(.subheadline).foregroundColor(Graphite.platinum)
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .graphiteCard()
+            DriveBackupSection(restoreData: $restoreData,
+                               preview: $preview,
+                               previewName: $previewName)
         }
         .sheet(item: $shareFile) { file in
             ShareSheet(items: [file.url])
+        }
+        .confirmationDialog(
+            "Full restore will replace live shop data with this backup. "
+            + "A safety backup of live data is saved first. Continue?",
+            isPresented: $confirmFullRestore,
+            titleVisibility: .visible) {
+            Button("Yes — full restore now", role: .destructive) {
+                guard let restoreData else { return }
+                restoring = true
+                Task {
+                    restoreNote = await store.fullRestore(data: restoreData)
+                    restoring = false
+                }
+            }
+            Button("Cancel — change nothing", role: .cancel) {}
         }
         .fileImporter(isPresented: $showImporter,
                       allowedContentTypes: [.json, .data]) { result in
@@ -600,9 +617,23 @@ struct BackupView: View {
                 .font(.caption.bold()).foregroundColor(Graphite.success)
             if let restoreData, preview.problem == nil {
                     PrimaryButton(title: "Restore missing records only (never overwrite)",
-                                  disabled: !store.canWrite) {
+                                  disabled: !store.canWrite || restoring) {
                         Task { restoreNote = await store.restoreMissingRecords(data: restoreData) }
                     }
+                    Button {
+                        confirmFullRestore = true
+                    } label: {
+                        Label("Full restore — replace shop data with this backup",
+                              systemImage: "arrow.counterclockwise")
+                            .font(.subheadline.bold())
+                            .foregroundColor(.black)
+                            .frame(maxWidth: .infinity).padding(12)
+                            .background(Graphite.danger)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .disabled(!store.canWrite || restoring)
+                    Text("Full restore first saves a safety backup of the live data on this phone, then replaces each backup section and proves the record count on the server. Sections missing from the file stay live.")
+                        .font(.caption).foregroundColor(Graphite.slate)
                 }
             if let restoreNote {
                 Text(restoreNote).font(.subheadline).foregroundColor(Graphite.success)
@@ -854,7 +885,7 @@ struct HelpView: View {
         ("Drawer and pile",
          "Drawer is today's cash. Pile is saved/previous cash. Every cash-out asks which one it came from — today's cash affects the day, previous cash only leaves the pile."),
         ("Backup",
-         "Settings → Backup exports the whole shop as one file. Keep it somewhere safe. Import here is preview-only; restoring over live data is a supervised job, not a tap."),
+         "Settings → Backup exports the whole shop as one file, backs up to Google Drive, and restores — missing records only, or full restore with a safety backup first and server proof after."),
         ("Which app is live?",
          "The Flutter app is the shop's live app. This Swift preview runs beside it on the same data. Nothing cuts over until it is proven on your phone and you say so."),
     ]
@@ -871,6 +902,210 @@ struct HelpView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .graphiteCard()
             }
+        }
+    }
+}
+
+// MARK: - Google & Drive setup
+
+/// One-time Google setup, plain steps. The flow itself is fully
+/// built (ASWebAuthenticationSession + PKCE -> Firebase
+/// signInWithIdp -> Drive REST appDataFolder); Google only needs
+/// the iOS OAuth client registered for this bundle id, which only
+/// the project owner can create in Firebase Console.
+struct GoogleDriveView: View {
+    @EnvironmentObject var store: ShopStore
+    @State private var clientIdText = ""
+    @State private var note: String?
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(GoogleAuth.isConfigured
+                 ? "Google is set up on this phone."
+                 : "Google needs a one-time setup (2 minutes, owner only).")
+                .font(.headline).foregroundColor(Graphite.ink)
+            Text("""
+                1. Open Firebase Console → project ssmart-c6e43 → \
+                Project settings → Your apps → Add app → iOS.
+                2. Bundle ID: com.ssmartpos.swift — register the app. \
+                No need to download the plist for this app.
+                3. Copy the iOS client ID (ends with \
+                .apps.googleusercontent.com) and paste it below.
+                4. Tap Save, then Connect Google. Sign-in and Drive \
+                backup then work here with no update needed.
+                Email sign-in and everything else work without this.
+                """)
+                .font(.subheadline).foregroundColor(Graphite.platinum)
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .graphiteCard()
+            TextField("Paste iOS client ID here", text: $clientIdText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .padding(12)
+                .background(Graphite.cardStart)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .foregroundColor(Graphite.ink)
+            PrimaryButton(title: "Save Google client ID on this phone",
+                          disabled: clientIdText.isEmpty) {
+                if GoogleAuth.saveClientId(clientIdText) {
+                    clientIdText = ""
+                    note = "Saved. Now tap Connect Google below."
+                } else {
+                    note = "That does not look like a Google client ID "
+                        + "(it ends with .apps.googleusercontent.com). "
+                        + "Nothing saved."
+                }
+            }
+            PrimaryButton(
+                title: busy ? "Opening Google…" : "Connect Google (sign-in + Drive)",
+                disabled: busy) {
+                busy = true
+                Task {
+                    do {
+                        let email = try await GoogleAuth.signIn()
+                        note = "Google connected as \(email). "
+                            + "Drive backup is in Settings → Backup."
+                    } catch {
+                        note = error.localizedDescription
+                    }
+                    busy = false
+                }
+            }
+            if GoogleAuth.hasDriveSession {
+                Text("Drive session is saved on this phone.")
+                    .font(.subheadline).foregroundColor(Graphite.success)
+                Button("Disconnect Google Drive on this phone") {
+                    GoogleAuth.signOutGoogle()
+                    note = "Google Drive disconnected on this phone. "
+                        + "Shop sign-in is unchanged."
+                }
+                .font(.subheadline.bold())
+                .foregroundColor(Graphite.danger)
+            }
+            if let note {
+                Text(note).font(.subheadline)
+                    .foregroundColor(Graphite.platinum)
+            }
+        }
+    }
+}
+
+// MARK: - Drive backup section (inside Backup)
+
+struct DriveBackupSection: View {
+    @EnvironmentObject var store: ShopStore
+    @Binding var restoreData: Data?
+    @Binding var preview: BackupCore.Preview?
+    @Binding var previewName: String
+    @State private var busy = false
+    @State private var note: String?
+    @State private var files: [DriveClient.DriveFile] = []
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("GOOGLE DRIVE BACKUP")
+                .font(.caption.bold()).tracking(1.5)
+                .foregroundColor(Graphite.slate)
+            Text("Same hidden app folder as the Flutter app. Only this app's backups are touched — never your other Drive files.")
+                .font(.subheadline).foregroundColor(Graphite.platinum)
+            if let last = UserDefaults.standard.string(
+                forKey: "sspos_swift_drive_last_ok") {
+                Text("Last Drive backup from this app: \(Money.stampLabel(last))")
+                    .font(.caption).foregroundColor(Graphite.slate)
+            }
+            PrimaryButton(
+                title: busy ? "Working…" : "Back up to Google Drive now",
+                disabled: busy || !store.canWrite) {
+                Task { await backupToDrive() }
+            }
+            Button {
+                Task { await listDrive() }
+            } label: {
+                Label("Show Drive backups (for restore)",
+                      systemImage: "list.bullet")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity).padding(12)
+                    .graphiteCard().foregroundColor(Graphite.ink)
+            }
+            .disabled(busy)
+            ForEach(files) { file in
+                Button {
+                    Task { await download(file) }
+                } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(file.name)
+                                .font(.subheadline.bold())
+                                .foregroundColor(Graphite.ink)
+                            Text(file.createdTime)
+                                .font(.caption)
+                                .foregroundColor(Graphite.slate)
+                        }
+                        Spacer()
+                        Text("Load for restore")
+                            .font(.caption.bold())
+                            .foregroundColor(Graphite.success)
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard()
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+            }
+            if let note {
+                Text(note).font(.subheadline)
+                    .foregroundColor(Graphite.platinum)
+            }
+        }
+    }
+
+    private func backupToDrive() async {
+        busy = true
+        defer { busy = false }
+        guard let result = await store.exportBackup() else { return }
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyyMMdd-HHmm"
+        let name = DriveBackupCore.fileName(
+            stamp: stamp.string(from: Date()))
+        do {
+            let saved = try await DriveClient.uploadBackup(
+                data: result.data, name: name)
+            note = "Drive backup saved: \(saved) "
+                + "(\(result.records) records). Newest 10 are kept."
+        } catch {
+            note = error.localizedDescription
+        }
+    }
+
+    private func listDrive() async {
+        busy = true
+        defer { busy = false }
+        do {
+            files = try await DriveClient.listBackups()
+            note = files.isEmpty
+                ? "No Drive backups found for this app yet."
+                : "\(files.count) Drive backup(s). Tap one to load it "
+                    + "into the restore preview above."
+        } catch {
+            note = error.localizedDescription
+        }
+    }
+
+    private func download(_ file: DriveClient.DriveFile) async {
+        busy = true
+        defer { busy = false }
+        do {
+            let data = try await DriveClient.download(file)
+            restoreData = data
+            previewName = file.name
+            preview = BackupCore.preview(data: data)
+            note = "Loaded \(file.name). Check the restore card above "
+                + "— nothing changed yet."
+        } catch {
+            note = error.localizedDescription
         }
     }
 }
