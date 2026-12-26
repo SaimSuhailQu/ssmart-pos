@@ -42,13 +42,22 @@ jobs:
         run: |
           APP=$(find build -name 'SSmartSwift.app' -type d | head -1)
           test -n "$APP"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist"
+          # SideStore refuses install if any of these is missing
+          # (v0.5.0 shipped without CFBundleExecutable).
+          BID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist")
+          BVER=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
+          BSHORT=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
+          BEXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
+          test -n "$BID" && test -n "$BVER" && test -n "$BSHORT" && test -n "$BEXEC"
+          test -x "$APP/$BEXEC"
+          echo "BundleID=$BID Version=$BSHORT ($BVER) Executable=$BEXEC"
           /usr/libexec/PlistBuddy -c 'Print :SSmartSwiftPhase' "$APP/Info.plist"
-          ls "$APP" | grep -i appicon || true
+          ls "$APP" | grep -i appicon
           mkdir -p Payload
           cp -R "$APP" Payload/
           zip -qr ssmart-swift-preview-phase5.ipa Payload
+          unzip -l ssmart-swift-preview-phase5.ipa | grep -q 'Payload/SSmartSwift.app/Info.plist'
+          unzip -l ssmart-swift-preview-phase5.ipa | grep -q 'Payload/SSmartSwift.app/SSmartSwift'
           ls -l ssmart-swift-preview-phase5.ipa
       - uses: actions/upload-artifact@v4
         with:
