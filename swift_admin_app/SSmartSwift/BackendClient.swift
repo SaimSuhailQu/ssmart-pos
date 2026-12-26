@@ -1,13 +1,17 @@
 import Foundation
 
-/// Phase 1 read-only backend: anonymous Identity Toolkit session +
-/// RTDB REST reads of the same nodes the Flutter app uses. No writes.
+/// Read-only backend (Phase 2): RTDB REST reads of the same nodes the
+/// Flutter dashboard uses. Signed-in owner/allowed token when present,
+/// else the Phase 1 anonymous session (preview). No writes anywhere.
 actor BackendClient {
     static let shared = BackendClient()
-    private var idToken: String?
+    private var anonymousToken: String?
 
     private func token() async throws -> String {
-        if let idToken { return idToken }
+        if let signedIn = await AuthSession.shared.validIdToken() {
+            return signedIn
+        }
+        if let anonymousToken { return anonymousToken }
         var req = URLRequest(url: URL(string:
             "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=\(BackendConfig.apiKey)")!)
         req.httpMethod = "POST"
@@ -16,104 +20,63 @@ actor BackendClient {
         let (data, _) = try await URLSession.shared.data(for: req)
         struct Resp: Decodable { let idToken: String }
         let resp = try JSONDecoder().decode(Resp.self, from: data)
-        idToken = resp.idToken
+        anonymousToken = resp.idToken
         return resp.idToken
     }
 
     /// GET one RTDB node as raw JSON object (nil when empty).
     func node(_ path: String) async throws -> [String: Any]? {
         let auth = try await token()
-        let url = URL(string: "\(BackendConfig.databaseURL)/\(path).json?auth=\(auth)")!
+        let encoded = path.addingPercentEncoding(
+            withAllowedCharacters: .urlPathAllowed) ?? path
+        let url = URL(string: "\(BackendConfig.databaseURL)/\(encoded).json?auth=\(auth)")!
         let (data, response) = try await URLSession.shared.data(from: url)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             throw NSError(domain: "SSmartSwift", code: http.statusCode,
-                          userInfo: [NSLocalizedDescriptionKey: "Read failed (\(http.statusCode)) for \(path)"])
+                          userInfo: [NSLocalizedDescriptionKey:
+                              "Read failed (\(http.statusCode)) for \(path)"])
         }
         if data == Data("null".utf8) { return nil }
         return try JSONSerialization.jsonObject(with: data) as? [String: Any]
     }
-}
 
-/// One sale row, fields exactly as written by Flutter/desktop
-/// (see flutter_admin_app/lib/models/sale.dart).
-struct SaleRow: Identifiable {
-    let id: String
-    let total: Double
-    let paymentMethod: String
-    let timestamp: String
-    let legs: [(method: String, amount: Double)]
-
-    init?(id: String, json: [String: Any]) {
-        self.id = id
-        total = (json["total"] as? NSNumber)?.doubleValue ?? 0
-        paymentMethod = json["payment_method"] as? String ?? "Cash"
-        timestamp = json["timestamp"] as? String ?? ""
-        var parsed: [(String, Double)] = []
-        if let payments = json["payments"] as? [[String: Any]] {
-            for p in payments {
-                let method = p["method"] as? String ?? p["payment_method"] as? String ?? "Cash"
-                let amount = (p["amount"] as? NSNumber)?.doubleValue ?? 0
-                parsed.append((method, amount))
-            }
-        }
-        legs = parsed.isEmpty ? [(paymentMethod, total)] : parsed
+    struct LoadResult {
+        var inputs: ShopInputs
+        /// Nodes that failed to load — figures may be incomplete and
+        /// the dashboard says so, never silently zeroes them.
+        var failedNodes: [String]
     }
-}
 
-struct DayBills {
-    var total = 0.0
-    var cash = 0.0
-    var online = 0.0
-    var udhaar = 0.0
-    var count = 0
-}
-
-enum BillsMath {
-    /// Bills for one PKT business day, split by payment leg.
-    /// PREVIEW ONLY (Phase 1): this is billed sales, not the unified
-    /// day model's TOTAL SALE (unbilled/wasool/closing land Phase 2).
-    static func bills(on day: Date, sales: [SaleRow]) -> DayBills {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: "Asia/Karachi")!
-        let target = cal.dateComponents([.year, .month, .day], from: day)
-        var out = DayBills()
-        for sale in sales {
-            guard let date = parseTimestamp(sale.timestamp) else { continue }
-            let c = cal.dateComponents([.year, .month, .day], from: date)
-            guard c.year == target.year, c.month == target.month, c.day == target.day
-            else { continue }
-            out.count += 1
-            out.total += sale.total
-            for leg in sale.legs {
-                let m = leg.method.lowercased()
-                if m.contains("khata") || m.contains("udhaar") {
-                    out.udhaar += leg.amount
-                } else if m.contains("cash") {
-                    out.cash += leg.amount
-                } else {
-                    out.online += leg.amount
+    /// All dashboard nodes, concurrently. A refused optional node
+    /// (adjustments/movements rules) degrades to empty + named in
+    /// failedNodes, exactly like Flutter's stream degrade.
+    func loadShopInputs() async -> LoadResult {
+        let paths = ["sales", "expenses", "purchase_orders", "customer_khata",
+                     "deleted_khata_entries", "daily_closings",
+                     "daily_cash_adjustments", "cash_movements"]
+        var nodes: [String: [String: Any]?] = [:]
+        var failed: [String] = []
+        await withTaskGroup(of: (String, [String: Any]?, Bool).self) { group in
+            for path in paths {
+                group.addTask {
+                    do { return (path, try await self.node(path), true) }
+                    catch { return (path, nil, false) }
                 }
             }
+            for await (path, value, ok) in group {
+                nodes[path] = value
+                if !ok { failed.append(path) }
+            }
         }
-        return out
-    }
-
-    static func parseTimestamp(_ raw: String) -> Date? {
-        let iso = ISO8601DateFormatter()
-        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = iso.date(from: raw) { return d }
-        iso.formatOptions = [.withInternetDateTime]
-        if let d = iso.date(from: raw) { return d }
-        // Mobile writers store local wall-clock ISO without offset;
-        // treat as Asia/Karachi wall clock.
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "Asia/Karachi")
-        for format in ["yyyy-MM-dd'T'HH:mm:ss.SSS", "yyyy-MM-dd'T'HH:mm:ss",
-                       "yyyy-MM-dd HH:mm:ss"] {
-            f.dateFormat = format
-            if let d = f.date(from: raw) { return d }
-        }
-        return nil
+        var inputs = ShopInputs()
+        inputs.sales = ShopData.parseSales(nodes["sales"] ?? nil)
+        inputs.expenses = ShopData.parseExpenses(nodes["expenses"] ?? nil)
+        inputs.vendorPayments = ShopData.parseVendorPayments(nodes["purchase_orders"] ?? nil)
+        inputs.khata = ShopData.parseKhata(nodes["customer_khata"] ?? nil,
+                                           deletedNode: nodes["deleted_khata_entries"] ?? nil)
+        inputs.closings = ShopData.parseClosings(nodes["daily_closings"] ?? nil)
+        inputs.adjustments = ShopData.parseAdjustments(nodes["daily_cash_adjustments"] ?? nil)
+        inputs.movements = ShopData.parseMovements(nodes["cash_movements"] ?? nil)
+        return LoadResult(inputs: inputs, failedNodes: failed.sorted())
     }
 }

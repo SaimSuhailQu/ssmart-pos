@@ -31,6 +31,8 @@
 	<array>
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
+	<key>SSmartSwiftPhase</key>
+	<string>phase2-day-engine</string>
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
 </dict>

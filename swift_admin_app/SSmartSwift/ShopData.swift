@@ -1,0 +1,157 @@
+import Foundation
+
+/// Parses the same RTDB nodes the Flutter dashboard reads
+/// (getDashboardInputsStream + sales): sales, expenses,
+/// purchase_orders, customer_khata (+ deleted_khata_entries
+/// tombstones), daily_closings, daily_cash_adjustments,
+/// cash_movements. Read-only; nothing here writes.
+enum ShopData {
+    static func number(_ value: Any?) -> Double {
+        if let n = value as? NSNumber { return n.doubleValue }
+        if let s = value as? String { return Double(s) ?? 0 }
+        return 0
+    }
+    static func string(_ value: Any?) -> String? {
+        if let s = value as? String { return s }
+        if let n = value as? NSNumber { return n.stringValue }
+        return nil
+    }
+    /// RTDB list-or-keyed-map rows, in key order for maps.
+    static func rows(_ value: Any?) -> [(key: String, row: [String: Any])] {
+        if let map = value as? [String: Any] {
+            return map.keys.sorted().compactMap { key in
+                (map[key] as? [String: Any]).map { (key, $0) }
+            }
+        }
+        if let list = value as? [Any] {
+            return list.enumerated().compactMap { index, item in
+                (item as? [String: Any]).map { (String(index), $0) }
+            }
+        }
+        return []
+    }
+
+    static func parseSales(_ node: [String: Any]?) -> [SaleInput] {
+        rows(node).map { key, row in
+            var legs: [(method: String, amount: Double)] = []
+            for (_, leg) in rows(row["payments"]) {
+                legs.append((string(leg["method"]) ?? string(leg["payment_method"]) ?? "Cash",
+                             number(leg["amount"])))
+            }
+            return SaleInput(
+                id: key, total: number(row["total"]),
+                paymentMethod: string(row["payment_method"]) ?? "Cash",
+                timestamp: string(row["timestamp"]) ?? "",
+                customerId: string(row["customer_id"]),
+                customerName: string(row["customer_name"]), legs: legs)
+        }
+    }
+
+    static func parseExpenses(_ node: [String: Any]?) -> [ExpenseInput] {
+        rows(node).map { _, row in
+            ExpenseInput(amount: number(row["amount"]),
+                         paymentMethod: string(row["payment_method"])
+                             ?? string(row["paymentMethod"]) ?? "Cash",
+                         timestamp: string(row["timestamp"]) ?? "",
+                         label: string(row["description"]) ?? "Expense")
+        }
+    }
+
+    static func parseVendorPayments(_ node: [String: Any]?) -> [VendorPaymentInput] {
+        var out: [VendorPaymentInput] = []
+        for (_, po) in rows(node) {
+            let vendorName = string(po["vendor_name"]) ?? ""
+            for (_, pay) in rows(po["payments"]) {
+                out.append(VendorPaymentInput(
+                    amount: number(pay["amount"]),
+                    paymentMethod: string(pay["payment_method"]),
+                    timestamp: string(pay["timestamp"]) ?? "",
+                    vendorName: vendorName))
+            }
+        }
+        return out
+    }
+
+    /// customer_khata/<customerId>/<entryKey>, tombstone-filtered and
+    /// deduped by customer + sync_id/id/raw key — the exact
+    /// allKhataEntriesFromData rules, so a deleted entry resurrected
+    /// by a stale push never re-enters the figures.
+    static func parseKhata(_ node: [String: Any]?,
+                           deletedNode: [String: Any]?) -> [KhataEntryInput] {
+        var deletedByCustomer: [String: Set<String>] = [:]
+        if let deletedNode {
+            for (customer, value) in deletedNode {
+                if let map = value as? [String: Any] {
+                    deletedByCustomer[customer] = Set(map.keys)
+                }
+            }
+        }
+        var entries: [KhataEntryInput] = []
+        var seen: Set<String> = []
+        guard let node else { return entries }
+        for customerId in node.keys.sorted() {
+            let deleted = deletedByCustomer[customerId] ?? []
+            for (rawKey, row) in rows(node[customerId]) {
+                let syncId = string(row["sync_id"]) ?? ""
+                let id = string(row["id"]) ?? ""
+                let entryKey = !syncId.isEmpty ? syncId : (!id.isEmpty ? id : rawKey)
+                if deleted.contains(rawKey)
+                    || (!syncId.isEmpty && deleted.contains(syncId))
+                    || (!id.isEmpty && deleted.contains(id)) { continue }
+                guard seen.insert("\(customerId)::\(entryKey)").inserted else { continue }
+                entries.append(KhataEntryInput(
+                    customerId: customerId, key: entryKey,
+                    type: string(row["type"]) ?? "LOAN",
+                    amount: number(row["amount"]),
+                    paymentMethod: string(row["payment_method"]) ?? "Cash",
+                    timestamp: string(row["timestamp"]) ?? "",
+                    saleId: string(row["sale_id"]),
+                    quickName: string(row["quick_name"]) ?? "",
+                    wasoolFor: DayEngine.tryParseWasoolFor(string(row["wasool_for"])),
+                    notes: string(row["notes"]) ?? ""))
+            }
+        }
+        return entries
+    }
+
+    static func parseClosings(_ node: [String: Any]?) -> [ClosingInput] {
+        rows(node).map { key, row in
+            let timestamp = string(row["timestamp"]) ?? ""
+            var date = string(row["date"]) ?? ""
+            if date.isEmpty, let day = DayKey.parse(timestamp) { date = day.description }
+            return ClosingInput(id: key, date: date, total: number(row["total"]),
+                                cashAmount: number(row["cash_amount"]),
+                                onlineAmount: number(row["online_amount"]),
+                                timestamp: timestamp)
+        }
+    }
+
+    static func parseAdjustments(_ node: [String: Any]?) -> [AdjustmentInput] {
+        rows(node).map { key, row in
+            AdjustmentInput(
+                id: key, amount: number(row["amount"]),
+                timestamp: string(row["timestamp"]) ?? "",
+                bucketSaved: (string(row["bucket"]) ?? "")
+                    .trimmingCharacters(in: .whitespaces).lowercased() == "saved",
+                reason: string(row["reason"]) ?? "")
+        }
+    }
+
+    static func parseMovements(_ node: [String: Any]?) -> [CashMovementInput] {
+        rows(node).compactMap { key, row in
+            guard let kind = CashMovementKind.parse(
+                    string(row["kind"]) ?? string(row["type"])),
+                  number(row["amount"]) > 0,
+                  DayKey.parse(string(row["timestamp"])) != nil else { return nil }
+            let pool = (string(row["source_pool"]) ?? string(row["pool"]) ?? "cash")
+                .trimmingCharacters(in: .whitespaces).lowercased()
+            let rawSource = (string(row["cash_source"]) ?? "")
+                .trimmingCharacters(in: .whitespaces).lowercased()
+            return CashMovementInput(
+                id: key, kind: kind, sourcePool: pool == "online" ? "online" : "cash",
+                amount: number(row["amount"]),
+                timestamp: string(row["timestamp"]) ?? "",
+                cashSource: (rawSource == "today" || rawSource == "saved") ? rawSource : nil)
+        }
+    }
+}

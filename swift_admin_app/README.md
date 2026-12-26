@@ -10,7 +10,7 @@ app is device-proven phase by phase.
 
 ## Phases
 
-1. **Phase 1 (this branch): shell + read-only dashboard.**
+1. **Phase 1: shell + read-only dashboard.**
    XcodeGen project, design system, ASCII wave background, floating
    pill (Bill / Entry / Khata / Kharcha / Vendor), dashboard hero +
    tiles + Quick work, live read-only figures from the same RTDB
@@ -20,10 +20,27 @@ app is device-proven phase by phase.
    yet (no unbilled/wasool/closing math), so it must not be read as
    the Flutter TOTAL SALE until Phase 2 ports the day engine.
    No writes anywhere.
-2. **Phase 2: day engine port + Google sign-in/allowlist.**
-   Port `dashboardDayTotals` (unified day model) with the Dart golden
-   tests as fixtures (Dec 7/8 locked figures), Firebase Auth Google
-   sign-in + owner allowlist, live listeners instead of REST polls.
+2. **Phase 2 (this branch, v0.2.0): unified day engine + owner gate.**
+   `DayEngine.swift` ports `DayAccounting.fromParts` /
+   `computeDayAccounting` / `summarizeDailyCash` pool chain /
+   `dashboardDayTotals` / history verbatim (totalSale =
+   effectiveCash + effectiveOnline + udhaarBills; wasool today/older;
+   today/saved/online outflows; closing/opening; monthly reset).
+   Golden fixtures in `Tests/DayEngineTests` (CI `swift test`):
+   Dec 7 sale 28,330 / closing 16,810 / online 14,400; Dec 8 sale
+   27,770 / closing 22,320 / online 17,400. Live read of the same
+   RTDB nodes (sales, expenses, purchase_orders, customer_khata +
+   tombstones, daily_closings, daily_cash_adjustments,
+   cash_movements), 45s REST re-read + pull-to-refresh (listeners
+   land with the Firebase SDK). Hero is the real TOTAL SALE with
+   breakdown/of-which/inflow/outflow lines; 4 PERFORMANCE tiles;
+   daily statement (opening, drawer + pile, closing cash/online);
+   30-day Total Sale history, tap a day to see its statement.
+   Sign-in: real Firebase email+password with owner/`allowed_admins`
+   allowlist. **Google sign-in is blocked, not faked**: it needs an
+   iOS OAuth client registered for `com.ssmartpos.swift` (the
+   Flutter client id is a CI secret for `com.ssmartpos`). Anonymous
+   read-only preview remains, clearly labelled. No writes anywhere.
 3. **Phase 3: Khata + Vendor read/write** (server-verified writes,
    pending-counts honesty, offline outbox — same contracts as Flutter).
 4. **Phase 4: POS billing + print** (catalog, checkout, receipt —

@@ -1,4 +1,4 @@
-name: Build Swift iOS Admin App (Phase 1 preview)
+name: Build Swift iOS Admin App (Phase 2 preview)
 
 # Native Swift rebuild, phased. Branch/manual ONLY — never on v*
 # release tags, so it cannot interfere with Flutter releases.
@@ -16,11 +16,14 @@ permissions:
 
 jobs:
   build_swift_ios:
-    name: Build Swift IPA (unsigned preview)
+    name: Test day engine + build Swift IPA (unsigned preview)
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      - name: Day engine golden tests (Dec 7/8 locked figures)
+        working-directory: swift_admin_app
+        run: swift test
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate project
@@ -40,12 +43,14 @@ jobs:
           APP=$(find build -name 'SSmartSwift.app' -type d | head -1)
           test -n "$APP"
           /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist"
+          /usr/libexec/PlistBuddy -c 'Print :SSmartSwiftPhase' "$APP/Info.plist"
           ls "$APP" | grep -i appicon || true
           mkdir -p Payload
           cp -R "$APP" Payload/
-          zip -qr ssmart-swift-preview.ipa Payload
-          ls -l ssmart-swift-preview.ipa
+          zip -qr ssmart-swift-preview-phase2.ipa Payload
+          ls -l ssmart-swift-preview-phase2.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: ssmart-swift-preview-ipa
-          path: swift_admin_app/ssmart-swift-preview.ipa
+          name: ssmart-swift-preview-phase2-ipa
+          path: swift_admin_app/ssmart-swift-preview-phase2.ipa
