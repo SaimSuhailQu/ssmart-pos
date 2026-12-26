@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.235] - 2026-12-26
+
+### Fixed
+
+- **Dashboard "Bad state: Stream has already been listened to" (user screenshot 2026-12-26, error card between the greeting and TOTAL SALE).** Regression from v2.7.234's lazy dashboard ListView: scrolling the items-to-bring banner out of the list cache disposed its StreamBuilder (cancelling the subscription), and scrolling back recreated it against the same stored single-subscription stream instance, which threw on re-listen. Root fix in the shared stream layer: `IncrementalCollection.stream` and `SharedReplayStream.stream` are now broadcast-with-replay views — every listen gets its own replay + live subscription, so a stored instance survives StreamBuilder dispose/recreate cycles and can serve simultaneous listeners. Same replay/no-empty-as-fact/detach-grace contract as before; new regression tests pin listen→cancel→listen-again and dual listeners on one stored instance for both classes. Figures, money math, write paths, bill logo/receipt, dashboard TOTAL SALE hero, 4 PERFORMANCE tiles and histogram untouched. Dec 7 locked (sale 28,330, closing 16,810 + 14,400 online); Dec 8 sale 27,770, closing 22,320 + 17,400 online.
+
 ## [2.7.234] - 2026-12-26
 
 ### Changed

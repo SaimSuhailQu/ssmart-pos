@@ -357,8 +357,26 @@ class IncrementalCollection<T> {
   /// bounds the wait for genuinely empty nodes.
   Stream<List<T>> get stream {
     _ensureAttached();
+    return _CollectionReplayStream<T>(this);
+  }
+
+  /// One listener's attach: replay (when ready) + live updates.
+  /// Called per listen by [_CollectionReplayStream], so the SAME
+  /// stream instance can be listened to, cancelled and listened to
+  /// again (v2.7.235: the lazy dashboard ListView disposes the
+  /// items-to-bring banner's StreamBuilder when it scrolls out of
+  /// cache and recreates it on return; the stored single-subscription
+  /// stream then threw "Bad state: Stream has already been listened
+  /// to" and the error widget replaced the banner).
+  StreamSubscription<List<T>> _listen(
+    void Function(List<T>)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
+    _ensureAttached();
     final controller = StreamController<List<T>>();
-    late StreamSubscription<List<T>> sub;
+    StreamSubscription<List<T>>? sub;
     controller.onListen = () {
       _listeners++;
       if (_ready) {
@@ -390,12 +408,44 @@ class IncrementalCollection<T> {
       // subscription stops delivery at once; its completion future
       // carries no state the detach decision needs.
       _listeners--;
-      sub.cancel();
+      sub?.cancel();
       if (_listeners <= 0) {
         _detachTimer?.cancel();
         _detachTimer = Timer(detachGrace, _detach);
       }
     };
-    return controller.stream;
+    return controller.stream.listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
   }
+}
+
+/// Broadcast-with-replay view of an [IncrementalCollection]: every
+/// listen gets its own replay + live subscription, so one stored
+/// instance survives StreamBuilder dispose/recreate cycles and can
+/// serve several simultaneous listeners (v2.7.235).
+class _CollectionReplayStream<T> extends Stream<List<T>> {
+  _CollectionReplayStream(this._collection);
+
+  final IncrementalCollection<T> _collection;
+
+  @override
+  bool get isBroadcast => true;
+
+  @override
+  StreamSubscription<List<T>> listen(
+    void Function(List<T>)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) =>
+      _collection._listen(
+        onData,
+        onError: onError,
+        onDone: onDone,
+        cancelOnError: cancelOnError,
+      );
 }

@@ -324,4 +324,61 @@ void main() {
       });
     });
   });
+
+  group('stored stream instance relisten (v2.7.235)', () {
+    // The dashboard stores ONE items-to-bring stream instance and
+    // hands it to a StreamBuilder inside the lazy ListView. Scrolling
+    // the banner out of cache disposes the builder (cancel); scrolling
+    // back recreates it and listens to the SAME instance again. That
+    // threw "Bad state: Stream has already been listened to" and the
+    // error widget replaced the banner (user screenshot 2026-12-26).
+    test('same instance: listen, cancel, listen again replays', () {
+      fakeAsync((async) {
+        final source = _FakeSource();
+        final col = _collection(source);
+        final stream = col.stream; // stored once, like the dashboard
+        final seen1 = <List<String>>[];
+        final sub1 = stream.listen((list) => seen1.add(_keys(list)));
+        source.emitAdded('a', {'v': 1});
+        async.elapse(const Duration(milliseconds: 30));
+        expect(seen1, [
+          ['a']
+        ]);
+        sub1.cancel();
+        async.elapse(const Duration(milliseconds: 50));
+        final seen2 = <List<String>>[];
+        final sub2 = stream.listen((list) => seen2.add(_keys(list)));
+        async.elapse(const Duration(milliseconds: 5));
+        expect(seen2, [
+          ['a']
+        ]);
+        source.emitAdded('b', {'v': 2});
+        async.elapse(const Duration(milliseconds: 30));
+        expect(seen2.last, ['a', 'b']);
+        sub2.cancel();
+      });
+    });
+
+    test('same instance: two simultaneous listeners both served', () {
+      fakeAsync((async) {
+        final source = _FakeSource();
+        final col = _collection(source);
+        final stream = col.stream;
+        final seenA = <List<String>>[];
+        final seenB = <List<String>>[];
+        final subA = stream.listen((list) => seenA.add(_keys(list)));
+        final subB = stream.listen((list) => seenB.add(_keys(list)));
+        source.emitAdded('a', {'v': 1});
+        async.elapse(const Duration(milliseconds: 30));
+        expect(seenA, [
+          ['a']
+        ]);
+        expect(seenB, [
+          ['a']
+        ]);
+        subA.cancel();
+        subB.cancel();
+      });
+    });
+  });
 }

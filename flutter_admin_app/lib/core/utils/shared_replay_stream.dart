@@ -77,6 +77,21 @@ class SharedReplayStream<T> {
 
   Stream<T> get stream {
     _ensureSubscribed();
+    return _SharedReplayView<T>(this);
+  }
+
+  /// One listener's attach: replay (when a value landed) + live
+  /// updates. Called per listen by [_SharedReplayView], so the SAME
+  /// stream instance can be listened to, cancelled and listened to
+  /// again (v2.7.235: a stored single-subscription instance threw
+  /// "Bad state: Stream has already been listened to" when a lazy
+  /// list disposed and recreated its StreamBuilder).
+  StreamSubscription<T> _listen(
+    void Function(T)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) {
     late StreamController<T> controller;
     StreamSubscription<T>? sub;
     controller = StreamController<T>(
@@ -98,6 +113,38 @@ class SharedReplayStream<T> {
         }
       },
     );
-    return controller.stream;
+    return controller.stream.listen(
+      onData,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
   }
+}
+
+/// Broadcast-with-replay view of a [SharedReplayStream]: every listen
+/// gets its own replay + live subscription, so one stored instance
+/// survives StreamBuilder dispose/recreate cycles and can serve
+/// several simultaneous listeners (v2.7.235).
+class _SharedReplayView<T> extends Stream<T> {
+  _SharedReplayView(this._shared);
+
+  final SharedReplayStream<T> _shared;
+
+  @override
+  bool get isBroadcast => true;
+
+  @override
+  StreamSubscription<T> listen(
+    void Function(T)? onData, {
+    Function? onError,
+    void Function()? onDone,
+    bool? cancelOnError,
+  }) =>
+      _shared._listen(
+        onData,
+        onError: onError,
+        onDone: onDone,
+        cancelOnError: cancelOnError,
+      );
 }

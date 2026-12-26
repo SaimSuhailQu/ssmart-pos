@@ -63,6 +63,48 @@ void main() {
       await sub.cancel();
       await source.close();
     });
+
+    // v2.7.235: a stored stream instance handed to a StreamBuilder in
+    // a lazy list is cancelled on dispose and listened to again on
+    // recreate — that must replay, never throw "Bad state: Stream has
+    // already been listened to".
+    test('same instance: listen, cancel, listen again replays', () async {
+      final source = StreamController<int>.broadcast();
+      final shared = SharedReplayStream<int>(() => source.stream);
+      final stream = shared.stream; // stored once
+      final seen1 = <int>[];
+      final sub1 = stream.listen(seen1.add);
+      source.add(7);
+      await Future<void>.delayed(Duration.zero);
+      expect(seen1, [7]);
+      await sub1.cancel();
+      final seen2 = <int>[];
+      final sub2 = stream.listen(seen2.add);
+      await Future<void>.delayed(Duration.zero);
+      expect(seen2, [7]);
+      source.add(8);
+      await Future<void>.delayed(Duration.zero);
+      expect(seen2, [7, 8]);
+      await sub2.cancel();
+      await source.close();
+    });
+
+    test('same instance: two simultaneous listeners both served', () async {
+      final source = StreamController<int>.broadcast();
+      final shared = SharedReplayStream<int>(() => source.stream);
+      final stream = shared.stream;
+      final a = <int>[];
+      final b = <int>[];
+      final subA = stream.listen(a.add);
+      final subB = stream.listen(b.add);
+      source.add(1);
+      await Future<void>.delayed(Duration.zero);
+      expect(a, [1]);
+      expect(b, [1]);
+      await subA.cancel();
+      await subB.cancel();
+      await source.close();
+    });
   });
 
   group('success overlay (v2.7.231)', () {

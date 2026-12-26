@@ -10,10 +10,10 @@
       "name": "SSmart POS Admin",
       "bundleIdentifier": "com.ssmartpos",
       "developerName": "SSmart POS",
-      "version": "2.7.234",
+      "version": "2.7.235",
       "versionDate": "2026-12-26",
-      "versionDescription": "SSmart POS v2.7.234 — faster and easier: dashboard sections now build lazily (below-fold chart/statement no longer rebuild every frame), hero sheen sweeps once instead of repainting forever, cheaper frosted blur, ASCII background repaint-bounded. Easier for a new user: bottom pill now shows plain words (Bill, Entry, Khata, Kharcha, Vendor) under icons, and a Quick work section with big New Bill / Khata / Kharcha / Vendor buttons. Bill logo unchanged; dashboard hero, tiles and chart untouched; figures unchanged.",
-      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.234/ssmartpos.ipa",
+      "versionDescription": "SSmart POS v2.7.235 — dashboard error fix: scrolling the dashboard down and back could show 'Application Encountered an Error: Bad state: Stream has already been listened to' where the items-to-bring banner sits. The shared collection/khata streams are now broadcast-with-replay, so a stored stream instance survives its StreamBuilder being disposed and recreated by the lazy dashboard list. Figures, bill logo, hero, tiles and chart unchanged.",
+      "downloadURL": "https://github.com/SaimSuhailQu/ssmart-pos/releases/download/v2.7.235/ssmartpos.ipa",
       "localizedDescription": "SSmart POS iOS Admin & Management Dashboard. Real-time sales analytics, product catalog, mobile checkout billing, and daily closing sales ledger.",
       "iconURL": "https://raw.githubusercontent.com/SaimSuhailQu/ssmart-pos/main/flutter_admin_app/assets/images/ss_mart_logo.png",
       "tintColor": "E63946",
@@ -24,6 +24,15 @@
     }
   ],
   "news": [
+    {
+      "title": "SSmart POS v2.7.235 Released!",
+      "identifier": "release-v2.7.235",
+      "caption": "SSmart POS v2.7.235 Update \u2014 dashboard stream error fixed (Bad state: Stream has already been listened to)",
+      "date": "2026-12-26",
+      "tintColor": "E63946",
+      "appID": "com.ssmartpos",
+      "notify": true
+    },
     {
       "title": "SSmart POS v2.7.234 Released!",
       "identifier": "release-v2.7.234",

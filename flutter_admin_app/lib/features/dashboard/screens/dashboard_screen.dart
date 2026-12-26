@@ -163,22 +163,24 @@ class _DashboardScreenState extends State<DashboardScreen>
   Stream<List<Sale>>? _salesStream;
 
   /// Items-to-bring streams created once in initState, one instance
-  /// per StreamBuilder: these are single-subscription streams, so
-  /// sharing one instance between the badge and the banner would
-  /// double-listen, and creating them in build() would replay the
-  /// list on every rebuild.
+  /// per StreamBuilder: creating them in build() would replay the
+  /// list on every rebuild. Since v2.7.235 the collection stream is
+  /// broadcast-with-replay, so a stored instance survives the lazy
+  /// ListView disposing/recreating the banner's StreamBuilder on
+  /// scroll (before that, re-listening threw "Bad state: Stream has
+  /// already been listened to" and the error widget replaced the
+  /// banner).
   late final Stream<List<ItemToBring>> _itemsBadgeStream;
   late final Stream<List<ItemToBring>> _itemsBannerStream;
 
   /// Latest-closing stream for the closing card: one instance, created
-  /// once, for the same single-subscription reason as the streams
-  /// above. The card subscribes when sales data exists; until the
+  /// once. The card subscribes when sales data exists; until the
   /// stream emits, the card shows its net-sales-only shape.
   late final Stream<LatestClosingSnapshot?> _latestClosingStream;
 
   /// Dashboard inputs stream (expenses, purchase orders, khata
   /// entries, closing records) for the five plain numbers: one
-  /// instance, created once, same reason as above.
+  /// instance, created once.
   late final Stream<DashboardInputs> _dashboardInputsStream;
 
   /// Memoized dashboard derivations (v2.7.81): the hero, chart,
