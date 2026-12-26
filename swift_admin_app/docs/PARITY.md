@@ -1,12 +1,19 @@
-# SSmart POS — Flutter vs Swift parity matrix (Phase 5, v0.5.0)
+# SSmart POS — Flutter vs Swift parity matrix (complete v1.0.0)
 
 Audit date: 2026-12-26. Flutter = `flutter_admin_app` (live shop
 app, v2.7.235). Swift = this preview (`com.ssmartpos.swift`),
 installs beside Flutter on the same Firebase backend.
 
-**No cutover.** Flutter stays the live shop app until every
-"Blocker" below is closed, the cutover checklist is device-proven,
-and the owner says cut over.
+Complete Swift app v1.0.0: dashboard snapshot fix (no Rs.0-as-fact,
+no per-render history recompute), brain cards with workings, barcode
+camera, product delete, vendor bulk import + bill photo OCR, WhatsApp
+receipt, shelf labels, printer settings, admin password (Flutter
+algorithm), sale-linked edit/delete together, promote quick khata,
+counted pile + manual closing total, restore-missing-only, access
+request, deep links, demo, dashboard/layout/theme editing (wallpaper
+on/off, card style, text size, section order/visibility, pill icons,
+labels always), licensing activation/trial. Remaining external:
+Google/Drive OAuth registration, USB-B direct from iPhone.
 
 Status key: **Done** = in Swift, same backend/rules · **Partial** =
 core in, named gap remains · **Gap** = not in Swift, feasible ·
