@@ -54,6 +54,7 @@ actor BackendClient {
         var adjustments: [AdjustmentRow] = []
         var movements: [MovementRow] = []
         var transactions: [TransactionRow] = []
+        var itemsToBring: [ItemToBringRow] = []
     }
 
     /// All dashboard nodes, concurrently. A refused optional node
@@ -63,7 +64,8 @@ actor BackendClient {
         let paths = ["sales", "expenses", "purchase_orders", "customer_khata",
                      "deleted_khata_entries", "daily_closings",
                      "daily_cash_adjustments", "cash_movements",
-                     "customers", "vendors", "products"]
+                     "customers", "vendors", "products",
+                     "items_to_bring"]
         var nodes: [String: [String: Any]?] = [:]
         var failed: [String] = []
         await withTaskGroup(of: (String, [String: Any]?, Bool).self) { group in
@@ -104,6 +106,38 @@ actor BackendClient {
                 nodes["daily_cash_adjustments"] ?? nil),
             movements: MoneyCore.parseMovements(
                 nodes["cash_movements"] ?? nil),
-            transactions: TransactionCore.parseSales(nodes["sales"] ?? nil))
+            transactions: TransactionCore.parseSales(nodes["sales"] ?? nil),
+            itemsToBring: ItemsToBringCore.parse(
+                nodes["items_to_bring"] ?? nil))
+    }
+}
+
+
+extension BackendClient {
+    /// Whole-dataset export fetch (Phase 5): the same 13 business
+    /// nodes as Flutter fetchBusinessDataForExport, concurrently.
+    /// A refused node degrades to an `_error` entry, never a hang.
+    /// Licensing/user/session nodes are never included.
+    func fetchBusinessDataForExport()
+        async -> (data: [String: Any], failed: [String]) {
+        var data: [String: Any] = [:]
+        var failed: [String] = []
+        await withTaskGroup(of: (String, Any?, Bool).self) { group in
+            for path in BackupCore.nodes {
+                group.addTask {
+                    do { return (path, try await self.node(path), true) }
+                    catch { return (path, nil, false) }
+                }
+            }
+            for await (path, value, ok) in group {
+                if ok {
+                    data[path] = value ?? NSNull()
+                } else {
+                    data[path] = ["_error": "read failed"]
+                    failed.append(path)
+                }
+            }
+        }
+        return (data, failed.sorted())
     }
 }

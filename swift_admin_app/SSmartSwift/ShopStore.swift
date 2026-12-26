@@ -20,6 +20,7 @@ final class ShopStore: ObservableObject {
     @Published var adjustments: [AdjustmentRow] = []
     @Published var movements: [MovementRow] = []
     @Published var transactions: [TransactionRow] = []
+    @Published var itemsToBring: [ItemToBringRow] = []
     @Published var pending: [PendingWrite] = []
     @Published var toast: String?
     @Published var loadedAt: Date?
@@ -42,7 +43,13 @@ final class ShopStore: ObservableObject {
 
     func load(flush: Bool = true) async {
         loading = true
-        defer { loading = false }
+        let loadStart = Date()
+        defer {
+            loading = false
+            PerfTimings.shared.record(
+                "shop load",
+                ms: Date().timeIntervalSince(loadStart) * 1000)
+        }
         let result = await BackendClient.shared.loadShopInputs()
         inputs = result.inputs
         failedNodes = result.failedNodes
@@ -54,6 +61,7 @@ final class ShopStore: ObservableObject {
         adjustments = result.adjustments
         movements = result.movements
         transactions = result.transactions
+        itemsToBring = result.itemsToBring
         loadedAt = Date()
         pending = outbox.items
         objectWillChange.send()
@@ -1370,5 +1378,280 @@ final class ShopStore: ObservableObject {
         pending = outbox.items
         show("Discarded pending \(item.label) — Rs. \(Int(item.amount.rounded())) "
              + "came off the shown figures. Nothing was sent.")
+    }
+}
+
+// MARK: - Phase 5: items to bring, allowed accounts, backup export
+//
+// Same verified-write contract: exact key, fresh re-read proof,
+// refusal named plainly. Items/access are small exact-key rows, so
+// they write directly (no outbox kind) and fail plainly offline —
+// never shown as saved without server proof.
+
+extension ShopStore {
+    var isOwner: Bool { OwnerConfig.isOwner(signedInEmail) }
+
+    @discardableResult
+    func saveItemToBring(existing: ItemToBringRow?, name: String,
+                         quantity: String, note: String) async -> Bool {
+        guard canWrite else {
+            show("Sign in as the owner to save items. Preview is read-only.")
+            return false
+        }
+        let trimmed = name.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else {
+            show("Write the item name first.")
+            return false
+        }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        let key = existing?.key ?? String(nowMs)
+        let row = ItemsToBringCore.json(
+            key: key, name: trimmed,
+            quantity: quantity.trimmingCharacters(in: .whitespaces),
+            note: note.trimmingCharacters(in: .whitespaces),
+            isBrought: existing?.isBrought ?? false,
+            createdAtMs: existing?.createdAtMs ?? nowMs,
+            broughtAtMs: existing?.broughtAtMs)
+        do {
+            try await WriteClient.shared.putVerified(
+                path: "items_to_bring/\(key)", json: row,
+                verify: {
+                    (LedgerJSON.string($0["name"]) ?? "") == trimmed
+                },
+                what: "item to bring")
+            show("Item saved — proven on the server.")
+            await load(flush: false)
+            return true
+        } catch {
+            show(error.localizedDescription)
+            return false
+        }
+    }
+
+    @discardableResult
+    func setItemBrought(_ item: ItemToBringRow,
+                        brought: Bool) async -> Bool {
+        guard canWrite else {
+            show("Sign in as the owner. Preview is read-only.")
+            return false
+        }
+        let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
+        var fields: [String: Any] = ["is_brought": brought]
+        fields["brought_at"] = brought ? nowMs : NSNull()
+        do {
+            try await WriteClient.shared.patchVerified(
+                path: "items_to_bring/\(item.key)", fields: fields,
+                verify: { ($0["is_brought"] as? Bool) == brought },
+                what: "item to bring")
+            show(brought ? "\(item.name) marked brought — proven on the server."
+                         : "\(item.name) back on the list — proven on the server.")
+            await load(flush: false)
+            return true
+        } catch {
+            show(error.localizedDescription)
+            return false
+        }
+    }
+
+    @discardableResult
+    func deleteItemToBring(_ item: ItemToBringRow) async -> Bool {
+        guard canWrite else {
+            show("Sign in as the owner. Preview is read-only.")
+            return false
+        }
+        do {
+            try await WriteClient.shared.deleteVerified(
+                path: "items_to_bring/\(item.key)",
+                what: "item to bring")
+            show("Item removed — proven gone on the server.")
+            await load(flush: false)
+            return true
+        } catch {
+            show(error.localizedDescription)
+            return false
+        }
+    }
+
+    // MARK: Allowed accounts + access requests (owner only)
+
+    func loadAccessLists() async
+        -> (allowed: [AllowedAdminRow],
+            requests: [AccessRequestRow], error: String?) {
+        do {
+            let allowedNode = try await WriteClient.shared
+                .readNode("allowed_admins")
+            let requestsNode = try await WriteClient.shared
+                .readNode("access_requests")
+            return (AccessCore.parseAllowed(
+                        allowedNode, ownerEmail: OwnerConfig.ownerEmail),
+                    AccessCore.parseRequests(requestsNode), nil)
+        } catch {
+            return ([], [], error.localizedDescription
+                + " If this says refused, the two Firebase Console "
+                + "node rules (allowed_admins / access_requests) "
+                + "may not be in place yet.")
+        }
+    }
+
+    @discardableResult
+    func addAllowedAccount(email: String) async -> Bool {
+        guard isOwner else {
+            show("Only the owner can manage allowed accounts.")
+            return false
+        }
+        let normalized = AccessCore.normalize(email)
+        guard AccessCore.isValidEmail(normalized) else {
+            show("That email does not look right — check it and try again.")
+            return false
+        }
+        if OwnerConfig.isOwner(normalized) {
+            show("That is the owner account — it is always allowed.")
+            return false
+        }
+        let key = AccessCore.encodeKey(normalized)
+        do {
+            try await WriteClient.shared.putVerified(
+                path: "allowed_admins/\(key)",
+                json: AccessCore.allowedJSON(
+                    email: normalized,
+                    addedBy: signedInEmail ?? OwnerConfig.ownerEmail,
+                    atIso: KhataCore.isoPKT(Date())),
+                verify: {
+                    AccessCore.normalize(
+                        LedgerJSON.string($0["email"]) ?? "")
+                        == normalized
+                },
+                what: "allowed account")
+            show("\(normalized) allowed — proven on the server.")
+            return true
+        } catch {
+            show(error.localizedDescription)
+            return false
+        }
+    }
+
+    @discardableResult
+    func removeAllowedAccount(email: String) async -> Bool {
+        guard isOwner else {
+            show("Only the owner can manage allowed accounts.")
+            return false
+        }
+        if OwnerConfig.isOwner(email) {
+            show("The owner account cannot be removed.")
+            return false
+        }
+        do {
+            try await WriteClient.shared.deleteVerified(
+                path: "allowed_admins/\(AccessCore.encodeKey(email))",
+                what: "allowed account")
+            show("\(email) removed — proven gone on the server.")
+            return true
+        } catch {
+            show(error.localizedDescription)
+            return false
+        }
+    }
+
+    /// Approve = add to allowed list, then remove the request.
+    /// Both legs server-proven; if the second fails it is named.
+    @discardableResult
+    func approveAccessRequest(email: String) async -> Bool {
+        guard await addAllowedAccount(email: email) else { return false }
+        do {
+            try await WriteClient.shared.deleteVerified(
+                path: "access_requests/\(AccessCore.encodeKey(email))",
+                what: "access request")
+            show("\(email) approved — they can sign in now.")
+            return true
+        } catch {
+            show("\(email) is allowed, but the request row could not "
+                 + "be cleared: \(error.localizedDescription)")
+            return true
+        }
+    }
+
+    @discardableResult
+    func denyAccessRequest(email: String) async -> Bool {
+        guard isOwner else {
+            show("Only the owner can manage access requests.")
+            return false
+        }
+        do {
+            try await WriteClient.shared.deleteVerified(
+                path: "access_requests/\(AccessCore.encodeKey(email))",
+                what: "access request")
+            show("Request from \(email) denied — proven gone on the server.")
+            return true
+        } catch {
+            show(error.localizedDescription)
+            return false
+        }
+    }
+
+    /// A non-allowed signed-in account asking the owner (Flutter
+    /// requestAccess). Refusal (Console rules missing) is named,
+    /// never flipped to "sent".
+    @discardableResult
+    func requestAccess(email: String) async -> Bool {
+        let normalized = AccessCore.normalize(email)
+        do {
+            try await WriteClient.shared.putVerified(
+                path: "access_requests/\(AccessCore.encodeKey(normalized))",
+                json: AccessCore.requestJSON(
+                    email: normalized,
+                    atIso: KhataCore.isoPKT(Date())),
+                verify: {
+                    AccessCore.normalize(
+                        LedgerJSON.string($0["email"]) ?? "")
+                        == normalized
+                },
+                what: "access request")
+            show("Access requested — the owner will see it in Settings → Allowed accounts.")
+            return true
+        } catch {
+            show("Request could not be sent: "
+                 + error.localizedDescription)
+            return false
+        }
+    }
+
+    // MARK: Backup export (import is preview-only, see BackupCore)
+
+    /// Returns (file data, record count, failed sections) or nil
+    /// with a toast. Signed-in only: a full shop export is not a
+    /// preview-mode action.
+    func exportBackup() async
+        -> (data: Data, records: Int, failed: [String])? {
+        guard canWrite else {
+            show("Sign in as the owner to export a backup. Preview never exports shop data.")
+            return nil
+        }
+        let start = Date()
+        let (data, failed) = await BackendClient.shared
+            .fetchBusinessDataForExport()
+        PerfTimings.shared.record(
+            "backup export",
+            ms: Date().timeIntervalSince(start) * 1000)
+        let payload = BackupCore.payload(
+            data: data, exportedAtIso: KhataCore.isoPKT(Date()))
+        guard let encoded = try? JSONSerialization.data(
+            withJSONObject: payload, options: [.prettyPrinted,
+                                               .sortedKeys])
+        else {
+            show("Backup could not be written as a file.")
+            return nil
+        }
+        let records = BackupCore.nodes.reduce(0) {
+            $0 + BackupCore.countRecords(data[$1])
+        }
+        UserDefaults.standard.set(
+            KhataCore.isoPKT(Date()),
+            forKey: "sspos_swift_last_export_at")
+        return (encoded, records, failed)
+    }
+
+    var lastExportAt: String? {
+        UserDefaults.standard.string(
+            forKey: "sspos_swift_last_export_at")
     }
 }

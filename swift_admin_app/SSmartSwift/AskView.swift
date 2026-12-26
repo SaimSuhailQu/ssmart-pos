@@ -1,0 +1,645 @@
+import SwiftUI
+
+/// Ask (Phase 5): the Flutter brain's on-device paths in Swift —
+/// local rule-parser entries with an explicit Confirm card,
+/// reports by words, and search by words. No cloud AI is called
+/// and none is faked: a question the local rules cannot answer
+/// says so plainly. Nothing writes before Confirm; every write
+/// goes through the Phase 3/4 server-verified paths (or Pending).
+struct AskView: View {
+    @EnvironmentObject var store: ShopStore
+    @Environment(\.dismiss) var dismiss
+    @State private var text = ""
+    @State private var entry: AskEntry?
+    @State private var answer: ReportAnswer?
+    @State private var hits: [SearchRecord]?
+    @State private var showBatch = false
+    @State private var showPhoto = false
+    // Confirm-card picks (never silent defaults).
+    @State private var channel: String? // cash / online
+    @State private var onlineMethod: String? = "Bank Transfer"
+    @State private var wasoolFor: String? // today / older
+    @State private var cashSource: String? // today / previous
+    @State private var busy = false
+    @State private var duplicateNote: String?
+    @State private var doneNote: String?
+
+    private let examples = [
+        "jamshad mamu loan 700",
+        "wasool mq 500 cash",
+        "falak naz pay 3000 cash",
+        "bijli 2500",
+        "sold 2 lays 100 cash",
+        "how much did I sell last week?",
+        "who is my biggest debtor?",
+        "find the lays bill",
+    ]
+
+    var body: some View {
+        ZStack {
+            AsciiBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ScreenHeader(
+                        title: "Ask",
+                        subtitle: "Type it like you say it. Local rules only — nothing is written until you Confirm.")
+                    ReadOnlyNote()
+                    HStack(spacing: 8) {
+                        TextField("e.g. jamshad mamu loan 700", text: $text)
+                            .foregroundColor(Graphite.ink)
+                            .autocorrectionDisabled()
+                            .submitLabel(.go)
+                            .onSubmit { run() }
+                            .padding(12)
+                            .background(Graphite.cardStart.opacity(0.85))
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                        Button("Ask") { run() }
+                            .font(.headline).foregroundColor(.black)
+                            .padding(.horizontal, 16).padding(.vertical, 12)
+                            .background(Graphite.success)
+                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(examples, id: \.self) { example in
+                                Button(example) {
+                                    text = example
+                                    run()
+                                }
+                                .font(.caption.bold())
+                                .foregroundColor(Graphite.platinum)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 7)
+                                .graphiteCard()
+                            }
+                        }
+                    }
+                    if let answer {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(answer.title).font(.headline)
+                                .foregroundColor(Graphite.ink)
+                            Text(answer.body)
+                                .foregroundColor(Graphite.platinum)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .graphiteCard()
+                    }
+                    if let hits {
+                        searchResults(hits)
+                    }
+                    if let entry {
+                        confirmCard(entry)
+                    }
+                    if let doneNote {
+                        Text(doneNote)
+                            .font(.subheadline.bold())
+                            .foregroundColor(Graphite.success)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .graphiteCard()
+                    }
+                    HStack(spacing: 10) {
+                        Button { showBatch = true } label: {
+                            Label("Batch paste", systemImage: "doc.on.clipboard")
+                                .font(.subheadline.bold())
+                                .frame(maxWidth: .infinity).padding(12)
+                                .graphiteCard().foregroundColor(Graphite.ink)
+                        }
+                        Button { showPhoto = true } label: {
+                            Label("Photo khata", systemImage: "camera")
+                                .font(.subheadline.bold())
+                                .frame(maxWidth: .infinity).padding(12)
+                                .graphiteCard().foregroundColor(Graphite.ink)
+                        }
+                    }
+                    Text("Cloud AI (Gemini/NVIDIA) is not wired in this Swift preview — the local rules above are the whole brain here, and they never guess a name, amount, or method.")
+                        .font(.caption).foregroundColor(Graphite.slate)
+                    Button("Close") { dismiss() }
+                        .foregroundColor(Graphite.platinum)
+                        .frame(maxWidth: .infinity)
+                }
+                .padding(16)
+            }
+        }
+        .sheet(isPresented: $showBatch) {
+            BatchPasteView().environmentObject(store)
+        }
+        .sheet(isPresented: $showPhoto) {
+            PhotoKhataView().environmentObject(store)
+        }
+    }
+
+    // MARK: Run: search -> report -> entry
+
+    private func run() {
+        doneNote = nil
+        duplicateNote = nil
+        channel = nil
+        wasoolFor = nil
+        cashSource = nil
+        let query = text.trimmingCharacters(in: .whitespaces)
+        if query.isEmpty { return }
+        let start = Date()
+        defer {
+            PerfTimings.shared.record(
+                "ask parse",
+                ms: Date().timeIntervalSince(start) * 1000)
+        }
+        if let found = ShopSearch.search(query: query,
+                                         records: searchRecords()) {
+            hits = found
+            answer = nil
+            entry = nil
+            return
+        }
+        hits = nil
+        if let report = ShopReports.answer(
+            question: query, inputs: store.inputsWithPending,
+            debtors: store.people.map {
+                (name: $0.name, balance: store.shownBalance($0))
+            },
+            vendors: store.vendors.map {
+                (name: $0.name, billed: store.shownBilled($0),
+                 paid: store.shownPaid($0))
+            }) {
+            answer = report
+            entry = nil
+            return
+        }
+        answer = nil
+        entry = AskParser.parse(
+            applyAliases(query),
+            customers: store.people.map {
+                AskName(key: $0.key, name: $0.name)
+            },
+            vendors: store.vendors.map {
+                AskName(key: $0.poKey ?? ("vendor:" + ($0.vendorKey ?? $0.name)),
+                        name: $0.name)
+            },
+            products: store.shownProducts.map {
+                AskProduct(key: $0.key, id: $0.id, name: $0.name,
+                           price: $0.price, stock: $0.stock)
+            })
+        if let method = entry?.method {
+            if method == "Cash" { channel = "cash" }
+            else if DayEngine.isOnlineMethod(method) {
+                channel = "online"
+                if method != "Online" { onlineMethod = method }
+            }
+        }
+    }
+
+    /// Learned name aliases (local only): when the shopkeeper picks
+    /// a candidate, the typed words are remembered for that person.
+    private func applyAliases(_ query: String) -> String {
+        let aliases = UserDefaults.standard
+            .dictionary(forKey: "sspos_swift_ask_aliases")
+            as? [String: String] ?? [:]
+        var out = " " + query.lowercased() + " "
+        for (alias, canonical) in aliases.sorted(
+            by: { $0.key.count > $1.key.count }) {
+            out = out.replacingOccurrences(
+                of: " " + alias + " ",
+                with: " " + canonical.lowercased() + " ")
+        }
+        return out.trimmingCharacters(in: .whitespaces)
+    }
+
+    private func rememberAlias(typed: String, canonical: String) {
+        var aliases = UserDefaults.standard
+            .dictionary(forKey: "sspos_swift_ask_aliases")
+            as? [String: String] ?? [:]
+        let key = NameMatch.normalize(typed)
+        if key.count >= 2, key != NameMatch.normalize(canonical) {
+            aliases[key] = canonical
+            UserDefaults.standard.set(
+                aliases, forKey: "sspos_swift_ask_aliases")
+        }
+    }
+
+    private func searchRecords() -> [SearchRecord] {
+        var records: [SearchRecord] = []
+        for tx in store.shownTransactions {
+            records.append(SearchRecord(
+                kind: "sale",
+                title: "Bill #\(tx.saleId) — \(Money.rs(tx.receipt.total))",
+                names: tx.searchableText,
+                amount: tx.receipt.total, day: tx.day,
+                method: tx.receipt.paymentMethod))
+        }
+        for person in store.people {
+            for e in person.entries {
+                records.append(SearchRecord(
+                    kind: "khata",
+                    title: "\(e.isPayment ? "Wasool" : "Udhaar") — \(person.name) \(Money.rs(e.amount))",
+                    names: person.name, amount: e.amount,
+                    day: e.day, method: e.method))
+            }
+        }
+        for vendor in store.vendors {
+            for bill in vendor.bills {
+                records.append(SearchRecord(
+                    kind: "vendor",
+                    title: "Bill — \(vendor.name) \(Money.rs(bill.amount))",
+                    names: vendor.name, amount: bill.amount,
+                    day: bill.day, method: bill.method))
+            }
+            for payment in vendor.payments {
+                records.append(SearchRecord(
+                    kind: "vendor",
+                    title: "Payment — \(vendor.name) \(Money.rs(payment.amount))",
+                    names: vendor.name, amount: payment.amount,
+                    day: payment.day, method: payment.method))
+            }
+        }
+        for expense in store.expenses {
+            records.append(SearchRecord(
+                kind: "expense",
+                title: "Kharcha — \(expense.description) \(Money.rs(expense.amount))",
+                names: expense.description + " " + expense.category,
+                amount: expense.amount, day: expense.day,
+                method: expense.paymentMethod))
+        }
+        for movement in store.movements {
+            records.append(SearchRecord(
+                kind: "movement",
+                title: "\(movement.kindLabel) \(Money.rs(movement.amount))",
+                names: movement.kindLabel + " " + movement.note,
+                amount: movement.amount, day: movement.day,
+                method: movement.sourcePool == "online"
+                    ? "Online" : "Cash"))
+        }
+        for adjustment in store.adjustments {
+            records.append(SearchRecord(
+                kind: "correction",
+                title: "Correction \(Money.rs(adjustment.amount)) — \(adjustment.reason)",
+                names: adjustment.reason, amount: abs(adjustment.amount),
+                day: adjustment.day, method: "Cash"))
+        }
+        return records
+    }
+
+    private func searchResults(_ hits: [SearchRecord]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("FOUND \(hits.count)")
+                .font(.caption.bold()).tracking(1.5)
+                .foregroundColor(Graphite.slate)
+            if hits.isEmpty {
+                Text("Nothing matches those words in the records loaded. It was searched, not guessed — try a name, an amount, or a day.")
+                    .foregroundColor(Graphite.platinum)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard()
+            }
+            ForEach(Array(hits.enumerated()), id: \.offset) { _, hit in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(hit.title).font(.subheadline.bold())
+                        .foregroundColor(Graphite.ink)
+                    Text((hit.day.map { Money.dayLabel($0) } ?? "")
+                         + " · " + hit.method)
+                        .font(.caption).foregroundColor(Graphite.slate)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .graphiteCard()
+            }
+        }
+    }
+
+    // MARK: Confirm card
+
+    @ViewBuilder
+    private func confirmCard(_ entry: AskEntry) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(entry.confident ? "CHECK, THEN CONFIRM" : "NOT READY")
+                .font(.caption.bold()).tracking(1.5)
+                .foregroundColor(Graphite.slate)
+            Text(entry.preview)
+                .font(.headline).foregroundColor(Graphite.ink)
+            if let problem = entry.problem {
+                Text(problem).font(.subheadline)
+                    .foregroundColor(Graphite.danger)
+            }
+            if !entry.candidates.isEmpty {
+                Text("Close matches — pick the right one:")
+                    .font(.subheadline).foregroundColor(Graphite.slate)
+                ForEach(entry.candidates, id: \.key) { candidate in
+                    Button(candidate.name) {
+                        pickCandidate(candidate)
+                    }
+                    .font(.subheadline.bold())
+                    .foregroundColor(Graphite.success)
+                }
+            }
+            if !entry.saleCandidates.isEmpty {
+                Text("Which item?")
+                    .font(.subheadline).foregroundColor(Graphite.slate)
+                ForEach(entry.saleCandidates, id: \.key) { product in
+                    Button("\(product.name) — \(Money.rs(product.price))") {
+                        pickSaleProduct(product)
+                    }
+                    .font(.subheadline.bold())
+                    .foregroundColor(Graphite.success)
+                }
+            }
+            confirmPicks(entry)
+            if let duplicateNote {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Possible duplicate")
+                        .font(.headline).foregroundColor(Graphite.danger)
+                    Text(duplicateNote
+                         + " Flagged, never skipped. Confirm again only if it is a genuine second entry.")
+                        .font(.subheadline).foregroundColor(Graphite.ink)
+                    Button("Add anyway") {
+                        Task { await confirm(duplicateAllowed: true) }
+                    }
+                    .font(.headline).foregroundColor(.black)
+                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .background(Graphite.success)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+            }
+            PrimaryButton(
+                title: busy ? "Saving…" : "Confirm — save this entry",
+                disabled: busy || !canConfirm(entry)) {
+                if let warning = duplicateWarning(entry) {
+                    duplicateNote = warning
+                    return
+                }
+                Task { await confirm(duplicateAllowed: false) }
+            }
+            if !store.canWrite {
+                Text("Read-only preview — sign in as the owner to save. The parse above is real; only the write is blocked.")
+                    .font(.caption).foregroundColor(Graphite.slate)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .graphiteCard()
+    }
+
+    @ViewBuilder
+    private func confirmPicks(_ entry: AskEntry) -> some View {
+        switch entry.action {
+        case .khataWasool:
+            ChoiceRow(label: "Wasool received as", options: [
+                ("cash", "Cash"), ("online", "Online"),
+            ], selection: $channel)
+            if channel == "online" {
+                ChoiceRow(label: "Online method", options: [
+                    ("Bank Transfer", "Bank"),
+                    ("JazzCash", "JazzCash"),
+                    ("EasyPaisa", "EasyPaisa"),
+                    ("Card", "Card"),
+                ], selection: $onlineMethod)
+            }
+            ChoiceRow(label: "This wasool is for", options: [
+                ("today", "Today's credit"),
+                ("older", "Older credit"),
+            ], selection: $wasoolFor)
+        case .expense, .sale:
+            if entry.method == nil || entry.method == "Online" {
+                ChoiceRow(label: entry.action == .sale
+                            ? "Sale paid as" : "Kharcha paid as",
+                          options: [("cash", "Cash"),
+                                    ("online", "Online")],
+                          selection: $channel)
+                if channel == "online" {
+                    ChoiceRow(label: "Online method", options: [
+                        ("Bank Transfer", "Bank"),
+                        ("JazzCash", "JazzCash"),
+                        ("EasyPaisa", "EasyPaisa"),
+                        ("Card", "Card"),
+                    ], selection: $onlineMethod)
+                }
+            }
+            if entry.action == .expense, let day = entry.day,
+               day != DayKey.todayPKT() {
+                Text("Past-day kharcha is not saved from Ask yet — use the Kharcha tab, or remove the date.")
+                    .font(.caption).foregroundColor(Graphite.danger)
+            }
+            if entry.action == .expense, channel == "cash" {
+                ChoiceRow(label: "Cash came from", options: [
+                    ("today", "Today's cash"),
+                    ("previous", "Previous cash"),
+                ], selection: $cashSource)
+            }
+        default:
+            EmptyView()
+        }
+    }
+
+    private func canConfirm(_ entry: AskEntry) -> Bool {
+        guard entry.confident, store.canWrite else { return false }
+        switch entry.action {
+        case .khataWasool:
+            return channel != nil && wasoolFor != nil
+                && (channel != "online" || onlineMethod != nil)
+        case .expense:
+            if entry.day != nil && entry.day != DayKey.todayPKT() {
+                return false
+            }
+            if entry.method == nil || entry.method == "Online" {
+                if channel == nil { return false }
+                if channel == "cash" && cashSource == nil { return false }
+            }
+            if entry.method == "Cash" && cashSource == nil {
+                return false
+            }
+            return true
+        case .sale:
+            if entry.method == nil || entry.method == "Online" {
+                return channel != nil
+            }
+            return true
+        default:
+            return true
+        }
+    }
+
+    private func duplicateWarning(_ entry: AskEntry) -> String? {
+        guard let amount = entry.amount else { return nil }
+        let day = entry.day ?? DayKey.todayPKT()
+        switch entry.action {
+        case .khataLoan, .khataWasool:
+            guard let key = entry.entityKey,
+                  let person = store.person(key: key) else { return nil }
+            return DuplicateCheck.khata(
+                entries: person.entries, amount: amount, day: day,
+                type: entry.action == .khataLoan ? "LOAN" : "PAYMENT")?
+                .detail
+        case .vendorBill, .vendorPayment:
+            guard let account = vendorAccount(entry) else { return nil }
+            if entry.action == .vendorBill {
+                return DuplicateCheck.vendorBill(
+                    bills: account.bills, amount: amount, day: day)?.detail
+            }
+            return DuplicateCheck.vendorPayment(
+                payments: account.payments, amount: amount, day: day,
+                method: entry.method ?? "Cash")?.detail
+        default:
+            return nil
+        }
+    }
+
+    private func vendorAccount(_ entry: AskEntry) -> VendorAccount? {
+        guard let key = entry.entityKey else { return nil }
+        return store.vendors.first {
+            $0.poKey == key
+                || ("vendor:" + ($0.vendorKey ?? $0.name)) == key
+        }
+    }
+
+    private func pickCandidate(_ candidate: AskName) {
+        guard var current = entry else { return }
+        rememberAlias(typed: text, canonical: candidate.name)
+        current.entityKey = candidate.key
+        current.entityName = candidate.name
+        current.candidates = []
+        current.confident = current.amount != nil
+        current.problem = nil
+        current.preview = previewLine(current)
+        entry = current
+    }
+
+    private func pickSaleProduct(_ product: AskProduct) {
+        guard var current = entry else { return }
+        current.saleProduct = product
+        current.saleCandidates = []
+        current.confident = true
+        current.problem = nil
+        current.preview = previewLine(current)
+        entry = current
+    }
+
+    private func previewLine(_ entry: AskEntry) -> String {
+        let amt = Money.rs(entry.amount ?? 0)
+        switch entry.action {
+        case .khataLoan:
+            return "Add \(amt) udhaar to \(entry.entityName ?? "")"
+        case .khataWasool:
+            return "Record \(amt) wasool from \(entry.entityName ?? "")"
+        case .vendorBill:
+            return "Add \(amt) bill to \(entry.entityName ?? "")'s account"
+        case .vendorPayment:
+            return "Pay \(amt) to \(entry.entityName ?? "")"
+        case .sale:
+            return "Sell \(entry.saleQty) × \(entry.saleProduct?.name ?? "") — \(amt)"
+        default:
+            return entry.preview
+        }
+    }
+
+    private func confirm(duplicateAllowed: Bool) async {
+        guard let entry, let amount = entry.amount else { return }
+        busy = true
+        defer { busy = false }
+        duplicateNote = nil
+        let bookDay = entry.day == DayKey.todayPKT() ? nil : entry.day
+        var ok = false
+        switch entry.action {
+        case .khataLoan:
+            guard let key = entry.entityKey,
+                  let person = store.person(key: key) else { return }
+            ok = await store.addKhataEntry(
+                personKey: person.key, personName: person.name,
+                type: "LOAN", amount: amount, method: "Khata (Udhaar)",
+                notes: "Ask: \(text)", bookDay: bookDay,
+                wasoolFor: nil, duplicateAllowed: duplicateAllowed)
+        case .khataWasool:
+            guard let key = entry.entityKey,
+                  let person = store.person(key: key),
+                  let wasoolFor else { return }
+            let method = channel == "online"
+                ? (onlineMethod ?? "Bank Transfer") : "Cash"
+            ok = await store.addKhataEntry(
+                personKey: person.key, personName: person.name,
+                type: "PAYMENT", amount: amount, method: method,
+                notes: "Ask: \(text)", bookDay: bookDay,
+                wasoolFor: wasoolFor,
+                duplicateAllowed: duplicateAllowed)
+        case .vendorBill:
+            guard let account = vendorAccount(entry) else { return }
+            if account.poKey != nil {
+                ok = await store.addVendorBill(
+                    account: account, amount: amount,
+                    notes: "Ask: \(text)", bookDay: bookDay,
+                    duplicateAllowed: duplicateAllowed)
+            } else {
+                ok = await store.addVendor(
+                    name: account.name, contact: account.contact,
+                    category: account.category, firstBill: amount,
+                    firstPayment: 0, paymentMethod: "Cash",
+                    bookDay: bookDay)
+            }
+        case .vendorPayment:
+            guard let account = vendorAccount(entry) else { return }
+            let method = entry.method == "Online"
+                ? (onlineMethod ?? "Bank Transfer")
+                : (entry.method ?? "Cash")
+            if account.poKey != nil {
+                ok = await store.addVendorPayment(
+                    account: account, amount: amount, method: method,
+                    notes: "Ask: \(text)", bookDay: bookDay,
+                    duplicateAllowed: duplicateAllowed)
+            } else {
+                ok = await store.addVendor(
+                    name: account.name, contact: account.contact,
+                    category: account.category, firstBill: 0,
+                    firstPayment: amount, paymentMethod: method,
+                    bookDay: bookDay)
+            }
+        case .expense:
+            let method: String
+            var savedCash = false
+            if let named = entry.method, named != "Online" {
+                method = named == "Cash (Previous Day)" ? "Cash" : named
+                savedCash = named == "Cash (Previous Day)"
+                    || cashSource == "previous"
+            } else if channel == "online" {
+                method = onlineMethod ?? "Bank Transfer"
+            } else {
+                method = "Cash"
+                savedCash = cashSource == "previous"
+            }
+            ok = await store.addExpense(
+                amount: amount,
+                description: entry.expenseLabel ?? "expense",
+                category: "General", method: method,
+                savedCash: savedCash)
+        case .sale:
+            guard let product = entry.saleProduct,
+                  let unitPrice = entry.saleUnitPrice else { return }
+            let row = store.shownProducts.first { $0.key == product.key }
+            let line = CartLine(
+                productKey: product.key, productId: product.id,
+                name: product.name, barcode: row?.barcode ?? "",
+                category: row?.category ?? "General",
+                price: unitPrice, qty: entry.saleQty)
+            let method: String
+            if let named = entry.method, named != "Online" {
+                method = named
+            } else if channel == "online" {
+                method = onlineMethod ?? "Bank Transfer"
+            } else {
+                method = "Cash"
+            }
+            let customer = entry.saleCustomerKey.flatMap {
+                store.person(key: $0)
+            }
+            let outcome = await store.checkout(
+                lines: [line], discount: 0,
+                legs: [CheckoutLeg(method: method, amount: amount)],
+                tendered: amount, customer: customer, quickName: nil)
+            ok = outcome != nil
+        default:
+            return
+        }
+        if ok {
+            doneNote = "Done — \(entry.preview). Saved means proven on the server; if it shows Pending it is counted and will send with the same key."
+            self.entry = nil
+            text = ""
+        }
+    }
+}

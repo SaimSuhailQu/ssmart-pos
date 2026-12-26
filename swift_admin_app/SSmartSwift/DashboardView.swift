@@ -11,6 +11,8 @@ struct DashboardView: View {
     var onSignOut: () -> Void
     @State private var selectedDay = DayKey.todayPKT()
     @State private var showBatch = false
+    @State private var showAsk = false
+    @State private var showSettings = false
 
     private var inputs: ShopInputs { store.inputsWithPending }
     private var summary: DaySummary {
@@ -101,13 +103,21 @@ struct DashboardView: View {
         .sheet(isPresented: $showBatch) {
             BatchPasteView().environmentObject(store)
         }
+        .sheet(isPresented: $showAsk) {
+            AskView().environmentObject(store)
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(signedInEmail: signedInEmail,
+                         onSignOut: onSignOut)
+                .environmentObject(store)
+        }
     }
 
     private var footerText: String {
         let who = signedInEmail.map { "Signed in as \($0)." }
             ?? "Read-only preview (not signed in)."
-        return "Swift preview Phase 4 · v0.4.0 — Billing, kharcha, "
-            + "closing, khata + vendor read/write. "
+        return "Swift preview Phase 5 · v0.5.0 — Ask, reports, "
+            + "designs, backup preview, items, settings. "
             + who + " Flutter app stays the live shop app until proven."
     }
 
@@ -128,6 +138,10 @@ struct DashboardView: View {
             Text(model.loading ? "Loading" : "Live")
                 .font(.subheadline)
                 .foregroundColor(Graphite.slate)
+            Button { showSettings = true } label: {
+                Image(systemName: "gearshape.fill")
+                    .foregroundColor(Graphite.platinum)
+            }
             if signedInEmail != nil {
                 Button("Sign out") { onSignOut() }
                     .font(.subheadline)
@@ -347,6 +361,14 @@ struct DashboardView: View {
                 quickButton("dollarsign.circle.fill", "Kharcha",
                             "Expenses · closing") {
                     tab = "kharcha"
+                }
+                quickButton("bolt.fill", "Ask",
+                            "Type an entry · reports") {
+                    showAsk = true
+                }
+                quickButton("gearshape.fill", "Settings",
+                            "Designs · backup · help") {
+                    showSettings = true
                 }
             }
         }

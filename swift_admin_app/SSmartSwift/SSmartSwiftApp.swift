@@ -41,11 +41,11 @@ struct SSmartSwiftApp: App {
 
 /// Tab shell with the floating labelled pill — same five plain
 /// words as Flutter: Bill / Entry / Khata / Kharcha / Vendor.
-/// Entry opens batch khata paste.
+/// Entry opens Ask (local entries, batch paste, photo khata).
 struct RootView: View {
     @StateObject private var store = ShopStore()
     @State private var tab = "dashboard"
-    @State private var showBatch = false
+    @State private var showAsk = false
     var signedInEmail: String?
     var onSignOut: () -> Void
 
@@ -84,8 +84,8 @@ struct RootView: View {
             }
         }
         .environmentObject(store)
-        .sheet(isPresented: $showBatch) {
-            BatchPasteView().environmentObject(store)
+        .sheet(isPresented: $showAsk) {
+            AskView().environmentObject(store)
         }
         .task {
             store.setSignedIn(signedInEmail)
@@ -107,7 +107,7 @@ struct RootView: View {
                 tab = tab == "bill" ? "dashboard" : "bill"
             }
             dockItem("bolt.fill", "Entry", selected: false) {
-                showBatch = true
+                showAsk = true
             }
             dockItem("book.fill", "Khata", selected: tab == "khata",
                      badge: store.pending.count) {

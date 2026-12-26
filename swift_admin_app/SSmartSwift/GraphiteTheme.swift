@@ -17,23 +17,35 @@ enum Graphite {
 
     /// Pattern-in-cards alpha (Flutter patternCardAlpha, default ON):
     /// card gradient stops drop so the screen-fixed ASCII layer shows
-    /// through every card at the same strength.
+    /// through every card at the same strength. Phase 5: the toggle
+    /// in Settings → Background designs flips this live.
     static let patternCardAlpha = 0.42
     static let cardAlpha = 0.82
     static let floatingAlpha = 0.50
     static let cardRadius: CGFloat = 16
 
-    static var cardGradient: LinearGradient {
-        LinearGradient(
-            colors: [cardStart.opacity(patternCardAlpha), cardEnd.opacity(patternCardAlpha)],
+    static func cardGradient(patternInCards: Bool) -> LinearGradient {
+        let alpha = patternInCards ? patternCardAlpha : cardAlpha
+        return LinearGradient(
+            colors: [cardStart.opacity(alpha), cardEnd.opacity(alpha)],
             startPoint: .top, endPoint: .bottom)
     }
 }
 
+/// Appearance storage keys — same names as Flutter's
+/// AsciiBackgroundSettings, so the choice means the same design.
+enum AppearanceKeys {
+    static let design = "sspos_ascii_background_design"
+    static let patternInCards = "sspos_ascii_pattern_in_cards"
+}
+
 struct GraphiteCard: ViewModifier {
+    @AppStorage(AppearanceKeys.patternInCards)
+    private var patternInCards = true
     func body(content: Content) -> some View {
         content
-            .background(Graphite.cardGradient)
+            .background(Graphite.cardGradient(
+                patternInCards: patternInCards))
             .clipShape(RoundedRectangle(cornerRadius: Graphite.cardRadius))
             .overlay(
                 RoundedRectangle(cornerRadius: Graphite.cardRadius)
@@ -45,35 +57,84 @@ extension View {
     func graphiteCard() -> some View { modifier(GraphiteCard()) }
 }
 
-/// ASCII wave background — the Flutter app's signature layer, drawn
-/// once per size (static, no per-frame cost while scrolling).
+extension AsciiInk {
+    var color: Color { Color(red: r, green: g, blue: b).opacity(a) }
+}
+
+/// ASCII background — Phase 5: the full Flutter catalogue (100+
+/// designs, same ids/fields/inks via AsciiCatalogue), picked in
+/// Settings → Background designs and applied behind every screen.
+/// Static per size, never animated, so scrolling never pays for it.
 struct AsciiBackground: View {
+    @AppStorage(AppearanceKeys.design) private var designId = "waves"
+    /// Preview override for the designs picker (nil = chosen design).
+    var previewEntry: AsciiDesignEntry?
+
     var body: some View {
+        let entry = previewEntry ?? AsciiCatalogue.byId(designId)
         Canvas { context, size in
-            let chars: [Character] = [" ", ".", ":", "-", "=", "+", "*", "#", "%", "@"]
-            let stepX: CGFloat = 14
-            let stepY: CGFloat = 18
-            var y: CGFloat = 0
-            while y < size.height {
-                var x: CGFloat = 0
-                while x < size.width {
-                    let wave = sin(Double(x) / 90.0 + Double(y) / 140.0)
-                        + sin(Double(x) / 47.0 - Double(y) / 210.0)
-                    let level = Int(((wave + 2) / 4) * Double(chars.count - 1))
-                    let ch = chars[max(0, min(chars.count - 1, level))]
-                    if ch != " " {
-                        context.draw(
-                            Text(String(ch))
-                                .font(.system(size: 11, design: .monospaced))
-                                .foregroundColor(Graphite.platinum.opacity(0.10)),
-                            at: CGPoint(x: x, y: y))
-                    }
-                    x += stepX
-                }
-                y += stepY
-            }
+            Self.draw(entry: entry, context: &context, size: size)
         }
         .background(Graphite.deep)
-        .ignoresSafeArea()
+        .ignoresSafeArea(previewEntry == nil ? .all : [])
+    }
+
+    static func draw(entry: AsciiDesignEntry,
+                     context: inout GraphicsContext, size: CGSize) {
+        if entry.isOff { return }
+        if let art = entry.artLines {
+            // Monogram watermark: scaled/centred art block.
+            let fontSize = min(size.width / 9, size.height / 7)
+            let lineHeight = fontSize * 1.15
+            let totalHeight = lineHeight * CGFloat(art.count)
+            var y = (size.height - totalHeight) / 2
+            for line in art {
+                context.draw(
+                    Text(line)
+                        .font(.system(size: fontSize,
+                                      design: .monospaced).bold())
+                        .foregroundColor(entry.ink.color),
+                    at: CGPoint(x: size.width / 2, y: y),
+                    anchor: .center)
+                y += lineHeight
+            }
+            return
+        }
+        let stepX: CGFloat = 9
+        let stepY: CGFloat = 13
+        let cols = max(1, Int(size.width / stepX))
+        let rows = max(1, Int(size.height / stepY))
+        let chars = Array(entry.chars)
+        let lines = entry.fieldId == "text_repeat"
+            ? AsciiCatalogue.lines(entry: entry, cols: cols, rows: rows)
+            : nil
+        for row in 0..<rows {
+            for col in 0..<cols {
+                let brightness = AsciiCatalogue.brightness(
+                    fieldId: entry.fieldId,
+                    x: Double(col) / Double(cols),
+                    y: Double(row) / Double(rows),
+                    col: col, row: row)
+                let ch: Character
+                if let lines {
+                    let line = Array(lines[row])
+                    ch = col < line.count ? line[col] : " "
+                } else {
+                    let index = min(chars.count - 1,
+                                    max(0, Int(brightness
+                                               * Double(chars.count))))
+                    ch = chars[index]
+                }
+                if ch == " " { continue }
+                let ink = entry.legacyInk
+                    ?? entry.scheme.color(brightness: brightness)
+                context.draw(
+                    Text(String(ch))
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundColor(ink.color),
+                    at: CGPoint(x: CGFloat(col) * stepX + stepX / 2,
+                                y: CGFloat(row) * stepY + stepY / 2))
+            }
+        }
     }
 }

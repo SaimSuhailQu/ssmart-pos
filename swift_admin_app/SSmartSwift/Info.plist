@@ -32,7 +32,11 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>SSmartSwiftPhase</key>
-	<string>phase4-pos-print-money</string>
+	<string>phase5-parity-ask-settings</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Photograph a paper khata page to review its lines before saving.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Pick a photo of a paper khata page to review its lines before saving.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Send bills to a Wi-Fi thermal printer on the shop network.</string>
 	<key>UIUserInterfaceStyle</key>

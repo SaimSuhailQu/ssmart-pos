@@ -106,8 +106,29 @@ app is device-proven phase by phase.
    no WhatsApp receipt, no product delete, no counted-pile entry,
    no manual closing-sale, REST polling instead of live listeners,
    Google sign-in still blocked on an iOS OAuth client.
-5. **Phase 5: parity audit + cutover decision** (brain/Ask, photo
-   khata, backup) — only then replace the Flutter app.
+5. **Phase 5 (v0.5.0): parity audit + remaining feasible core.**
+   Full matrix + cutover checklist in `docs/PARITY.md` — **no
+   cutover**, Flutter stays live. Ask local rule entries with
+   Confirm card (loan/wasool/bill/pay/kharcha/sold, Roman Urdu,
+   duplicate guard, learned aliases), reports + search by words
+   (scoped ports, range/method stated, never invented), Settings
+   hub, background designs picker (full 153-entry catalogue port,
+   same ids/fields/inks as Flutter) + pattern-in-cards toggle,
+   allowed accounts + access requests (owner-only, verified;
+   same Firebase Console node-rules gate as Flutter), backup
+   export (same 13-node JSON) + import **preview only** (restore
+   deliberately not built), photo khata via on-device Vision OCR
+   + manual paste with the same review rules (handwriting OCR is
+   weak — every line checked before Confirm; cloud vision is a
+   named blocker, not faked), items to bring, setup checklist,
+   licensing state explanation (activation not ported, no gate
+   faked), speed timings, help/easy guide. Entry pill now opens
+   Ask (batch paste + photo inside). Unit tests
+   (`Tests/Phase5CoreTests`, mocks only) cover the parser,
+   reports/search gates, catalogue parity/determinism, backup
+   preview, items, access, photo lines, timings, checklist.
+   Blockers named in the matrix: Google sign-in/Drive (iOS OAuth
+   client), cloud AI keys, licensing port, USB printer on iOS.
 
 ## Build
 

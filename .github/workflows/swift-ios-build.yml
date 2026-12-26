@@ -1,4 +1,4 @@
-name: Build Swift iOS Admin App (Phase 4 preview)
+name: Build Swift iOS Admin App (Phase 5 preview)
 
 # Native Swift rebuild, phased. Branch/manual ONLY — never on v*
 # release tags, so it cannot interfere with Flutter releases.
@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
-      - name: Core tests (Dec 7/8 golden + Phase 3/4 ledger/POS rules, mocks only)
+      - name: Core tests (Dec 7/8 golden + Phase 3/4/5 rules, mocks only)
         working-directory: swift_admin_app
         run: swift test
       - name: Install XcodeGen
@@ -48,9 +48,9 @@ jobs:
           ls "$APP" | grep -i appicon || true
           mkdir -p Payload
           cp -R "$APP" Payload/
-          zip -qr ssmart-swift-preview-phase4.ipa Payload
-          ls -l ssmart-swift-preview-phase4.ipa
+          zip -qr ssmart-swift-preview-phase5.ipa Payload
+          ls -l ssmart-swift-preview-phase5.ipa
       - uses: actions/upload-artifact@v4
         with:
-          name: ssmart-swift-preview-phase4-ipa
-          path: swift_admin_app/ssmart-swift-preview-phase4.ipa
+          name: ssmart-swift-preview-phase5-ipa
+          path: swift_admin_app/ssmart-swift-preview-phase5.ipa

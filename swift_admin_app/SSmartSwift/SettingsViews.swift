@@ -1,0 +1,842 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// Settings (Phase 5): appearance/designs, allowed accounts +
+/// access requests, backup export + import preview, items to
+/// bring, setup checklist, licensing state, speed timings, help.
+/// Blocked Flutter surfaces (Drive backup, Google sign-in, cloud
+/// AI keys, admin password, USB printer) are named as blockers,
+/// never faked.
+struct SettingsView: View {
+    @EnvironmentObject var store: ShopStore
+    @Environment(\.dismiss) var dismiss
+    var signedInEmail: String?
+    var onSignOut: () -> Void
+    @State private var page = "hub"
+    @AppStorage(AppearanceKeys.design) private var designId = "waves"
+    @AppStorage(AppearanceKeys.patternInCards)
+    private var patternInCards = true
+
+    var body: some View {
+        ZStack {
+            AsciiBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        ScreenHeader(
+                            title: pageTitle,
+                            subtitle: signedInEmail.map {
+                                "Signed in as \($0)"
+                            } ?? "Read-only preview (not signed in)")
+                        if page != "hub" {
+                            Button("Back") { page = "hub" }
+                                .font(.subheadline.bold())
+                                .foregroundColor(Graphite.success)
+                        }
+                    }
+                    switch page {
+                    case "designs":
+                        BackgroundDesignsView()
+                    case "allowed":
+                        AllowedAccountsView()
+                    case "backup":
+                        BackupView()
+                    case "items":
+                        ItemsToBringView()
+                    case "checklist":
+                        ChecklistView()
+                    case "license":
+                        LicenseView()
+                    case "timings":
+                        TimingsView()
+                    case "help":
+                        HelpView()
+                    default:
+                        hub
+                    }
+                    Button("Close") { dismiss() }
+                        .foregroundColor(Graphite.platinum)
+                        .frame(maxWidth: .infinity)
+                }
+                .padding(16)
+            }
+        }
+    }
+
+    private var pageTitle: String {
+        switch page {
+        case "designs": return "Background designs"
+        case "allowed": return "Allowed accounts"
+        case "backup": return "Backup"
+        case "items": return "Items to bring"
+        case "checklist": return "Setup checklist"
+        case "license": return "License"
+        case "timings": return "Speed timings"
+        case "help": return "Help — easy guide"
+        default: return "Settings"
+        }
+    }
+
+    private var hub: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            row("wallpaper", "Background designs",
+                "Now: \(AsciiCatalogue.byId(designId).label) · \(AsciiCatalogue.catalogue.count) designs") {
+                page = "designs"
+            }
+            Toggle(isOn: $patternInCards) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Pattern inside cards")
+                        .font(.headline).foregroundColor(Graphite.ink)
+                    Text("The ASCII design shows through every card.")
+                        .font(.caption).foregroundColor(Graphite.slate)
+                }
+            }
+            .tint(Graphite.success)
+            .padding(14).graphiteCard()
+            row("person.2", "Allowed accounts",
+                store.isOwner
+                    ? "Who can sign in, and access requests."
+                    : "Owner only — your account cannot manage this list.") {
+                page = "allowed"
+            }
+            row("externaldrive", "Backup",
+                "Export full data file · import preview (no restore here).") {
+                page = "backup"
+            }
+            row("cart.badge.plus", "Items to bring",
+                "\(store.itemsToBring.filter { !$0.isBrought }.count) still to bring.") {
+                page = "items"
+            }
+            row("checklist", "Setup checklist",
+                SetupChecklist.summaryLine(checklistSteps)) {
+                page = "checklist"
+            }
+            row("key", "License",
+                "State and what activation needs.") {
+                page = "license"
+            }
+            row("speedometer", "Speed timings",
+                PerfTimings.shared.slowestLine().isEmpty
+                    ? "Measured on this phone, in memory."
+                    : PerfTimings.shared.slowestLine()) {
+                page = "timings"
+            }
+            row("questionmark.circle", "Help — easy guide",
+                "Plain words for every screen.") {
+                page = "help"
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("NOT IN THIS SWIFT PREVIEW YET")
+                    .font(.caption.bold()).tracking(1.5)
+                    .foregroundColor(Graphite.slate)
+                Text("Google sign-in (needs an iOS OAuth client for com.ssmartpos.swift) · Google Drive backup (needs that Google sign-in) · cloud AI keys for Ask/photo (local rules only here) · admin password for old-record edits · USB printer direct from iPhone (shop-computer relay is the thermal route). Use the Flutter app for those — nothing here pretends they work.")
+                    .font(.subheadline).foregroundColor(Graphite.platinum)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .graphiteCard()
+            if signedInEmail != nil {
+                Button("Sign out") { onSignOut() }
+                    .font(.headline).foregroundColor(Graphite.danger)
+                    .frame(maxWidth: .infinity).padding(14)
+                    .graphiteCard()
+            }
+            Text("Swift preview Phase 5 · v0.5.0 — parity audit build. The Flutter app stays the live shop app until this is device-proven and you say cut over.")
+                .font(.caption).foregroundColor(Graphite.slate)
+        }
+    }
+
+    var checklistSteps: [SetupStep] {
+        SetupChecklist.steps(
+            productCount: store.shownProducts.count,
+            customerCount: store.people.count,
+            vendorCount: store.vendors.count,
+            saleCount: store.transactions.count,
+            adminPasswordSet: nil,
+            hasBackup: store.lastExportAt != nil ? true : nil)
+    }
+
+    private func row(_ icon: String, _ title: String,
+                     _ subtitle: String,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .foregroundColor(Graphite.success)
+                    .frame(width: 28)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline)
+                        .foregroundColor(Graphite.ink)
+                    Text(subtitle).font(.caption)
+                        .foregroundColor(Graphite.slate)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .foregroundColor(Graphite.slate)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .graphiteCard()
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Background designs picker
+
+struct BackgroundDesignsView: View {
+    @AppStorage(AppearanceKeys.design) private var designId = "waves"
+    @AppStorage(AppearanceKeys.patternInCards)
+    private var patternInCards = true
+    @State private var query = ""
+    @State private var schemeFilter: String?
+
+    private var visible: [AsciiDesignEntry] {
+        AsciiCatalogue.catalogue.filter { entry in
+            if let schemeFilter,
+               entry.scheme.rawValue != schemeFilter { return false }
+            if query.isEmpty { return true }
+            return entry.label.lowercased()
+                .contains(query.lowercased())
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Now showing: \(AsciiCatalogue.byId(designId).label). \(AsciiCatalogue.catalogue.count) designs — tap one and it applies behind every screen at once, same design ids as Flutter.")
+                .font(.subheadline).foregroundColor(Graphite.platinum)
+            Toggle("Pattern inside cards", isOn: $patternInCards)
+                .font(.subheadline.bold())
+                .foregroundColor(Graphite.ink)
+                .tint(Graphite.success)
+                .padding(12).graphiteCard()
+            SearchField(placeholder: "Search designs", text: $query)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    chip("All colours", value: nil)
+                    ForEach(AsciiScheme.allCases, id: \.rawValue) { scheme in
+                        chip(scheme.label, value: scheme.rawValue)
+                    }
+                }
+            }
+            ForEach([AsciiCategory.pictureArt, .patterns, .monogram],
+                    id: \.rawValue) { category in
+                let entries = visible.filter { $0.category == category }
+                if !entries.isEmpty {
+                    Text(category.rawValue.uppercased()
+                         + " · \(entries.count)")
+                        .font(.caption.bold()).tracking(1.5)
+                        .foregroundColor(Graphite.slate)
+                    LazyVGrid(columns: [GridItem(.flexible()),
+                                        GridItem(.flexible())],
+                              spacing: 10) {
+                        ForEach(entries) { entry in
+                            designCard(entry)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func chip(_ title: String, value: String?) -> some View {
+        Button(title) { schemeFilter = value }
+            .font(.caption.bold())
+            .foregroundColor(schemeFilter == value
+                ? .black : Graphite.platinum)
+            .padding(.horizontal, 10).padding(.vertical, 7)
+            .background(schemeFilter == value
+                ? Graphite.success : Graphite.cardStart.opacity(0.6))
+            .clipShape(Capsule())
+    }
+
+    private func designCard(_ entry: AsciiDesignEntry) -> some View {
+        Button { designId = entry.id } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                AsciiBackground(previewEntry: entry)
+                    .frame(height: 74)
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                    .overlay(RoundedRectangle(cornerRadius: 10)
+                        .stroke(designId == entry.id
+                            ? Graphite.success
+                            : Color.white.opacity(0.08),
+                            lineWidth: designId == entry.id ? 2 : 1))
+                HStack(spacing: 4) {
+                    Text(entry.label)
+                        .font(.caption.bold())
+                        .foregroundColor(Graphite.ink)
+                        .lineLimit(1)
+                    if designId == entry.id {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundColor(Graphite.success)
+                            .font(.caption)
+                    }
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Allowed accounts + access requests
+
+struct AllowedAccountsView: View {
+    @EnvironmentObject var store: ShopStore
+    @State private var allowed: [AllowedAdminRow] = []
+    @State private var requests: [AccessRequestRow] = []
+    @State private var errorText: String?
+    @State private var newEmail = ""
+    @State private var loading = true
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            if !store.isOwner {
+                Text("Only the owner account manages this list. Allowed accounts get full shop access; they cannot manage the list.")
+                    .font(.subheadline).foregroundColor(Graphite.slate)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard()
+            }
+            if loading {
+                Text("Loading accounts…").foregroundColor(Graphite.slate)
+            }
+            if let errorText {
+                Text(errorText).font(.subheadline)
+                    .foregroundColor(Graphite.danger)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard()
+            }
+            Text("OWNER")
+                .font(.caption.bold()).tracking(1.5)
+                .foregroundColor(Graphite.slate)
+            accountRow(email: OwnerConfig.ownerEmail,
+                       detail: "Owner — always allowed, cannot be removed.",
+                       actionTitle: nil, action: nil)
+            Text("ALLOWED ACCOUNTS · \(allowed.count)")
+                .font(.caption.bold()).tracking(1.5)
+                .foregroundColor(Graphite.slate)
+            if allowed.isEmpty && !loading {
+                Text("No other accounts allowed yet.")
+                    .foregroundColor(Graphite.slate)
+            }
+            ForEach(allowed) { row in
+                accountRow(
+                    email: row.email,
+                    detail: "Added \(Money.stampLabel(row.addedAt)) by \(row.addedBy)",
+                    actionTitle: store.isOwner ? "Remove" : nil) {
+                    Task {
+                        busy = true
+                        _ = await store.removeAllowedAccount(
+                            email: row.email)
+                        busy = false
+                        await reload()
+                    }
+                }
+            }
+            Text("ACCESS REQUESTS · \(requests.count)")
+                .font(.caption.bold()).tracking(1.5)
+                .foregroundColor(Graphite.slate)
+            if requests.isEmpty && !loading {
+                Text("No one is waiting for access.")
+                    .foregroundColor(Graphite.slate)
+            }
+            ForEach(requests) { request in
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(request.email).font(.headline)
+                        .foregroundColor(Graphite.ink)
+                    Text("Asked \(Money.stampLabel(request.requestedAt))")
+                        .font(.caption).foregroundColor(Graphite.slate)
+                    if store.isOwner {
+                        HStack(spacing: 10) {
+                            Button("Approve") {
+                                Task {
+                                    busy = true
+                                    _ = await store.approveAccessRequest(
+                                        email: request.email)
+                                    busy = false
+                                    await reload()
+                                }
+                            }
+                            .font(.subheadline.bold())
+                            .foregroundColor(.black)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 9)
+                            .background(Graphite.success)
+                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                            Button("Deny") {
+                                Task {
+                                    busy = true
+                                    _ = await store.denyAccessRequest(
+                                        email: request.email)
+                                    busy = false
+                                    await reload()
+                                }
+                            }
+                            .font(.subheadline.bold())
+                            .foregroundColor(Graphite.danger)
+                        }
+                    }
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .graphiteCard()
+            }
+            if store.isOwner {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Allow an account")
+                        .font(.headline).foregroundColor(Graphite.ink)
+                    TextField("their Google/email address",
+                              text: $newEmail)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.emailAddress)
+                        .foregroundColor(Graphite.ink)
+                        .padding(12)
+                        .background(Graphite.cardStart)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                    PrimaryButton(title: busy ? "Saving…" : "Allow this account",
+                                  disabled: busy || newEmail.isEmpty) {
+                        Task {
+                            busy = true
+                            if await store.addAllowedAccount(
+                                email: newEmail) {
+                                newEmail = ""
+                            }
+                            busy = false
+                            await reload()
+                        }
+                    }
+                }
+                .padding(14).graphiteCard()
+            }
+            Button("Reload") { Task { await reload() } }
+                .font(.subheadline.bold())
+                .foregroundColor(Graphite.success)
+        }
+        .task { await reload() }
+    }
+
+    private func accountRow(email: String, detail: String,
+                            actionTitle: String?,
+                            action: (() -> Void)?) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(email).font(.headline)
+                    .foregroundColor(Graphite.ink)
+                Text(detail).font(.caption)
+                    .foregroundColor(Graphite.slate)
+            }
+            Spacer()
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .font(.subheadline.bold())
+                    .foregroundColor(Graphite.danger)
+                    .disabled(busy)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .graphiteCard()
+    }
+
+    private func reload() async {
+        loading = true
+        let result = await store.loadAccessLists()
+        allowed = result.allowed
+        requests = result.requests
+        errorText = result.error
+        loading = false
+    }
+}
+
+// MARK: - Backup export + import preview
+
+struct BackupView: View {
+    @EnvironmentObject var store: ShopStore
+    @State private var busy = false
+    @State private var shareFile: ShareFile?
+    @State private var exportNote: String?
+    @State private var showImporter = false
+    @State private var preview: BackupCore.Preview?
+    @State private var previewName = ""
+
+    struct ShareFile: Identifiable {
+        var id = UUID()
+        var url: URL
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Export is the same whole-shop JSON file as Flutter (sales, products, customers, khata, expenses, vendors, orders, closings, items, corrections, delete markers). Licensing and sign-in data are never included.")
+                .font(.subheadline).foregroundColor(Graphite.platinum)
+            if let last = store.lastExportAt {
+                Text("Last export from this app: \(Money.stampLabel(last))")
+                    .font(.caption).foregroundColor(Graphite.slate)
+            }
+            PrimaryButton(
+                title: busy ? "Preparing backup…" : "Export full data (backup file)",
+                disabled: busy || !store.canWrite) {
+                Task { await export() }
+            }
+            if !store.canWrite {
+                Text("Sign in as the owner to export. The read-only preview never exports shop data.")
+                    .font(.caption).foregroundColor(Graphite.slate)
+            }
+            if let exportNote {
+                Text(exportNote).font(.subheadline)
+                    .foregroundColor(Graphite.platinum)
+            }
+            Divider().background(Color.white.opacity(0.12))
+            Text("IMPORT PREVIEW")
+                .font(.caption.bold()).tracking(1.5)
+                .foregroundColor(Graphite.slate)
+            Text("Pick a backup file to see exactly what is inside. Preview only — this app does not restore over live shop data. A restore is an owner-supervised job with a quiet window (Flutter / desktop), because overwriting the ledger from a file is how records die.")
+                .font(.subheadline).foregroundColor(Graphite.platinum)
+            Button {
+                showImporter = true
+            } label: {
+                Label("Pick backup file to preview",
+                      systemImage: "folder")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity).padding(12)
+                    .graphiteCard().foregroundColor(Graphite.ink)
+            }
+            if let preview {
+                previewCard(preview)
+            }
+            VStack(alignment: .leading, spacing: 6) {
+                Text("GOOGLE DRIVE BACKUP — BLOCKED HERE")
+                    .font(.caption.bold()).tracking(1.5)
+                    .foregroundColor(Graphite.slate)
+                Text("Drive backup needs Google sign-in, which needs an iOS OAuth client for com.ssmartpos.swift that does not exist yet. Keep using Drive backup in the Flutter app; the export file above is the same data.")
+                    .font(.subheadline).foregroundColor(Graphite.platinum)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .graphiteCard()
+        }
+        .sheet(item: $shareFile) { file in
+            ShareSheet(items: [file.url])
+        }
+        .fileImporter(isPresented: $showImporter,
+                      allowedContentTypes: [.json, .data]) { result in
+            switch result {
+            case .success(let url):
+                previewName = url.lastPathComponent
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer {
+                    if scoped {
+                        url.stopAccessingSecurityScopedResource()
+                    }
+                }
+                if let data = try? Data(contentsOf: url) {
+                    preview = BackupCore.preview(data: data)
+                } else {
+                    var failed = BackupCore.Preview()
+                    failed.problem = "That file could not be read."
+                    preview = failed
+                }
+            case .failure(let error):
+                var failed = BackupCore.Preview()
+                failed.problem = error.localizedDescription
+                preview = failed
+            }
+        }
+    }
+
+    private func previewCard(_ preview: BackupCore.Preview) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(previewName).font(.headline)
+                .foregroundColor(Graphite.ink)
+            if let problem = preview.problem {
+                Text(problem).font(.subheadline)
+                    .foregroundColor(Graphite.danger)
+            }
+            if let exportedAt = preview.exportedAt {
+                Text("Exported \(Money.stampLabel(exportedAt)) · format \(preview.format.map(String.init) ?? "?") · \(preview.totalRecords) records")
+                    .font(.subheadline).foregroundColor(Graphite.platinum)
+            }
+            ForEach(preview.sections, id: \.name) { section in
+                HStack {
+                    Text(section.name).foregroundColor(Graphite.slate)
+                    Spacer()
+                    Text(preview.failedSections.contains(section.name)
+                         ? "could not be read in that backup"
+                         : "\(section.count)")
+                        .foregroundColor(Graphite.ink).bold()
+                }
+                .font(.subheadline)
+            }
+            if !preview.unknownSections.isEmpty {
+                Text("Unknown sections (would be ignored): \(preview.unknownSections.joined(separator: ", "))")
+                    .font(.caption).foregroundColor(Graphite.slate)
+            }
+            Text("Nothing was changed. Restoring is not done from this preview.")
+                .font(.caption.bold()).foregroundColor(Graphite.success)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .graphiteCard()
+    }
+
+    private func export() async {
+        busy = true
+        defer { busy = false }
+        guard let result = await store.exportBackup() else { return }
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyyMMdd-HHmm"
+        let name = "ssmart-pos-backup-\(stamp.string(from: Date())).json"
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent(name)
+        do {
+            try result.data.write(to: url, options: [.atomic])
+            exportNote = "Backup ready: \(result.records) records."
+                + (result.failed.isEmpty ? ""
+                   : " Could not read: \(result.failed.joined(separator: ", ")) — those sections carry an error marker in the file.")
+            shareFile = ShareFile(url: url)
+        } catch {
+            exportNote = "Backup file could not be written: \(error.localizedDescription)"
+        }
+    }
+}
+
+// MARK: - Items to bring
+
+struct ItemsToBringView: View {
+    @EnvironmentObject var store: ShopStore
+    @State private var name = ""
+    @State private var quantity = ""
+    @State private var note = ""
+    @State private var busy = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            ReadOnlyNote()
+            Text("\(store.itemsToBring.filter { !$0.isBrought }.count) still to bring · \(store.itemsToBring.filter { $0.isBrought }.count) brought")
+                .font(.subheadline).foregroundColor(Graphite.slate)
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Add an item").font(.headline)
+                    .foregroundColor(Graphite.ink)
+                field("Item name", text: $name)
+                field("Quantity (e.g. 5 kg, 2 cartons)", text: $quantity)
+                field("Note (optional)", text: $note)
+                PrimaryButton(title: busy ? "Saving…" : "Add to list",
+                              disabled: busy || !store.canWrite
+                                || name.trimmingCharacters(
+                                    in: .whitespaces).isEmpty) {
+                    Task {
+                        busy = true
+                        if await store.saveItemToBring(
+                            existing: nil, name: name,
+                            quantity: quantity, note: note) {
+                            name = ""; quantity = ""; note = ""
+                        }
+                        busy = false
+                    }
+                }
+            }
+            .padding(14).graphiteCard()
+            if store.itemsToBring.isEmpty {
+                Text("Nothing on the list. Add what the shop needs brought in.")
+                    .foregroundColor(Graphite.slate)
+            }
+            ForEach(store.itemsToBring) { item in
+                HStack(spacing: 12) {
+                    Button {
+                        Task {
+                            _ = await store.setItemBrought(
+                                item, brought: !item.isBrought)
+                        }
+                    } label: {
+                        Image(systemName: item.isBrought
+                            ? "checkmark.circle.fill" : "circle")
+                            .foregroundColor(item.isBrought
+                                ? Graphite.success : Graphite.slate)
+                            .font(.title3)
+                    }
+                    .disabled(!store.canWrite)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name)
+                            .font(.headline)
+                            .foregroundColor(item.isBrought
+                                ? Graphite.slate : Graphite.ink)
+                            .strikethrough(item.isBrought)
+                        let detail = [item.quantity, item.note]
+                            .filter { !$0.isEmpty }
+                            .joined(separator: " · ")
+                        if !detail.isEmpty {
+                            Text(detail).font(.caption)
+                                .foregroundColor(Graphite.slate)
+                        }
+                    }
+                    Spacer()
+                    Button {
+                        Task { _ = await store.deleteItemToBring(item) }
+                    } label: {
+                        Image(systemName: "trash")
+                            .foregroundColor(Graphite.danger)
+                    }
+                    .disabled(!store.canWrite)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .graphiteCard()
+            }
+        }
+    }
+
+    private func field(_ placeholder: String,
+                       text: Binding<String>) -> some View {
+        TextField(placeholder, text: text)
+            .foregroundColor(Graphite.ink)
+            .padding(12)
+            .background(Graphite.cardStart)
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+// MARK: - Checklist / license / timings / help
+
+struct ChecklistView: View {
+    @EnvironmentObject var store: ShopStore
+    var body: some View {
+        let steps = SetupChecklist.steps(
+            productCount: store.shownProducts.count,
+            customerCount: store.people.count,
+            vendorCount: store.vendors.count,
+            saleCount: store.transactions.count,
+            adminPasswordSet: nil,
+            hasBackup: store.lastExportAt != nil ? true : nil)
+        VStack(alignment: .leading, spacing: 12) {
+            Text(SetupChecklist.summaryLine(steps))
+                .font(.headline).foregroundColor(Graphite.ink)
+            Text("Judged from the shop data itself, never stored separately — the checklist cannot disagree with the shop.")
+                .font(.caption).foregroundColor(Graphite.slate)
+            ForEach(Array(steps.enumerated()), id: \.offset) { _, step in
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: step.done
+                        ? "checkmark.circle.fill" : "circle")
+                        .foregroundColor(step.done
+                            ? Graphite.success : Graphite.slate)
+                        .font(.title3)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(step.title).font(.headline)
+                            .foregroundColor(Graphite.ink)
+                        Text(step.hint).font(.caption)
+                            .foregroundColor(Graphite.slate)
+                        if let note = step.note {
+                            Text(note).font(.caption.bold())
+                                .foregroundColor(Graphite.danger)
+                        }
+                    }
+                    Spacer()
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .graphiteCard()
+            }
+        }
+    }
+}
+
+struct LicenseView: View {
+    @EnvironmentObject var store: ShopStore
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("This Swift preview does not activate or gate on a license.")
+                    .font(.headline).foregroundColor(Graphite.ink)
+                Text("Licensing lives in the Flutter/desktop flow: offline Ed25519 key → Firebase device code → 14-day trial → 3-day grace → lockout. The license state is stored per device in the Flutter app, so Swift cannot read it and will not invent one. Keep the Flutter app as the licensed live app until cutover is decided.")
+                    .font(.subheadline).foregroundColor(Graphite.platinum)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .graphiteCard()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("SETUP CHECKLIST FOR LICENSING")
+                    .font(.caption.bold()).tracking(1.5)
+                    .foregroundColor(Graphite.slate)
+                Text("1. Owner account signed in (this app: \(store.signedInEmail ?? "not signed in")).\n2. License key / device code activated in Flutter or desktop.\n3. Trial/grace dates checked there before they expire.\n4. Swift cutover only after licensing is ported and device-proven — not in this preview.")
+                    .font(.subheadline).foregroundColor(Graphite.platinum)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .graphiteCard()
+        }
+    }
+}
+
+struct TimingsView: View {
+    @State private var snapshot = PerfTimings.shared.snapshot()
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Measured on this phone since the app opened. In memory only — nothing is sent anywhere.")
+                .font(.caption).foregroundColor(Graphite.slate)
+            if snapshot.isEmpty {
+                Text("Nothing timed yet. Open screens, save an entry, then come back.")
+                    .foregroundColor(Graphite.platinum)
+            }
+            ForEach(snapshot, id: \.name) { row in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(row.name).font(.headline)
+                            .foregroundColor(Graphite.ink)
+                        Text("seen \(row.timing.count) time\(row.timing.count == 1 ? "" : "s") · last \(Int(row.timing.lastMs.rounded()))ms")
+                            .font(.caption).foregroundColor(Graphite.slate)
+                    }
+                    Spacer()
+                    Text("max \(Int(row.timing.maxMs.rounded()))ms")
+                        .font(.headline)
+                        .foregroundColor(row.timing.maxMs > 1000
+                            ? Graphite.danger : Graphite.success)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .graphiteCard()
+            }
+            Button("Refresh") {
+                snapshot = PerfTimings.shared.snapshot()
+            }
+            .font(.subheadline.bold()).foregroundColor(Graphite.success)
+        }
+        .onAppear { snapshot = PerfTimings.shared.snapshot() }
+    }
+}
+
+struct HelpView: View {
+    private let sections: [(String, String)] = [
+        ("The five words at the bottom",
+         "Bill makes a sale. Entry opens Ask — type an entry in your own words. Khata is who owes the shop. Kharcha is expenses and the daily closing. Vendor is suppliers you buy from."),
+        ("TOTAL SALE",
+         "Bills + unbilled cash + unbilled online. Udhaar goods count once. Wasool for today's credit counts in today's sale; wasool for older credit goes to the saved pile and never counts in the sale."),
+        ("Ask",
+         "Type it like you say it: \"jamshad mamu loan 700\", \"wasool mq 500 cash\", \"falak pay 3000\", \"bijli 2500\", \"sold 2 lays 100 cash\". Check the card, pick anything it asks, then Confirm. It also answers \"how much did I sell last week?\" and finds records: \"find the lays bill\"."),
+        ("Pending means not saved yet",
+         "Amber Pending entries count in the figures so the numbers stay honest, but they are not saved until the server proves them. They retry with the same key, so they cannot double-add. Possible duplicate means your call: Send anyway or Discard."),
+        ("Closing the day",
+         "Kharcha → Closing: count the drawer cash and type the online take. Until the count is entered, unbilled is 0 — that is by design, never force it with a manual adjustment."),
+        ("Drawer and pile",
+         "Drawer is today's cash. Pile is saved/previous cash. Every cash-out asks which one it came from — today's cash affects the day, previous cash only leaves the pile."),
+        ("Backup",
+         "Settings → Backup exports the whole shop as one file. Keep it somewhere safe. Import here is preview-only; restoring over live data is a supervised job, not a tap."),
+        ("Which app is live?",
+         "The Flutter app is the shop's live app. This Swift preview runs beside it on the same data. Nothing cuts over until it is proven on your phone and you say so."),
+    ]
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(sections, id: \.0) { title, body in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(title).font(.headline)
+                        .foregroundColor(Graphite.ink)
+                    Text(body).font(.subheadline)
+                        .foregroundColor(Graphite.platinum)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .graphiteCard()
+            }
+        }
+    }
+}
