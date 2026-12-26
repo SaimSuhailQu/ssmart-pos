@@ -1,77 +1,84 @@
 import SwiftUI
 
-/// Phase 2 dashboard: real unified TOTAL SALE hero + 4 PERFORMANCE
-/// tiles + closing statement + Total Sale history, from the same
-/// RTDB nodes and the same day engine as Flutter. Read-only.
-@MainActor
-final class DashboardModel: ObservableObject {
-    @Published var loading = true
-    @Published var failedNodes: [String] = []
-    @Published var selectedDay = DayKey.todayPKT()
-    @Published var totals: DashboardTotals?
-    @Published var summary: DaySummary?
-    @Published var yesterdaySale: Double = 0
-    @Published var history: [(day: DayKey, totals: DashboardTotals, summary: DaySummary)] = []
-    @Published var loadedAt: Date?
-    private var inputs = ShopInputs()
-
-    var isToday: Bool { selectedDay == DayKey.todayPKT() }
-
-    func load() async {
-        loading = true
-        defer { loading = false }
-        let result = await BackendClient.shared.loadShopInputs()
-        inputs = result.inputs
-        failedNodes = result.failedNodes
-        loadedAt = Date()
-        recompute()
-    }
-
-    func select(_ day: DayKey) {
-        selectedDay = day
-        recompute()
-    }
-
-    private func recompute() {
-        let s = DayEngine.summarize(day: selectedDay, inputs: inputs)
-        summary = s
-        totals = DayEngine.dashboardTotals(
-            day: selectedDay, inputs: inputs,
-            openingCash: s.openingCash, openingOnline: s.openingOnline)
-        let yesterday = selectedDay.adding(days: -1)
-        let ys = DayEngine.summarize(day: yesterday, inputs: inputs)
-        yesterdaySale = DayEngine.dashboardTotals(
-            day: yesterday, inputs: inputs,
-            openingCash: ys.openingCash, openingOnline: ys.openingOnline).totalSale
-        history = DayEngine.history(today: DayKey.todayPKT(), inputs: inputs)
-    }
-}
-
+/// Dashboard: real unified TOTAL SALE hero + 4 PERFORMANCE tiles
+/// + closing statement + Total Sale history, from the same RTDB
+/// nodes and day engine as Flutter. Phase 3: figures include
+/// Pending khata/vendor rows (marked, never called saved).
 struct DashboardView: View {
-    @StateObject private var model = DashboardModel()
+    @EnvironmentObject var store: ShopStore
+    @Binding var tab: String
     var signedInEmail: String?
     var onSignOut: () -> Void
+    @State private var selectedDay = DayKey.todayPKT()
+    @State private var showBatch = false
+    @State private var phase4Title: String?
+
+    private var inputs: ShopInputs { store.inputsWithPending }
+    private var summary: DaySummary {
+        DayEngine.summarize(day: selectedDay, inputs: inputs)
+    }
+    private var totals: DashboardTotals {
+        let s = summary
+        return DayEngine.dashboardTotals(
+            day: selectedDay, inputs: inputs,
+            openingCash: s.openingCash, openingOnline: s.openingOnline)
+    }
+    private var yesterdaySale: Double {
+        let yesterday = selectedDay.adding(days: -1)
+        let ys = DayEngine.summarize(day: yesterday, inputs: inputs)
+        return DayEngine.dashboardTotals(
+            day: yesterday, inputs: inputs,
+            openingCash: ys.openingCash,
+            openingOnline: ys.openingOnline).totalSale
+    }
+    private var history: [(day: DayKey, totals: DashboardTotals, summary: DaySummary)] {
+        DayEngine.history(today: DayKey.todayPKT(), inputs: inputs)
+    }
+    private var isToday: Bool { selectedDay == DayKey.todayPKT() }
+
+    // Compatibility shims for the sections below.
+    private var model: DashboardShim {
+        DashboardShim(loading: store.loading,
+                      failedNodes: store.failedNodes,
+                      selectedDay: selectedDay, totals: totals,
+                      summary: summary, yesterdaySale: yesterdaySale,
+                      history: history, isToday: isToday)
+    }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        ZStack {
             AsciiBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
-                    if !model.failedNodes.isEmpty {
-                        Text("Could not load: \(model.failedNodes.joined(separator: ", ")). Figures may be incomplete — pull to retry.")
+                    if !store.failedNodes.isEmpty {
+                        Text("Could not load: \(store.failedNodes.joined(separator: ", ")). Figures may be incomplete — pull to retry.")
                             .foregroundColor(Graphite.danger)
                             .padding()
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .graphiteCard()
                     }
-                    if !model.isToday {
+                    if !store.pending.isEmpty {
+                        Button { tab = "khata" } label: {
+                            HStack(spacing: 8) {
+                                PendingChip(text: "\(store.pending.count) Pending")
+                                Text("Counted in these figures, not saved yet. Tap to review.")
+                                    .font(.subheadline).foregroundColor(Graphite.ink)
+                                Spacer()
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .graphiteCard()
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    if !isToday {
                         HStack {
-                            Text("Showing \(dayLabel(model.selectedDay))")
+                            Text("Showing \(dayLabel(selectedDay))")
                                 .foregroundColor(Graphite.platinum).bold()
                             Spacer()
                             Button("Back to today") {
-                                model.select(DayKey.todayPKT())
+                                selectedDay = DayKey.todayPKT()
                             }
                             .foregroundColor(Graphite.success)
                         }
@@ -80,9 +87,9 @@ struct DashboardView: View {
                     }
                     hero
                     performanceTiles
+                    quickWork
                     statement
                     historySection
-                    quickWork
                     Text(footerText)
                         .font(.footnote)
                         .foregroundColor(Graphite.slate)
@@ -90,28 +97,24 @@ struct DashboardView: View {
                 }
                 .padding(16)
             }
-            .refreshable { await model.load() }
-            dock
+            .refreshable { await store.load() }
         }
-        .task {
-            await model.load()
-            // Live-ish: re-read the nodes every 45s while visible.
-            // (RTDB listeners land with the Firebase SDK phase; REST
-            // polling is the honest Phase 2 equivalent.)
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 45_000_000_000)
-                if Task.isCancelled { break }
-                await model.load()
-            }
+        .sheet(isPresented: $showBatch) {
+            BatchPasteView().environmentObject(store)
+        }
+        .sheet(item: Binding(
+            get: { phase4Title.map { SheetKey(id: $0) } },
+            set: { phase4Title = $0?.id })) { sheet in
+            Phase4PlaceholderView(title: sheet.id)
         }
     }
 
     private var footerText: String {
         let who = signedInEmail.map { "Signed in as \($0)." }
             ?? "Read-only preview (not signed in)."
-        return "Swift preview Phase 2 · v0.2.0 — unified day engine, read-only. "
-            + who + " Khata/vendor writing and billing land in Phases 3–4. "
-            + "Flutter app stays the live shop app."
+        return "Swift preview Phase 3 · v0.3.0 — Khata + Vendor read/write. "
+            + who + " Billing and kharcha land in Phase 4. "
+            + "Flutter app stays the live shop app until proven."
     }
 
     private var header: some View {
@@ -299,7 +302,7 @@ struct DashboardView: View {
                 .font(.caption.bold()).tracking(2)
                 .foregroundColor(Graphite.slate)
             if model.history.isEmpty {
-                Text(model.loading ? "Loading…" : "No days with sales or a closing in the last 30 days.")
+                Text(store.loading ? "Loading…" : "No days with sales or a closing in the last 30 days.")
                     .foregroundColor(Graphite.slate)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -307,7 +310,7 @@ struct DashboardView: View {
             }
             ForEach(model.history, id: \.day.description) { entry in
                 Button {
-                    model.select(entry.day)
+                    selectedDay = entry.day
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
@@ -339,54 +342,34 @@ struct DashboardView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Quick work").font(.headline).foregroundColor(Graphite.ink)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                quickButton("cart.fill", "New Bill", "Phase 4")
-                quickButton("book.fill", "Khata", "Phase 3")
-                quickButton("dollarsign.circle.fill", "Kharcha", "Phase 4")
-                quickButton("cube.box.fill", "Vendor", "Phase 3")
+                quickButton("book.fill", "Khata", "Udhaar · wasool") { tab = "khata" }
+                quickButton("cube.box.fill", "Vendor", "Bill · payment") { tab = "vendor" }
+                quickButton("doc.on.clipboard", "Batch paste", "Many khata lines") {
+                    showBatch = true
+                }
+                quickButton("cart.fill", "New Bill", "Phase 4") {
+                    phase4Title = "New Bill"
+                }
             }
         }
     }
 
-    private func quickButton(_ icon: String, _ title: String, _ subtitle: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: icon).foregroundColor(Graphite.success)
-            VStack(alignment: .leading) {
-                Text(title).font(.subheadline.bold()).foregroundColor(Graphite.ink)
-                Text(subtitle).font(.caption).foregroundColor(Graphite.slate)
+    private func quickButton(_ icon: String, _ title: String,
+                             _ subtitle: String,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                Image(systemName: icon).foregroundColor(Graphite.success)
+                VStack(alignment: .leading) {
+                    Text(title).font(.subheadline.bold()).foregroundColor(Graphite.ink)
+                    Text(subtitle).font(.caption).foregroundColor(Graphite.slate)
+                }
+                Spacer()
             }
-            Spacer()
+            .padding(14)
+            .graphiteCard()
         }
-        .padding(14)
-        .graphiteCard()
-    }
-
-    /// Floating labelled pill — same five plain words as Flutter.
-    private var dock: some View {
-        HStack {
-            dockItem("cart.fill", "Bill")
-            dockItem("bolt.fill", "Entry")
-            dockItem("book.fill", "Khata")
-            dockItem("dollarsign.circle.fill", "Kharcha")
-            dockItem("cube.box.fill", "Vendor")
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Graphite.cardStart.opacity(Graphite.floatingAlpha))
-        .background(.ultraThinMaterial)
-        .clipShape(Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 1))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 10)
-    }
-
-    private func dockItem(_ icon: String, _ label: String) -> some View {
-        VStack(spacing: 2) {
-            Image(systemName: icon).font(.system(size: 18))
-            Text(label).font(.system(size: 10, weight: .semibold))
-        }
-        .foregroundColor(Graphite.platinum)
-        .frame(maxWidth: .infinity)
-        .frame(height: 48)
+        .buttonStyle(.plain)
     }
 
     private func dayLabel(_ day: DayKey) -> String {
@@ -401,5 +384,39 @@ struct DashboardView: View {
         f.numberStyle = .decimal
         f.maximumFractionDigits = 0
         return f.string(from: NSNumber(value: value.rounded())) ?? "0"
+    }
+}
+
+/// Value snapshot so dashboard sections read one consistent state.
+struct DashboardShim {
+    var loading: Bool
+    var failedNodes: [String]
+    var selectedDay: DayKey
+    var totals: DashboardTotals?
+    var summary: DaySummary?
+    var yesterdaySale: Double
+    var history: [(day: DayKey, totals: DashboardTotals, summary: DaySummary)]
+    var isToday: Bool
+}
+
+struct Phase4PlaceholderView: View {
+    @Environment(\.dismiss) var dismiss
+    var title: String
+    var body: some View {
+        ZStack {
+            AsciiBackground()
+            VStack(alignment: .leading, spacing: 14) {
+                ScreenHeader(
+                    title: title,
+                    subtitle: "Phase 4 — not in this preview yet.")
+                Text("Billing, kharcha and closing stay in the Flutter app until Phase 4. Khata and Vendor in this preview are the real read/write screens.")
+                    .foregroundColor(Graphite.slate)
+                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard()
+                PrimaryButton(title: "OK") { dismiss() }
+                Spacer()
+            }
+            .padding(16)
+        }
     }
 }

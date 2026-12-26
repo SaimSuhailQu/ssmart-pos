@@ -1,8 +1,9 @@
 import Foundation
 
-/// Read-only backend (Phase 2): RTDB REST reads of the same nodes the
-/// Flutter dashboard uses. Signed-in owner/allowed token when present,
-/// else the Phase 1 anonymous session (preview). No writes anywhere.
+/// RTDB REST reads of the same nodes the Flutter app uses.
+/// Signed-in owner/allowed token when present, else the anonymous
+/// session (read-only preview). Writes live in WriteClient and
+/// require the signed-in token — preview never writes.
 actor BackendClient {
     static let shared = BackendClient()
     private var anonymousToken: String?
@@ -45,6 +46,8 @@ actor BackendClient {
         /// Nodes that failed to load — figures may be incomplete and
         /// the dashboard says so, never silently zeroes them.
         var failedNodes: [String]
+        var people: [KhataPerson] = []
+        var vendors: [VendorAccount] = []
     }
 
     /// All dashboard nodes, concurrently. A refused optional node
@@ -53,7 +56,8 @@ actor BackendClient {
     func loadShopInputs() async -> LoadResult {
         let paths = ["sales", "expenses", "purchase_orders", "customer_khata",
                      "deleted_khata_entries", "daily_closings",
-                     "daily_cash_adjustments", "cash_movements"]
+                     "daily_cash_adjustments", "cash_movements",
+                     "customers", "vendors"]
         var nodes: [String: [String: Any]?] = [:]
         var failed: [String] = []
         await withTaskGroup(of: (String, [String: Any]?, Bool).self) { group in
@@ -77,6 +81,14 @@ actor BackendClient {
         inputs.closings = ShopData.parseClosings(nodes["daily_closings"] ?? nil)
         inputs.adjustments = ShopData.parseAdjustments(nodes["daily_cash_adjustments"] ?? nil)
         inputs.movements = ShopData.parseMovements(nodes["cash_movements"] ?? nil)
-        return LoadResult(inputs: inputs, failedNodes: failed.sorted())
+        let people = KhataCore.parsePeople(
+            customersNode: nodes["customers"] ?? nil,
+            khataNode: nodes["customer_khata"] ?? nil,
+            deletedNode: nodes["deleted_khata_entries"] ?? nil)
+        let vendors = VendorCore.parseAccounts(
+            vendorsNode: nodes["vendors"] ?? nil,
+            poNode: nodes["purchase_orders"] ?? nil)
+        return LoadResult(inputs: inputs, failedNodes: failed.sorted(),
+                          people: people, vendors: vendors)
     }
 }

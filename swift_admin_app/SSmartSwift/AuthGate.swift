@@ -2,7 +2,7 @@ import Foundation
 import Security
 import SwiftUI
 
-/// Owner / allowlist gate (Phase 2).
+/// Owner / allowlist gate (Phase 2, writes gated on it in Phase 3).
 ///
 /// Google sign-in is NOT faked here: it needs an iOS OAuth client
 /// registered for bundle id `com.ssmartpos.swift` in the Firebase /
@@ -16,7 +16,8 @@ import SwiftUI
 /// owner email always passes, anyone else needs an entry under the
 /// `allowed_admins` RTDB node (checked with their own token). A
 /// non-allowed account is signed out and told plainly; no access
-/// request is written (Phase 2 writes nothing).
+/// request is written. Phase 3 writes require this signed-in
+/// session — the anonymous preview below is read-only.
 enum OwnerConfig {
     static let ownerEmail = "saim.suhail.5@gmail.com"
     static func normalize(_ email: String) -> String {
@@ -195,7 +196,7 @@ struct AuthGateView: View {
                     }
                     Text("Owner sign-in")
                         .font(.title2.bold()).foregroundColor(Graphite.ink)
-                    Text("Swift preview Phase 2 — read-only. The Flutter app stays the live shop app.")
+                    Text("Swift preview Phase 3 — Khata + Vendor read/write. The Flutter app stays the live shop app.")
                         .foregroundColor(Graphite.slate)
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("Owner email", text: $email)

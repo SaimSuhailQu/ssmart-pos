@@ -20,7 +20,7 @@ app is device-proven phase by phase.
    yet (no unbilled/wasool/closing math), so it must not be read as
    the Flutter TOTAL SALE until Phase 2 ports the day engine.
    No writes anywhere.
-2. **Phase 2 (this branch, v0.2.0): unified day engine + owner gate.**
+2. **Phase 2 (v0.2.0): unified day engine + owner gate.**
    `DayEngine.swift` ports `DayAccounting.fromParts` /
    `computeDayAccounting` / `summarizeDailyCash` pool chain /
    `dashboardDayTotals` / history verbatim (totalSale =
@@ -41,12 +41,39 @@ app is device-proven phase by phase.
    iOS OAuth client registered for `com.ssmartpos.swift` (the
    Flutter client id is a CI secret for `com.ssmartpos`). Anonymous
    read-only preview remains, clearly labelled. No writes anywhere.
-3. **Phase 3: Khata + Vendor read/write** (server-verified writes,
-   pending-counts honesty, offline outbox — same contracts as Flutter).
+3. **Phase 3 (this branch, v0.3.0): Khata + Vendor read/write.**
+   Khata list/search/detail (customers + quick ledgers merged,
+   ledger-computed balances, tombstone/dedupe rules), add udhaar
+   (goods, no cash moves) / cash loan (today's vs previous cash, or
+   online) / wasool (Cash/Online + today's/older credit, never a
+   silent default), batch paste `Name, Amount[, Date[, Note]]`
+   with preview, name picks (unknown never guessed, new quick
+   khata offered), duplicate flags (never skipped), wasool batch
+   selectors, per-row outcomes and same-key retry. Vendor
+   list/detail (billed/paid/due), add bill, add payment (today's
+   cash / previous cash / online), new vendor + first bill,
+   edit/delete bills+payments and khata entries inside the
+   30-minute grace window. Writes are exact-key RTDB REST,
+   proven by a fresh re-read of that key; vendor PO mutations are
+   ETag compare-and-swap so a stale copy cannot wipe history.
+   Offline/unproven writes go to a durable outbox (same key/id on
+   retry, counted in shown figures with an amber Pending marker,
+   Possible-duplicate flag on flush with Send anyway / Discard).
+   Writes require the signed-in owner/allowed session; the
+   anonymous preview is read-only and never writes. Unit tests
+   (`Tests/LedgerCoreTests`, mocks only) cover quick-key identity,
+   balances/tombstones, batch parsing/resolution, duplicates, PO
+   mutations and outbox durability.
+   Known gaps vs Flutter: no admin-password path for >30-minute
+   edits (pointed to Flutter), sale-linked khata edit/delete
+   refused (bill sync is Phase 4), no Items-mode/catalog udhaar,
+   no promote-quick / WhatsApp receipt / photo khata / vendor
+   bulk import, batch aliases are local-only (not the Flutter
+   brain memory), REST polling instead of live listeners.
 4. **Phase 4: POS billing + print** (catalog, checkout, receipt —
    bill logo unchanged), expenses/closings.
-5. **Phase 5: parity audit + cutover decision** (brain/Ask, batch
-   paste, photo khata, backup) — only then replace the Flutter app.
+5. **Phase 5: parity audit + cutover decision** (brain/Ask, photo
+   khata, backup) — only then replace the Flutter app.
 
 ## Build
 
