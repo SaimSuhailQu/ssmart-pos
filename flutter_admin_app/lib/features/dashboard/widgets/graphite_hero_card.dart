@@ -83,10 +83,13 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) setState(() => _to = widget.revenue);
     });
+    // v2.7.234 perf: sheen sweeps once on appearance (and again when
+    // revenue changes) instead of repainting forever — a perpetual
+    // repeat kept the GPU busy on every dashboard frame.
     _shimmer = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 3200),
-    )..repeat();
+    )..forward();
   }
 
   @override
@@ -99,6 +102,7 @@ class _GraphiteHeroCardState extends State<GraphiteHeroCard>
   void didUpdateWidget(GraphiteHeroCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.revenue != oldWidget.revenue) {
+      _shimmer.forward(from: 0);
       setState(() {
         _from = _to;
         _to = widget.revenue;

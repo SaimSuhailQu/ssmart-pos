@@ -95,7 +95,7 @@ void main() {
     // BoxDecoration border counts in Container's effective
     // padding) — the dock sits flush at the bottom (v2.7.82)
     // and the clearance is its full height.
-    expect(kDashboardDockClearance, 86.0);
+    expect(kDashboardDockClearance, 94.0);
   });
 
   testWidgets('pill bottom offset ignores the device bottom inset',

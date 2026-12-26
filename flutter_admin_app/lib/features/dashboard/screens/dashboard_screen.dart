@@ -2387,11 +2387,15 @@ class _DashboardScreenState extends State<DashboardScreen>
     final brainFlagsList = brainFlags(brain);
     final pile = brainPile(brain);
 
-    return SingleChildScrollView(
+    // v2.7.234 perf: lazy ListView — below-fold sections (chart,
+    // statement, brain cards) build only near the viewport instead
+    // of every section building on every dashboard rebuild, which
+    // was the main scroll/rebuild hang. Same sections, same order;
+    // hero/Performance/histogram untouched.
+    return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(vertical: AppTheme.spacingM),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      cacheExtent: 600,
         children: [
           // The morning brief (v2.7.129): the day's first thing —
           // yesterday's close, who owes, what's low, what's due,
@@ -2801,6 +2805,52 @@ class _DashboardScreenState extends State<DashboardScreen>
           ),
           const SizedBox(height: AppTheme.spacingM),
 
+          // Quick work (v2.7.234): plain big buttons for the four
+          // daily jobs, so a new user (brother) need not decode the
+          // icon pill or hunt through cards. Same screens as dock.
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                GraphiteTheme.sectionHeader('Quick work'),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(child: _quickWorkButton(
+                    icon: CupertinoIcons.cart_fill,
+                    title: 'New Bill',
+                    subtitle: 'Customer ko bill',
+                    onTap: () => _onDockAction(DockAction.checkout),
+                  )),
+                  const SizedBox(width: 10),
+                  Expanded(child: _quickWorkButton(
+                    icon: CupertinoIcons.book_fill,
+                    title: 'Khata',
+                    subtitle: 'Udhaar / wasool',
+                    onTap: () => _onDockAction(DockAction.khata),
+                  )),
+                ]),
+                const SizedBox(height: 10),
+                Row(children: [
+                  Expanded(child: _quickWorkButton(
+                    icon: CupertinoIcons.money_dollar_circle_fill,
+                    title: 'Kharcha',
+                    subtitle: 'Expense likho',
+                    onTap: () => _onDockAction(DockAction.expenses),
+                  )),
+                  const SizedBox(width: 10),
+                  Expanded(child: _quickWorkButton(
+                    icon: CupertinoIcons.cube_box_fill,
+                    title: 'Vendor',
+                    subtitle: 'Stock / payment',
+                    onTap: () => _onDockAction(DockAction.vendors),
+                  )),
+                ]),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppTheme.spacingM),
+
           // Weekly chart
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppTheme.spacingM),
@@ -3062,7 +3112,6 @@ class _DashboardScreenState extends State<DashboardScreen>
             height: kDashboardDockClearance,
           ),
         ],
-      ),
     );
   }
 
@@ -3477,6 +3526,48 @@ class _DashboardScreenState extends State<DashboardScreen>
   /// ([DashboardDock]), always visible, always within thumb reach. It
   /// overlays the scrollable body (see [build]) — never a reserved
   /// strip — and the scroll content carries clearance for it.
+  Widget _quickWorkButton({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: () {
+        unawaited(Haptics.tap());
+        onTap();
+      },
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+        decoration: GraphiteTheme.cardDecoration,
+        child: Row(
+          children: [
+            Icon(icon, size: 22, color: GraphiteTheme.success),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(title,
+                      style: GraphiteTheme.bodyStrong
+                          .copyWith(fontSize: 15, fontWeight: FontWeight.w700),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                  Text(subtitle,
+                      style: GraphiteTheme.metricLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildBottomActionBar() {
     return DashboardDock(onAction: _onDockAction);
   }

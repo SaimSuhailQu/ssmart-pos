@@ -106,7 +106,7 @@ class GraphiteTheme {
   /// Backdrop blur behind floating bars only. Cards in scrolling
   /// lists never blur (per-frame GPU cost, .209 performance); the
   /// pill/buttons/cart bar are small, fixed, and RepaintBoundary'd.
-  static const double frostBlurSigma = 12;
+  static const double frostBlurSigma = 8; // v2.7.234: cheaper blur, same frosted look
 
   /// List-card corner radius, everywhere.
   static const double cardRadius = 16;

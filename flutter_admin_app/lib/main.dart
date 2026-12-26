@@ -329,7 +329,7 @@ class SSMartPOSAdminApp extends StatelessWidget {
                     child: ColoredBox(color: GraphiteTheme.screenBase),
                   ),
                   if (!design.isOff)
-                    Positioned.fill(child: AsciiBackground(design: design)),
+                    Positioned.fill(child: RepaintBoundary(child: AsciiBackground(design: design))),
                   // Pattern-in-cards scope above the Navigator:
                   // screens depend on it and rebuild with the new
                   // card alpha the moment the Settings toggle flips.

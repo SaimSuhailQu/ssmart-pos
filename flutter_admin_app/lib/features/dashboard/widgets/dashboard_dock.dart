@@ -28,7 +28,7 @@ import 'package:ssmart_pos_admin/core/widgets/haptics.dart';
 /// longer reserves the inset. Keep in step with the paddings in
 /// [_DashboardDockState] and the dock's `Positioned(bottom:)` in
 /// the dashboard screen.
-const double kDashboardDockClearance = 86.0;
+const double kDashboardDockClearance = 94.0; // v2.7.234: +8 for dock labels
 
 /// Opacity of the pill's graphite surface. Translucent so the
 /// ASCII background design shows through the pill (v2.7.217 user
@@ -67,6 +67,23 @@ extension DockActionDetails on DockAction {
         return 'Expenses Ledger';
       case DockAction.vendors:
         return 'Vendors / Stock';
+    }
+  }
+
+  /// Short plain label shown under the icon (v2.7.234): icon-only
+  /// was complex for a new user; words make the pill self-evident.
+  String get label {
+    switch (this) {
+      case DockAction.checkout:
+        return 'Bill';
+      case DockAction.quickEntry:
+        return 'Entry';
+      case DockAction.khata:
+        return 'Khata';
+      case DockAction.expenses:
+        return 'Kharcha';
+      case DockAction.vendors:
+        return 'Vendor';
     }
   }
 
@@ -206,7 +223,7 @@ class _DashboardDockState extends State<DashboardDock> {
               key: ValueKey('dockSegment-$index'),
               duration: const Duration(milliseconds: 120),
               curve: Curves.easeOut,
-              height: 48,
+              height: 56,
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 color: pressed
@@ -214,10 +231,25 @@ class _DashboardDockState extends State<DashboardDock> {
                     : Colors.transparent,
                 borderRadius: BorderRadius.circular(999),
               ),
-              child: Icon(
-                action.icon,
-                size: 22,
-                color: GraphiteTheme.platinumLight,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    action.icon,
+                    size: 20,
+                    color: GraphiteTheme.platinumLight,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    action.label,
+                    style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: GraphiteTheme.platinumLight,
+                    ),
+                    maxLines: 1,
+                  ),
+                ],
               ),
             ),
           ),

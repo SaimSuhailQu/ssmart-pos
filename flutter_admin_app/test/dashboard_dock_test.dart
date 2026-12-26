@@ -26,6 +26,14 @@ Future<void> _pumpDock(
 }
 
 void main() {
+  testWidgets('dock shows plain word labels under icons (v2.7.234)',
+      (tester) async {
+    await _pumpDock(tester);
+    for (final label in ['Bill', 'Entry', 'Khata', 'Kharcha', 'Vendor']) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+  });
+
   testWidgets('dock renders as a floating pill with side margins',
       (tester) async {
     await _pumpDock(tester);
@@ -150,7 +158,7 @@ void main() {
     // The segment is laid out at full size: a zero rect here would
     // mean the press missed for layout reasons, not gesture reasons.
     final segmentRect = tester.getRect(find.byKey(const ValueKey('dockSegment-1')));
-    expect(segmentRect.height, 48);
+    expect(segmentRect.height, 56);
     expect(segmentRect.width, greaterThan(0));
 
     final gesture = await tester.startGesture(segmentRect.center);

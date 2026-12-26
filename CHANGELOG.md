@@ -4,6 +4,12 @@ All notable changes to SSmart POS are documented here.
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
+## [2.7.234] - 2026-12-26
+
+### Changed
+
+- **Faster + easier (your messages: "the apps feels hangy", "Optimise flutter and also make the application user friendly my brother said its complex he cannot use it").** Perf: dashboard is now a lazy ListView (below-fold chart/statement/brain sections build only near the viewport instead of on every rebuild — the main hang), hero sheen sweeps once per appearance/revenue change instead of repainting forever, frosted-bar blur sigma 12→8, ASCII background repaint-bounded so scrolling never repaints the pattern. Easier: bottom pill shows plain words under icons (Bill / Entry / Khata / Kharcha / Vendor, was icon-only) and a **Quick work** section under Performance with four big plain buttons (New Bill, Khata — Udhaar/wasool, Kharcha, Vendor) opening the same screens. Bill logo/receipt unchanged; dashboard TOTAL SALE hero, 4 PERFORMANCE tiles and histogram untouched; money math, write paths and figures unchanged. Dec 7 locked (sale 28,330, closing 16,810 + 14,400 online); Dec 8 sale 27,770, closing 22,320 + 17,400 online.
+
 ## [2.7.233] - 2026-12-19
 
 ### Changed
