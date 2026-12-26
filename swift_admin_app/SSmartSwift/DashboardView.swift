@@ -11,7 +11,6 @@ struct DashboardView: View {
     var onSignOut: () -> Void
     @State private var selectedDay = DayKey.todayPKT()
     @State private var showBatch = false
-    @State private var phase4Title: String?
 
     private var inputs: ShopInputs { store.inputsWithPending }
     private var summary: DaySummary {
@@ -102,19 +101,14 @@ struct DashboardView: View {
         .sheet(isPresented: $showBatch) {
             BatchPasteView().environmentObject(store)
         }
-        .sheet(item: Binding(
-            get: { phase4Title.map { SheetKey(id: $0) } },
-            set: { phase4Title = $0?.id })) { sheet in
-            Phase4PlaceholderView(title: sheet.id)
-        }
     }
 
     private var footerText: String {
         let who = signedInEmail.map { "Signed in as \($0)." }
             ?? "Read-only preview (not signed in)."
-        return "Swift preview Phase 3 · v0.3.0 — Khata + Vendor read/write. "
-            + who + " Billing and kharcha land in Phase 4. "
-            + "Flutter app stays the live shop app until proven."
+        return "Swift preview Phase 4 · v0.4.0 — Billing, kharcha, "
+            + "closing, khata + vendor read/write. "
+            + who + " Flutter app stays the live shop app until proven."
     }
 
     private var header: some View {
@@ -260,7 +254,7 @@ struct DashboardView: View {
                     row("Counted drawer take", s.closingCashTake)
                     row("Typed online take", s.closingOnlineTake)
                 } else {
-                    Text("No closing record for this day yet — unbilled is 0 until the count is entered in the Flutter app.")
+                    Text("No closing record for this day yet — unbilled is 0 until the count is entered (Kharcha tab → Closing).")
                         .font(.subheadline).foregroundColor(Graphite.slate)
                 }
                 if s.cashShortage > 0 {
@@ -347,8 +341,12 @@ struct DashboardView: View {
                 quickButton("doc.on.clipboard", "Batch paste", "Many khata lines") {
                     showBatch = true
                 }
-                quickButton("cart.fill", "New Bill", "Phase 4") {
-                    phase4Title = "New Bill"
+                quickButton("cart.fill", "New Bill", "Catalog · checkout") {
+                    tab = "bill"
+                }
+                quickButton("dollarsign.circle.fill", "Kharcha",
+                            "Expenses · closing") {
+                    tab = "kharcha"
                 }
             }
         }
@@ -397,26 +395,4 @@ struct DashboardShim {
     var yesterdaySale: Double
     var history: [(day: DayKey, totals: DashboardTotals, summary: DaySummary)]
     var isToday: Bool
-}
-
-struct Phase4PlaceholderView: View {
-    @Environment(\.dismiss) var dismiss
-    var title: String
-    var body: some View {
-        ZStack {
-            AsciiBackground()
-            VStack(alignment: .leading, spacing: 14) {
-                ScreenHeader(
-                    title: title,
-                    subtitle: "Phase 4 — not in this preview yet.")
-                Text("Billing, kharcha and closing stay in the Flutter app until Phase 4. Khata and Vendor in this preview are the real read/write screens.")
-                    .foregroundColor(Graphite.slate)
-                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-                    .graphiteCard()
-                PrimaryButton(title: "OK") { dismiss() }
-                Spacer()
-            }
-            .padding(16)
-        }
-    }
 }

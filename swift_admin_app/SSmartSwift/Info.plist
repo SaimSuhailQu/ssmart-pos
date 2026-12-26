@@ -32,7 +32,9 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>SSmartSwiftPhase</key>
-	<string>phase3-khata-vendor</string>
+	<string>phase4-pos-print-money</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Send bills to a Wi-Fi thermal printer on the shop network.</string>
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
 </dict>

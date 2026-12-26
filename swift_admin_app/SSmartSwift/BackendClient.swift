@@ -48,6 +48,12 @@ actor BackendClient {
         var failedNodes: [String]
         var people: [KhataPerson] = []
         var vendors: [VendorAccount] = []
+        var products: [ProductRow] = []
+        var expenses: [ExpenseRow] = []
+        var closings: [ClosingRow] = []
+        var adjustments: [AdjustmentRow] = []
+        var movements: [MovementRow] = []
+        var transactions: [TransactionRow] = []
     }
 
     /// All dashboard nodes, concurrently. A refused optional node
@@ -57,7 +63,7 @@ actor BackendClient {
         let paths = ["sales", "expenses", "purchase_orders", "customer_khata",
                      "deleted_khata_entries", "daily_closings",
                      "daily_cash_adjustments", "cash_movements",
-                     "customers", "vendors"]
+                     "customers", "vendors", "products"]
         var nodes: [String: [String: Any]?] = [:]
         var failed: [String] = []
         await withTaskGroup(of: (String, [String: Any]?, Bool).self) { group in
@@ -88,7 +94,16 @@ actor BackendClient {
         let vendors = VendorCore.parseAccounts(
             vendorsNode: nodes["vendors"] ?? nil,
             poNode: nodes["purchase_orders"] ?? nil)
-        return LoadResult(inputs: inputs, failedNodes: failed.sorted(),
-                          people: people, vendors: vendors)
+        return LoadResult(
+            inputs: inputs, failedNodes: failed.sorted(),
+            people: people, vendors: vendors,
+            products: CatalogCore.parseProducts(nodes["products"] ?? nil),
+            expenses: MoneyCore.parseExpenses(nodes["expenses"] ?? nil),
+            closings: MoneyCore.parseClosings(nodes["daily_closings"] ?? nil),
+            adjustments: MoneyCore.parseAdjustments(
+                nodes["daily_cash_adjustments"] ?? nil),
+            movements: MoneyCore.parseMovements(
+                nodes["cash_movements"] ?? nil),
+            transactions: TransactionCore.parseSales(nodes["sales"] ?? nil))
     }
 }

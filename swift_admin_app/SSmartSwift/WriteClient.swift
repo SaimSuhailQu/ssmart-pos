@@ -143,26 +143,25 @@ actor WriteClient {
         }
     }
 
-    /// Atomic vendor PO mutation via ETag compare-and-swap, proven
-    /// by an exact-key re-read. `mutate` returns nil to refuse
-    /// (record absent) — nothing is written then.
-    func mutatePO(poKey: String,
-                  mutate: ([String: Any]) -> [String: Any]?,
-                  verify: ([String: Any]) -> Bool,
-                  what: String) async throws {
-        let path = "purchase_orders/\(poKey)"
+    /// Atomic node mutation via ETag compare-and-swap, proven by an
+    /// exact-key re-read. `mutate` returns nil to refuse (record
+    /// absent) — nothing is written then. A stale copy can never
+    /// wipe fields another device just wrote.
+    func mutateNode(path: String, missingMessage: String,
+                    mutate: ([String: Any]) -> [String: Any]?,
+                    verify: ([String: Any]) -> Bool,
+                    what: String) async throws {
         for _ in 1...3 {
             let get = try await request(method: "GET", path: path,
                                         body: nil, wantETag: true)
             try check(get, what: what)
             guard get.data != Data("null".utf8),
                   let current = LedgerJSON.object(get.data) else {
-                throw WriteError.refused(
-                    "This vendor account is no longer on the server. Nothing was saved.")
+                throw WriteError.refused(missingMessage)
             }
             guard let mutated = mutate(current) else {
                 throw WriteError.refused(
-                    "That record is no longer on this vendor account. "
+                    "That record is no longer there. "
                     + "Nothing was changed — pull to refresh and check.")
             }
             let put = try await request(method: "PUT", path: path,
@@ -178,7 +177,85 @@ actor WriteClient {
             return
         }
         throw WriteError.connection(
-            "This vendor account kept changing during the save. "
+            "This \(what) kept changing during the save. "
             + "Kept as Pending; it will retry with the same id.")
+    }
+
+    /// Atomic vendor PO mutation (Phase 3 entry point).
+    func mutatePO(poKey: String,
+                  mutate: ([String: Any]) -> [String: Any]?,
+                  verify: ([String: Any]) -> Bool,
+                  what: String) async throws {
+        try await mutateNode(
+            path: "purchase_orders/\(poKey)",
+            missingMessage: "This vendor account is no longer on the server. Nothing was saved.",
+            mutate: mutate, verify: verify, what: what)
+    }
+
+    /// Checkout-attempt claim (sale_tx/<clientTxId> = {sale_id,
+    /// created_at}, the Flutter RtdbCheckoutTxStore contract).
+    /// Returns the sale id a previous claim recorded, or nil when
+    /// this call made the claim. ETag CAS: two claims racing for
+    /// one attempt id cannot both win with different sale ids.
+    func claimSaleTx(clientTxId: String, saleId: String,
+                     createdAtMs: Int64) async throws -> String? {
+        let path = "sale_tx/\(clientTxId)"
+        for _ in 1...3 {
+            let get = try await request(method: "GET", path: path,
+                                        body: nil, wantETag: true)
+            try check(get, what: "bill")
+            if get.data != Data("null".utf8),
+               let current = LedgerJSON.object(get.data),
+               let existing = LedgerJSON.string(current["sale_id"]),
+               !existing.isEmpty {
+                return existing == saleId ? nil : existing
+            }
+            let put = try await request(
+                method: "PUT", path: path,
+                body: LedgerJSON.data([
+                    "sale_id": saleId, "created_at": createdAtMs,
+                ]),
+                etag: get.etag)
+            if put.status == 412 { continue }
+            try check(put, what: "bill")
+            return nil
+        }
+        throw WriteError.connection(
+            "This bill kept changing during the save. "
+            + "Kept as Pending; it will retry with the same attempt id.")
+    }
+
+    /// Stock decrement for one product: ETag CAS on the product
+    /// node, stock = max(0, current - qty), every other field
+    /// preserved — never an absolute set from a stale copy, never a
+    /// get-then-update. Returns false when the product node is gone
+    /// (named by the caller, never silently invented).
+    func decrementStock(productKey: String, qty: Int) async throws -> Bool {
+        let path = "products/\(productKey)"
+        for _ in 1...3 {
+            let get = try await request(method: "GET", path: path,
+                                        body: nil, wantETag: true)
+            try check(get, what: "stock update")
+            guard get.data != Data("null".utf8),
+                  var current = LedgerJSON.object(get.data) else {
+                return false
+            }
+            let stock = Int(LedgerJSON.number(current["stock"]))
+            let newStock = min(999_999, max(0, stock - qty))
+            current["stock"] = newStock
+            let put = try await request(method: "PUT", path: path,
+                                        body: LedgerJSON.data(current),
+                                        etag: get.etag)
+            if put.status == 412 { continue }
+            try check(put, what: "stock update")
+            guard let stored = try await readNode(path),
+                  Int(LedgerJSON.number(stored["stock"])) == newStock else {
+                throw WriteError.unconfirmed(
+                    "Stock for one item could not be proven yet.")
+            }
+            return true
+        }
+        throw WriteError.connection(
+            "Stock kept changing during the save.")
     }
 }

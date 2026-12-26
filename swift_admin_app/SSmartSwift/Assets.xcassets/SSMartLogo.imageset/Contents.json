@@ -1,0 +1,13 @@
+{
+  "images" : [
+    {
+      "filename" : "ss_mart_logo.png",
+      "idiom" : "universal",
+      "scale" : "1x"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

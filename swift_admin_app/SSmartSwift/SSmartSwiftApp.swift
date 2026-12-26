@@ -41,12 +41,11 @@ struct SSmartSwiftApp: App {
 
 /// Tab shell with the floating labelled pill — same five plain
 /// words as Flutter: Bill / Entry / Khata / Kharcha / Vendor.
-/// Bill + Kharcha are Phase 4; Entry opens batch khata paste.
+/// Entry opens batch khata paste.
 struct RootView: View {
     @StateObject private var store = ShopStore()
     @State private var tab = "dashboard"
     @State private var showBatch = false
-    @State private var phase4Title: String?
     var signedInEmail: String?
     var onSignOut: () -> Void
 
@@ -54,6 +53,10 @@ struct RootView: View {
         ZStack(alignment: .bottom) {
             Group {
                 switch tab {
+                case "bill":
+                    BillView()
+                case "kharcha":
+                    MoneyView()
                 case "khata":
                     KhataListView()
                 case "vendor":
@@ -84,11 +87,6 @@ struct RootView: View {
         .sheet(isPresented: $showBatch) {
             BatchPasteView().environmentObject(store)
         }
-        .sheet(item: Binding(
-            get: { phase4Title.map { SheetKey(id: $0) } },
-            set: { phase4Title = $0?.id })) { sheet in
-            Phase4PlaceholderView(title: sheet.id)
-        }
         .task {
             store.setSignedIn(signedInEmail)
             await store.load()
@@ -104,8 +102,9 @@ struct RootView: View {
 
     private var dock: some View {
         HStack {
-            dockItem("cart.fill", "Bill", selected: false) {
-                phase4Title = "New Bill"
+            dockItem("cart.fill", "Bill", selected: tab == "bill",
+                     badge: store.pending.filter { $0.kind == .sale }.count) {
+                tab = tab == "bill" ? "dashboard" : "bill"
             }
             dockItem("bolt.fill", "Entry", selected: false) {
                 showBatch = true
@@ -114,8 +113,9 @@ struct RootView: View {
                      badge: store.pending.count) {
                 tab = tab == "khata" ? "dashboard" : "khata"
             }
-            dockItem("dollarsign.circle.fill", "Kharcha", selected: false) {
-                phase4Title = "Kharcha"
+            dockItem("dollarsign.circle.fill", "Kharcha",
+                     selected: tab == "kharcha") {
+                tab = tab == "kharcha" ? "dashboard" : "kharcha"
             }
             dockItem("cube.box.fill", "Vendor", selected: tab == "vendor") {
                 tab = tab == "vendor" ? "dashboard" : "vendor"

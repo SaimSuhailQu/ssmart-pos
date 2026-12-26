@@ -14,6 +14,12 @@ final class ShopStore: ObservableObject {
     @Published var failedNodes: [String] = []
     @Published var people: [KhataPerson] = []
     @Published var vendors: [VendorAccount] = []
+    @Published var products: [ProductRow] = []
+    @Published var expenses: [ExpenseRow] = []
+    @Published var closings: [ClosingRow] = []
+    @Published var adjustments: [AdjustmentRow] = []
+    @Published var movements: [MovementRow] = []
+    @Published var transactions: [TransactionRow] = []
     @Published var pending: [PendingWrite] = []
     @Published var toast: String?
     @Published var loadedAt: Date?
@@ -42,6 +48,12 @@ final class ShopStore: ObservableObject {
         failedNodes = result.failedNodes
         people = result.people
         vendors = result.vendors
+        products = result.products
+        expenses = result.expenses
+        closings = result.closings
+        adjustments = result.adjustments
+        movements = result.movements
+        transactions = result.transactions
         loadedAt = Date()
         pending = outbox.items
         objectWillChange.send()
@@ -73,8 +85,77 @@ final class ShopStore: ObservableObject {
                     paymentMethod: item.payload["method"] as? String,
                     timestamp: item.timestampIso,
                     vendorName: item.payload["vendorName"] as? String ?? ""))
-            case .vendorBill, .vendorCreate, .customerCreate:
+            case .vendorBill, .vendorCreate, .customerCreate, .product:
                 break
+            case .sale:
+                if let sale = item.payload["sale"] as? [String: Any] {
+                    let receipt = ReceiptData.parse(
+                        saleId: LedgerJSON.string(sale["id"]) ?? item.key,
+                        row: sale)
+                    merged.sales.append(SaleInput(
+                        id: receipt.saleId, total: receipt.total,
+                        paymentMethod: receipt.paymentMethod,
+                        timestamp: receipt.timestampIso,
+                        customerId: LedgerJSON.string(sale["customer_id"]),
+                        customerName: receipt.customerName,
+                        legs: receipt.legs.map {
+                            (method: $0.method, amount: $0.amount)
+                        }))
+                }
+                if let leg = item.payload["khataLeg"] as? [String: Any],
+                   let customerKey = item.payload["customerKey"] as? String {
+                    merged.khata.append(KhataEntryInput(
+                        customerId: customerKey,
+                        key: LedgerJSON.string(leg["id"]) ?? item.key,
+                        type: "LOAN",
+                        amount: LedgerJSON.number(leg["amount"]),
+                        paymentMethod: LedgerJSON.string(
+                            leg["payment_method"]) ?? "Khata Bill",
+                        timestamp: LedgerJSON.string(leg["timestamp"])
+                            ?? item.timestampIso,
+                        quickName: LedgerJSON.string(leg["quick_name"]) ?? "",
+                        notes: LedgerJSON.string(leg["notes"]) ?? ""))
+                }
+            case .expense:
+                if let row = item.payload["row"] as? [String: Any] {
+                    merged.expenses.append(ExpenseInput(
+                        amount: item.amount,
+                        paymentMethod: LedgerJSON.string(
+                            row["payment_method"]) ?? "Cash",
+                        timestamp: item.timestampIso,
+                        label: LedgerJSON.string(row["description"])
+                            ?? "Expense"))
+                }
+            case .closing:
+                if let row = item.payload["row"] as? [String: Any] {
+                    merged.closings.append(ClosingInput(
+                        id: item.targetKey,
+                        date: LedgerJSON.string(row["date"]) ?? "",
+                        total: LedgerJSON.number(row["total"]),
+                        cashAmount: LedgerJSON.number(row["cash_amount"]),
+                        onlineAmount: LedgerJSON.number(row["online_amount"]),
+                        timestamp: item.timestampIso))
+                }
+            case .adjustment:
+                if let row = item.payload["row"] as? [String: Any] {
+                    merged.adjustments.append(AdjustmentInput(
+                        id: item.targetKey, amount: item.amount,
+                        timestamp: item.timestampIso,
+                        bucketSaved: (LedgerJSON.string(row["bucket"]) ?? "")
+                            == "saved",
+                        reason: LedgerJSON.string(row["reason"]) ?? ""))
+                }
+            case .movement:
+                if let row = item.payload["row"] as? [String: Any],
+                   let kind = CashMovementKind.parse(
+                       LedgerJSON.string(row["kind"])) {
+                    merged.movements.append(CashMovementInput(
+                        id: item.targetKey, kind: kind,
+                        sourcePool: LedgerJSON.string(row["source_pool"])
+                            ?? "cash",
+                        amount: item.amount, timestamp: item.timestampIso,
+                        cashSource: LedgerJSON.string(row["cash_source"])))
+                }
             }
         }
         return merged
@@ -105,6 +186,44 @@ final class ShopStore: ObservableObject {
     }
     func shownDue(_ account: VendorAccount) -> Double {
         max(0, shownBilled(account) - shownPaid(account))
+    }
+
+    /// Catalog with pending product saves overlaid (amber Pending
+    /// in the UI; never called saved until server-proven).
+    var shownProducts: [ProductRow] {
+        var byKey: [String: ProductRow] = [:]
+        for product in products { byKey[product.key] = product }
+        for item in pending where item.kind == .product {
+            if let row = item.payload["row"] as? [String: Any] {
+                let parsed = CatalogCore.parseProducts(
+                    [item.targetKey: row])
+                if let first = parsed.first { byKey[item.targetKey] = first }
+            }
+        }
+        return byKey.values.sorted {
+            $0.name.lowercased() < $1.name.lowercased()
+        }
+    }
+    func isPendingProduct(_ key: String) -> Bool {
+        pending.contains { $0.kind == .product && $0.targetKey == key }
+    }
+    func pendingKeys(_ kind: PendingKind) -> Set<String> {
+        Set(pending.filter { $0.kind == kind }.map(\.targetKey))
+    }
+    /// Pending bills first, then server transactions.
+    var shownTransactions: [TransactionRow] {
+        var out: [TransactionRow] = []
+        for item in pending where item.kind == .sale {
+            if let sale = item.payload["sale"] as? [String: Any] {
+                let saleId = LedgerJSON.string(sale["id"]) ?? item.key
+                if !transactions.contains(where: { $0.saleId == saleId }) {
+                    out.append(TransactionRow(
+                        saleId: saleId,
+                        receipt: ReceiptData.parse(saleId: saleId, row: sale)))
+                }
+            }
+        }
+        return out + transactions
     }
 
     private func show(_ message: String) {
@@ -461,6 +580,375 @@ final class ShopStore: ObservableObject {
         }
     }
 
+    // MARK: Phase 4 writes (POS / catalog / money)
+
+    private func enqueue(_ item: PendingWrite) async -> Bool {
+        outbox.upsert(item)
+        pending = outbox.items
+        return await send(item, announce: true)
+    }
+
+    private func payloadString(_ payload: [String: Any]) -> String {
+        String(data: LedgerJSON.data(payload), encoding: .utf8) ?? "{}"
+    }
+
+    /// Add or edit a catalog product. New key minted once per save
+    /// attempt; edit is ETag CAS merge so a stale copy cannot wipe
+    /// fields (or stock) another device just wrote.
+    @discardableResult
+    func saveProduct(existingKey: String?, name: String, barcode: String,
+                     price: Double, costPrice: Double, stock: Int,
+                     category: String) async -> Bool {
+        guard canWrite else {
+            show("Sign in as the owner to save items. Preview is read-only.")
+            return false
+        }
+        if let error = CatalogCore.validateProduct(
+            name: name, price: price, costPrice: costPrice, stock: stock) {
+            show(error)
+            return false
+        }
+        let now = Date()
+        let key = existingKey
+            ?? String(Int64(now.timeIntervalSince1970 * 1000))
+        let row = CatalogCore.productJSON(
+            key: key, name: name, barcode: barcode, price: price,
+            costPrice: costPrice, stock: stock,
+            category: category.isEmpty ? "General" : category)
+        let item = PendingWrite(
+            key: "product_\(key)", kind: .product,
+            label: "\(existingKey == nil ? "New item" : "Item") — "
+                + "\(CatalogCore.formattedName(name))",
+            amount: price, targetKey: key,
+            timestampIso: KhataCore.isoPKT(now),
+            createdAtMs: Int64(now.timeIntervalSince1970 * 1000),
+            payloadJSON: payloadString(
+                ["row": row, "isNew": existingKey == nil]))
+        return await enqueue(item)
+    }
+
+    struct CheckoutOutcome {
+        var receipt: ReceiptData
+        /// True only when the sale is server-proven. False = Pending
+        /// (counted, same attempt id on retry, never called saved).
+        var landed: Bool
+    }
+
+    /// One checkout: claim attempt id, sale write server-verified,
+    /// stock decrement CAS per distinct product, khata leg for the
+    /// khata portion. Offline/unproven -> durable outbox, same ids.
+    func checkout(lines: [CartLine], discount: Double,
+                  legs: [CheckoutLeg], tendered: Double,
+                  customer: KhataPerson?, quickName: String?) async
+        -> CheckoutOutcome? {
+        guard canWrite else {
+            show("Sign in as the owner to make bills. Preview is read-only.")
+            return nil
+        }
+        // Quick khata typed name: deterministic quick ledger, same
+        // as Flutter checkout's quick-name path.
+        var customerKey = customer?.key
+        var customerName = customer?.name
+        if customerKey == nil, let quickName,
+           !QuickKhata.normalizeName(quickName).isEmpty {
+            customerName = QuickKhata.normalizeName(quickName)
+            customerKey = QuickKhata.keyForName(quickName)
+        }
+        if let error = PosCore.validateCheckout(
+            lines: lines, discount: discount, legs: legs,
+            customerKey: customerKey) {
+            show(error)
+            return nil
+        }
+        let now = Date()
+        let ms = Int64(now.timeIntervalSince1970 * 1000)
+        let saleId = String(ms)
+        let clientTxId = UUID().uuidString.lowercased()
+        let stamp = KhataCore.isoPKT(now)
+        let sub = PosCore.subtotal(lines)
+        let billTotal = PosCore.total(subtotal: sub, discount: discount)
+        let cashLeg = legs.filter { $0.method == "Cash" }
+            .reduce(0) { $0 + $1.amount }
+        let change = cashLeg > 0 ? max(0, tendered - cashLeg) : 0
+        let liveLegs = legs.filter { $0.amount > 0.005 }
+        let sale = PosCore.saleJSON(
+            saleId: saleId, lines: lines, discount: discount,
+            legs: liveLegs, tendered: tendered, change: change,
+            timestampIso: stamp, cashierName: "Mobile Cashier",
+            customerKey: customerKey, customerName: customerName,
+            customerPhone: customer?.phone, clientTxId: clientTxId)
+        let khataAmount = liveLegs.filter(\.isKhata)
+            .reduce(0) { $0 + $1.amount }
+        var payload: [String: Any] = [
+            "sale": sale,
+            "clientTxId": clientTxId,
+            "stock": PosCore.stockDecrements(lines).map {
+                ["key": $0.key, "qty": $0.qty] as [String: Any]
+            },
+            "stockState": "notAttempted",
+        ]
+        if khataAmount > 0.005, let customerKey {
+            let entryKey = "khata_sale_\(saleId)_\(ms)"
+            payload["khataLeg"] = PosCore.khataLegJSON(
+                entryKey: entryKey, saleId: saleId,
+                customerKey: customerKey, customerName: customerName,
+                amount: khataAmount, lines: lines,
+                timestampIso: stamp, createdAtIso: stamp)
+            payload["customerKey"] = customerKey
+        }
+        let receipt = ReceiptData(
+            saleId: saleId, timestampIso: stamp,
+            cashierName: "Mobile Cashier", customerName: customerName,
+            items: lines, subtotal: sub, discount: discount, tax: 0,
+            total: billTotal, legs: liveLegs,
+            paymentMethod: PosCore.paymentMethod(for: liveLegs),
+            tendered: tendered, change: change)
+        let item = PendingWrite(
+            key: clientTxId, kind: .sale,
+            label: "Bill #\(saleId)"
+                + (customerName.map { " — \($0)" } ?? ""),
+            amount: billTotal, targetKey: saleId, timestampIso: stamp,
+            createdAtMs: ms, payloadJSON: payloadString(payload))
+        outbox.upsert(item)
+        pending = outbox.items
+        let ok = await send(item, announce: true)
+        if !ok { return nil }
+        let landed = !outbox.items.contains { $0.key == clientTxId }
+        return CheckoutOutcome(receipt: receipt, landed: landed)
+    }
+
+    @discardableResult
+    func addExpense(amount: Double, description: String, category: String,
+                    method: String, savedCash: Bool) async -> Bool {
+        guard canWrite else {
+            show("Sign in as the owner to save kharcha. Preview is read-only.")
+            return false
+        }
+        guard amount > 0,
+              !description.trimmingCharacters(in: .whitespaces).isEmpty
+        else {
+            show("Enter an amount and what the kharcha was for.")
+            return false
+        }
+        let now = Date()
+        let ms = Int64(now.timeIntervalSince1970 * 1000)
+        let id = String(ms)
+        let effectiveMethod = method == "Cash"
+            ? MoneyCore.cashMethod(saved: savedCash) : method
+        let stamp = KhataCore.isoPKT(now)
+        let row = MoneyCore.expenseJSON(
+            id: id, amount: amount, description: description,
+            category: category.isEmpty ? "General" : category,
+            loggedBy: "Mobile Admin", timestampIso: stamp,
+            paymentMethod: effectiveMethod)
+        return await enqueue(PendingWrite(
+            key: "expense_\(id)", kind: .expense,
+            label: "Kharcha — \(description)", amount: amount,
+            targetKey: id, timestampIso: stamp, createdAtMs: ms,
+            payloadJSON: payloadString(["row": row])))
+    }
+
+    func editExpense(_ expense: ExpenseRow, amount: Double,
+                     description: String, category: String,
+                     method: String, savedCash: Bool) async -> Bool {
+        guard canWrite else { show("Sign in as the owner to edit."); return false }
+        let effectiveMethod = method == "Cash"
+            ? MoneyCore.cashMethod(saved: savedCash) : method
+        do {
+            try await WriteClient.shared.patchVerified(
+                path: "expenses/\(expense.key)",
+                fields: ["amount": amount, "description": description,
+                         "category": category,
+                         "payment_method": effectiveMethod],
+                verify: {
+                    abs(LedgerJSON.number($0["amount"]) - amount) < 0.005
+                        && (LedgerJSON.string($0["description"]) ?? "")
+                            == description
+                },
+                what: "expense")
+            show("Kharcha updated — proven on the server.")
+            await load(flush: false)
+            return true
+        } catch {
+            show(error.localizedDescription)
+            return false
+        }
+    }
+
+    func deleteExpense(_ expense: ExpenseRow) async -> Bool {
+        guard canWrite else { show("Sign in as the owner to delete."); return false }
+        do {
+            try await WriteClient.shared.deleteVerified(
+                path: "expenses/\(expense.key)", what: "expense")
+            show("Kharcha deleted — proven gone on the server.")
+            await load(flush: false)
+            return true
+        } catch {
+            show(error.localizedDescription)
+            return false
+        }
+    }
+
+    /// Daily closing entry: counted cash take + typed online take
+    /// for the day. A second record the same day is the correction
+    /// path (latest timestamp wins in the figures, as Flutter).
+    @discardableResult
+    func addClosing(day: DayKey, cashAmount: Double,
+                    onlineAmount: Double, notes: String) async -> Bool {
+        guard canWrite else {
+            show("Sign in as the owner to save closing. Preview is read-only.")
+            return false
+        }
+        guard cashAmount >= 0, onlineAmount >= 0,
+              cashAmount + onlineAmount > 0 else {
+            show("Enter the counted cash and/or online take. "
+                 + "A closing of Rs. 0 counts as no closing.")
+            return false
+        }
+        let now = Date()
+        let ms = Int64(now.timeIntervalSince1970 * 1000)
+        let id = String(ms)
+        // Backdated closing stamps noon on its day (book rule);
+        // today's closing stamps now so latest-wins ordering is real.
+        let stamp = day == DayKey.todayPKT()
+            ? KhataCore.isoPKT(now) : KhataCore.bookStamp(day)
+        let row = MoneyCore.closingJSON(
+            id: id, day: day, cashAmount: cashAmount,
+            onlineAmount: onlineAmount, notes: notes,
+            loggedBy: "Admin", timestampIso: stamp)
+        return await enqueue(PendingWrite(
+            key: "closing_\(id)", kind: .closing,
+            label: "Closing — \(Money.dayLabel(day))",
+            amount: cashAmount + onlineAmount, targetKey: id,
+            timestampIso: stamp, createdAtMs: ms,
+            payloadJSON: payloadString(["row": row])))
+    }
+
+    func deleteClosing(_ closing: ClosingRow) async -> Bool {
+        guard canWrite else { show("Sign in as the owner to delete."); return false }
+        do {
+            try await WriteClient.shared.deleteVerified(
+                path: "daily_closings/\(closing.key)", what: "daily closing")
+            show("Closing deleted — proven gone on the server.")
+            await load(flush: false)
+            return true
+        } catch {
+            show(error.localizedDescription)
+            return false
+        }
+    }
+
+    /// Drawer / saved-cash correction. Signed amount, reason kept,
+    /// original never edited — an undo is a new opposite correction.
+    @discardableResult
+    func addAdjustment(day: DayKey, amount: Double, reason: String,
+                       bucketSaved: Bool) async -> Bool {
+        guard canWrite else {
+            show("Sign in as the owner to save corrections. Preview is read-only.")
+            return false
+        }
+        guard abs(amount) > 0.005,
+              !reason.trimmingCharacters(in: .whitespaces).isEmpty else {
+            show("Enter the correction amount and the reason.")
+            return false
+        }
+        let now = Date()
+        let ms = Int64(now.timeIntervalSince1970 * 1000)
+        let id = "adj_\(ms)"
+        let row = MoneyCore.adjustmentJSON(
+            day: day, amount: amount, reason: reason,
+            bucketSaved: bucketSaved)
+        return await enqueue(PendingWrite(
+            key: "adjustment_\(id)", kind: .adjustment,
+            label: "Correction — \(bucketSaved ? "saved cash" : "drawer")",
+            amount: amount, targetKey: id,
+            timestampIso: KhataCore.bookStamp(day), createdAtMs: ms,
+            payloadJSON: payloadString(["row": row])))
+    }
+
+    @discardableResult
+    func addMovement(day: DayKey, kind: CashMovementKind,
+                     sourcePool: String, amount: Double, note: String,
+                     cashSource: String?) async -> Bool {
+        guard canWrite else {
+            show("Sign in as the owner to save cash movements. Preview is read-only.")
+            return false
+        }
+        guard amount > 0 else {
+            show("Enter the movement amount.")
+            return false
+        }
+        let now = Date()
+        let ms = Int64(now.timeIntervalSince1970 * 1000)
+        let id = "mov_\(ms)"
+        let row = MoneyCore.movementJSON(
+            day: day, kind: kind, sourcePool: sourcePool,
+            amount: amount, note: note, cashSource: cashSource)
+        let label: String
+        switch kind {
+        case .deposit: label = "Cash → Online"
+        case .withdrawal: label = "Online → Cash"
+        case .ownerDraw: label = "Owner draw"
+        }
+        return await enqueue(PendingWrite(
+            key: "cash_\(id)", kind: .movement, label: label,
+            amount: amount, targetKey: id,
+            timestampIso: KhataCore.bookStamp(day), createdAtMs: ms,
+            payloadJSON: payloadString(["row": row])))
+    }
+
+    /// Remote print through the shop computer (print_requests, the
+    /// Flutter contract): desktop deletes the node when printed,
+    /// writes FAILED when it cannot. Timeout = sent, status unknown
+    /// — never a claimed success.
+    func remotePrint(receipt: ReceiptData) async -> String {
+        guard canWrite else {
+            return "Sign in as the owner to print on the shop computer."
+        }
+        let now = Date()
+        let ms = Int64(now.timeIntervalSince1970 * 1000)
+        let requestId = "print_\(ms)_\(Int.random(in: 0...9999))"
+        let row = PosCore.printRequestJSON(
+            requestId: requestId, saleId: receipt.saleId,
+            receipt: receipt, timestampIso: KhataCore.isoPKT(now))
+        do {
+            try await WriteClient.shared.putVerified(
+                path: "print_requests/\(requestId)", json: row,
+                verify: {
+                    (LedgerJSON.string($0["status"]) ?? "") == "PENDING"
+                },
+                what: "print request")
+        } catch {
+            return error.localizedDescription
+        }
+        for _ in 0..<30 {
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            let node: [String: Any]?
+            do {
+                node = try await WriteClient.shared.readNode(
+                    "print_requests/\(requestId)")
+            } catch {
+                continue // unreadable is not printed; keep polling
+            }
+            guard let node else {
+                // Node gone on a clean read: desktop printed it and
+                // removed the request (the Flutter contract).
+                return "Printed on the shop computer."
+            }
+            let status = (LedgerJSON.string(node["status"]) ?? "")
+                .uppercased()
+            if status == "FAILED" || status == "ERROR" {
+                return "The shop computer could not print this bill. "
+                    + "Check the printer there, then print again."
+            }
+            if status == "COMPLETED" || status == "DONE" {
+                return "Printed on the shop computer."
+            }
+        }
+        return "Print request sent — status unknown. The shop "
+            + "computer may be off or still printing."
+    }
+
     // MARK: Outbox send / flush
 
     /// Attempt one pending item now. Landed → removed + reload.
@@ -469,10 +957,15 @@ final class ShopStore: ObservableObject {
     @discardableResult
     private func send(_ item: PendingWrite, announce: Bool) async -> Bool {
         do {
-            try await perform(item)
+            let warnings = try await perform(item)
             outbox.remove(key: item.key)
             pending = outbox.items
-            if announce { show("\(item.label) saved — proven on the server.") }
+            if announce {
+                show(warnings.isEmpty
+                    ? "\(item.label) saved — proven on the server."
+                    : "\(item.label) saved — proven on the server. "
+                        + warnings.joined(separator: " "))
+            }
             await load(flush: false)
             return true
         } catch let error as WriteError where error.isRefused {
@@ -494,7 +987,9 @@ final class ShopStore: ObservableObject {
         }
     }
 
-    private func perform(_ item: PendingWrite) async throws {
+    /// Returns plain-words warnings for best-effort legs (stock)
+    /// that could not be proven; the main write is server-proven.
+    private func perform(_ item: PendingWrite) async throws -> [String] {
         let p = item.payload
         switch item.kind {
         case .khata:
@@ -505,7 +1000,7 @@ final class ShopStore: ObservableObject {
                     "customer_khata/\(customerId)/\(item.key)"),
                abs(LedgerJSON.number(existing["amount"]) - item.amount) < 0.005 {
                 await persistKhataBalance(customerKey: customerId)
-                return
+                return []
             }
             try await WriteClient.shared.putVerified(
                 path: "customer_khata/\(customerId)/\(item.key)",
@@ -562,7 +1057,7 @@ final class ShopStore: ObservableObject {
                VendorCore.poContains(existing, field: "order_entries",
                                      recordId: String(Int64(LedgerJSON.number(p["entryId"]))))
                 || item.amount == 0 {
-                return
+                return []
             }
             if let po = p["po"] as? [String: Any] {
                 try await WriteClient.shared.putVerified(
@@ -580,7 +1075,188 @@ final class ShopStore: ObservableObject {
                         == (customer["name"] as? String ?? "") },
                     what: "customer")
             }
+        case .sale:
+            return try await performSale(item)
+        case .product:
+            let row = p["row"] as? [String: Any] ?? [:]
+            let isNew = (p["isNew"] as? Bool) ?? false
+            if isNew {
+                if let existing = try? await WriteClient.shared.readNode(
+                        "products/\(item.targetKey)") {
+                    let same = (LedgerJSON.string(existing["name"]) ?? "")
+                        == (row["name"] as? String ?? "")
+                        && abs(LedgerJSON.number(existing["price"])
+                               - LedgerJSON.number(row["price"])) < 0.005
+                    if same { return [] } // already landed
+                    throw WriteError.refused(
+                        "An item with this key already exists with "
+                        + "different details. Nothing was overwritten — "
+                        + "pull to refresh and check the catalog.")
+                }
+                try await WriteClient.shared.putVerified(
+                    path: "products/\(item.targetKey)", json: row,
+                    verify: {
+                        (LedgerJSON.string($0["name"]) ?? "")
+                            == (row["name"] as? String ?? "")
+                            && Int(LedgerJSON.number($0["stock"]))
+                                == Int(LedgerJSON.number(row["stock"]))
+                    },
+                    what: "item")
+            } else {
+                try await WriteClient.shared.mutateNode(
+                    path: "products/\(item.targetKey)",
+                    missingMessage: "This item is no longer in the catalog. Nothing was saved.",
+                    mutate: { current in
+                        var merged = current
+                        for (field, value) in row { merged[field] = value }
+                        return merged
+                    },
+                    verify: {
+                        (LedgerJSON.string($0["name"]) ?? "")
+                            == (row["name"] as? String ?? "")
+                            && abs(LedgerJSON.number($0["price"])
+                                   - LedgerJSON.number(row["price"])) < 0.005
+                            && Int(LedgerJSON.number($0["stock"]))
+                                == Int(LedgerJSON.number(row["stock"]))
+                    },
+                    what: "item")
+            }
+        case .expense, .closing, .adjustment, .movement:
+            let node: String
+            let what: String
+            switch item.kind {
+            case .expense: node = "expenses"; what = "expense"
+            case .closing: node = "daily_closings"; what = "daily closing"
+            case .adjustment:
+                node = "daily_cash_adjustments"; what = "correction"
+            default: node = "cash_movements"; what = "cash movement"
+            }
+            let row = p["row"] as? [String: Any] ?? [:]
+            try await WriteClient.shared.putVerified(
+                path: "\(node)/\(item.targetKey)", json: row,
+                verify: { stored in
+                    if item.kind == .closing {
+                        return abs(LedgerJSON.number(stored["total"])
+                                   - LedgerJSON.number(row["total"])) < 0.005
+                            && (LedgerJSON.string(stored["date"]) ?? "")
+                                == (row["date"] as? String ?? "")
+                    }
+                    return abs(LedgerJSON.number(stored["amount"])
+                               - LedgerJSON.number(row["amount"])) < 0.005
+                },
+                what: what)
         }
+        return []
+    }
+
+    /// Sale perform: claim -> sale (exact key, verified) -> stock
+    /// CAS -> khata leg (deterministic key). A retry that finds the
+    /// sale already landed never re-runs stock that was attempted,
+    /// so stock can under-decrement on a crash but never double.
+    private func performSale(_ item: PendingWrite) async throws -> [String] {
+        let p = item.payload
+        guard let sale = p["sale"] as? [String: Any],
+              let clientTxId = p["clientTxId"] as? String else {
+            throw WriteError.refused(
+                "This pending bill is damaged and cannot be sent. "
+                + "Discard it and make the bill again.")
+        }
+        let saleId = LedgerJSON.string(sale["id"]) ?? item.targetKey
+        if let claimed = try await WriteClient.shared.claimSaleTx(
+                clientTxId: clientTxId, saleId: saleId,
+                createdAtMs: item.createdAtMs) {
+            // Another sale id owns this attempt: only trust it when
+            // that sale is really on the server with this total.
+            if let existing = try? await WriteClient.shared.readNode(
+                    "sales/\(claimed)"),
+               abs(LedgerJSON.number(existing["total"]) - item.amount)
+                   < 0.005 {
+                return ["This bill was already saved as bill #\(claimed); "
+                        + "it was not saved twice."]
+            }
+            throw WriteError.refused(
+                "This bill attempt was already claimed for bill "
+                + "#\(claimed), which is not on the server. Nothing "
+                + "was saved twice — check Transactions before re-billing.")
+        }
+        var warnings: [String] = []
+        let existingSale = try? await WriteClient.shared.readNode(
+            "sales/\(saleId)")
+        let saleLanded = existingSale.map {
+            (LedgerJSON.string($0["client_tx_id"]) ?? "") == clientTxId
+                && abs(LedgerJSON.number($0["total"]) - item.amount) < 0.005
+        } ?? false
+        if !saleLanded {
+            if existingSale != nil {
+                throw WriteError.refused(
+                    "Bill #\(saleId) already exists with different "
+                    + "details. Nothing was overwritten.")
+            }
+            try await WriteClient.shared.putVerified(
+                path: "sales/\(saleId)", json: sale,
+                verify: {
+                    abs(LedgerJSON.number($0["total"]) - item.amount)
+                        < 0.005
+                        && (LedgerJSON.string($0["client_tx_id"]) ?? "")
+                            == clientTxId
+                },
+                what: "bill")
+        }
+        // Stock: only when this attempt has not tried it yet. Mark
+        // attempted in the durable payload BEFORE decrementing.
+        let stockState = p["stockState"] as? String ?? "notAttempted"
+        let stockMoves = (p["stock"] as? [[String: Any]]) ?? []
+        if stockState != "attempted", !stockMoves.isEmpty {
+            var updated = p
+            updated["stockState"] = "attempted"
+            outbox.update(key: item.key) {
+                $0.payloadJSON = payloadString(updated)
+            }
+            pending = outbox.items
+            for move in stockMoves {
+                guard let key = move["key"] as? String else { continue }
+                let qty = Int(LedgerJSON.number(move["qty"]))
+                do {
+                    let done = try await WriteClient.shared
+                        .decrementStock(productKey: key, qty: qty)
+                    if !done {
+                        warnings.append(
+                            "Stock was not updated for one item "
+                            + "(no longer in catalog) — check its stock.")
+                    }
+                } catch {
+                    warnings.append(
+                        "Stock could not be proven for one item — "
+                        + "check its stock in the catalog.")
+                }
+            }
+        }
+        // Khata leg: deterministic key, same-key retry, balance
+        // mirror after. A leg failure keeps the bill Pending.
+        if let leg = p["khataLeg"] as? [String: Any],
+           let customerKey = p["customerKey"] as? String {
+            let entryKey = LedgerJSON.string(leg["id"]) ?? ""
+            let legAmount = LedgerJSON.number(leg["amount"])
+            let existingLeg = try? await WriteClient.shared.readNode(
+                "customer_khata/\(customerKey)/\(entryKey)")
+            let legLanded = existingLeg.map {
+                abs(LedgerJSON.number($0["amount"]) - legAmount) < 0.005
+            } ?? false
+            if !legLanded {
+                try await WriteClient.shared.putVerified(
+                    path: "customer_khata/\(customerKey)/\(entryKey)",
+                    json: leg,
+                    verify: {
+                        abs(LedgerJSON.number($0["amount"]) - legAmount)
+                            < 0.005
+                            && (LedgerJSON.string($0["payment_method"])
+                                ?? "").hasPrefix("Khata Bill")
+                    },
+                    what: "khata bill entry")
+            }
+            await persistKhataBalance(customerKey: customerKey)
+        }
+        return warnings
     }
 
     /// Flush pending items FIFO. Before sending, a look-alike
@@ -639,8 +1315,37 @@ final class ShopStore: ObservableObject {
                 payments: payments, amount: item.amount, day: day,
                 method: item.payload["method"] as? String ?? "Cash",
                 excludingId: String(Int64(LedgerJSON.number(item.payload["paymentId"]))))
-        case .vendorCreate, .customerCreate:
+        case .vendorCreate, .customerCreate, .sale, .product,
+             .closing:
+            // Sale/product/closing are same-key idempotent; a second
+            // closing the same day is the correction path, not a dup.
             return nil
+        case .expense:
+            guard let node = try? await WriteClient.shared.readNode(
+                    "expenses") else { return nil }
+            let row = item.payload["row"] as? [String: Any] ?? [:]
+            return PosDuplicate.expense(
+                rows: MoneyCore.parseExpenses(node), amount: item.amount,
+                description: LedgerJSON.string(row["description"]) ?? "",
+                day: day, excludingKey: item.targetKey)
+        case .movement:
+            guard let node = try? await WriteClient.shared.readNode(
+                    "cash_movements") else { return nil }
+            let row = item.payload["row"] as? [String: Any] ?? [:]
+            guard let kind = CashMovementKind.parse(
+                LedgerJSON.string(row["kind"])) else { return nil }
+            return PosDuplicate.movement(
+                rows: MoneyCore.parseMovements(node), amount: item.amount,
+                kind: kind, day: day, excludingKey: item.targetKey)
+        case .adjustment:
+            guard let node = try? await WriteClient.shared.readNode(
+                    "daily_cash_adjustments") else { return nil }
+            let row = item.payload["row"] as? [String: Any] ?? [:]
+            return PosDuplicate.adjustment(
+                rows: MoneyCore.parseAdjustments(node), amount: item.amount,
+                bucketSaved: (LedgerJSON.string(row["bucket"]) ?? "")
+                    == "saved",
+                day: day, excludingKey: item.targetKey)
         }
     }
 

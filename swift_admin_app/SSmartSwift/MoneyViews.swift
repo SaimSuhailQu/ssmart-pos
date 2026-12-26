@@ -1,0 +1,792 @@
+import SwiftUI
+
+/// Kharcha tab (Phase 4): expenses, daily closing + corrections,
+/// cash movements, and bills history — one money screen, four
+/// sections, same Noir Graphite design.
+struct MoneyView: View {
+    @EnvironmentObject var store: ShopStore
+    @State private var section = "kharcha"
+
+    var body: some View {
+        ZStack {
+            AsciiBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ScreenHeader(title: "Kharcha",
+                                 subtitle: "Expenses, closing, cash moves, bills.")
+                    ReadOnlyNote()
+                    PendingSection()
+                    ChoiceRow(label: "Section", options: [
+                        ("kharcha", "Kharcha"),
+                        ("closing", "Closing"),
+                        ("cash", "Cash"),
+                        ("bills", "Bills"),
+                    ], selection: Binding(
+                        get: { section }, set: { section = $0 ?? "kharcha" }))
+                    switch section {
+                    case "closing": ClosingSection()
+                    case "cash": MovementsSection()
+                    case "bills": TransactionsSection()
+                    default: ExpensesSection()
+                    }
+                    Color.clear.frame(height: 94)
+                }
+                .padding(16)
+            }
+            .refreshable { await store.load() }
+        }
+    }
+}
+
+// MARK: - Expenses
+
+struct ExpensesSection: View {
+    @EnvironmentObject var store: ShopStore
+    @State private var query = ""
+    @State private var showAdd = false
+    @State private var editingKey: String?
+
+    private var shown: [ExpenseRow] {
+        let q = query.lowercased()
+        let all = q.isEmpty ? store.expenses : store.expenses.filter {
+            $0.description.lowercased().contains(q)
+                || $0.category.lowercased().contains(q)
+                || $0.paymentMethod.lowercased().contains(q)
+        }
+        return Array(all.prefix(100))
+    }
+    private var todayTotal: Double {
+        let today = DayKey.todayPKT()
+        return store.expenses.filter { $0.day == today }
+            .reduce(0) { $0 + $1.amount }
+            + store.pending.filter {
+                $0.kind == .expense
+                    && DayKey.parse($0.timestampIso) == today
+            }.reduce(0) { $0 + $1.amount }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Kharcha today \(Money.rs(todayTotal))")
+                    .font(.headline).foregroundColor(Graphite.ink)
+                Spacer()
+                Button { showAdd = true } label: {
+                    Label("Add kharcha", systemImage: "plus")
+                        .font(.subheadline.bold())
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(Graphite.success).foregroundColor(.black)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+            }
+            SearchField(placeholder: "Search kharcha", text: $query)
+            if shown.isEmpty {
+                Text("No kharcha matches.")
+                    .foregroundColor(Graphite.slate)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard()
+            }
+            ForEach(shown) { expense in
+                Button { editingKey = expense.key } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(expense.description.isEmpty
+                                     ? "Expense" : expense.description)
+                                    .font(.headline)
+                                    .foregroundColor(Graphite.ink)
+                                if store.pendingKeys(.expense)
+                                    .contains(expense.key) {
+                                    PendingChip()
+                                }
+                            }
+                            Text("\(Money.stampLabel(expense.timestamp)) · "
+                                 + "\(expense.category) · "
+                                 + "\(expense.paymentMethod)")
+                                .font(.caption)
+                                .foregroundColor(Graphite.slate)
+                        }
+                        Spacer()
+                        Text("-\(Money.rs(expense.amount))")
+                            .font(.headline)
+                            .foregroundColor(Graphite.danger)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard()
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .sheet(isPresented: $showAdd) {
+            ExpenseEditView(existing: nil).environmentObject(store)
+        }
+        .sheet(item: Binding(
+            get: { editingKey.map { SheetKey(id: $0) } },
+            set: { editingKey = $0?.id })) { sheet in
+            if let expense = store.expenses.first(
+                where: { $0.key == sheet.id }) {
+                ExpenseEditView(existing: expense)
+                    .environmentObject(store)
+            }
+        }
+    }
+}
+
+struct ExpenseEditView: View {
+    @EnvironmentObject var store: ShopStore
+    @Environment(\.dismiss) var dismiss
+    var existing: ExpenseRow?
+    @State private var amountText = ""
+    @State private var description = ""
+    @State private var category = "General"
+    @State private var method: String? = "Cash"
+    @State private var cashSource: String? = nil
+    @State private var saving = false
+    @State private var confirmDelete = false
+    @State private var seeded = false
+
+    var body: some View {
+        ZStack {
+            AsciiBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ScreenHeader(
+                        title: existing == nil ? "Add kharcha" : "Edit kharcha",
+                        subtitle: "Every outflow asks: today's cash or yesterday's?")
+                    AmountField(text: $amountText)
+                    NoteField(label: "What was it for?", text: $description)
+                    NoteField(label: "Category (e.g. Rent, Utilities)",
+                              text: $category)
+                    ChoiceRow(label: "Paid via", options: [
+                        ("Cash", "Cash"), ("EasyPaisa", "EasyPaisa"),
+                        ("JazzCash", "JazzCash"),
+                    ], selection: $method)
+                    ChoiceRow(label: "Or", options: [
+                        ("Bank Transfer", "Bank"),
+                        ("Card", "Card"), ("Cheque", "Cheque"),
+                    ], selection: $method)
+                    if method == "Cash" {
+                        ChoiceRow(label: "Which cash?", options: [
+                            ("today", "Today's drawer"),
+                            ("saved", "Yesterday's saved"),
+                        ], selection: $cashSource)
+                        if cashSource == "saved" {
+                            Text("Paid from previous days' cash — deducts from the Cash Pool, never today's sale.")
+                                .font(.caption)
+                                .foregroundColor(Graphite.slate)
+                        }
+                    }
+                    PrimaryButton(
+                        title: saving ? "Saving…"
+                            : (existing == nil
+                               ? "Record kharcha" : "Save changes"),
+                        disabled: saving || !store.canWrite
+                            || (Double(amountText) ?? 0) <= 0
+                            || description.trimmingCharacters(
+                                in: .whitespaces).isEmpty
+                            || (method == "Cash" && cashSource == nil)) {
+                        save()
+                    }
+                    if existing != nil {
+                        Button(confirmDelete
+                               ? "Tap again to delete for sure"
+                               : "Delete this kharcha") {
+                            if confirmDelete {
+                                Task {
+                                    if await store.deleteExpense(existing!) {
+                                        dismiss()
+                                    }
+                                }
+                            } else {
+                                confirmDelete = true
+                            }
+                        }
+                        .font(.subheadline.bold())
+                        .foregroundColor(Graphite.danger)
+                        .frame(maxWidth: .infinity).padding(8)
+                    }
+                    Button("Cancel") { dismiss() }
+                        .font(.subheadline.bold())
+                        .foregroundColor(Graphite.platinum)
+                        .frame(maxWidth: .infinity).padding(8)
+                    Color.clear.frame(height: 30)
+                }
+                .padding(16)
+            }
+        }
+        .onAppear {
+            guard !seeded else { return }
+            seeded = true
+            if let existing {
+                amountText = plain(existing.amount)
+                description = existing.description
+                category = existing.category
+                if DayEngine.isPreviousDayCashMethod(
+                    existing.paymentMethod) {
+                    method = "Cash"
+                    cashSource = "saved"
+                } else if MoneyCore.expenseMethods.contains(
+                    existing.paymentMethod) {
+                    method = existing.paymentMethod
+                    cashSource = existing.paymentMethod == "Cash"
+                        ? "today" : nil
+                } else {
+                    method = "Cash"
+                    cashSource = "today"
+                }
+            }
+        }
+    }
+
+    private func plain(_ value: Double) -> String {
+        value == value.rounded() ? String(Int(value))
+            : String(format: "%.2f", value)
+    }
+
+    private func save() {
+        saving = true
+        Task {
+            let ok: Bool
+            if let existing {
+                ok = await store.editExpense(
+                    existing, amount: Double(amountText) ?? 0,
+                    description: description, category: category,
+                    method: method ?? "Cash",
+                    savedCash: cashSource == "saved")
+            } else {
+                ok = await store.addExpense(
+                    amount: Double(amountText) ?? 0,
+                    description: description, category: category,
+                    method: method ?? "Cash",
+                    savedCash: cashSource == "saved")
+            }
+            saving = false
+            if ok { dismiss() }
+        }
+    }
+}
+
+// MARK: - Closing + corrections
+
+struct ClosingSection: View {
+    @EnvironmentObject var store: ShopStore
+    @State private var showAdd = false
+    @State private var showCorrection = false
+    @State private var deletingKey: String?
+
+    private var todaySummary: DaySummary {
+        DayEngine.summarize(day: DayKey.todayPKT(),
+                            inputs: store.inputsWithPending)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            let s = todaySummary
+            VStack(alignment: .leading, spacing: 6) {
+                Text("TODAY BEFORE COUNT")
+                    .font(.caption.bold()).tracking(1.5)
+                    .foregroundColor(Graphite.slate)
+                moneyRow("Opening cash", s.openingCash)
+                moneyRow("Cash in (today)", s.effectiveCashIn)
+                moneyRow("Online in (today)", s.effectiveOnlineIn)
+                moneyRow("Drawer expected", s.drawer, bold: true)
+                moneyRow("Pile (saved cash)", s.pile)
+                if s.hasClosingRecord {
+                    moneyRow("Counted drawer take", s.closingCashTake)
+                    moneyRow("Typed online take", s.closingOnlineTake)
+                } else {
+                    Text("No closing saved for today yet. Count the drawer, then save the closing — unbilled stays 0 until the count is entered.")
+                        .font(.subheadline).foregroundColor(Graphite.slate)
+                }
+            }
+            .padding(14).graphiteCard()
+            HStack(spacing: 10) {
+                Button { showAdd = true } label: {
+                    Label("Save closing", systemImage: "lock.fill")
+                        .font(.subheadline.bold())
+                        .frame(maxWidth: .infinity).padding(12)
+                        .background(Graphite.success).foregroundColor(.black)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                Button { showCorrection = true } label: {
+                    Label("Correction", systemImage: "plusminus")
+                        .font(.subheadline.bold())
+                        .frame(maxWidth: .infinity).padding(12)
+                        .graphiteCard().foregroundColor(Graphite.ink)
+                }
+                .buttonStyle(.plain)
+            }
+            Text("CLOSINGS").font(.caption.bold()).tracking(1.5)
+                .foregroundColor(Graphite.slate)
+            if store.closings.isEmpty {
+                Text("No closings saved yet.")
+                    .foregroundColor(Graphite.slate)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard()
+            }
+            ForEach(Array(store.closings.prefix(30))) { closing in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Text(closing.day.map(Money.dayLabel)
+                             ?? closing.date)
+                            .font(.headline).foregroundColor(Graphite.ink)
+                        if store.pendingKeys(.closing)
+                            .contains(closing.key) {
+                            PendingChip()
+                        }
+                        Spacer()
+                        Text(Money.rs(closing.total))
+                            .font(.headline).foregroundColor(Graphite.ink)
+                    }
+                    Text("Cash \(Money.rs(closing.cashAmount)) · "
+                         + "Online \(Money.rs(closing.onlineAmount))"
+                         + (closing.notes.isEmpty
+                            ? "" : " · \(closing.notes)"))
+                        .font(.caption).foregroundColor(Graphite.slate)
+                    Button(deletingKey == closing.key
+                           ? "Tap again to delete for sure"
+                           : "Delete") {
+                        if deletingKey == closing.key {
+                            Task {
+                                _ = await store.deleteClosing(closing)
+                                deletingKey = nil
+                            }
+                        } else {
+                            deletingKey = closing.key
+                        }
+                    }
+                    .font(.caption.bold())
+                    .foregroundColor(Graphite.danger)
+                }
+                .padding(14).graphiteCard()
+            }
+            Text("CORRECTIONS").font(.caption.bold()).tracking(1.5)
+                .foregroundColor(Graphite.slate)
+            if store.adjustments.isEmpty {
+                Text("No drawer/saved-cash corrections yet.")
+                    .foregroundColor(Graphite.slate)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard()
+            }
+            ForEach(Array(store.adjustments.prefix(30))) { adjustment in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(adjustment.reason.isEmpty
+                                 ? "Correction" : adjustment.reason)
+                                .font(.subheadline.bold())
+                                .foregroundColor(Graphite.ink)
+                            if store.pendingKeys(.adjustment)
+                                .contains(adjustment.key) {
+                                PendingChip()
+                            }
+                        }
+                        Text("\(Money.stampLabel(adjustment.timestamp)) · "
+                             + (adjustment.bucketSaved
+                                ? "Yesterday's saved cash" : "Drawer"))
+                            .font(.caption).foregroundColor(Graphite.slate)
+                    }
+                    Spacer()
+                    Text("\(adjustment.amount >= 0 ? "+" : "-")"
+                         + Money.rs(abs(adjustment.amount)))
+                        .font(.headline)
+                        .foregroundColor(adjustment.amount >= 0
+                                         ? Graphite.success
+                                         : Graphite.danger)
+                }
+                .padding(14).graphiteCard()
+            }
+        }
+        .sheet(isPresented: $showAdd) {
+            ClosingEditView().environmentObject(store)
+        }
+        .sheet(isPresented: $showCorrection) {
+            CorrectionEditView().environmentObject(store)
+        }
+    }
+
+    private func moneyRow(_ label: String, _ value: Double,
+                          bold: Bool = false) -> some View {
+        HStack {
+            Text(label)
+                .foregroundColor(bold ? Graphite.ink : Graphite.slate)
+                .fontWeight(bold ? .bold : .regular)
+            Spacer()
+            Text(Money.rs(value)).foregroundColor(Graphite.ink)
+                .fontWeight(bold ? .bold : .regular)
+        }
+        .font(.subheadline)
+    }
+}
+
+struct ClosingEditView: View {
+    @EnvironmentObject var store: ShopStore
+    @Environment(\.dismiss) var dismiss
+    @State private var day = DayKey.todayPKT()
+    @State private var cashText = ""
+    @State private var onlineText = ""
+    @State private var notes = ""
+    @State private var saving = false
+
+    private var existingForDay: ClosingRow? {
+        store.closings.first { $0.day == day }
+    }
+
+    var body: some View {
+        ZStack {
+            AsciiBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ScreenHeader(
+                        title: "Daily closing",
+                        subtitle: "Counted cash take + typed online take. "
+                            + "After-closing payouts never edit this.")
+                    BookDateField(day: $day)
+                    if let existingForDay {
+                        Text("A closing is already saved for this day "
+                             + "(cash \(Money.rs(existingForDay.cashAmount)), "
+                             + "online \(Money.rs(existingForDay.onlineAmount))). "
+                             + "Saving again replaces it in the figures — "
+                             + "the newest record wins.")
+                            .font(.subheadline)
+                            .foregroundColor(Graphite.slate)
+                            .padding(12).graphiteCard()
+                    }
+                    AmountField(label: "Counted cash in drawer (Rs.)",
+                                text: $cashText)
+                    AmountField(label: "Online received today (Rs.)",
+                                text: $onlineText)
+                    NoteField(label: "Note (optional)", text: $notes)
+                    HStack {
+                        Text("Closing total").font(.headline)
+                            .foregroundColor(Graphite.ink)
+                        Spacer()
+                        Text(Money.rs((Double(cashText) ?? 0)
+                                      + (Double(onlineText) ?? 0)))
+                            .font(.title3.bold())
+                            .foregroundColor(Graphite.success)
+                    }
+                    .padding(14).graphiteCard()
+                    PrimaryButton(
+                        title: saving ? "Saving…" : "Save closing",
+                        disabled: saving || !store.canWrite
+                            || (Double(cashText) ?? 0)
+                                + (Double(onlineText) ?? 0) <= 0) {
+                        saving = true
+                        Task {
+                            let ok = await store.addClosing(
+                                day: day,
+                                cashAmount: Double(cashText) ?? 0,
+                                onlineAmount: Double(onlineText) ?? 0,
+                                notes: notes)
+                            saving = false
+                            if ok { dismiss() }
+                        }
+                    }
+                    Button("Cancel") { dismiss() }
+                        .font(.subheadline.bold())
+                        .foregroundColor(Graphite.platinum)
+                        .frame(maxWidth: .infinity).padding(8)
+                    Color.clear.frame(height: 30)
+                }
+                .padding(16)
+            }
+        }
+    }
+}
+
+struct CorrectionEditView: View {
+    @EnvironmentObject var store: ShopStore
+    @Environment(\.dismiss) var dismiss
+    @State private var day = DayKey.todayPKT()
+    @State private var amountText = ""
+    @State private var direction: String? = nil
+    @State private var bucket: String? = nil
+    @State private var reason = ""
+    @State private var saving = false
+
+    var body: some View {
+        ZStack {
+            AsciiBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ScreenHeader(
+                        title: "Cash correction",
+                        subtitle: "Fix a counted difference. The correction "
+                            + "carries forward; history keeps both sides.")
+                    BookDateField(day: $day)
+                    ChoiceRow(label: "Direction", options: [
+                        ("add", "Add cash"), ("remove", "Remove cash"),
+                    ], selection: $direction)
+                    ChoiceRow(label: "Which cash?", options: [
+                        ("drawer", "Drawer"),
+                        ("saved", "Yesterday's saved"),
+                    ], selection: $bucket)
+                    AmountField(text: $amountText)
+                    NoteField(label: "Reason (kept in history)",
+                              text: $reason)
+                    PrimaryButton(
+                        title: saving ? "Saving…" : "Save correction",
+                        disabled: saving || !store.canWrite
+                            || direction == nil || bucket == nil
+                            || (Double(amountText) ?? 0) <= 0
+                            || reason.trimmingCharacters(
+                                in: .whitespaces).isEmpty) {
+                        saving = true
+                        Task {
+                            let signed = (direction == "add" ? 1.0 : -1.0)
+                                * (Double(amountText) ?? 0)
+                            let ok = await store.addAdjustment(
+                                day: day, amount: signed, reason: reason,
+                                bucketSaved: bucket == "saved")
+                            saving = false
+                            if ok { dismiss() }
+                        }
+                    }
+                    Button("Cancel") { dismiss() }
+                        .font(.subheadline.bold())
+                        .foregroundColor(Graphite.platinum)
+                        .frame(maxWidth: .infinity).padding(8)
+                    Color.clear.frame(height: 30)
+                }
+                .padding(16)
+            }
+        }
+    }
+}
+
+// MARK: - Cash movements
+
+struct MovementsSection: View {
+    @EnvironmentObject var store: ShopStore
+    @State private var showAdd = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Cash movements").font(.headline)
+                    .foregroundColor(Graphite.ink)
+                Spacer()
+                Button { showAdd = true } label: {
+                    Label("Add movement", systemImage: "plus")
+                        .font(.subheadline.bold())
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(Graphite.success).foregroundColor(.black)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                }
+                .buttonStyle(.plain)
+            }
+            Text("Deposits, withdrawals and owner draws between the cash pile and online.")
+                .font(.caption).foregroundColor(Graphite.slate)
+            if store.movements.isEmpty {
+                Text("No cash movements yet.")
+                    .foregroundColor(Graphite.slate)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard()
+            }
+            ForEach(Array(store.movements.prefix(50))) { movement in
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(movement.kindLabel)
+                                .font(.subheadline.bold())
+                                .foregroundColor(Graphite.ink)
+                            if store.pendingKeys(.movement)
+                                .contains(movement.key) {
+                                PendingChip()
+                            }
+                        }
+                        Text("\(Money.stampLabel(movement.timestamp))"
+                             + (movement.cashSource.map {
+                                 " · \($0 == "saved" ? "yesterday's cash" : "today's cash")"
+                               } ?? "")
+                             + (movement.note.isEmpty
+                                ? "" : " · \(movement.note)"))
+                            .font(.caption).foregroundColor(Graphite.slate)
+                    }
+                    Spacer()
+                    Text(Money.rs(movement.amount))
+                        .font(.headline).foregroundColor(Graphite.ink)
+                }
+                .padding(14).graphiteCard()
+            }
+        }
+        .sheet(isPresented: $showAdd) {
+            MovementEditView().environmentObject(store)
+        }
+    }
+}
+
+struct MovementEditView: View {
+    @EnvironmentObject var store: ShopStore
+    @Environment(\.dismiss) var dismiss
+    @State private var day = DayKey.todayPKT()
+    @State private var kind: String? = nil
+    @State private var pool: String? = nil
+    @State private var cashSource: String? = nil
+    @State private var amountText = ""
+    @State private var note = ""
+    @State private var saving = false
+
+    private var needsPool: Bool { kind == "ownerDraw" }
+    private var needsCashSource: Bool {
+        kind == "deposit" || (kind == "ownerDraw" && pool == "cash")
+    }
+    private var valid: Bool {
+        guard kind != nil, (Double(amountText) ?? 0) > 0 else {
+            return false
+        }
+        if needsPool && pool == nil { return false }
+        if needsCashSource && cashSource == nil { return false }
+        return true
+    }
+
+    var body: some View {
+        ZStack {
+            AsciiBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    ScreenHeader(title: "Cash movement",
+                                 subtitle: "Direction is never guessed — pick it.")
+                    BookDateField(day: $day)
+                    ChoiceRow(label: "Movement", options: [
+                        ("deposit", "Cash → Online"),
+                        ("withdrawal", "Online → Cash"),
+                    ], selection: $kind)
+                    ChoiceRow(label: "Or", options: [
+                        ("ownerDraw", "Owner draw"),
+                    ], selection: $kind)
+                    if needsPool {
+                        ChoiceRow(label: "Drawn from", options: [
+                            ("cash", "Cash pile"),
+                            ("online", "Online"),
+                        ], selection: $pool)
+                    }
+                    if needsCashSource {
+                        ChoiceRow(label: "Which cash?", options: [
+                            ("today", "Today's drawer"),
+                            ("saved", "Yesterday's saved"),
+                        ], selection: $cashSource)
+                    }
+                    AmountField(text: $amountText)
+                    NoteField(label: "Note (optional)", text: $note)
+                    PrimaryButton(
+                        title: saving ? "Saving…" : "Save movement",
+                        disabled: saving || !store.canWrite || !valid) {
+                        saving = true
+                        Task {
+                            let parsedKind = CashMovementKind.parse(kind)
+                                ?? .deposit
+                            let ok = await store.addMovement(
+                                day: day, kind: parsedKind,
+                                sourcePool: pool ?? "cash",
+                                amount: Double(amountText) ?? 0,
+                                note: note,
+                                cashSource: needsCashSource
+                                    ? cashSource : nil)
+                            saving = false
+                            if ok { dismiss() }
+                        }
+                    }
+                    Button("Cancel") { dismiss() }
+                        .font(.subheadline.bold())
+                        .foregroundColor(Graphite.platinum)
+                        .frame(maxWidth: .infinity).padding(8)
+                    Color.clear.frame(height: 30)
+                }
+                .padding(16)
+            }
+        }
+    }
+}
+
+// MARK: - Transactions history
+
+struct TransactionsSection: View {
+    @EnvironmentObject var store: ShopStore
+    @State private var query = ""
+    @State private var selectedId: String?
+
+    private var shown: [TransactionRow] {
+        Array(TransactionCore.search(store.shownTransactions,
+                                     query: query).prefix(100))
+    }
+    private var todayTotal: Double {
+        let today = DayKey.todayPKT()
+        return store.shownTransactions
+            .filter { $0.day == today }
+            .reduce(0) { $0 + $1.receipt.total }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Bills today \(Money.rs(todayTotal)) · "
+                 + "\(store.shownTransactions.count) bills loaded")
+                .font(.headline).foregroundColor(Graphite.ink)
+            SearchField(placeholder: "Search bill #, customer, item",
+                        text: $query)
+            if shown.isEmpty {
+                Text("No bill matches.")
+                    .foregroundColor(Graphite.slate)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard()
+            }
+            ForEach(shown) { row in
+                Button { selectedId = row.saleId } label: {
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text("Bill #\(row.saleId)")
+                                    .font(.headline)
+                                    .foregroundColor(Graphite.ink)
+                                if store.pending.contains(where: {
+                                    $0.kind == .sale
+                                        && $0.targetKey == row.saleId
+                                }) {
+                                    PendingChip()
+                                }
+                            }
+                            Text("\(Money.stampLabel(row.receipt.timestampIso)) · "
+                                 + "\(row.receipt.paymentMethod)"
+                                 + (row.receipt.customerName.map {
+                                     " · \($0)"
+                                   } ?? "")
+                                 + " · \(row.receipt.items.count) items")
+                                .font(.caption)
+                                .foregroundColor(Graphite.slate)
+                        }
+                        Spacer()
+                        Text(Money.rs(row.receipt.total))
+                            .font(.headline)
+                            .foregroundColor(Graphite.success)
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard()
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .sheet(item: Binding(
+            get: { selectedId.map { SheetKey(id: $0) } },
+            set: { selectedId = $0?.id })) { sheet in
+            if let row = store.shownTransactions.first(
+                where: { $0.saleId == sheet.id }) {
+                ReceiptView(
+                    receipt: row.receipt,
+                    landed: !store.pending.contains {
+                        $0.kind == .sale && $0.targetKey == row.saleId
+                    })
+                    .environmentObject(store)
+            }
+        }
+    }
+}

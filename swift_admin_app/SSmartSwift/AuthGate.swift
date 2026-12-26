@@ -196,7 +196,7 @@ struct AuthGateView: View {
                     }
                     Text("Owner sign-in")
                         .font(.title2.bold()).foregroundColor(Graphite.ink)
-                    Text("Swift preview Phase 3 — Khata + Vendor read/write. The Flutter app stays the live shop app.")
+                    Text("Swift preview Phase 4 — Billing, kharcha, closing, khata + vendor. The Flutter app stays the live shop app.")
                         .foregroundColor(Graphite.slate)
                     VStack(alignment: .leading, spacing: 12) {
                         TextField("Owner email", text: $email)

@@ -41,7 +41,7 @@ app is device-proven phase by phase.
    iOS OAuth client registered for `com.ssmartpos.swift` (the
    Flutter client id is a CI secret for `com.ssmartpos`). Anonymous
    read-only preview remains, clearly labelled. No writes anywhere.
-3. **Phase 3 (this branch, v0.3.0): Khata + Vendor read/write.**
+3. **Phase 3 (v0.3.0): Khata + Vendor read/write.**
    Khata list/search/detail (customers + quick ledgers merged,
    ledger-computed balances, tombstone/dedupe rules), add udhaar
    (goods, no cash moves) / cash loan (today's vs previous cash, or
@@ -70,8 +70,42 @@ app is device-proven phase by phase.
    no promote-quick / WhatsApp receipt / photo khata / vendor
    bulk import, batch aliases are local-only (not the Flutter
    brain memory), REST polling instead of live listeners.
-4. **Phase 4: POS billing + print** (catalog, checkout, receipt —
-   bill logo unchanged), expenses/closings.
+4. **Phase 4 (this branch, v0.4.0): POS billing + print +
+   expenses/closings/catalog.** Catalog search/add/edit (price,
+   cost, stock, category, barcode; edit is ETag compare-and-swap
+   merge), cart quantities, general items, discount, checkout with
+   cash / online / khata split legs that must add to the bill
+   (`payments` legs + `payment_method` single-or-`Split`, customer
+   stamped; khata portion writes one sale-linked ledger entry, so
+   the day engine counts it once), sale write server-verified under
+   the Flutter `sale_tx` checkout-attempt claim, stock decrement
+   per distinct product via ETag CAS clamped at 0 (attempted once,
+   never double on retry; failures named, Flutter best-effort
+   parity). Receipt preview with the exact `ss_mart_logo.png`
+   asset copied byte-identical and the bill header/footer text
+   unchanged; print on shop computer via the `print_requests`
+   relay with real status polling, AirPrint PDF, share PDF/text/
+   ESC-POS `.bin`, ESC/POS bytes ported from
+   `usb_receipt_builder.dart` (80mm default, 58mm option) plus
+   network-printer (IP:9100) send. Expenses add/list/search/edit/
+   delete with today's-vs-yesterday's cash prompt, cash movements
+   (deposit/withdrawal/owner draw, pool + cash source prompts),
+   daily closing entry (counted cash + typed online, newest record
+   wins) and drawer/saved-cash corrections, bills history
+   search + reprint/share. All writes exact-key server-verified or
+   durable outbox Pending with the same key/attempt id, counted in
+   figures with amber Pending, Possible-duplicate hold on flush
+   for expenses/movements/corrections. Unit tests
+   (`Tests/PosCoreTests`, mocks only) cover catalog parse/search,
+   split-leg validation, sale/khata-leg/print-request schemas,
+   split day-engine counting, receipt text + ESC/POS bytes, money
+   row schemas, transactions search, duplicates, outbox kinds.
+   Known gaps vs Flutter: iOS cannot drive the shop USB-B printer
+   directly (no USB host printing) — shop-computer relay is the
+   thermal route; no barcode camera scan, no shelf-label printing,
+   no WhatsApp receipt, no product delete, no counted-pile entry,
+   no manual closing-sale, REST polling instead of live listeners,
+   Google sign-in still blocked on an iOS OAuth client.
 5. **Phase 5: parity audit + cutover decision** (brain/Ask, photo
    khata, backup) — only then replace the Flutter app.
 

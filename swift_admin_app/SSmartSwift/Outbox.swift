@@ -19,6 +19,12 @@ public enum PendingKind: String, Codable {
     case vendorPayment  // payload: poKey, paymentId, amount, method, notes, stamps
     case vendorCreate   // payload: vendor JSON + PO JSON + keys
     case customerCreate // payload: customer JSON + key
+    case sale           // payload: sale JSON + khata leg + stock moves
+    case product        // payload: product JSON + key + isNew
+    case expense        // payload: expense JSON + key
+    case closing        // payload: closing JSON + key
+    case adjustment     // payload: correction JSON + key
+    case movement       // payload: cash movement JSON + key
 }
 
 public struct PendingWrite: Codable, Identifiable {
