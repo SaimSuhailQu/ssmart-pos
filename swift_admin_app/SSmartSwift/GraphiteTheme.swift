@@ -42,10 +42,12 @@ enum AppearanceKeys {
 struct GraphiteCard: ViewModifier {
     @AppStorage(AppearanceKeys.patternInCards)
     private var patternInCards = true
+    @AppStorage("card_style") private var cardStyle = "pattern"
     func body(content: Content) -> some View {
         content
             .background(Graphite.cardGradient(
-                patternInCards: patternInCards))
+                patternInCards: cardStyle == "solid" ? false
+                    : cardStyle == "glass" ? true : patternInCards))
             .clipShape(RoundedRectangle(cornerRadius: Graphite.cardRadius))
             .overlay(
                 RoundedRectangle(cornerRadius: Graphite.cardRadius)
@@ -67,6 +69,7 @@ extension AsciiInk {
 /// Static per size, never animated, so scrolling never pays for it.
 struct AsciiBackground: View {
     @AppStorage(AppearanceKeys.design) private var designId = "waves"
+    @AppStorage("wallpaper_on") private var wallpaperOn = true
     /// Preview override for the designs picker (nil = chosen design).
     var previewEntry: AsciiDesignEntry?
 
@@ -79,7 +82,7 @@ struct AsciiBackground: View {
         GeometryReader { geo in
             ZStack {
                 Graphite.deep
-                if !entry.isOff {
+                if wallpaperOn && !entry.isOff {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(Array(Self.rows(entry: entry, size: geo.size)
                                         .enumerated()),

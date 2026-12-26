@@ -878,7 +878,7 @@ final class ShopStore: ObservableObject {
     /// path (latest timestamp wins in the figures, as Flutter).
     @discardableResult
     func addClosing(day: DayKey, cashAmount: Double,
-                    onlineAmount: Double, notes: String) async -> Bool {
+                    onlineAmount: Double, notes: String, total: Double? = nil) async -> Bool {
         guard canWrite else {
             show("Sign in as the owner to save closing. Read-only mode.")
             return false
@@ -899,13 +899,30 @@ final class ShopStore: ObservableObject {
         let row = MoneyCore.closingJSON(
             id: id, day: day, cashAmount: cashAmount,
             onlineAmount: onlineAmount, notes: notes,
-            loggedBy: "Admin", timestampIso: stamp)
+            loggedBy: "Admin", timestampIso: stamp, total: total)
         return await enqueue(PendingWrite(
             key: "closing_\(id)", kind: .closing,
             label: "Closing — \(Money.dayLabel(day))",
             amount: cashAmount + onlineAmount, targetKey: id,
             timestampIso: stamp, createdAtMs: ms,
             payloadJSON: payloadString(["row": row])))
+    }
+
+    func setCountedPile(amount: Double) async -> String {
+        guard canWrite else { return "Sign in as the owner first." }
+        guard let closing = closings.first(where: { $0.day == DayKey.todayPKT() }) else {
+            return "Save today's closing first, then count the pile."
+        }
+        do {
+            try await WriteClient.shared.patchVerified(
+                path: "daily_closings/\(closing.key)",
+                fields: ["counted_pile": amount],
+                verify: { abs(LedgerJSON.number($0["counted_pile"]) - amount) < 0.005 },
+                what: "counted pile")
+            await load(flush: false)
+            let pile = dashboardRows.first?.summary.pile ?? 0
+            return "Counted pile Rs. \(Money.fmt(amount)) saved. App pile Rs. \(Money.fmt(pile)), gap Rs. \(Money.fmt(amount - pile))."
+        } catch { return error.localizedDescription }
     }
 
     func deleteClosing(_ closing: ClosingRow) async -> Bool {

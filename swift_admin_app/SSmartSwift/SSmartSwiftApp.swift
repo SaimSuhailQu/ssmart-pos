@@ -91,6 +91,7 @@ struct RootView: View {
     @StateObject private var store = ShopStore()
     @State private var tab = "dashboard"
     @State private var showAsk = false
+    @AppStorage("pill_icons") private var pillIcons = true
     var signedInEmail: String?
     var onSignOut: () -> Void
 
@@ -188,7 +189,7 @@ struct RootView: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 ZStack(alignment: .topTrailing) {
-                    Image(systemName: icon).font(.system(size: 18))
+                    if pillIcons { Image(systemName: icon).font(.system(size: 18)) }
                     if badge > 0 {
                         Text("\(badge)")
                             .font(.system(size: 9, weight: .bold))

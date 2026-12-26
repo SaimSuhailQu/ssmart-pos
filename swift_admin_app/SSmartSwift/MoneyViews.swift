@@ -431,6 +431,7 @@ struct ClosingEditView: View {
     @State private var day = DayKey.todayPKT()
     @State private var cashText = ""
     @State private var onlineText = ""
+    @State private var totalText = ""
     @State private var notes = ""
     @State private var saving = false
 
@@ -462,6 +463,8 @@ struct ClosingEditView: View {
                                 text: $cashText)
                     AmountField(label: "Online received today (Rs.)",
                                 text: $onlineText)
+                    AmountField(label: "Manual closing total (optional, must be cash + online or more)",
+                                text: $totalText)
                     NoteField(label: "Note (optional)", text: $notes)
                     HStack {
                         Text("Workings: cash \(Money.fmt(Double(cashText) ?? 0)) + online \(Money.fmt(Double(onlineText) ?? 0)) = closing total").font(.headline)
@@ -484,7 +487,7 @@ struct ClosingEditView: View {
                                 day: day,
                                 cashAmount: Double(cashText) ?? 0,
                                 onlineAmount: Double(onlineText) ?? 0,
-                                notes: notes)
+                                notes: notes, total: Double(totalText))
                             saving = false
                             if ok { dismiss() }
                         }

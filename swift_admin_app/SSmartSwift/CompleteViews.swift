@@ -8,20 +8,106 @@ import Vision
 /// label, every money total shows its workings (140 + 130 = 270).
 
 enum AdminPassword {
-    static var isSet: Bool { Keychain.load("adminPasswordHash") != nil }
+    // Flutter-compatible algorithm: 16 random salt bytes (base64),
+    // SHA-256(salt bytes + password UTF-8), hex. Keys match Flutter.
+    static var isSet: Bool {
+        Keychain.load("admin_password_hash_v1") != nil
+            && Keychain.load("admin_password_salt_v1") != nil
+    }
     static func set(_ password: String) {
-        let salt = UUID().uuidString
-        Keychain.save(salt, for: "adminPasswordSalt")
-        Keychain.save(hash(password, salt: salt), for: "adminPasswordHash")
+        var bytes = [UInt8](repeating: 0, count: 16)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        let salt = Data(bytes)
+        Keychain.save(salt.base64EncodedString(), for: "admin_password_salt_v1")
+        Keychain.save(hash(password, salt: salt), for: "admin_password_hash_v1")
     }
     static func verify(_ password: String) -> Bool {
-        guard let salt = Keychain.load("adminPasswordSalt"),
-              let expected = Keychain.load("adminPasswordHash") else { return false }
+        guard let saltB64 = Keychain.load("admin_password_salt_v1"),
+              let salt = Data(base64Encoded: saltB64),
+              let expected = Keychain.load("admin_password_hash_v1") else { return false }
         return hash(password, salt: salt) == expected
     }
-    private static func hash(_ password: String, salt: String) -> String {
-        SHA256.hash(data: Data((salt + "|" + password).utf8))
+    private static func hash(_ password: String, salt: Data) -> String {
+        var data = salt; data.append(Data(password.utf8))
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+enum LicenseCoreSwift {
+    static let publicKeyB64 = "MCowBQYDK2VwAyEAi5Xepc/uZULn5HPaBvAR3PRNDGDlSTfPO3oWBiBRpg0="
+    static func deviceCode() -> String {
+        let vendor = UIDevice.current.identifierForVendor?.uuidString ?? "ios-fallback"
+        let material = "ios:\(vendor):ssmart-pos-v1"
+        return SHA256.hash(data: Data(material.utf8))
             .map { String(format: "%02x", $0) }.joined()
+    }
+    /// Verify SSM1- product key (Ed25519, SPKI public key stripped).
+    static func verify(productKey raw: String) -> String {
+        let text = raw.trimmingCharacters(in: .whitespaces).uppercased()
+        guard text.hasPrefix("SSM1-") else { return "Key must start with SSM1-" }
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ234567")
+        var bits = 0, value = 0, bytes: [UInt8] = []
+        for ch in text.dropFirst(5) {
+            guard let idx = alphabet.firstIndex(of: ch) else { continue }
+            value = (value << 5) | idx; bits += 5
+            if bits >= 8 { bits -= 8; bytes.append(UInt8((value >> bits) & 0xff)) }
+        }
+        guard bytes.count == 113 else { return "Key length wrong (\(bytes.count), need 113)." }
+        let payload = Array(bytes[0..<49]), signature = Array(bytes[49..<113])
+        guard payload[0] == 1 else { return "Key version not supported." }
+        guard var pub = Data(base64Encoded: publicKeyB64) else { return "Public key missing." }
+        if pub.count == 44 { pub = pub.suffix(32) }
+        guard let key = try? Curve25519.Signing.PublicKey(rawRepresentation: pub),
+              key.isValidSignature(Data(signature), for: Data(payload)) else {
+            return "Signature invalid — key not accepted."
+        }
+        let tier = payload[1]
+        let expires = (UInt32(payload[6]) << 24) | (UInt32(payload[7]) << 16)
+            | (UInt32(payload[8]) << 8) | UInt32(payload[9])
+        if expires > 0 && TimeInterval(expires) <= Date().timeIntervalSince1970 {
+            return "Key expired."
+        }
+        let bind = payload[12..<44].map { String(format: "%02x", $0) }.joined()
+        if bind != String(repeating: "0", count: 64) && bind != deviceCode() {
+            return "Key is for a different device. This device code: \(deviceCode())"
+        }
+        if tier == 0 { return "Trial keys do not activate. Trial runs automatically." }
+        Keychain.save(text, for: "ssmart_license_product_key_v1")
+        return tier == 2 ? "Licensed — Enterprise/Master." : "Licensed — Standard."
+    }
+    static var trialLine: String {
+        let key = "ssmart_trial_expires_at"
+        let now = Date().timeIntervalSince1970
+        var expiry = UserDefaults.standard.double(forKey: key)
+        if expiry == 0 {
+            expiry = now + 14 * 86400
+            UserDefaults.standard.set(expiry, forKey: key)
+        }
+        if now < expiry {
+            return "Trial: \(Int((expiry - now) / 86400)) days left (14-day trial, then 3-day grace)."
+        }
+        if now < expiry + 3 * 86400 { return "Trial grace: activate within 3 days." }
+        return "Trial expired — activate a product key."
+    }
+}
+
+struct LicenseActivateView: View {
+    @State private var keyText = ""
+    @State private var note = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("License activation").font(.headline).foregroundColor(Graphite.ink)
+            Text("Device code: \(LicenseCoreSwift.deviceCode())")
+                .font(.caption.monospaced()).foregroundColor(Graphite.slate)
+            Text(LicenseCoreSwift.trialLine).font(.subheadline).foregroundColor(Graphite.platinum)
+            TextField("Product key SSM1-…", text: $keyText)
+                .autocorrectionDisabled().textInputAutocapitalization(.characters)
+                .padding(12).background(Graphite.cardStart).clipShape(RoundedRectangle(cornerRadius: 10))
+            PrimaryButton(title: "Activate product key", disabled: keyText.isEmpty) {
+                note = LicenseCoreSwift.verify(productKey: keyText)
+            }
+            if !note.isEmpty { Text(note).foregroundColor(Graphite.success) }
+        }.padding(14).graphiteCard()
     }
 }
 
@@ -337,6 +423,10 @@ struct CountedPileView: View {
                 Text("Workings: counted \(Money.fmt(target)) − current pile \(Money.fmt(currentPile)) = correction \(Money.fmt(target - currentPile))")
                     .font(.subheadline).foregroundColor(Graphite.platinum)
             }
+            PrimaryButton(title: "Save counted pile only (comparison, no figure moves)",
+                          disabled: Double(targetText) == nil || !store.canWrite) {
+                Task { if let t = Double(targetText) { note = await store.setCountedPile(amount: t) } }
+            }
             PrimaryButton(title: "Set previous cash to counted amount",
                           disabled: Double(targetText) == nil || !store.canWrite) {
                 Task {
@@ -376,5 +466,69 @@ struct PromoteQuickView: View {
             }
             if !note.isEmpty { Text(note).foregroundColor(Graphite.success) }
         }.padding(14).graphiteCard()
+    }
+}
+
+/// Layout editing — brother's own taste. Every control labelled;
+/// changes apply live and are saved on this phone.
+struct LayoutSettingsView: View {
+    @AppStorage(AppearanceKeys.design) private var designId = "waves"
+    @AppStorage(AppearanceKeys.patternInCards) private var patternInCards = true
+    @AppStorage("wallpaper_on") private var wallpaperOn = true
+    @AppStorage("card_style") private var cardStyle = "pattern"
+    @AppStorage("text_size") private var textSize = "normal"
+    @AppStorage("pill_icons") private var pillIcons = true
+    @AppStorage("dash_order") private var orderRaw = "hero,tiles,quick,brain,statement,history"
+    @AppStorage("dash_show_brain") private var showBrain = true
+    @AppStorage("dash_show_history") private var showHistory = true
+    @AppStorage("dash_show_quick") private var showQuick = true
+
+    private var order: [String] { orderRaw.split(separator: ",").map(String.init) }
+    private func label(_ key: String) -> String {
+        ["hero": "TOTAL SALE card", "tiles": "Performance tiles",
+         "quick": "Quick work buttons", "brain": "Shop Brain cards",
+         "statement": "Daily statement", "history": "Sale history"][key] ?? key
+    }
+    private func move(_ key: String, _ delta: Int) {
+        var list = order
+        guard let i = list.firstIndex(of: key) else { return }
+        let j = i + delta
+        guard list.indices.contains(j) else { return }
+        list.swapAt(i, j); orderRaw = list.joined(separator: ",")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Layout & theme — your taste").font(.headline).foregroundColor(Graphite.ink)
+            Toggle("Background wallpaper / ASCII design", isOn: $wallpaperOn)
+            Toggle("Pattern inside cards", isOn: $patternInCards)
+            Toggle("Show Shop Brain cards", isOn: $showBrain)
+            Toggle("Show Quick work buttons", isOn: $showQuick)
+            Toggle("Show Sale history", isOn: $showHistory)
+            Toggle("Bottom pill icons (word labels always stay)", isOn: $pillIcons)
+            ChoiceRow(label: "Card style",
+                      options: [("pattern", "Pattern"), ("solid", "Solid"), ("glass", "Glass")],
+                      selection: Binding(get: { cardStyle }, set: { cardStyle = $0 ?? "pattern" }))
+            ChoiceRow(label: "Text size",
+                      options: [("normal", "Normal"), ("big", "Big")],
+                      selection: Binding(get: { textSize }, set: { textSize = $0 ?? "normal" }))
+            Text("Background design now: \(AsciiCatalogue.byId(designId).label). Change it in Settings → Background designs (153 designs).")
+                .font(.subheadline).foregroundColor(Graphite.slate)
+            Text("Dashboard order — move sections up/down").font(.subheadline.bold()).foregroundColor(Graphite.ink)
+            ForEach(order, id: \.self) { key in
+                HStack {
+                    Text(label(key)).foregroundColor(Graphite.ink)
+                    Spacer()
+                    Button("Up") { move(key, -1) }.bold().foregroundColor(Graphite.success)
+                    Button("Down") { move(key, 1) }.bold().foregroundColor(Graphite.success)
+                }.padding(10).graphiteCard()
+            }
+            Button("Reset layout to default") {
+                orderRaw = "hero,tiles,quick,brain,statement,history"
+                wallpaperOn = true; patternInCards = true
+                showBrain = true; showQuick = true; showHistory = true
+                pillIcons = true; cardStyle = "pattern"; textSize = "normal"
+            }.bold().foregroundColor(Graphite.danger)
+        }.padding(14).graphiteCard().tint(Graphite.success)
     }
 }

@@ -53,6 +53,7 @@ struct SettingsView: View {
                         HelpView()
                     case "complete":
                         VStack(alignment: .leading, spacing: 14) {
+                            LayoutSettingsView()
                             AdminPasswordView()
                             PrinterSettingsView()
                             CloudAISettingsView()
@@ -62,6 +63,7 @@ struct SettingsView: View {
                             BillPhotoView()
                             CountedPileView()
                             PromoteQuickView()
+                            LicenseActivateView()
                             DemoModeView()
                         }
                     default:
@@ -136,7 +138,7 @@ struct SettingsView: View {
                 page = "timings"
             }
             row("wrench.and.screwdriver", "More tools",
-                "Admin password · printer · AI keys · shelf labels · vendor bulk · bill photo · demo.") {
+                "Layout/theme · admin password · printer · AI keys · shelf labels · vendor bulk · bill photo · demo.") {
                 page = "complete"
             }
             row("questionmark.circle", "Help — easy guide",
@@ -705,7 +707,8 @@ struct ItemsToBringView: View {
                     Button {
                         Task { _ = await store.deleteItemToBring(item) }
                     } label: {
-                        Image(systemName: "trash")
+                        Label("Delete", systemImage: "trash")
+                            .font(.caption.bold())
                             .foregroundColor(Graphite.danger)
                     }
                     .disabled(!store.canWrite)
@@ -772,13 +775,14 @@ struct ChecklistView: View {
 }
 
 struct LicenseView: View {
+    // activation below
     @EnvironmentObject var store: ShopStore
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 8) {
                 Text("License state for this Swift app.")
                     .font(.headline).foregroundColor(Graphite.ink)
-                Text("Licensing lives in the Flutter/desktop flow: offline Ed25519 key → Firebase device code → 14-day trial → 3-day grace → lockout. The license state is stored per device in the Flutter app, so Swift cannot read it and will not invent one. Keep the Flutter app as the licensed live app until cutover is decided.")
+                Text("Offline Ed25519 product key, device code, 14-day trial, 3-day grace — activate below.")
                     .font(.subheadline).foregroundColor(Graphite.platinum)
             }
             .padding(14)

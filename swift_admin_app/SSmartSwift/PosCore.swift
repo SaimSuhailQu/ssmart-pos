@@ -773,11 +773,12 @@ public enum MoneyCore {
                                    cashAmount: Double,
                                    onlineAmount: Double, notes: String,
                                    loggedBy: String,
-                                   timestampIso: String) -> [String: Any] {
+                                   timestampIso: String,
+                                   total: Double? = nil) -> [String: Any] {
         [
             "id": id,
             "date": day.description,
-            "total": cashAmount + onlineAmount,
+            "total": total ?? (cashAmount + onlineAmount),
             "cash_amount": cashAmount,
             "online_amount": onlineAmount,
             "notes": notes.trimmingCharacters(in: .whitespaces),

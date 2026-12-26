@@ -16,6 +16,8 @@ struct DashboardView: View {
     @AppStorage("dash_show_brain") private var showBrain = true
     @AppStorage("dash_show_history") private var showHistory = true
     @AppStorage("dash_show_quick") private var showQuick = true
+    @AppStorage("dash_order") private var orderRaw = "hero,tiles,quick,brain,statement,history"
+    @AppStorage("text_size") private var textSize = "normal"
 
     // Snapshot only — computed once in ShopStore off-main.
     private var row: DashboardHistoryRow? {
@@ -94,12 +96,17 @@ struct DashboardView: View {
                         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                         .graphiteCard()
                     } else {
-                        hero
-                        performanceTiles
-                        if showQuick { quickWork }
-                        if showBrain { brainCards }
-                        statement
-                        if showHistory { historySection }
+                        ForEach(orderRaw.split(separator: ",").map(String.init), id: \.self) { section in
+                            switch section {
+                            case "hero": hero
+                            case "tiles": performanceTiles
+                            case "quick": if showQuick { quickWork }
+                            case "brain": if showBrain { brainCards }
+                            case "statement": statement
+                            case "history": if showHistory { historySection }
+                            default: EmptyView()
+                            }
+                        }
                     }
                     Text(footerText)
                         .font(.footnote)
@@ -170,7 +177,7 @@ struct DashboardView: View {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text("Rs.").foregroundColor(Graphite.slate)
                 Text(format(sale))
-                    .font(.system(size: 52, weight: .heavy, design: .rounded))
+                    .font(.system(size: textSize == "big" ? 62 : 52, weight: .heavy, design: .rounded))
                     .foregroundColor(sale > 0 ? Graphite.success : Graphite.platinum)
             }
             if let totals {
