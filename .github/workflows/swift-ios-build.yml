@@ -1,0 +1,51 @@
+name: Build Swift iOS Admin App (Phase 1 preview)
+
+# Native Swift rebuild, phased. Branch/manual ONLY — never on v*
+# release tags, so it cannot interfere with Flutter releases.
+on:
+  push:
+    branches:
+      - 'feat/swift-native-*'
+    paths:
+      - 'swift_admin_app/**'
+      - '.github/workflows/swift-ios-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build_swift_ios:
+    name: Build Swift IPA (unsigned preview)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@692973e3d937129bcbf40652eb9f2f61becf3332 # v4.1.7
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: swift_admin_app
+        run: xcodegen generate
+      - name: Build unsigned app
+        working-directory: swift_admin_app
+        run: |
+          xcodebuild -project SSmartSwift.xcodeproj -scheme SSmartSwift \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build
+      - name: Package IPA + verify
+        working-directory: swift_admin_app
+        run: |
+          APP=$(find build -name 'SSmartSwift.app' -type d | head -1)
+          test -n "$APP"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP/Info.plist"
+          ls "$APP" | grep -i appicon || true
+          mkdir -p Payload
+          cp -R "$APP" Payload/
+          zip -qr ssmart-swift-preview.ipa Payload
+          ls -l ssmart-swift-preview.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ssmart-swift-preview-ipa
+          path: swift_admin_app/ssmart-swift-preview.ipa
