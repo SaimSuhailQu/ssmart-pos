@@ -22,7 +22,7 @@ struct SSmartSwiftApp: App {
                                  previewMode: $previewMode)
                 } else {
                     ZStack {
-                        AsciiBackground()
+                        Graphite.deep.ignoresSafeArea()
                         Text("SS MART").font(.title3.bold())
                             .foregroundColor(Graphite.ink)
                     }

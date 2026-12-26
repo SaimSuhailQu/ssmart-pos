@@ -37,6 +37,37 @@ jobs:
             -derivedDataPath build \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
             build
+      - name: Simulator launch smoke test (app must stay open)
+        working-directory: swift_admin_app
+        run: |
+          xcodebuild -project SSmartSwift.xcodeproj -scheme SSmartSwift \
+            -configuration Release -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build-sim \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            build
+          APP=$(find build-sim -name 'SSmartSwift.app' -type d | head -1)
+          test -n "$APP"
+          UDID=$(xcrun simctl list devices available | grep -E 'iPhone' | head -1 | sed -E 's/.*\(([0-9A-F-]{36})\).*/\1/')
+          echo "Simulator $UDID app $APP"
+          xcrun simctl boot "$UDID" || true
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          xcrun simctl launch "$UDID" com.ssmartpos.swift
+          sleep 10
+          if ! xcrun simctl spawn "$UDID" launchctl list | grep -qi ssmart; then
+            echo '::error::App closed/crashed within 10s of launch'
+            ls -lt ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -5 || true
+            exit 1
+          fi
+          echo 'App still running after 10s'
+          xcrun simctl io "$UDID" screenshot launch-smoke.png || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: swift-launch-smoke-screenshot
+          path: swift_admin_app/launch-smoke.png
+          if-no-files-found: ignore
       - name: Package IPA + verify
         working-directory: swift_admin_app
         run: |
@@ -52,6 +83,14 @@ jobs:
           test -x "$APP/$BEXEC"
           echo "BundleID=$BID Version=$BSHORT ($BVER) Executable=$BEXEC"
           /usr/libexec/PlistBuddy -c 'Print :SSmartSwiftPhase' "$APP/Info.plist"
+          # v0.5.1 closed on launch: empty UILaunchStoryboardName makes
+          # UIKit load a storyboard named "" — forbid it, require
+          # UILaunchScreen instead.
+          if /usr/libexec/PlistBuddy -c 'Print :UILaunchStoryboardName' "$APP/Info.plist" >/dev/null 2>&1; then
+            SB=$(/usr/libexec/PlistBuddy -c 'Print :UILaunchStoryboardName' "$APP/Info.plist")
+            test -n "$SB" && test -f "$APP/$SB.storyboardc/Info.plist" || test -d "$APP/$SB.storyboardc"
+          fi
+          /usr/libexec/PlistBuddy -c 'Print :UILaunchScreen' "$APP/Info.plist" >/dev/null
           ls "$APP" | grep -i appicon
           mkdir -p Payload
           cp -R "$APP" Payload/

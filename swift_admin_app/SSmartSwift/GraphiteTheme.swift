@@ -104,7 +104,7 @@ struct AsciiBackground: View {
         let stepY: CGFloat = 13
         let cols = max(1, Int(size.width / stepX))
         let rows = max(1, Int(size.height / stepY))
-        let chars = Array(entry.chars)
+        let chars = Array(entry.chars.isEmpty ? " " : entry.chars)
         let lines = entry.fieldId == "text_repeat"
             ? AsciiCatalogue.lines(entry: entry, cols: cols, rows: rows)
             : nil
@@ -120,8 +120,10 @@ struct AsciiBackground: View {
                     let line = Array(lines[row])
                     ch = col < line.count ? line[col] : " "
                 } else {
+                    let safe = brightness.isFinite
+                        ? min(1, max(0, brightness)) : 0
                     let index = min(chars.count - 1,
-                                    max(0, Int(brightness
+                                    max(0, Int(safe
                                                * Double(chars.count))))
                     ch = chars[index]
                 }
