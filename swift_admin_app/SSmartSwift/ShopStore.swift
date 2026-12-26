@@ -1856,13 +1856,16 @@ extension ShopStore {
             }
         }
         await load(flush: false)
-        return "Full restore done and proven on the server: "
-            + done.joined(separator: ", ")
-            + " — \(plan.totalRecords) records. "
-            + (plan.skipped.isEmpty ? ""
-               : "Kept live: " + plan.skipped.joined(separator: "; ") + ". ")
-            + "Safety backup of the old live data is on this phone as "
-            + safetyName + "."
+        var message = "Full restore done and proven on the server: "
+        message += done.joined(separator: ", ")
+        message += " — \(plan.totalRecords) records. "
+        if !plan.skipped.isEmpty {
+            message += "Kept live: "
+                + plan.skipped.joined(separator: "; ") + ". "
+        }
+        message += "Safety backup of the old live data is on this phone as "
+        message += safetyName + "."
+        return message
     }
 
     /// Restore missing records only: never overwrites a live record.
