@@ -742,7 +742,7 @@ public enum ShopReports {
             }.reduce(0) { $0 + $1.amount }
             return ReportAnswer(
                 title: "Paid to \(best.0.name)",
-                body: "\(rs(inWindow)) paid in \(win.label). All-time on the account: billed \(rs(best.0.billed)), paid \(rs(best.0.paid)), due \(rs(max(0, best.0.billed - best.0.paid))). Counted from the vendor account payments.")
+                body: "\(best.0.name): \(rs(inWindow)) paid in \(win.label). All-time on the account: billed \(rs(best.0.billed)), paid \(rs(best.0.paid)), due \(rs(max(0, best.0.billed - best.0.paid))). Counted from the vendor account payments.")
         }
         if q.contains("vendor") && (q.contains("spend") || q.contains("paid")
             || q.contains("payment")) {
