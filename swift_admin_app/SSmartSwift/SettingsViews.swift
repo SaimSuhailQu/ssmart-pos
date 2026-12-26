@@ -597,16 +597,16 @@ struct BackupView: View {
                     .font(.caption).foregroundColor(Graphite.slate)
             }
             Text("Nothing changed yet.")
-                if let restoreData, preview.problem == nil {
+                .font(.caption.bold()).foregroundColor(Graphite.success)
+            if let restoreData, preview.problem == nil {
                     PrimaryButton(title: "Restore missing records only (never overwrite)",
                                   disabled: !store.canWrite) {
                         Task { restoreNote = await store.restoreMissingRecords(data: restoreData) }
                     }
                 }
-                if let restoreNote {
-                    Text(restoreNote).font(.subheadline).foregroundColor(Graphite.success)
-                }
-                .font(.caption.bold()).foregroundColor(Graphite.success)
+            if let restoreNote {
+                Text(restoreNote).font(.subheadline).foregroundColor(Graphite.success)
+            }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
