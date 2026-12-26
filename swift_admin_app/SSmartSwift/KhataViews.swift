@@ -321,7 +321,6 @@ struct KhataDetailView: View {
     }
 }
 
-extension KhataEntryRow: Identifiable {}
 
 /// Add udhaar (goods, no cash moves) / cash loan (today's vs
 /// previous cash, or online) / wasool (Cash/Online + today/older).
@@ -424,11 +423,11 @@ struct KhataEntrySheet: View {
                         Text("Today's credit counts in today's sale. Older credit goes to previous cash and never counts in the sale.")
                             .font(.caption).foregroundColor(Graphite.slate)
                     }
-                    if let duplicateWarning {
+                    if let warning = duplicateWarning {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Possible duplicate")
                                 .font(.headline).foregroundColor(Graphite.danger)
-                            Text(duplicateWarning.detail
+                            Text(warning.detail
                                  + " It is flagged, never skipped for you. Add it only if it is a genuine second entry.")
                                 .font(.subheadline).foregroundColor(Graphite.ink)
                             HStack(spacing: 10) {

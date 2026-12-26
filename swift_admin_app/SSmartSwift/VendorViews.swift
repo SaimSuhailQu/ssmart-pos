@@ -344,7 +344,6 @@ struct VendorDetailView: View {
     }
 }
 
-extension VendorRecordRow: Identifiable {}
 
 /// Add bill / add payment. Payment asks its source every time:
 /// today's cash, previous cash, or online (method picked).
@@ -404,11 +403,11 @@ struct VendorEntrySheet: View {
                             ], selection: $onlineMethod)
                         }
                     }
-                    if let duplicateWarning {
+                    if let warning = duplicateWarning {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Possible duplicate")
                                 .font(.headline).foregroundColor(Graphite.danger)
-                            Text(duplicateWarning.detail
+                            Text(warning.detail
                                  + " It is flagged, never skipped for you. Add it only if it is a genuine second record.")
                                 .font(.subheadline).foregroundColor(Graphite.ink)
                             HStack(spacing: 10) {
