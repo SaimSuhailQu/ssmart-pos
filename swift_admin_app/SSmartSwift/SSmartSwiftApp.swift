@@ -1,15 +1,51 @@
 import SwiftUI
 
+/// Launch breadcrumb: written before each risky stage, shown on the
+/// safe-boot screen so a device crash names the leg that died.
+enum BootMark {
+    static func set(_ stage: String) {
+        UserDefaults.standard.set(stage, forKey: "ssmart_boot_stage")
+    }
+    static var last: String {
+        UserDefaults.standard.string(forKey: "ssmart_boot_stage") ?? "first launch"
+    }
+}
+
 @main
 struct SSmartSwiftApp: App {
     @State private var signedInEmail: String?
     @State private var previewMode = false
     @State private var checkedSession = false
+    @State private var opened = false
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if signedInEmail != nil || previewMode {
+                if !opened {
+                    // Safe boot: plain SwiftUI only — no Canvas, no
+                    // Keychain, no network, no AppStorage — so the
+                    // first frame cannot be watchdog-killed. v0.5.2
+                    // closed on device while simulator passed.
+                    VStack(spacing: 18) {
+                        Text("SS MART").font(.largeTitle.bold())
+                        Text("Swift preview v0.5.3")
+                            .foregroundColor(.gray)
+                        Button("Open app") {
+                            BootMark.set("opening gate")
+                            opened = true
+                        }
+                        .font(.headline)
+                        .padding(.horizontal, 28).padding(.vertical, 14)
+                        .background(Color(red: 0.06, green: 0.73, blue: 0.51))
+                        .foregroundColor(.black)
+                        .clipShape(Capsule())
+                        Text("Last stage: \(BootMark.last)")
+                            .font(.footnote).foregroundColor(.gray)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color.black)
+                    .foregroundColor(.white)
+                } else if signedInEmail != nil || previewMode {
                     RootView(signedInEmail: signedInEmail) {
                         Task {
                             await AuthSession.shared.signOut()
@@ -22,17 +58,20 @@ struct SSmartSwiftApp: App {
                                  previewMode: $previewMode)
                 } else {
                     ZStack {
-                        Graphite.deep.ignoresSafeArea()
+                        Color.black.ignoresSafeArea()
                         Text("SS MART").font(.title3.bold())
-                            .foregroundColor(Graphite.ink)
+                            .foregroundColor(.white)
                     }
                 }
             }
             .preferredColorScheme(.dark)
-            .task {
+            .task(id: opened) {
+                guard opened, !checkedSession else { return }
+                BootMark.set("checking session")
                 if await AuthSession.shared.validIdToken() != nil {
                     signedInEmail = await AuthSession.shared.currentEmail()
                 }
+                BootMark.set("gate shown")
                 checkedSession = true
             }
         }

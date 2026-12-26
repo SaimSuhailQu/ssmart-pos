@@ -71,12 +71,59 @@ struct AsciiBackground: View {
     var previewEntry: AsciiDesignEntry?
 
     var body: some View {
+        // Row-text rendering, NOT per-glyph Canvas: v0.5.2 drew
+        // ~2,800 Canvas Text glyphs on the first frame — fine in
+        // simulator, watchdog-killed on device. One Text per row
+        // (~60) is cheap and keeps the ASCII pattern.
         let entry = previewEntry ?? AsciiCatalogue.byId(designId)
-        Canvas { context, size in
-            Self.draw(entry: entry, context: &context, size: size)
+        GeometryReader { geo in
+            ZStack {
+                Graphite.deep
+                if !entry.isOff {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ForEach(Array(Self.rows(entry: entry, size: geo.size)
+                                        .enumerated()),
+                                id: \.offset) { _, row in
+                            Text(row)
+                                .font(.system(size: 9, design: .monospaced))
+                                .foregroundColor(entry.ink.color)
+                                .lineLimit(1)
+                                .fixedSize(horizontal: true, vertical: false)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity,
+                           alignment: .topLeading)
+                    .clipped()
+                }
+            }
         }
-        .background(Graphite.deep)
         .ignoresSafeArea(previewEntry == nil ? .all : [])
+    }
+
+    static func rows(entry: AsciiDesignEntry, size: CGSize) -> [String] {
+        if let art = entry.artLines { return art }
+        let cols = max(1, min(90, Int(size.width / 6)))
+        let rows = max(1, min(80, Int(size.height / 13)))
+        if entry.fieldId == "text_repeat" {
+            return AsciiCatalogue.lines(entry: entry, cols: cols, rows: rows)
+        }
+        let chars = Array(entry.chars.isEmpty ? " " : entry.chars)
+        return (0..<rows).map { row in
+            var line = ""
+            line.reserveCapacity(cols)
+            for col in 0..<cols {
+                let b = AsciiCatalogue.brightness(
+                    fieldId: entry.fieldId,
+                    x: Double(col) / Double(cols),
+                    y: Double(row) / Double(rows),
+                    col: col, row: row)
+                let safe = b.isFinite ? min(1, max(0, b)) : 0
+                let idx = min(chars.count - 1,
+                              max(0, Int(safe * Double(chars.count))))
+                line.append(chars[idx])
+            }
+            return line
+        }
     }
 
     static func draw(entry: AsciiDesignEntry,
