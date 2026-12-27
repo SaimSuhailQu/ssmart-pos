@@ -75,7 +75,7 @@ struct SSmartSwiftApp: App {
             }
             .preferredColorScheme(.dark)
             .onOpenURL { url in
-                // Deep links: ssmart://bill|khata|kharcha|vendor|dashboard
+                // Deep links: ssmart://home|history|brain|bill|entry|khata|kharcha|vendor|settings
                 let host = url.host ?? url.lastPathComponent
                 UserDefaults.standard.set(host, forKey: "deep_link_tab")
                 previewMode = previewMode || signedInEmail == nil
@@ -93,18 +93,18 @@ struct SSmartSwiftApp: App {
     }
 }
 
-/// Tab shell with the floating labelled pill — same five plain
-/// words as Flutter: Bill / Entry / Khata / Kharcha / Vendor.
-/// Entry opens Ask (local entries, batch paste, photo khata).
+/// Separate-page shell. Every page shows only its own things:
+/// Home (dashboard only) / History / Shop Brain / Bill / Entry /
+/// Khata / Kharcha / Vendor / Settings. The floating pill is a
+/// labelled, sideways-scrollable page bar — word labels always.
 struct RootView: View {
     @StateObject private var store = ShopStore()
     @State private var liveSync = LiveSync()
     @State private var tab = ProcessInfo.processInfo
-        .environment["SSMART_SCREENSHOT"] ?? "dashboard"
-    @State private var showSettings = ProcessInfo.processInfo
-        .environment["SSMART_SCREENSHOT"] == "settings"
-    @State private var showAsk = false
+        .environment["SSMART_SCREENSHOT"] ?? "home"
     @AppStorage("pill_icons") private var pillIcons = true
+    @AppStorage("dash_show_history") private var showHistoryPage = true
+    @AppStorage("dash_show_brain") private var showBrainPage = true
     var signedInEmail: String?
     var onSignOut: () -> Void
 
@@ -112,16 +112,29 @@ struct RootView: View {
         ZStack(alignment: .bottom) {
             Group {
                 switch tab {
+                case "history":
+                    DashboardView(tab: $tab, page: "history",
+                                  signedInEmail: signedInEmail,
+                                  onSignOut: onSignOut)
+                case "brain":
+                    DashboardView(tab: $tab, page: "brain",
+                                  signedInEmail: signedInEmail,
+                                  onSignOut: onSignOut)
                 case "bill":
                     BillView()
+                case "entry":
+                    AskView()
                 case "kharcha":
                     MoneyView()
                 case "khata":
                     KhataListView()
                 case "vendor":
                     VendorListView()
+                case "settings":
+                    SettingsView(signedInEmail: signedInEmail,
+                                 onSignOut: onSignOut)
                 default:
-                    DashboardView(tab: $tab,
+                    DashboardView(tab: $tab, page: "home",
                                   signedInEmail: signedInEmail,
                                   onSignOut: onSignOut)
                 }
@@ -145,18 +158,12 @@ struct RootView: View {
             }
         }
         .environmentObject(store)
-        .sheet(isPresented: $showAsk) {
-            AskView().environmentObject(store).graphiteSheet()
-        }
-        .sheet(isPresented: $showSettings) {
-            SettingsView(signedInEmail: signedInEmail,
-                         onSignOut: onSignOut)
-                .environmentObject(store).graphiteSheet()
-        }
         .onAppear {
             if let deep = UserDefaults.standard.string(forKey: "deep_link_tab"),
-               ["bill", "khata", "kharcha", "vendor", "dashboard"].contains(deep) {
-                tab = deep
+               ["home", "dashboard", "history", "brain", "bill",
+                "entry", "khata", "kharcha", "vendor",
+                "settings"].contains(deep) {
+                tab = deep == "dashboard" ? "home" : deep
             }
         }
         .task {
@@ -182,28 +189,39 @@ struct RootView: View {
     }
 
     private var dock: some View {
-        HStack {
-            dockItem("cart.fill", "Bill", selected: tab == "bill",
-                     badge: store.pending.filter { $0.kind == .sale }.count) {
-                tab = tab == "bill" ? "dashboard" : "bill"
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 2) {
+                dockItem("house.fill", "Home",
+                         selected: tab == "home" || tab == "dashboard") {
+                    tab = "home"
+                }
+                if showHistoryPage {
+                    dockItem("clock.arrow.circlepath", "History",
+                             selected: tab == "history") { tab = "history" }
+                }
+                if showBrainPage {
+                    dockItem("brain.head.profile", "Brain",
+                             selected: tab == "brain") { tab = "brain" }
+                }
+                dockItem("cart.fill", "Bill", selected: tab == "bill",
+                         badge: store.pending.filter { $0.kind == .sale }.count) {
+                    tab = "bill"
+                }
+                dockItem("bolt.fill", "Entry", selected: tab == "entry") {
+                    tab = "entry"
+                }
+                dockItem("book.fill", "Khata", selected: tab == "khata",
+                         badge: store.pending.count) { tab = "khata" }
+                dockItem("dollarsign.circle.fill", "Kharcha",
+                         selected: tab == "kharcha") { tab = "kharcha" }
+                dockItem("cube.box.fill", "Vendor",
+                         selected: tab == "vendor") { tab = "vendor" }
+                dockItem("gearshape.fill", "Settings",
+                         selected: tab == "settings") { tab = "settings" }
             }
-            dockItem("bolt.fill", "Entry", selected: false) {
-                showAsk = true
-            }
-            dockItem("book.fill", "Khata", selected: tab == "khata",
-                     badge: store.pending.count) {
-                tab = tab == "khata" ? "dashboard" : "khata"
-            }
-            dockItem("dollarsign.circle.fill", "Kharcha",
-                     selected: tab == "kharcha") {
-                tab = tab == "kharcha" ? "dashboard" : "kharcha"
-            }
-            dockItem("cube.box.fill", "Vendor", selected: tab == "vendor") {
-                tab = tab == "vendor" ? "dashboard" : "vendor"
-            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
         .frostedSurface(radius: 28)
         .padding(.horizontal, 14)
         .padding(.bottom, 8)
@@ -229,7 +247,7 @@ struct RootView: View {
                 Text(label).font(.system(size: 10, weight: .semibold))
             }
             .foregroundColor(selected ? Graphite.platinum : Graphite.slate)
-            .frame(maxWidth: .infinity)
+            .frame(width: 62)
             .frame(height: 44)
         }
         .buttonStyle(.plain)

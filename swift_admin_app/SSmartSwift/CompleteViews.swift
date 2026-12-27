@@ -233,10 +233,10 @@ struct DashboardPrefsView: View {
     @AppStorage("quick_default_age") private var age = "older"
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Dashboard + Quick Entry").font(.headline).foregroundColor(Graphite.ink)
-            Toggle("Show Shop Brain cards", isOn: $brain)
-            Toggle("Show Total Sale history", isOn: $history)
-            Toggle("Show Quick work buttons", isOn: $quick)
+            Text("Page visibility + Quick Entry").font(.headline).foregroundColor(Graphite.ink)
+            Toggle("Show Shop Brain page", isOn: $brain)
+            Toggle("Show Sale History page", isOn: $history)
+            Toggle("Show Quick work buttons on Home", isOn: $quick)
             Text("TOTAL SALE hero and PERFORMANCE tiles always stay.").font(.caption).foregroundColor(Graphite.slate)
             ChoiceRow(label: "Quick Entry wasool default (always shown before saving)",
                       options: [("Cash", "Cash"), ("Online", "Online")],
@@ -504,16 +504,24 @@ struct LayoutSettingsView: View {
     @AppStorage("card_style") private var cardStyle = "pattern"
     @AppStorage("text_size") private var textSize = "normal"
     @AppStorage("pill_icons") private var pillIcons = true
-    @AppStorage("dash_order") private var orderRaw = "hero,tiles,quick,brain,statement,history"
+    @AppStorage("dash_order") private var orderRaw = "hero,tiles,statement,quick"
     @AppStorage("dash_show_brain") private var showBrain = true
     @AppStorage("dash_show_history") private var showHistory = true
     @AppStorage("dash_show_quick") private var showQuick = true
+    @AppStorage("dash_show_statement") private var showStatement = true
 
-    private var order: [String] { orderRaw.split(separator: ",").map(String.init) }
+    private var order: [String] {
+        let known = ["hero", "tiles", "statement", "quick"]
+        var seen: [String] = []
+        for key in orderRaw.split(separator: ",").map(String.init)
+        where known.contains(key) && !seen.contains(key) { seen.append(key) }
+        for key in known where !seen.contains(key) { seen.append(key) }
+        return seen
+    }
     private func label(_ key: String) -> String {
-        ["hero": "TOTAL SALE card", "tiles": "Performance tiles",
-         "quick": "Quick work buttons", "brain": "Shop Brain cards",
-         "statement": "Daily statement", "history": "Sale history"][key] ?? key
+        ["hero": "TOTAL SALE card (Home)", "tiles": "Performance tiles (Home)",
+         "quick": "Quick work buttons (Home)",
+         "statement": "Daily statement (Home)"][key] ?? key
     }
     private func move(_ key: String, _ delta: Int) {
         var list = order
@@ -528,9 +536,10 @@ struct LayoutSettingsView: View {
             Text("Layout & theme — your taste").font(.headline).foregroundColor(Graphite.ink)
             Toggle("Background wallpaper / ASCII design", isOn: $wallpaperOn)
             Toggle("Pattern inside cards", isOn: $patternInCards)
-            Toggle("Show Shop Brain cards", isOn: $showBrain)
-            Toggle("Show Quick work buttons", isOn: $showQuick)
-            Toggle("Show Sale history", isOn: $showHistory)
+            Toggle("Show History page (bottom bar + Quick work)", isOn: $showHistory)
+            Toggle("Show Shop Brain page (bottom bar + Quick work)", isOn: $showBrain)
+            Toggle("Show Daily statement on Home", isOn: $showStatement)
+            Toggle("Show Quick work buttons on Home", isOn: $showQuick)
             Toggle("Bottom pill icons (word labels always stay)", isOn: $pillIcons)
             ChoiceRow(label: "Card style",
                       options: [("pattern", "Pattern"), ("solid", "Solid"), ("glass", "Glass")],
@@ -540,7 +549,7 @@ struct LayoutSettingsView: View {
                       selection: Binding(get: { textSize }, set: { textSize = $0 ?? "normal" }))
             Text("Background design now: \(AsciiCatalogue.byId(designId).label). Change it in Settings → Background designs (153 designs).")
                 .font(.subheadline).foregroundColor(Graphite.slate)
-            Text("Dashboard order — move sections up/down").font(.subheadline.bold()).foregroundColor(Graphite.ink)
+            Text("Home order — move Home sections up/down (History and Brain are separate pages)").font(.subheadline.bold()).foregroundColor(Graphite.ink)
             ForEach(order, id: \.self) { key in
                 HStack {
                     Text(label(key)).foregroundColor(Graphite.ink)
@@ -550,9 +559,10 @@ struct LayoutSettingsView: View {
                 }.padding(10).graphiteCard()
             }
             Button("Reset layout to default") {
-                orderRaw = "hero,tiles,quick,brain,statement,history"
+                orderRaw = "hero,tiles,statement,quick"
                 wallpaperOn = true; patternInCards = true
                 showBrain = true; showQuick = true; showHistory = true
+                showStatement = true
                 pillIcons = true; cardStyle = "pattern"; textSize = "normal"
             }.bold().foregroundColor(Graphite.danger)
         }.padding(14).graphiteCard().tint(Graphite.success)

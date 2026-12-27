@@ -379,7 +379,7 @@ final class ShopStore: ObservableObject {
             return false
         }
         if KhataCore.pastEditWindow(entry) && !adminUnlocked {
-            show("Older than 30 minutes: unlock admin password (Settings → More tools).")
+            show("Older than 30 minutes: unlock admin password (Settings → Admin password).")
             return false
         }
         var fields: [String: Any] = ["amount": newAmount]
@@ -430,7 +430,7 @@ final class ShopStore: ObservableObject {
             return false
         }
         if KhataCore.pastEditWindow(entry) && !adminUnlocked {
-            show("Older than 30 minutes: unlock admin password (Settings → More tools).")
+            show("Older than 30 minutes: unlock admin password (Settings → Admin password).")
             return false
         }
         do {
@@ -657,7 +657,7 @@ final class ShopStore: ObservableObject {
             show("Sign in as the owner to edit. Read-only mode."); return false
         }
         if record.pastGrace() && !adminUnlocked {
-            show("Older than 30 minutes: unlock admin password (Settings → More tools).")
+            show("Older than 30 minutes: unlock admin password (Settings → Admin password).")
             return false
         }
         do {
@@ -689,7 +689,7 @@ final class ShopStore: ObservableObject {
             show("Sign in as the owner to delete. Read-only mode."); return false
         }
         if record.pastGrace() && !adminUnlocked {
-            show("Older than 30 minutes: unlock admin password (Settings → More tools).")
+            show("Older than 30 minutes: unlock admin password (Settings → Admin password).")
             return false
         }
         do {

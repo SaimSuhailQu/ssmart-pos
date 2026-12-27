@@ -43,7 +43,7 @@ struct AskView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     ScreenHeader(
-                        title: "Ask",
+                        title: "Entry",
                         subtitle: "Type it like you say it. Nothing is written until you Confirm.")
                     ReadOnlyNote()
                     HStack(spacing: 8) {
@@ -137,11 +137,9 @@ struct AskView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .graphiteCard()
                     }
-                    Text("Local Ask rules never guess a name, amount, or method. Cloud AI only proposes — you still check and Confirm. Keys: Settings → More tools → Cloud AI keys.")
+                    Text("Local Ask rules never guess a name, amount, or method. Cloud AI only proposes — you still check and Confirm. Keys: Settings → Cloud AI keys.")
                         .font(.caption).foregroundColor(Graphite.slate)
-                    Button("Close") { dismiss() }
-                        .foregroundColor(Graphite.platinum)
-                        .frame(maxWidth: .infinity)
+                    Color.clear.frame(height: 94)
                 }
                 .padding(16)
             }

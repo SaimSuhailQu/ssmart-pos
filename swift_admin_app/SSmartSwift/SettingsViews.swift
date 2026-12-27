@@ -53,27 +53,24 @@ struct SettingsView: View {
                         TimingsView()
                     case "help":
                         HelpView()
-                    case "complete":
-                        VStack(alignment: .leading, spacing: 14) {
-                            LayoutSettingsView()
-                            AdminPasswordView()
-                            PrinterSettingsView()
-                            CloudAISettingsView()
-                            DashboardPrefsView()
-                            ShelfLabelsView()
-                            VendorBulkImportView()
-                            BillPhotoView()
-                            CountedPileView()
-                            PromoteQuickView()
-                            LicenseActivateView()
-                            DemoModeView()
-                        }
+                    // Each tool is its own page — only related
+                    // things on each, never one long stack.
+                    case "layout": LayoutSettingsView()
+                    case "admin": AdminPasswordView()
+                    case "printer": PrinterSettingsView()
+                    case "ai": CloudAISettingsView()
+                    case "prefs": DashboardPrefsView()
+                    case "shelf": ShelfLabelsView()
+                    case "vendorbulk": VendorBulkImportView()
+                    case "billphoto": BillPhotoView()
+                    case "pile": CountedPileView()
+                    case "promote": PromoteQuickView()
+                    case "activate": LicenseActivateView()
+                    case "demo": DemoModeView()
                     default:
                         hub
                     }
-                    Button("Close") { dismiss() }
-                        .foregroundColor(Graphite.platinum)
-                        .frame(maxWidth: .infinity)
+                    Color.clear.frame(height: 94)
                 }
                 .padding(16)
             }
@@ -91,7 +88,18 @@ struct SettingsView: View {
         case "license": return "License"
         case "timings": return "Speed timings"
         case "help": return "Help — easy guide"
-        case "complete": return "More tools"
+        case "layout": return "Layout & theme"
+        case "admin": return "Admin password"
+        case "printer": return "Printer"
+        case "ai": return "Cloud AI keys"
+        case "prefs": return "Page visibility + Quick Entry"
+        case "shelf": return "Shelf labels"
+        case "vendorbulk": return "Vendor bills — bulk import"
+        case "billphoto": return "Vendor bill photo"
+        case "pile": return "Counted previous cash"
+        case "promote": return "Promote quick khata"
+        case "activate": return "License activation"
+        case "demo": return "Demo mode"
         default: return "Settings"
         }
     }
@@ -150,9 +158,47 @@ struct SettingsView: View {
                     : PerfTimings.shared.slowestLine()) {
                 page = "timings"
             }
-            row("wrench.and.screwdriver", "More tools",
-                "Layout/theme · admin password · printer · AI keys · shelf labels · vendor bulk · bill photo · demo.") {
-                page = "complete"
+            SectionHeader(label: "Layout — your taste")
+            row("rectangle.3.group", "Layout & theme",
+                "Wallpaper on/off · pages shown · Home order · text size.") {
+                page = "layout"
+            }
+            row("eye", "Page visibility + Quick Entry",
+                "History/Brain pages, Quick work, wasool defaults.") {
+                page = "prefs"
+            }
+            SectionHeader(label: "Shop tools — one page each")
+            row("lock", "Admin password", "Protect edits and deletes.") {
+                page = "admin"
+            }
+            row("printer", "Printer",
+                "Shop-computer relay · LAN relay · Wi-Fi · AirPrint.") {
+                page = "printer"
+            }
+            row("sparkles", "Cloud AI keys",
+                "Optional Gemini / NVIDIA keys for Entry + Photo khata.") {
+                page = "ai"
+            }
+            row("tag", "Shelf labels", "Name + price list to share/print.") {
+                page = "shelf"
+            }
+            row("cube.box", "Vendor bills — bulk import",
+                "Many vendor bills, one line each.") { page = "vendorbulk" }
+            row("camera", "Vendor bill photo",
+                "Read a vendor bill photo, check, then save.") {
+                page = "billphoto"
+            }
+            row("banknote", "Counted previous cash",
+                "Count the pile and set it with workings.") { page = "pile" }
+            row("person.crop.circle.badge.plus", "Promote quick khata",
+                "Quick name → full customer, server-counted.") {
+                page = "promote"
+            }
+            row("key", "License activation", "Activate this shop's license.") {
+                page = "activate"
+            }
+            row("play.rectangle", "Demo mode", "Sample numbers only.") {
+                page = "demo"
             }
             row("questionmark.circle", "Help — easy guide",
                 "Plain words for every screen.") {

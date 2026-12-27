@@ -350,8 +350,8 @@ struct KhataDetailView: View {
                             .font(.subheadline.bold()).foregroundColor(Graphite.danger)
                     } else {
                         Text(entry.isSaleLinked
-                             ? "Bill entry — unlock admin in Settings → More tools"
-                             : "Older than 30 min — unlock admin in Settings → More tools")
+                             ? "Bill entry — unlock admin in Settings → Admin password"
+                             : "Older than 30 min — unlock admin in Settings → Admin password")
                             .font(.caption).foregroundColor(Graphite.slate)
                     }
                 }

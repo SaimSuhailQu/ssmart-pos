@@ -7,16 +7,19 @@ import SwiftUI
 struct DashboardView: View {
     @EnvironmentObject var store: ShopStore
     @Binding var tab: String
+    /// Separate pages: "home" is dashboard only; History and
+    /// Shop Brain each live on their own page, never stacked
+    /// under Home.
+    var page: String = "home"
     var signedInEmail: String?
     var onSignOut: () -> Void
     @State private var selectedDay = DayKey.todayPKT()
-    @State private var showBatch = false
-    @State private var showAsk = false
-    @State private var showSettings = false
+    @State private var detailRow: DashboardHistoryRow?
     @AppStorage("dash_show_brain") private var showBrain = true
     @AppStorage("dash_show_history") private var showHistory = true
     @AppStorage("dash_show_quick") private var showQuick = true
-    @AppStorage("dash_order") private var orderRaw = "hero,tiles,statement,quick,brain,history"
+    @AppStorage("dash_show_statement") private var showStatement = true
+    @AppStorage("dash_order") private var orderRaw = "hero,tiles,statement,quick"
     @AppStorage("text_size") private var textSize = "normal"
 
     // Snapshot only — computed once in ShopStore off-main.
@@ -48,8 +51,16 @@ struct DashboardView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
-                    vendorAlert
-                    greeting
+                    if page == "history" {
+                        pageHeader("Sale history",
+                                   "Tap any day to open that day's full detail.")
+                    } else if page == "brain" {
+                        pageHeader("Shop Brain",
+                                   "Today's brief, dues and low stock — with workings.")
+                    } else {
+                        vendorAlert
+                        greeting
+                    }
                     if !store.failedNodes.isEmpty {
                         Text("Could not load: \(store.failedNodes.joined(separator: ", ")). Figures may be incomplete — pull to retry.")
                             .foregroundColor(Graphite.danger)
@@ -71,19 +82,6 @@ struct DashboardView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    if !isToday {
-                        HStack {
-                            Text("Showing \(dayLabel(selectedDay))")
-                                .foregroundColor(Graphite.platinum).bold()
-                            Spacer()
-                            Button("Back to today") {
-                                selectedDay = DayKey.todayPKT()
-                            }
-                            .foregroundColor(Graphite.success)
-                        }
-                        .padding(12)
-                        .graphiteCard()
-                    }
                     if !store.dashboardReady {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Loading shop figures…").font(.headline)
@@ -97,15 +95,20 @@ struct DashboardView: View {
                         }
                         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                         .graphiteCard()
+                    } else if page == "history" {
+                        historySection
+                    } else if page == "brain" {
+                        brainCards
                     } else {
-                        ForEach(orderRaw.split(separator: ",").map(String.init), id: \.self) { section in
+                        // Home = dashboard only. Old saved orders may
+                        // still name brain/history; they are ignored
+                        // here because those are separate pages now.
+                        ForEach(homeOrder, id: \.self) { section in
                             switch section {
                             case "hero": hero
                             case "tiles": performanceTiles
                             case "quick": if showQuick { quickWork }
-                            case "brain": if showBrain { brainCards }
-                            case "statement": statement
-                            case "history": if showHistory { historySection }
+                            case "statement": if showStatement { statement }
                             default: EmptyView()
                             }
                         }
@@ -119,15 +122,8 @@ struct DashboardView: View {
             }
             .refreshable { await store.load() }
         }
-        .sheet(isPresented: $showBatch) {
-            BatchPasteView().environmentObject(store).graphiteSheet()
-        }
-        .sheet(isPresented: $showAsk) {
-            AskView().environmentObject(store).graphiteSheet()
-        }
-        .sheet(isPresented: $showSettings) {
-            SettingsView(signedInEmail: signedInEmail,
-                         onSignOut: onSignOut)
+        .sheet(item: $detailRow) { entry in
+            SaleDayDetailView(entry: entry)
                 .environmentObject(store).graphiteSheet()
         }
     }
@@ -138,6 +134,31 @@ struct DashboardView: View {
         return "\(AppVersion.label) — complete Swift app. " + who
     }
 
+    private var homeOrder: [String] {
+        let known = ["hero", "tiles", "statement", "quick"]
+        var seen: [String] = []
+        for key in orderRaw.split(separator: ",").map(String.init)
+        where known.contains(key) && !seen.contains(key) {
+            seen.append(key)
+        }
+        for key in known where !seen.contains(key) { seen.append(key) }
+        return seen
+    }
+
+    private func pageHeader(_ title: String, _ subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button { tab = "home" } label: {
+                Label("Back to Home", systemImage: "house.fill")
+                    .font(.subheadline.bold())
+                    .foregroundColor(Graphite.success)
+            }.buttonStyle(.plain)
+            Text(title).font(.system(size: 26, weight: .heavy))
+                .foregroundColor(Graphite.ink)
+            Text(subtitle).font(Graphite.body(13))
+                .foregroundColor(Graphite.slate)
+        }
+    }
+
     private var header: some View {
         HStack(spacing: 10) {
             Text("SS").font(.system(size: 15, weight: .heavy))
@@ -145,7 +166,7 @@ struct DashboardView: View {
                 .background(LinearGradient(colors: [.white, Graphite.platinum],
                                            startPoint: .top, endPoint: .bottom))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-            Button { showSettings = true } label: {
+            Button { tab = "settings" } label: {
                 HStack(spacing: 4) {
                     Text("SS MART").font(.system(size: 17, weight: .heavy))
                         .foregroundColor(Graphite.ink)
@@ -164,7 +185,7 @@ struct DashboardView: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(store.failedNodes.isEmpty
                                  ? Graphite.slate : Graphite.danger)
-            Button { showSettings = true } label: {
+            Button { tab = "settings" } label: {
                 Label("Settings", systemImage: "gearshape.fill")
                     .labelStyle(.iconOnly).accessibilityLabel("Settings")
                     .foregroundColor(Graphite.platinum)
@@ -283,8 +304,20 @@ struct DashboardView: View {
             }
             Sparkline(values: model.history.reversed().map(\.totals.totalSale))
                 .frame(height: 28).padding(.top, 4)
-            Text("Long-press for sale history")
-                .font(Graphite.body(11)).foregroundColor(Graphite.slateDim)
+            Button { tab = "history" } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "clock.arrow.circlepath")
+                    Text("Sale history").bold()
+                    Spacer()
+                    Text("Open history page ›").bold()
+                }
+                .font(Graphite.body(12))
+                .foregroundColor(Graphite.platinum)
+                .padding(.horizontal, 12).padding(.vertical, 10)
+                .background(Color.white.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+            }.buttonStyle(.plain)
+            .accessibilityLabel("Sale history — open history page")
         }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -327,6 +360,11 @@ struct DashboardView: View {
     /// Daily closing statement for the selected day: opening, the
     /// day's in/out, drawer + pile as two numbers, closing balances.
     private var statement: some View {
+        statementCard(entry: row, includeAsk: true)
+    }
+
+    private func statementCard(entry: DashboardHistoryRow?,
+                               includeAsk: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("DAILY STATEMENT").font(Graphite.eyebrow()).tracking(2.8)
                 .foregroundColor(Graphite.slate)
@@ -341,9 +379,10 @@ struct DashboardView: View {
                 }.padding(.horizontal, 10).padding(.vertical, 6)
                     .overlay(Capsule().stroke(Graphite.success.opacity(0.5), lineWidth: 1))
             }
-            Text("\(shortDay(model.selectedDay)) \(model.selectedDay.year) · Opening \(Money.rs((model.summary?.openingCash ?? 0) + (model.summary?.pile ?? 0)))")
+            Text("\(shortDay(entry?.day ?? model.selectedDay)) \((entry?.day ?? model.selectedDay).year) · Opening \(Money.rs((entry?.summary.openingCash ?? 0) + (entry?.summary.pile ?? 0)))")
                 .font(Graphite.body(12)).foregroundColor(Graphite.slate)
-            Button { showAsk = true } label: {
+            if includeAsk {
+            Button { tab = "entry" } label: {
                 HStack(spacing: 8) {
                     Image(systemName: "sparkles").foregroundColor(Graphite.success)
                     Text("Tell me what happened — I'll handle it")
@@ -356,9 +395,10 @@ struct DashboardView: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6))
                 }.padding(12).graphiteCard(radius: 14)
             }.buttonStyle(.plain)
+            }
             Text("SUMMARY").font(Graphite.eyebrow()).tracking(2.8)
                 .foregroundColor(Graphite.slate).padding(.top, 4)
-            if let s = model.summary, let t = model.totals {
+            if let s = entry?.summary, let t = entry?.totals {
                 row("Total sale", t.totalSale, bold: true)
                 row("Cash in", s.effectiveCashIn)
                 row("Cash out", -t.accounting.todayCashOut)
@@ -446,14 +486,14 @@ struct DashboardView: View {
             }
             ForEach(model.history) { entry in
                 Button {
-                    selectedDay = entry.day
+                    detailRow = entry
                 } label: {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack {
                             Text(dayLabel(entry.day))
                                 .foregroundColor(Graphite.ink).bold()
-                            if entry.day == model.selectedDay {
-                                Text("· showing").foregroundColor(Graphite.success)
+                            if entry.day == DayKey.todayPKT() {
+                                Text("· today").foregroundColor(Graphite.success)
                                     .font(.caption.bold())
                             }
                             Spacer()
@@ -464,6 +504,8 @@ struct DashboardView: View {
                             .font(.caption).foregroundColor(Graphite.slate)
                         Text("Closing cash \(format(entry.summary.closingCashBalance)) · online \(format(entry.summary.closingOnlineBalance)) · Drawer \(format(entry.summary.drawer)) + Pile \(format(entry.summary.pile))")
                             .font(.caption).foregroundColor(Graphite.slate)
+                        Text("Open day detail ›")
+                            .font(.caption.bold()).foregroundColor(Graphite.platinum)
                     }
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -486,7 +528,7 @@ struct DashboardView: View {
         let totalKhata = debtors.reduce(0) { $0 + store.shownBalance($1) }
         let totalVendorDue = dueVendors.reduce(0) { $0 + store.shownDue($1) }
         return VStack(alignment: .leading, spacing: 10) {
-            Text("SHOP BRAIN — TODAY").font(.caption.bold()).tracking(2)
+            Text("SHOP BRAIN — TODAY ONLY").font(.caption.bold()).tracking(2)
                 .foregroundColor(Graphite.slate)
             brainCard("Morning brief",
                       "Sale Rs. \(format(model.totals?.totalSale ?? 0)) · Closing cash Rs. \(format(model.summary?.closingCashBalance ?? 0)) · Online Rs. \(format(model.summary?.closingOnlineBalance ?? 0))")
@@ -522,8 +564,16 @@ struct DashboardView: View {
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
                 quickButton("book.fill", "Khata", "Udhaar · wasool") { tab = "khata" }
                 quickButton("cube.box.fill", "Vendor", "Bill · payment") { tab = "vendor" }
-                quickButton("doc.on.clipboard", "Batch paste", "Many khata lines") {
-                    showBatch = true
+                quickButton("doc.on.clipboard", "Entry", "Batch paste · photo") {
+                    tab = "entry"
+                }
+                if showHistory {
+                    quickButton("clock.arrow.circlepath", "History",
+                                "Sale days · day detail") { tab = "history" }
+                }
+                if showBrain {
+                    quickButton("brain.head.profile", "Shop Brain",
+                                "Brief · dues · stock") { tab = "brain" }
                 }
                 quickButton("cart.fill", "New Bill", "Catalog · checkout") {
                     tab = "bill"
@@ -532,13 +582,9 @@ struct DashboardView: View {
                             "Expenses · closing") {
                     tab = "kharcha"
                 }
-                quickButton("bolt.fill", "Ask",
-                            "Type an entry · reports") {
-                    showAsk = true
-                }
                 quickButton("gearshape.fill", "Settings",
-                            "Designs · backup · help") {
-                    showSettings = true
+                            "Layout · designs · backup") {
+                    tab = "settings"
                 }
             }
         }
@@ -574,6 +620,109 @@ struct DashboardView: View {
         f.numberStyle = .decimal
         f.maximumFractionDigits = 0
         return f.string(from: NSNumber(value: value.rounded())) ?? "0"
+    }
+}
+
+/// One day's full detail, opened by tapping a History day.
+/// Only that day: sale workings + daily statement.
+struct SaleDayDetailView: View {
+    @EnvironmentObject var store: ShopStore
+    @Environment(\.dismiss) var dismiss
+    var entry: DashboardHistoryRow
+    var body: some View {
+        ZStack {
+            AsciiBackground()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Day detail").font(.caption.bold())
+                                .tracking(2).foregroundColor(Graphite.slate)
+                            Text(dayTitle).font(.system(size: 26, weight: .heavy))
+                                .foregroundColor(Graphite.ink)
+                        }
+                        Spacer()
+                        Button("Close") { dismiss() }
+                            .font(.subheadline.bold())
+                            .foregroundColor(Graphite.success)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("TOTAL SALE").font(Graphite.eyebrow()).tracking(3)
+                            .foregroundColor(Graphite.slate)
+                        Text("Rs. \(Money.fmt(entry.totals.totalSale))")
+                            .font(.system(size: 40, weight: .heavy))
+                            .foregroundColor(.white)
+                        Text(entry.totals.breakdownLine { Money.fmt($0) })
+                            .foregroundColor(Graphite.ink)
+                        Text(entry.totals.ofWhichUdhaarLine { Money.fmt($0) })
+                            .foregroundColor(Graphite.slate)
+                        Text(entry.totals.inflowLine { Money.fmt($0) })
+                            .font(.subheadline).foregroundColor(Graphite.slate)
+                        Text(entry.totals.outflowLine { Money.fmt($0) })
+                            .font(.subheadline).foregroundColor(Graphite.slate)
+                        Text("\(entry.totals.billCount) bills this day")
+                            .font(.subheadline).foregroundColor(Graphite.slate)
+                    }
+                    .padding(18).frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard(radius: Graphite.heroRadius,
+                                  border: Graphite.platinum.opacity(0.13))
+                    statementOnly
+                    Color.clear.frame(height: 30)
+                }.padding(16)
+            }
+        }
+    }
+    private var dayTitle: String {
+        let months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
+        let d = entry.day
+        return "\(d.day) \(months[max(0, min(11, d.month - 1))]) \(d.year)"
+    }
+    private var statementOnly: some View {
+        let s = entry.summary, t = entry.totals
+        return VStack(alignment: .leading, spacing: 8) {
+            Text("DAILY STATEMENT").font(Graphite.eyebrow()).tracking(2.8)
+                .foregroundColor(Graphite.slate)
+            detailRow("Total sale", t.totalSale, bold: true)
+            detailRow("Cash in", s.effectiveCashIn)
+            detailRow("Online in", s.effectiveOnlineIn)
+            detailRow("Cash out (today's drawer)", -t.accounting.todayCashOut)
+            if t.accounting.savedCashOut > 0 {
+                detailRow("Cash out (saved / prev. day)", -t.accounting.savedCashOut)
+            }
+            if t.accounting.onlineOut > 0 {
+                detailRow("Online out", -t.accounting.onlineOut)
+            }
+            if s.khataReceivedOlder > 0 {
+                detailRow("Older wasool → pile", s.khataReceivedOlder)
+            }
+            if s.onlineKhataReceivedOlder > 0 {
+                detailRow("Older wasool online → pool", s.onlineKhataReceivedOlder)
+            }
+            if s.hasClosingRecord {
+                detailRow("Counted drawer take", s.closingCashTake)
+                detailRow("Typed online take", s.closingOnlineTake)
+            } else {
+                Text("No closing record for this day.")
+                    .font(.subheadline).foregroundColor(Graphite.slate)
+            }
+            Divider().background(Color.white.opacity(0.12))
+            Text("Drawer \(Money.fmt(s.drawer)) + Pile \(Money.fmt(s.pile)) = \(Money.fmt(s.closingCashBalance))")
+                .foregroundColor(Graphite.ink).bold()
+            detailRow("Closing cash", s.closingCashBalance, bold: true)
+            detailRow("Closing online", s.closingOnlineBalance, bold: true)
+        }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .graphiteCard()
+    }
+    private func detailRow(_ label: String, _ value: Double,
+                           bold: Bool = false) -> some View {
+        HStack {
+            Text(label).foregroundColor(bold ? Graphite.ink : Graphite.slate)
+                .fontWeight(bold ? .bold : .regular)
+            Spacer()
+            Text("Rs. \(Money.fmt(value))").foregroundColor(Graphite.ink)
+                .fontWeight(bold ? .bold : .regular)
+        }.font(.subheadline)
     }
 }
 

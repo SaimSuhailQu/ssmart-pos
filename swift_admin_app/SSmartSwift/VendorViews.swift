@@ -330,7 +330,7 @@ struct VendorDetailView: View {
                     }
                     if store.canWrite {
                         if record.pastGrace() {
-                            Text("Older than 30 min — unlock admin in Settings → More tools")
+                            Text("Older than 30 min — unlock admin in Settings → Admin password")
                                 .font(.caption).foregroundColor(Graphite.slate)
                         } else {
                             HStack(spacing: 14) {

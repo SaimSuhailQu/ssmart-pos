@@ -368,7 +368,7 @@ enum CloudAI {
         if let lastError { throw lastError }
         throw GoogleAuth.plainError(
             "No cloud AI key saved. Add a Gemini or NVIDIA key in "
-            + "Settings → More tools → Cloud AI keys. "
+            + "Settings → Cloud AI keys. "
             + "Local Ask rules still work without a key.")
     }
 
