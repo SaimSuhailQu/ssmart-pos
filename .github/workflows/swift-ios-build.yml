@@ -35,9 +35,37 @@ jobs:
           BID=$(/usr/libexec/PlistBuddy -c 'Print :BUNDLE_ID' /tmp/GoogleService-Info.plist)
           test "$BID" = "com.ssmartpos" || { echo "::error::Flutter plist bundle mismatch"; exit 1; }
           test -n "$CID" && test -n "$REV"
+          # REVERSED_CLIENT_ID must be the exact reversal of CLIENT_ID.
+          EXPECTED_REV="com.googleusercontent.apps.${CID%.apps.googleusercontent.com}"
+          test "$REV" = "$EXPECTED_REV" || { echo '::error::REVERSED_CLIENT_ID does not match CLIENT_ID'; exit 1; }
+          # Type check: CLIENT_ID must be the iOS client (client_type 2,
+          # bundle com.ssmartpos) in google-services.json, never the WEB
+          # client (client_type 3) — Google blocks custom-scheme
+          # redirects for WEB clients ("Access blocked" on device).
+          CID="$CID" python3 - <<'PYEOF'
+          import json, os, sys
+          data = json.load(open('flutter_admin_app/android/app/google-services.json'))
+          clients = []
+          for c in data.get('client', []):
+              clients += c.get('oauth_client', [])
+              clients += (c.get('services', {}).get('appinvite_service', {})
+                          .get('other_platform_oauth_client', []))
+          cid = os.environ['CID']
+          ios = [c for c in clients if c.get('client_type') == 2
+                 and c.get('ios_info', {}).get('bundle_id') == 'com.ssmartpos']
+          web = [c for c in clients if c.get('client_type') == 3]
+          if not ios or cid != ios[0].get('client_id'):
+              sys.exit('::error::plist CLIENT_ID is not the iOS (type 2) client')
+          if any(cid == c.get('client_id') for c in web):
+              sys.exit('::error::plist CLIENT_ID is the WEB (type 3) client')
+          print('CLIENT_ID verified: iOS type 2, not WEB type 3')
+          PYEOF
           sed -i.bak -e "s|GOOGLE_OAUTH_CLIENT_ID_PLACEHOLDER|$CID|g" -e "s|GOOGLE_REVERSED_CLIENT_ID_PLACEHOLDER|$REV|g" swift_admin_app/SSmartSwift/Info.plist
+          # Bundle the Flutter plist itself, exactly like Flutter does;
+          # the app reads CLIENT_ID from it at runtime.
+          cp /tmp/GoogleService-Info.plist swift_admin_app/SSmartSwift/GoogleService-Info.plist
           rm -f swift_admin_app/SSmartSwift/Info.plist.bak /tmp/GoogleService-Info.plist
-          echo 'Flutter Google iOS client injected (values not printed)'
+          echo 'Flutter Google iOS client injected + plist bundled (values not printed)'
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate project
@@ -112,6 +140,13 @@ jobs:
           GID=$(/usr/libexec/PlistBuddy -c 'Print :GIDClientID' "$APP/Info.plist")
           case "$GID" in *apps.googleusercontent.com) echo 'GIDClientID embedded';; *) echo '::error::GIDClientID missing/placeholder'; exit 1;; esac
           /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes' "$APP/Info.plist" | grep -q 'com.googleusercontent.apps' || { echo '::error::reversed Google scheme missing'; exit 1; }
+          test -f "$APP/GoogleService-Info.plist" || { echo '::error::bundled GoogleService-Info.plist missing'; exit 1; }
+          PCID=$(/usr/libexec/PlistBuddy -c 'Print :CLIENT_ID' "$APP/GoogleService-Info.plist")
+          PREV=$(/usr/libexec/PlistBuddy -c 'Print :REVERSED_CLIENT_ID' "$APP/GoogleService-Info.plist")
+          test "$PCID" = "$GID" || { echo '::error::bundled plist CLIENT_ID != GIDClientID'; exit 1; }
+          test "$PREV" = "com.googleusercontent.apps.${PCID%.apps.googleusercontent.com}" || { echo '::error::bundled plist REVERSED_CLIENT_ID mismatch'; exit 1; }
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes' "$APP/Info.plist" | grep -q "$PREV" || { echo '::error::exact reversed scheme not in URL types'; exit 1; }
+          echo 'Google iOS client verified in built app (type-checked in inject step)'
           test -x "$APP/$BEXEC"
           echo "BundleID=$BID Version=$BSHORT ($BVER) Executable=$BEXEC"
           /usr/libexec/PlistBuddy -c 'Print :SSmartSwiftPhase' "$APP/Info.plist"

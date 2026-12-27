@@ -385,6 +385,11 @@ final class Phase5CoreTests: XCTestCase {
         XCTAssertTrue(url?.absoluteString.contains("drive.appdata") ?? false)
         XCTAssertTrue(GoogleOAuthCore.looksLikeClientId(id))
         XCTAssertFalse(GoogleOAuthCore.looksLikeClientId("not a client"))
+        let web = "3113728357-web999.apps.googleusercontent.com"
+        XCTAssertTrue(GoogleOAuthCore.isUsableIOSClientId(
+            id, webClientId: web))
+        XCTAssertFalse(GoogleOAuthCore.isUsableIOSClientId(
+            web, webClientId: web))
     }
 
     func testRestorePlanKeepsMissingAndErrorSectionsLive() {

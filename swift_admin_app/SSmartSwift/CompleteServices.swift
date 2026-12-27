@@ -21,12 +21,25 @@ import UIKit
 /// reversed scheme. Bundle com.ssmartpos matches registration,
 /// so no paste/setup. Installing replaces the Flutter app.
 enum GoogleAuth {
+    /// True iOS CLIENT_ID from the Flutter GoogleService-Info.plist
+    /// (bundled by CI from the same secret, exactly like Flutter),
+    /// falling back to the injected GIDClientID. Never the WEB
+    /// client — Google blocks custom-scheme redirects for it.
     static var clientId: String {
-        Bundle.main.object(forInfoDictionaryKey: "GIDClientID")
+        if let path = Bundle.main.path(
+            forResource: "GoogleService-Info", ofType: "plist"),
+           let dict = NSDictionary(contentsOfFile: path),
+           let cid = dict["CLIENT_ID"] as? String,
+           GoogleOAuthCore.isUsableIOSClientId(
+               cid, webClientId: BackendConfig.googleWebClientId) {
+            return cid
+        }
+        return Bundle.main.object(forInfoDictionaryKey: "GIDClientID")
             as? String ?? ""
     }
     static var isConfigured: Bool {
-        GoogleOAuthCore.looksLikeClientId(clientId)
+        GoogleOAuthCore.isUsableIOSClientId(
+            clientId, webClientId: BackendConfig.googleWebClientId)
     }
     static var hasDriveSession: Bool {
         Keychain.load("googleRefreshToken") != nil
@@ -50,6 +63,12 @@ enum GoogleAuth {
     /// Full Google sign-in. Returns the signed-in Firebase email.
     @MainActor
     static func signIn() async throws -> String {
+        guard isConfigured else {
+            throw plainError(
+                "Google iOS client is missing in this build. "
+                + "Install the latest SS Mart update, then try again. "
+                + "Email sign-in works now.")
+        }
         let verifier = randomToken(64)
         let challenge = base64URL(Data(
             SHA256.hash(data: Data(verifier.utf8))))

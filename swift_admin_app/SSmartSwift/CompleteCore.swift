@@ -180,6 +180,17 @@ public enum GoogleOAuthCore {
 
     /// True when a pasted client id looks like a Google OAuth client
     /// id (iOS or web). Never a secret — client ids are public.
+    /// True only for a usable iOS OAuth client id. The WEB client
+    /// (serverClientId) must never be used here: Google rejects the
+    /// reversed-client custom-scheme redirect for WEB clients with
+    /// "Access blocked: Custom scheme URIs are not allowed".
+    public static func isUsableIOSClientId(
+        _ text: String, webClientId: String) -> Bool {
+        looksLikeClientId(text)
+            && text.trimmingCharacters(in: .whitespacesAndNewlines)
+                != webClientId
+    }
+
     public static func looksLikeClientId(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.hasSuffix(".apps.googleusercontent.com")
