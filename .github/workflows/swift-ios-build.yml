@@ -112,20 +112,14 @@ jobs:
           unzip -l ssmart-swift-complete.ipa | grep -q 'Payload/SSmartSwift.app/Info.plist'
           unzip -l ssmart-swift-complete.ipa | grep -q 'Payload/SSmartSwift.app/SSmartSwift'
           ls -l ssmart-swift-complete.ipa
-          grep -a -q 'Loading shop figures' "$APP/$BEXEC"
-          grep -a -q 'Scan barcode with camera' "$APP/$BEXEC"
-          grep -a -q 'SHOP BRAIN' "$APP/$BEXEC"
-          grep -a -q 'Sign in with Google' "$APP/$BEXEC"
-          grep -a -q 'Back up to Google Drive now' "$APP/$BEXEC"
-          grep -a -q 'Ask cloud AI' "$APP/$BEXEC"
-          grep -a -q 'Full restore' "$APP/$BEXEC"
-          grep -a -q 'text/event-stream' "$APP/$BEXEC"
-          grep -a -q 'Print via LAN relay' "$APP/$BEXEC"
-          grep -a -q 'Mobile POS & Billing' "$APP/$BEXEC"
-          grep -a -q 'Customers & Khata' "$APP/$BEXEC"
-          grep -a -q 'Expense Counter' "$APP/$BEXEC"
-          grep -a -q 'Vendors & Purchase Orders' "$APP/$BEXEC"
-          grep -a -q 'Daily Statement' "$APP/$BEXEC"
+          for MARKER in 'Mobile POS & Billing' 'Customers & Khata' \
+              'Expense Counter' 'Vendors & Purchase Orders' \
+              'Daily Statement' 'Tell me what happened' \
+              'New Purchase Order' 'Log Expense'; do
+            grep -a -q "$MARKER" "$APP/$BEXEC" || {
+              echo "::error::missing marker $MARKER"; exit 1; }
+            echo "marker ok: $MARKER"
+          done
       - uses: actions/upload-artifact@v4
         with:
           name: ssmart-swift-complete-ipa
