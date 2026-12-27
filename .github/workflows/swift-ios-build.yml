@@ -189,10 +189,17 @@ jobs:
           for MARKER in 'Mobile POS & Billing' 'Customers & Khata' \
               'Vendors & Purchase Orders' 'Sale history' \
               'Open day detail' 'Shop Brain' 'Layout & theme' \
-              'Open without live sync (safe)'; do
+              'Loading shop figures'; do
             grep -a -q "$MARKER" "$APP/$BEXEC" || {
               echo "::error::missing marker $MARKER"; exit 1; }
             echo "marker ok: $MARKER"
+          done
+          # Direct launch: no safe-boot screen strings in binary.
+          for GONE in 'Open without live sync (safe)' 'Last stage:'; do
+            if grep -a -q "$GONE" "$APP/$BEXEC"; then
+              echo "::error::safe-boot string still present: $GONE"; exit 1
+            fi
+            echo "gone ok: $GONE"
           done
       - uses: actions/upload-artifact@v4
         with:

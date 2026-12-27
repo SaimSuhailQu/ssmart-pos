@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// Launch breadcrumb: written before each risky stage, shown on the
-/// safe-boot screen so a device crash names the leg that died.
+/// Launch breadcrumb: written before each risky stage. Hidden —
+/// if a run dies during live sync, the next launch skips live
+/// sync by itself. No safe-boot screen; launch goes straight
+/// to the dashboard (signed in) or sign-in gate.
 enum BootMark {
     static func set(_ stage: String) {
         UserDefaults.standard.set(stage, forKey: "ssmart_boot_stage")
@@ -23,56 +25,11 @@ struct SSmartSwiftApp: App {
     @State private var signedInEmail: String?
     @State private var previewMode = false
     @State private var checkedSession = false
-    @State private var opened = ProcessInfo.processInfo
-        .environment["SSMART_SCREENSHOT"] != nil
 
     var body: some Scene {
         WindowGroup {
             Group {
-                if !opened {
-                    // Safe boot: plain SwiftUI only — no Canvas, no
-                    // Keychain, no network, no AppStorage — so the
-                    // first frame cannot be watchdog-killed. v0.5.2
-                    // closed on device while simulator passed.
-                    VStack(spacing: 18) {
-                        Text("SS").font(.title.bold()).foregroundColor(.black)
-                            .frame(width: 64, height: 64)
-                            .background(LinearGradient(
-                                colors: [.white, Graphite.platinum],
-                                startPoint: .top, endPoint: .bottom))
-                            .clipShape(RoundedRectangle(cornerRadius: 16))
-                        Text("SS MART").font(.largeTitle.bold())
-                        Text(AppVersion.label)
-                            .foregroundColor(Graphite.slate)
-                        Button("Open app") {
-                            BootMark.set("opening gate")
-                            opened = true
-                        }
-                        .font(.headline)
-                        .padding(.horizontal, 28).padding(.vertical, 14)
-                        .background(LinearGradient(colors: [.white, Graphite.platinum], startPoint: .top, endPoint: .bottom))
-                        .foregroundColor(.black)
-                        .clipShape(Capsule())
-                        Button("Open without live sync (safe)") {
-                            BootMark.liveSyncDisabledOnce = true
-                            BootMark.set("opening gate safe")
-                            opened = true
-                        }
-                        .font(.subheadline.bold())
-                        .foregroundColor(Graphite.platinum)
-                        if BootMark.crashedInLiveSync {
-                            Text("Last run closed during live sync. Safe open is recommended.")
-                                .font(.footnote).foregroundColor(.orange)
-                                .multilineTextAlignment(.center)
-                                .padding(.horizontal, 24)
-                        }
-                        Text("Last stage: \(BootMark.last)")
-                            .font(.footnote).foregroundColor(.gray)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Graphite.screenGradient)
-                    .foregroundColor(Graphite.ink)
-                } else if signedInEmail != nil || previewMode
+                if signedInEmail != nil || previewMode
                             || ProcessInfo.processInfo
                                 .environment["SSMART_SCREENSHOT"] != nil {
                     RootView(signedInEmail: signedInEmail) {
@@ -100,8 +57,8 @@ struct SSmartSwiftApp: App {
                 UserDefaults.standard.set(host, forKey: "deep_link_tab")
                 previewMode = previewMode || signedInEmail == nil
             }
-            .task(id: opened) {
-                guard opened, !checkedSession else { return }
+            .task {
+                guard !checkedSession else { return }
                 BootMark.set("checking session")
                 if await AuthSession.shared.validIdToken() != nil {
                     signedInEmail = await AuthSession.shared.currentEmail()
