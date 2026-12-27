@@ -96,16 +96,22 @@ actor BackendClient {
                      "items_to_bring"]
         var nodes: [String: [String: Any]?] = [:]
         var failed: [String] = []
-        await withTaskGroup(of: (String, [String: Any]?, Bool).self) { group in
-            for path in paths {
-                group.addTask {
-                    do { return (path, try await self.node(path), true) }
-                    catch { return (path, nil, false) }
+        // Batches of 3, not all 12 at once: sales/khata/PO JSON
+        // trees held simultaneously spiked memory on device
+        // (simulator fixture never showed it).
+        for start in stride(from: 0, to: paths.count, by: 3) {
+            let batch = Array(paths[start..<min(start + 3, paths.count)])
+            await withTaskGroup(of: (String, [String: Any]?, Bool).self) { group in
+                for path in batch {
+                    group.addTask {
+                        do { return (path, try await self.node(path), true) }
+                        catch { return (path, nil, false) }
+                    }
                 }
-            }
-            for await (path, value, ok) in group {
-                nodes[path] = value
-                if !ok { failed.append(path) }
+                for await (path, value, ok) in group {
+                    nodes[path] = value
+                    if !ok { failed.append(path) }
+                }
             }
         }
         var inputs = ShopInputs()

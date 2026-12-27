@@ -33,7 +33,7 @@ struct KhataListView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     TopBar(title: "Customers & Khata")
                     Text("Total udhaar \(Money.rs(totalOwed)) · tap a person for statement")
                         .font(Graphite.body(12)).foregroundColor(Graphite.slate)
@@ -193,7 +193,7 @@ struct KhataDetailView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     if let person {
                         let balance = store.shownBalance(person)
                         ScreenHeader(
@@ -425,7 +425,7 @@ struct KhataEntrySheet: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     ScreenHeader(title: title, subtitle: person.name
                         + " · balance now \(Money.rs(abs(store.shownBalance(person))))")
                     AmountField(text: $amountText)
@@ -594,7 +594,7 @@ struct NewPersonView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     ScreenHeader(title: "New person",
                                  subtitle: "Quick khata is name-only. A customer record keeps phone too.")
                     VStack(alignment: .leading, spacing: 6) {

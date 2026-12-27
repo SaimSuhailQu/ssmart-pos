@@ -9,6 +9,13 @@ enum BootMark {
     static var last: String {
         UserDefaults.standard.string(forKey: "ssmart_boot_stage") ?? "first launch"
     }
+    /// Previous run died after live sync started and before the
+    /// 20s stable mark: next launch skips live sync by itself.
+    static var crashedInLiveSync: Bool { last == "live sync started" }
+    static var liveSyncDisabledOnce: Bool {
+        get { UserDefaults.standard.bool(forKey: "ssmart_no_live_sync_once") }
+        set { UserDefaults.standard.set(newValue, forKey: "ssmart_no_live_sync_once") }
+    }
 }
 
 @main
@@ -46,6 +53,19 @@ struct SSmartSwiftApp: App {
                         .background(LinearGradient(colors: [.white, Graphite.platinum], startPoint: .top, endPoint: .bottom))
                         .foregroundColor(.black)
                         .clipShape(Capsule())
+                        Button("Open without live sync (safe)") {
+                            BootMark.liveSyncDisabledOnce = true
+                            BootMark.set("opening gate safe")
+                            opened = true
+                        }
+                        .font(.subheadline.bold())
+                        .foregroundColor(Graphite.platinum)
+                        if BootMark.crashedInLiveSync {
+                            Text("Last run closed during live sync. Safe open is recommended.")
+                                .font(.footnote).foregroundColor(.orange)
+                                .multilineTextAlignment(.center)
+                                .padding(.horizontal, 24)
+                        }
                         Text("Last stage: \(BootMark.last)")
                             .font(.footnote).foregroundColor(.gray)
                     }
@@ -174,9 +194,22 @@ struct RootView: View {
             // second. The 60s poll is only a backstop if a stream
             // dies silently; flush rides each load.
             let liveStore = store
-            liveSync.start {
-                Task { @MainActor in
-                    await liveStore.load(flush: false)
+            if BootMark.liveSyncDisabledOnce || BootMark.crashedInLiveSync {
+                BootMark.liveSyncDisabledOnce = false
+                BootMark.set("stable safe mode")
+                store.toast = ("Safe mode: live sync off this run. Figures load on open and every minute.")
+            } else {
+                BootMark.set("live sync started")
+                liveSync.start {
+                    Task { @MainActor in
+                        await liveStore.load(flush: false)
+                    }
+                }
+                Task {
+                    try? await Task.sleep(nanoseconds: 20_000_000_000)
+                    if BootMark.last == "live sync started" {
+                        BootMark.set("stable")
+                    }
                 }
             }
             while !Task.isCancelled {

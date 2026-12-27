@@ -519,6 +519,9 @@ final class LiveSync: NSObject, URLSessionDataDelegate {
     private var onChange: (() -> Void)?
     private var debounce: DispatchWorkItem?
     private var stopped = false
+    private var reconnectScheduled = false
+    private var seenFirstEvent: Set<Int> = []
+    private var lastFire = Date.distantPast
     private let lock = NSLock()
 
     func start(onChange: @escaping () -> Void) {
@@ -554,8 +557,14 @@ final class LiveSync: NSObject, URLSessionDataDelegate {
         let newSession = URLSession(
             configuration: config, delegate: self,
             delegateQueue: OperationQueue())
-        session?.invalidateAndCancel()
+        lock.lock()
+        reconnectScheduled = false
+        seenFirstEvent = []
+        parsers = [:]
+        let oldSession = session
         session = newSession
+        lock.unlock()
+        oldSession?.invalidateAndCancel()
         for node in Self.nodes {
             guard let url = URL(string:
                 "\(BackendConfig.databaseURL)/\(node).json?auth=\(token)")
@@ -569,6 +578,17 @@ final class LiveSync: NSObject, URLSessionDataDelegate {
     }
 
     private func scheduleReconnect() {
+        // ONE reconnect only. v1.4.1: each of 12 dying tasks
+        // scheduled its own reconnect; each reconnect invalidated
+        // the other 11 tasks, which scheduled 11 more — an
+        // endless reconnect/full-payload storm that auto-closed
+        // the app on device.
+        lock.lock()
+        if reconnectScheduled || stopped {
+            lock.unlock(); return
+        }
+        reconnectScheduled = true
+        lock.unlock()
         DispatchQueue.global().asyncAfter(deadline: .now() + 5) {
             [weak self] in
             guard let self else { return }
@@ -581,6 +601,11 @@ final class LiveSync: NSObject, URLSessionDataDelegate {
 
     private func fireChange() {
         lock.lock()
+        // At most one reload per 10s, however chatty the streams.
+        if Date().timeIntervalSince(lastFire) < 10 {
+            lock.unlock(); return
+        }
+        lastFire = Date()
         debounce?.cancel()
         let work = DispatchWorkItem { [weak self] in
             self?.onChange?()
@@ -602,7 +627,14 @@ final class LiveSync: NSObject, URLSessionDataDelegate {
         parsers[dataTask.taskIdentifier] = parser
         lock.unlock()
         for event in events {
-            if event.isDataChange { fireChange() }
+            // The first put on each stream is the initial snapshot,
+            // not a change — ignoring it stops a full reload storm
+            // right after launch.
+            lock.lock()
+            let isFirst = !seenFirstEvent.contains(dataTask.taskIdentifier)
+            if isFirst { seenFirstEvent.insert(dataTask.taskIdentifier) }
+            lock.unlock()
+            if event.isDataChange && !isFirst { fireChange() }
             if event.needsReconnect { scheduleReconnect() }
         }
     }
@@ -611,9 +643,15 @@ final class LiveSync: NSObject, URLSessionDataDelegate {
                     didCompleteWithError error: Error?) {
         lock.lock()
         parsers[task.taskIdentifier] = nil
+        seenFirstEvent.remove(task.taskIdentifier)
         let isStopped = stopped
+        let isCurrent = session === self.session
         lock.unlock()
-        if !isStopped { scheduleReconnect() }
+        // Completions from an invalidated old session must not
+        // schedule anything (that was the reconnect storm).
+        if !isStopped && isCurrent && error != nil {
+            scheduleReconnect()
+        }
     }
 }
 

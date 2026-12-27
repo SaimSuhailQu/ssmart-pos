@@ -11,7 +11,7 @@ struct MoneyView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     TopBar(title: "Expense Counter")
                     ReadOnlyNote()
                     PendingSection()
@@ -168,7 +168,7 @@ struct ExpenseEditView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ScreenHeader(
                         title: existing == nil ? "Add kharcha" : "Edit kharcha",
                         subtitle: "Every outflow asks: today's cash or yesterday's?")
@@ -459,7 +459,7 @@ struct ClosingEditView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ScreenHeader(
                         title: "Daily closing",
                         subtitle: "Counted cash take + typed online take. "
@@ -534,7 +534,7 @@ struct CorrectionEditView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ScreenHeader(
                         title: "Cash correction",
                         subtitle: "Fix a counted difference. The correction "
@@ -671,7 +671,7 @@ struct MovementEditView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ScreenHeader(title: "Cash movement",
                                  subtitle: "Direction is never guessed — pick it.")
                     BookDateField(day: $day)

@@ -30,7 +30,7 @@ struct BillView: View {
         ZStack(alignment: .bottom) {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     TopBar(title: "Mobile POS & Billing")
                     HStack(spacing: 6) {
                         Circle().fill(Graphite.success).frame(width: 7, height: 7)
@@ -388,7 +388,7 @@ struct CheckoutView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ScreenHeader(title: "Checkout",
                                  subtitle: "Legs must add up to the bill.")
                     ReadOnlyNote()
@@ -600,7 +600,7 @@ struct CatalogView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ScreenHeader(
                         title: "Catalog",
                         subtitle: "\(store.shownProducts.count) items · tap to edit price/stock")
@@ -707,7 +707,7 @@ struct ProductEditView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     ScreenHeader(
                         title: existing == nil ? "Add item" : "Edit item",
                         subtitle: existing == nil

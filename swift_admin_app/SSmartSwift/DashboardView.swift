@@ -49,7 +49,7 @@ struct DashboardView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     header
                     if page == "history" {
                         pageHeader("Sale history",
@@ -636,7 +636,7 @@ struct SaleDayDetailView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             Text("Day detail").font(.caption.bold())

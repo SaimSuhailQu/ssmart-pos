@@ -105,9 +105,30 @@ jobs:
             SIMCTL_CHILD_SSMART_SCREENSHOT=$SCREEN \
               xcrun simctl launch "$UDID" com.ssmartpos
             sleep 4
+            xcrun simctl spawn "$UDID" launchctl list | grep -qi ssmart || {
+              echo "::error::App auto-closed on screen $SCREEN"; exit 1; }
             xcrun simctl io "$UDID" screenshot "screenshots/$SCREEN.png"
             test -s "screenshots/$SCREEN.png"
           done
+          # Stress: thousands of khata/product/vendor rows on the
+          # heavy screens, then relaunch cycles. Must stay open.
+          for SCREEN in home khata bill vendor; do
+            xcrun simctl terminate "$UDID" com.ssmartpos || true
+            SIMCTL_CHILD_SSMART_SCREENSHOT=$SCREEN SIMCTL_CHILD_SSMART_STRESS=1 \
+              xcrun simctl launch "$UDID" com.ssmartpos
+            sleep 8
+            xcrun simctl spawn "$UDID" launchctl list | grep -qi ssmart || {
+              echo "::error::App auto-closed under stress on $SCREEN"; exit 1; }
+            echo "stress ok: $SCREEN"
+          done
+          for i in 1 2 3; do
+            xcrun simctl terminate "$UDID" com.ssmartpos || true
+            xcrun simctl launch "$UDID" com.ssmartpos
+            sleep 5
+            xcrun simctl spawn "$UDID" launchctl list | grep -qi ssmart || {
+              echo "::error::App auto-closed on relaunch $i"; exit 1; }
+          done
+          echo 'stress + relaunch cycles ok' 
           ls -lh screenshots/
           if ! xcrun simctl spawn "$UDID" launchctl list | grep -qi ssmart; then
             echo '::error::App closed/crashed within 10s of launch'
@@ -167,7 +188,8 @@ jobs:
           ls -l ssmart-swift-complete.ipa
           for MARKER in 'Mobile POS & Billing' 'Customers & Khata' \
               'Vendors & Purchase Orders' 'Sale history' \
-              'Open day detail' 'Shop Brain' 'Layout & theme'; do
+              'Open day detail' 'Shop Brain' 'Layout & theme' \
+              'Open without live sync (safe)'; do
             grep -a -q "$MARKER" "$APP/$BEXEC" || {
               echo "::error::missing marker $MARKER"; exit 1; }
             echo "marker ok: $MARKER"

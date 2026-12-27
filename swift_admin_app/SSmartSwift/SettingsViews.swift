@@ -19,7 +19,7 @@ struct SettingsView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     HStack {
                         VStack(alignment: .leading, spacing: 3) {
                             TopBar(title: pageTitle)

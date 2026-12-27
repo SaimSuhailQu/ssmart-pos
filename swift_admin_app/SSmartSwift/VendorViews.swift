@@ -35,7 +35,7 @@ struct VendorListView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     TopBar(title: "Vendors & Purchase Orders")
                     Text("Shop owes \(Money.rs(totalDue)) · paid \(Money.rs(totalPaid))")
                         .font(Graphite.body(12)).foregroundColor(Graphite.slate)
@@ -147,7 +147,7 @@ struct VendorDetailView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     if let account {
                         ScreenHeader(title: account.name,
                                      subtitle: account.category
@@ -388,7 +388,7 @@ struct VendorEntrySheet: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     ScreenHeader(
                         title: kind == "bill" ? "Add bill" : "Add payment",
                         subtitle: "\(account.name) · due now \(Money.rs(store.shownDue(account)))")
@@ -515,7 +515,7 @@ struct VendorEditSheet: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     ScreenHeader(
                         title: field == "payments" ? "Edit payment" : "Edit bill",
                         subtitle: "\(account.name) · \(Money.stampLabel(record.timestamp))")
@@ -594,7 +594,7 @@ struct NewVendorView: View {
         ZStack {
             AsciiBackground()
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                LazyVStack(alignment: .leading, spacing: 16) {
                     ScreenHeader(title: "New vendor",
                                  subtitle: "First bill opens the account. Due = billed − paid.")
                     textField("Vendor name", $name)

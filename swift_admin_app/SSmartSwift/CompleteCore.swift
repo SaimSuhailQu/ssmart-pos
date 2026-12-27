@@ -32,12 +32,29 @@ public struct SSEParser {
     private var buffer = ""
     private var eventName = "message"
     private var dataLines: [String] = []
+    private var discardingLongLine = false
+    /// We only need the event name. RTDB's first `put` for a node
+    /// carries the WHOLE node on one line (megabytes for sales /
+    /// khata). v1.4.1 buffered and re-sliced that line on every
+    /// chunk — O(n^2) copying across 12 streams, a device
+    /// watchdog/jetsam auto-close. Cap what is kept and discard
+    /// the rest of any long line as it streams past.
+    private static let maxKeptLine = 8192
+    private static let maxKeptData = 1024
 
     public init() {}
 
     /// Feed one chunk of stream text; returns completed events.
     public mutating func feed(_ chunk: String) -> [Event] {
-        buffer += chunk
+        var rest = Substring(chunk)
+        if discardingLongLine {
+            guard let newline = rest.firstIndex(of: "\n") else {
+                return []
+            }
+            rest = rest[rest.index(after: newline)...]
+            discardingLongLine = false
+        }
+        buffer += rest
         var events: [Event] = []
         while let newline = buffer.firstIndex(of: "\n") {
             var line = String(buffer[..<newline])
@@ -55,10 +72,21 @@ public struct SSEParser {
                 eventName = line.dropFirst(6)
                     .trimmingCharacters(in: .whitespaces)
             } else if line.hasPrefix("data:") {
-                dataLines.append(String(line.dropFirst(5))
-                    .trimmingCharacters(in: .whitespaces))
+                let kept = dataLines.reduce(0) { $0 + $1.count }
+                if kept < Self.maxKeptData {
+                    dataLines.append(String(
+                        line.dropFirst(5)
+                            .trimmingCharacters(in: .whitespaces)
+                            .prefix(Self.maxKeptData - kept)))
+                }
             }
             // Lines starting with ":" are stream comments; ignore.
+        }
+        if buffer.count > Self.maxKeptLine {
+            // One giant data line still streaming: keep nothing,
+            // skip to its newline in a later chunk.
+            buffer = ""
+            discardingLongLine = true
         }
         return events
     }

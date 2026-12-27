@@ -346,6 +346,22 @@ final class Phase5CoreTests: XCTestCase {
         XCTAssertTrue(auth.first?.needsReconnect ?? false)
     }
 
+    func testSSEParserHugeInitialPutIsBounded() {
+        // RTDB first put = whole node on one line. Feed 5 MB in
+        // small chunks: parser must stay bounded, still emit the
+        // put event, then parse the next event normally.
+        var parser = SSEParser()
+        var events: [SSEParser.Event] = []
+        events += parser.feed("event: put\ndata: {\"path\":\"/\",\"data\":{")
+        let chunk = String(repeating: "\"k\":1234567890,", count: 256)
+        for _ in 0..<1300 { events += parser.feed(chunk) }
+        events += parser.feed("}}\n\nevent: patch\ndata: {}\n\n")
+        XCTAssertEqual(events.count, 2)
+        XCTAssertEqual(events.first?.name, "put")
+        XCTAssertLessThanOrEqual(events.first?.data.count ?? 99999, 1024)
+        XCTAssertEqual(events.last?.name, "patch")
+    }
+
     func testCloudAIEntryCanonicalMapping() {
         XCTAssertEqual(
             CloudAIEntry.canonicalText(json: [

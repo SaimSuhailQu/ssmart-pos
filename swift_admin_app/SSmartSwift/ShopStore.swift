@@ -163,6 +163,29 @@ final class ShopStore: ObservableObject {
             .map { DashboardHistoryRow(day: $0.day, totals: $0.totals,
                                        summary: $0.summary) }
         dashboardReady = true; loadedAt = Date()
+        // CI stress only: thousands of rows must not auto-close
+        // any main screen (lazy lists + bounded SSE parser).
+        if ProcessInfo.processInfo.environment["SSMART_STRESS"] != nil {
+            people = (0..<3000).map { i in
+                KhataPerson(key: "stress\(i)", name: "Stress Person \(i)",
+                            phone: "", isQuick: i % 2 == 0,
+                            storedBalance: Double(i),
+                            entries: [entry("stress\(i)", Double(i))])
+            }
+            products = (0..<3000).map { i in
+                ProductRow(key: "stress\(i)", id: Int64(i + 1),
+                           name: "Stress Product \(i)", barcode: "",
+                           price: Double(i % 500), stock: 10,
+                           category: "General", costPrice: 0)
+            }
+            vendors = (0..<1000).map { i in
+                VendorAccount(poKey: "stress\(i)", vendorKey: "stress\(i)",
+                              vendorId: i, name: "Stress Vendor \(i)",
+                              contact: "", category: "General",
+                              billed: Double(i), paid: 0, status: "Pending",
+                              paymentStatus: "Unpaid", bills: [], payments: [])
+            }
+        }
     }
 
     /// Dashboard inputs with pending khata/vendor rows counted in
