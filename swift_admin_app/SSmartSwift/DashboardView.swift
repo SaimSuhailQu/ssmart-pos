@@ -242,11 +242,17 @@ struct DashboardView: View {
                     .font(.system(size: textSize == "big" ? 58 : 48, weight: .heavy)).tracking(-1)
                     .foregroundColor(.white)
             }
+            Text(totals?.breakdownLine(format)
+                 ?? "Bills 0 + Unbilled cash 0 + Unbilled online 0")
+                .font(Graphite.body()).foregroundColor(Graphite.ink)
+            Text(totals?.ofWhichUdhaarLine(format)
+                 ?? "of which Udhaar 0 on credit")
+                .font(Graphite.body()).foregroundColor(Graphite.slate)
+            if sale == 0 {
+                Text("No sales yet today · Rs. \(format(model.yesterdaySale)) yesterday")
+                    .font(Graphite.body()).foregroundColor(Graphite.slate)
+            }
             if let totals {
-                Text(totals.breakdownLine(format))
-                    .foregroundColor(Graphite.ink)
-                Text(totals.ofWhichUdhaarLine(format))
-                    .foregroundColor(Graphite.slate)
                 Text(totals.inflowLine(format))
                     .font(.subheadline).foregroundColor(Graphite.slate)
                 Text(totals.outflowLine(format))
