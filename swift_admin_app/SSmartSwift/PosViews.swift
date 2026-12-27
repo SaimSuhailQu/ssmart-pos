@@ -12,9 +12,15 @@ struct BillView: View {
     @State private var showManual = false
     @State private var receiptOutcome: ShopStore.CheckoutOutcome?
     @State private var showScanner = false
+    @State private var category = "ALL"
+    private var categories: [String] {
+        ["ALL"] + Array(Set(store.shownProducts.map(\.category)
+            .filter { !$0.isEmpty })).sorted()
+    }
 
     private var shown: [ProductRow] {
         Array(CatalogCore.search(store.shownProducts, query: query)
+            .filter { category == "ALL" || $0.category == category }
             .prefix(80))
     }
     private var cartTotal: Double { PosCore.subtotal(lines) }
@@ -25,32 +31,46 @@ struct BillView: View {
             AsciiBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    ScreenHeader(
-                        title: "New Bill",
-                        subtitle: "Tap an item to add it. "
-                            + "\(store.shownProducts.count) items in catalog.")
+                    TopBar(title: "Mobile POS & Billing")
+                    HStack(spacing: 6) {
+                        Circle().fill(Graphite.success).frame(width: 7, height: 7)
+                        Text("Synced").font(Graphite.body(12))
+                            .foregroundColor(Graphite.slate)
+                        Spacer()
+                        Button { showCatalog = true } label: {
+                            Label("Catalog", systemImage: "list.bullet")
+                                .font(Graphite.body(12).bold())
+                                .foregroundColor(Graphite.platinum)
+                        }.buttonStyle(.plain)
+                        Button { showManual = true } label: {
+                            Label("General item", systemImage: "plus")
+                                .font(Graphite.body(12).bold())
+                                .foregroundColor(Graphite.platinum)
+                        }.buttonStyle(.plain)
+                    }
                     ReadOnlyNote()
                     PendingSection()
                     HStack(spacing: 10) {
-                        Button { showCatalog = true } label: {
-                            Label("Catalog", systemImage: "list.bullet")
-                                .font(.subheadline.bold())
-                                .frame(maxWidth: .infinity).padding(12)
-                                .graphiteCard().foregroundColor(Graphite.ink)
-                        }
-                        Button { showManual = true } label: {
-                            Label("General item", systemImage: "plus")
-                                .font(.subheadline.bold())
-                                .frame(maxWidth: .infinity).padding(12)
-                                .graphiteCard().foregroundColor(Graphite.ink)
-                        }
+                        SearchField(placeholder: "Search products by name or barcode",
+                                    text: $query)
+                        Button { showScanner = true } label: {
+                            Label("Scan barcode", systemImage: "barcode.viewfinder")
+                                .labelStyle(.iconOnly)
+                                .accessibilityLabel("Scan barcode with camera")
+                                .font(.system(size: 18, weight: .bold))
+                                .foregroundColor(.black)
+                                .frame(width: 46, height: 46)
+                                .background(Graphite.platinum).clipShape(Circle())
+                        }.buttonStyle(.plain)
                     }
-                    SearchField(placeholder: "Search item, barcode, category",
-                                text: $query)
-                    Button { showScanner = true } label: {
-                        Label("Scan barcode with camera", systemImage: "barcode.viewfinder")
-                            .font(.subheadline.bold()).frame(maxWidth: .infinity).padding(12)
-                            .graphiteCard().foregroundColor(Graphite.success)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(categories, id: \.self) { cat in
+                                FilterChip(title: cat, selected: category == cat) {
+                                    category = cat
+                                }
+                            }
+                        }.padding(.vertical, 2)
                     }
                     if !lines.isEmpty { cartSection }
                     if store.loading && store.products.isEmpty {
@@ -62,8 +82,12 @@ struct BillView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .graphiteCard()
                     }
-                    ForEach(shown, id: \.key) { product in
-                        productRow(product)
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 10),
+                                        GridItem(.flexible(), spacing: 10)],
+                              spacing: 10) {
+                        ForEach(shown, id: \.key) { product in
+                            productCard(product)
+                        }
                     }
                     if CatalogCore.search(store.shownProducts,
                                           query: query).count > shown.count {
@@ -75,7 +99,7 @@ struct BillView: View {
                 .padding(16)
             }
             .refreshable { await store.load() }
-            if !lines.isEmpty { checkoutBar }
+            checkoutBar
         }
         .sheet(isPresented: $showCheckout) {
             CheckoutView(lines: lines) { outcome in
@@ -83,10 +107,10 @@ struct BillView: View {
                 lines = []
                 showCheckout = false
             }
-            .environmentObject(store)
+            .environmentObject(store).graphiteSheet()
         }
         .sheet(isPresented: $showCatalog) {
-            CatalogView().environmentObject(store)
+            CatalogView().environmentObject(store).graphiteSheet()
         }
                 .sheet(isPresented: $showScanner) {
             VStack(spacing: 12) {
@@ -111,9 +135,43 @@ struct BillView: View {
             if let receiptOutcome {
                 ReceiptView(receipt: receiptOutcome.receipt,
                             landed: receiptOutcome.landed)
-                    .environmentObject(store)
+                    .environmentObject(store).graphiteSheet()
             }
         }
+    }
+
+    private func productCard(_ product: ProductRow) -> some View {
+        let inCart = lines.first { $0.productKey == product.key }?.qty ?? 0
+        return Button { add(product) } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(product.name).font(.system(size: 13, weight: .bold))
+                    .foregroundColor(Graphite.ink).lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, minHeight: 34, alignment: .topLeading)
+                if store.isPendingProduct(product.key) { PendingChip() }
+                Spacer(minLength: 8)
+                Text(Money.rs(product.price))
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundColor(Graphite.ink)
+                HStack {
+                    Text("Stock: \(product.stock)")
+                        .font(Graphite.body(11))
+                        .foregroundColor(product.stock <= 0
+                                         ? Graphite.danger : Graphite.amber)
+                    Spacer()
+                    if inCart > 0 {
+                        Text("×\(inCart)").font(Graphite.body(12).bold())
+                            .foregroundColor(Graphite.success)
+                    }
+                    Image(systemName: "plus.circle.fill")
+                        .foregroundColor(Graphite.platinum)
+                        .accessibilityLabel("Add \(product.name)")
+                }
+            }
+            .padding(12).frame(maxWidth: .infinity, minHeight: 118,
+                                alignment: .leading)
+            .graphiteCard(radius: 14)
+        }.buttonStyle(.plain)
     }
 
     private func productRow(_ product: ProductRow) -> some View {
@@ -220,7 +278,7 @@ struct BillView: View {
     private var checkoutBar: some View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
-                Text("\(cartCount) item\(cartCount == 1 ? "" : "s")")
+                Text("\(cartCount) Items in Cart")
                     .font(.caption).foregroundColor(Graphite.slate)
                 Text(Money.rs(cartTotal)).font(.title3.bold())
                     .foregroundColor(Graphite.ink)
@@ -229,20 +287,20 @@ struct BillView: View {
             Button {
                 showCheckout = true
             } label: {
-                Text("Checkout").font(.headline)
-                    .padding(.horizontal, 26).padding(.vertical, 14)
-                    .background(Graphite.success).foregroundColor(.black)
+                Label("Checkout", systemImage: "checkmark.circle.fill")
+                    .font(.headline)
+                    .padding(.horizontal, 20).padding(.vertical, 13)
+                    .background(lines.isEmpty ? Graphite.slate.opacity(0.45)
+                                : Graphite.platinum)
+                    .foregroundColor(.black)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(.plain).disabled(lines.isEmpty)
         }
-        .padding(14)
-        .background(Graphite.cardStart.opacity(0.96))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16)
-            .stroke(Color.white.opacity(0.12), lineWidth: 1))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 86)
+        .padding(12)
+        .frostedSurface(radius: 16)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 74)
     }
 }
 
@@ -527,6 +585,11 @@ struct CatalogView: View {
     @State private var editingKey: String?
     @State private var showNew = false
     @State private var showScanner = false
+    @State private var category = "ALL"
+    private var categories: [String] {
+        ["ALL"] + Array(Set(store.shownProducts.map(\.category)
+            .filter { !$0.isEmpty })).sorted()
+    }
 
     private var shown: [ProductRow] {
         Array(CatalogCore.search(store.shownProducts, query: query)
@@ -547,7 +610,7 @@ struct CatalogView: View {
                         Label("Add item", systemImage: "plus")
                             .font(.subheadline.bold())
                             .frame(maxWidth: .infinity).padding(12)
-                            .background(Graphite.success)
+                            .background(Graphite.platinum)
                             .foregroundColor(.black)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
@@ -613,7 +676,7 @@ struct CatalogView: View {
             }.padding()
         }
         .sheet(isPresented: $showNew) {
-            ProductEditView(existing: nil).environmentObject(store)
+            ProductEditView(existing: nil).environmentObject(store).graphiteSheet()
         }
         .sheet(item: Binding(
             get: { editingKey.map { SheetKey(id: $0) } },
@@ -621,7 +684,7 @@ struct CatalogView: View {
             if let product = store.shownProducts.first(
                 where: { $0.key == sheet.id }) {
                 ProductEditView(existing: product)
-                    .environmentObject(store)
+                    .environmentObject(store).graphiteSheet()
             }
         }
     }

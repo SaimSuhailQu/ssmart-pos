@@ -261,7 +261,7 @@ struct AuthGateView: View {
                         .font(.headline)
                         .frame(maxWidth: .infinity)
                         .padding(14)
-                        .background(Graphite.success)
+                        .background(Graphite.platinum)
                         .foregroundColor(.black)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }

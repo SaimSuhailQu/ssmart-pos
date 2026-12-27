@@ -36,22 +36,34 @@ struct VendorListView: View {
             AsciiBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    ScreenHeader(
-                        title: "Vendor",
-                        subtitle: "Shop owes \(Money.rs(totalDue)) · paid \(Money.rs(totalPaid))")
+                    TopBar(title: "Vendors & Purchase Orders")
+                    Text("Shop owes \(Money.rs(totalDue)) · paid \(Money.rs(totalPaid))")
+                        .font(Graphite.body(12)).foregroundColor(Graphite.slate)
                     ReadOnlyNote()
                     PendingSection()
                     SearchField(placeholder: "Search vendor", text: $query)
-                    ChoiceRow(label: "Show", options: [
-                        ("all", "All"), ("payable", "Payable"),
-                        ("cleared", "Cleared"),
-                    ], selection: Binding(
-                        get: { filter }, set: { filter = $0 ?? "all" }))
+                    HStack(spacing: 18) {
+                        ForEach([("all","Purchase Orders"),("payable","Vendors Directory"),
+                                 ("cleared","Payments")], id: \.0) { item in
+                            Button(item.1) { filter = item.0 }
+                                .font(Graphite.body(12).bold())
+                                .foregroundColor(filter == item.0
+                                                 ? Graphite.platinum : Graphite.slate)
+                                .padding(.bottom, 7)
+                                .overlay(alignment: .bottom) {
+                                    if filter == item.0 {
+                                        Rectangle().fill(Graphite.platinum)
+                                            .frame(height: 2)
+                                    }
+                                }
+                        }
+                        Spacer()
+                    }
                     Button { showNew = true } label: {
-                        Label("New vendor", systemImage: "cube.box.fill")
+                        Label("New Purchase Order", systemImage: "plus")
                             .font(.subheadline.bold())
                             .frame(maxWidth: .infinity).padding(12)
-                            .background(Graphite.success).foregroundColor(.black)
+                            .background(Graphite.platinum).foregroundColor(.black)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     if store.loading && store.vendors.isEmpty {
@@ -77,10 +89,10 @@ struct VendorListView: View {
         .sheet(item: Binding(
             get: { selectedId.map { SheetKey(id: $0) } },
             set: { selectedId = $0?.id })) { sheet in
-            VendorDetailView(accountId: sheet.id).environmentObject(store)
+            VendorDetailView(accountId: sheet.id).environmentObject(store).graphiteSheet()
         }
         .sheet(isPresented: $showNew) {
-            NewVendorView().environmentObject(store)
+            NewVendorView().environmentObject(store).graphiteSheet()
         }
     }
 
@@ -167,7 +179,7 @@ struct VendorDetailView: View {
                                     Label("Open first bill account", systemImage: "doc.text.fill")
                                         .font(.headline)
                                         .frame(maxWidth: .infinity).padding(14)
-                                        .background(Graphite.success)
+                                        .background(Graphite.platinum)
                                         .foregroundColor(.black)
                                         .clipShape(RoundedRectangle(cornerRadius: 12))
                                 }
@@ -189,7 +201,7 @@ struct VendorDetailView: View {
                                     Label("Add payment", systemImage: "dollarsign.circle.fill")
                                         .font(.headline)
                                         .frame(maxWidth: .infinity).padding(14)
-                                        .background(Graphite.success)
+                                        .background(Graphite.platinum)
                                         .foregroundColor(.black)
                                         .clipShape(RoundedRectangle(cornerRadius: 12))
                                 }
@@ -217,7 +229,7 @@ struct VendorDetailView: View {
                 NewVendorView(prefillName: account.name,
                               prefillContact: account.contact,
                               prefillCategory: account.category)
-                    .environmentObject(store)
+                    .environmentObject(store).graphiteSheet()
             }
         }
         .sheet(item: Binding(
@@ -225,7 +237,7 @@ struct VendorDetailView: View {
             set: { sheetKind = $0?.id })) { sheet in
             if let account {
                 VendorEntrySheet(account: account, kind: sheet.id)
-                    .environmentObject(store)
+                    .environmentObject(store).graphiteSheet()
             }
         }
         .sheet(item: Binding(
@@ -234,7 +246,7 @@ struct VendorDetailView: View {
             if let editing, let account {
                 VendorEditSheet(account: account, field: editing.field,
                                 record: editing.record)
-                    .environmentObject(store)
+                    .environmentObject(store).graphiteSheet()
             }
         }
         .confirmationDialog(
@@ -416,7 +428,7 @@ struct VendorEntrySheet: View {
                                 }
                                 .font(.headline).foregroundColor(.black)
                                 .padding(.horizontal, 16).padding(.vertical, 10)
-                                .background(Graphite.success)
+                                .background(Graphite.platinum)
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
                                 Button("Cancel") { duplicateWarning = nil }
                                     .font(.headline).foregroundColor(Graphite.ink)

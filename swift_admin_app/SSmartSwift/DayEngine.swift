@@ -48,6 +48,23 @@ public struct DayKey: Hashable, Comparable, CustomStringConvertible {
         String(format: "%04d-%02d-%02d", year, month, day)
     }
     public var monthStart: DayKey { DayKey(year, month, 1) }
+    /// 0 = Sunday … 6 = Saturday (Gregorian).
+    public var weekday: Int {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let date = cal.date(from: DateComponents(
+            year: year, month: month, day: day, hour: 12))!
+        return cal.component(.weekday, from: date) - 1
+    }
+    public func daysSince(_ other: DayKey) -> Int {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(secondsFromGMT: 0)!
+        let a = cal.date(from: DateComponents(
+            year: other.year, month: other.month, day: other.day, hour: 12))!
+        let b = cal.date(from: DateComponents(
+            year: year, month: month, day: day, hour: 12))!
+        return cal.dateComponents([.day], from: a, to: b).day ?? 0
+    }
     public func adding(days: Int) -> DayKey {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 0)!

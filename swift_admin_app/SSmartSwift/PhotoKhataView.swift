@@ -57,7 +57,7 @@ struct PhotoKhataView: View {
                             Label("Take photo", systemImage: "camera")
                                 .font(.subheadline.bold())
                                 .frame(maxWidth: .infinity).padding(12)
-                                .background(Graphite.success)
+                                .background(Graphite.platinum)
                                 .foregroundColor(.black)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
@@ -106,7 +106,7 @@ struct PhotoKhataView: View {
                         Button("Review lines") { review() }
                             .font(.headline).foregroundColor(.black)
                             .frame(maxWidth: .infinity).padding(12)
-                            .background(Graphite.success)
+                            .background(Graphite.platinum)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     if let errorNote {

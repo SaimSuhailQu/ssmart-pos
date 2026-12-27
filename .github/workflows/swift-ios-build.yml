@@ -55,6 +55,18 @@ jobs:
           xcrun simctl install "$UDID" "$APP"
           xcrun simctl launch "$UDID" com.ssmartpos.swift
           sleep 10
+          # Theme-parity captures: deterministic fixture, every
+          # main screen, side-by-side against the Flutter video.
+          mkdir -p screenshots
+          for SCREEN in dashboard bill khata kharcha vendor settings; do
+            xcrun simctl terminate "$UDID" com.ssmartpos.swift || true
+            SIMCTL_CHILD_SSMART_SCREENSHOT=$SCREEN \
+              xcrun simctl launch "$UDID" com.ssmartpos.swift
+            sleep 4
+            xcrun simctl io "$UDID" screenshot "screenshots/$SCREEN.png"
+            test -s "screenshots/$SCREEN.png"
+          done
+          ls -lh screenshots/
           if ! xcrun simctl spawn "$UDID" launchctl list | grep -qi ssmart; then
             echo '::error::App closed/crashed within 10s of launch'
             ls -lt ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -5 || true
@@ -65,8 +77,10 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: swift-launch-smoke-screenshot
-          path: swift_admin_app/launch-smoke.png
+          name: swift-theme-parity-screenshots
+          path: |
+            swift_admin_app/launch-smoke.png
+            swift_admin_app/screenshots/*.png
           if-no-files-found: ignore
       - name: Package IPA + verify
         working-directory: swift_admin_app
@@ -107,6 +121,11 @@ jobs:
           strings "$APP/$BEXEC" | grep -q 'Full restore'
           strings "$APP/$BEXEC" | grep -q 'text/event-stream'
           strings "$APP/$BEXEC" | grep -q 'Print via LAN relay'
+          strings "$APP/$BEXEC" | grep -q 'Mobile POS & Billing'
+          strings "$APP/$BEXEC" | grep -q 'Customers & Khata'
+          strings "$APP/$BEXEC" | grep -q 'Expense Counter'
+          strings "$APP/$BEXEC" | grep -q 'Vendors & Purchase Orders'
+          strings "$APP/$BEXEC" | grep -q 'Daily Statement'
       - uses: actions/upload-artifact@v4
         with:
           name: ssmart-swift-complete-ipa

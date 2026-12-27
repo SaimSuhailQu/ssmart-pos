@@ -37,7 +37,7 @@ struct PendingChip: View {
             .font(.caption2.bold())
             .foregroundColor(.black)
             .padding(.horizontal, 7).padding(.vertical, 2)
-            .background(Color(red: 0xF5 / 255, green: 0x9E / 255, blue: 0x0B / 255))
+            .background(Graphite.amber)
             .clipShape(Capsule())
     }
 }
@@ -46,11 +46,86 @@ struct ScreenHeader: View {
     var title: String
     var subtitle: String
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.title2.bold()).foregroundColor(Graphite.ink)
-            Text(subtitle).font(.subheadline).foregroundColor(Graphite.slate)
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(Graphite.title()).tracking(-0.4)
+                .foregroundColor(Graphite.ink).lineLimit(1)
+                .minimumScaleFactor(0.75)
+            if !subtitle.isEmpty {
+                Text(subtitle).font(Graphite.body())
+                    .foregroundColor(Graphite.slate)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Flutter AppBar: back chevron + 20pt title + labelled actions,
+/// transparent over the ASCII layer (no system nav bar slab).
+struct TopBar: View {
+    var title: String
+    var onBack: (() -> Void)? = nil
+    var body: some View {
+        HStack(spacing: 10) {
+            if let onBack {
+                Button(action: onBack) {
+                    Label("Back", systemImage: "chevron.left")
+                        .labelStyle(.iconOnly).accessibilityLabel("Back")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundColor(Graphite.platinum)
+                        .frame(width: 36, height: 36)
+                }.buttonStyle(.plain)
+            }
+            Text(title).font(Graphite.title()).tracking(-0.4)
+                .foregroundColor(Graphite.ink).lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Flutter sectionHeader: tracked label + hairline rule.
+struct SectionHeader: View {
+    var label: String
+    var trailing: String = ""
+    var body: some View {
+        HStack(spacing: 12) {
+            Text(label.uppercased()).font(Graphite.eyebrow()).tracking(2.8)
+                .foregroundColor(Graphite.slate)
+            Rectangle().fill(Graphite.platinum.opacity(0.10))
+                .frame(height: 1)
+            if !trailing.isEmpty {
+                Text(trailing).font(Graphite.body(12).bold())
+                    .foregroundColor(Graphite.platinum)
+            }
+        }
+    }
+}
+
+/// Flutter filter chip: platinum filled when selected, graphite
+/// chipAlpha + hairline otherwise. Always a word label.
+struct FilterChip: View {
+    var title: String
+    var selected: Bool
+    var action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if selected {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .heavy))
+                }
+                Text(title).font(.system(size: 12, weight: .bold))
+            }
+            .foregroundColor(selected ? Graphite.deep : Graphite.platinum)
+            .padding(.horizontal, 14).padding(.vertical, 9)
+            .background(selected ? Graphite.platinum
+                        : Graphite.cardStart.opacity(Graphite.chipAlpha))
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(
+                Graphite.platinum.opacity(selected ? 0 : 0.28), lineWidth: 1))
+        }.buttonStyle(.plain)
     }
 }
 
@@ -69,9 +144,9 @@ struct ChoiceRow: View {
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
                         .background(selection == option.value
-                            ? Graphite.success : Graphite.cardStart)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10)
+                            ? Graphite.platinum : Graphite.cardStart.opacity(Graphite.chipAlpha))
+                        .clipShape(Capsule())
+                        .overlay(Capsule()
                             .stroke(Color.white.opacity(0.10), lineWidth: 1))
                 }
             }
@@ -90,8 +165,9 @@ struct AmountField: View {
                 .font(.title3.bold())
                 .foregroundColor(Graphite.ink)
                 .padding(12)
-                .background(Graphite.cardStart)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .background(Graphite.cardStart.opacity(Graphite.inputAlpha))
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.10), lineWidth: 1))
         }
     }
     var value: Double { Double(text.trimmingCharacters(in: .whitespaces)) ?? 0 }
@@ -106,8 +182,9 @@ struct NoteField: View {
             TextField("Write a note", text: $text)
                 .foregroundColor(Graphite.ink)
                 .padding(12)
-                .background(Graphite.cardStart)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .background(Graphite.cardStart.opacity(Graphite.inputAlpha))
+                .clipShape(RoundedRectangle(cornerRadius: 14))
+                .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.10), lineWidth: 1))
         }
     }
 }
@@ -146,12 +223,16 @@ struct PrimaryButton: View {
     var action: () -> Void
     var body: some View {
         Button(title, action: action)
-            .font(.headline)
+            .font(.system(size: 15, weight: .heavy)).tracking(0.3)
             .frame(maxWidth: .infinity)
             .padding(14)
-            .background(disabled ? Graphite.slate : Graphite.success)
-            .foregroundColor(.black)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
+            .background(disabled ? AnyShapeStyle(Graphite.slate)
+                        : AnyShapeStyle(LinearGradient(
+                            colors: [.white, Color(red: 0xD9/255, green: 0xD9/255, blue: 0xDC/255)],
+                            startPoint: .top, endPoint: .bottom)))
+            .foregroundColor(Graphite.deep)
+            .clipShape(RoundedRectangle(cornerRadius: 14))
+            .shadow(color: Graphite.platinum.opacity(0.22), radius: 10, y: 6)
             .disabled(disabled)
     }
 }
@@ -174,8 +255,9 @@ struct SearchField: View {
             }
         }
         .padding(12)
-        .background(Graphite.cardStart.opacity(0.85))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .background(Graphite.cardStart.opacity(Graphite.inputAlpha))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
 }
 
@@ -213,7 +295,7 @@ struct PendingSection: View {
                         if item.duplicateSuspected {
                             Text("Possible duplicate — \(item.duplicateDetail ?? "") It was not sent and not dropped. Your call:")
                                 .font(.caption.bold())
-                                .foregroundColor(Color(red: 0xF5 / 255, green: 0x9E / 255, blue: 0x0B / 255))
+                                .foregroundColor(Graphite.amber)
                         } else if let error = item.lastError {
                             Text(error).font(.caption).foregroundColor(Graphite.slate)
                         }
@@ -252,5 +334,37 @@ struct ReadOnlyNote: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .graphiteCard()
         }
+    }
+}
+
+/// Hero sparkline (Flutter histogram/sparkline): hairline platinum
+/// line, no axes, last point dotted. Values are display only.
+struct Sparkline: View {
+    var values: [Double]
+    var body: some View {
+        GeometryReader { geo in
+            let vals = values.isEmpty ? [0.0, 0.0] : values
+            let maxV = max(vals.max() ?? 0, 1)
+            let stepX = vals.count > 1
+                ? geo.size.width / CGFloat(vals.count - 1) : geo.size.width
+            ZStack {
+                Path { path in
+                    for (i, v) in vals.enumerated() {
+                        let x = CGFloat(i) * stepX
+                        let y = geo.size.height
+                            - CGFloat(v / maxV) * (geo.size.height - 4) - 2
+                        if i == 0 { path.move(to: CGPoint(x: x, y: y)) }
+                        else { path.addLine(to: CGPoint(x: x, y: y)) }
+                    }
+                }
+                .stroke(Graphite.platinum.opacity(0.55), lineWidth: 1.5)
+                Circle().fill(Graphite.platinum).frame(width: 5, height: 5)
+                    .position(x: geo.size.width - 3,
+                              y: geo.size.height
+                                - CGFloat((vals.last ?? 0) / maxV)
+                                * (geo.size.height - 4) - 2)
+            }
+        }
+        .accessibilityLabel("Sale history sparkline")
     }
 }

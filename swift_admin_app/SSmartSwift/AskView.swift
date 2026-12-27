@@ -58,7 +58,7 @@ struct AskView: View {
                         Button("Ask") { run() }
                             .font(.headline).foregroundColor(.black)
                             .padding(.horizontal, 16).padding(.vertical, 12)
-                            .background(Graphite.success)
+                            .background(Graphite.platinum)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -147,10 +147,10 @@ struct AskView: View {
             }
         }
         .sheet(isPresented: $showBatch) {
-            BatchPasteView().environmentObject(store)
+            BatchPasteView().environmentObject(store).graphiteSheet()
         }
         .sheet(isPresented: $showPhoto) {
-            PhotoKhataView().environmentObject(store)
+            PhotoKhataView().environmentObject(store).graphiteSheet()
         }
     }
 
@@ -427,7 +427,7 @@ struct AskView: View {
                     }
                     .font(.headline).foregroundColor(.black)
                     .padding(.horizontal, 16).padding(.vertical, 10)
-                    .background(Graphite.success)
+                    .background(Graphite.platinum)
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
             }

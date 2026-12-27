@@ -61,6 +61,9 @@ final class ShopStore: ObservableObject {
     // MARK: Load
 
     func load(flush: Bool = true) async {
+        if ProcessInfo.processInfo.environment["SSMART_SCREENSHOT"] != nil {
+            seedScreenshotFixture(); return
+        }
         if loadInFlight { return }
         loadInFlight = true
         loading = true
@@ -106,6 +109,55 @@ final class ShopStore: ObservableObject {
         if flush && canWrite && !pending.isEmpty {
             await flushOutbox(manual: false)
         }
+    }
+
+    /// CI screenshot fixture only (env-gated, never in normal use):
+    /// deterministic rows so simulator captures prove layout/theme
+    /// on every screen without touching shop data.
+    func seedScreenshotFixture() {
+        loading = false; failedNodes = []; pending = []
+        signedInEmail = "saim.suhail.5@gmail.com"
+        func entry(_ id: String, _ amount: Double) -> KhataEntryRow {
+            KhataEntryRow(customerId: id, key: "shot_\(id)", rawKey: "shot_\(id)",
+                          type: "LOAN", amount: amount, method: "Khata (Udhaar)",
+                          timestamp: "2026-12-26T12:00:00", createdAt: "",
+                          notes: "", wasoolFor: nil, saleId: nil, quickName: "")
+        }
+        people = [
+            KhataPerson(key: "1", name: "Unnamed", phone: "", isQuick: false,
+                        storedBalance: 0, entries: []),
+            KhataPerson(key: "2", name: "Hameed Uncle", phone: "03000000000",
+                        isQuick: false, storedBalance: 2020, entries: [entry("2", 2020)]),
+            KhataPerson(key: "quick_mohsin", name: "Mohsin", phone: "",
+                        isQuick: true, storedBalance: 400, entries: [entry("quick_mohsin", 400)]),
+            KhataPerson(key: "quick_hameed", name: "Hameed Ucl", phone: "",
+                        isQuick: true, storedBalance: 2020, entries: [entry("quick_hameed", 2020)]),
+        ]
+        vendors = [VendorAccount(
+            poKey: "16", vendorKey: "16", vendorId: 16, name: "Azlan Eggs",
+            contact: "", category: "Eggs", billed: 44310, paid: 0,
+            status: "Pending", paymentStatus: "Unpaid",
+            bills: [VendorRecordRow(id: "b1", amount: 44310, method: "",
+                                    notes: "", timestamp: "2026-09-16T12:00:00",
+                                    createdAt: "")], payments: [])]
+        products = [
+            ("BIGG APPLE 1 LTR", 0, "General"), ("BIGG APPLE 300ML", 0, "General"),
+            ("4u Cheese Snack", 30, "Snacks"), ("4u Masala Snack", 50, "Snacks"),
+            ("4u Nimko Mix Rs.100", 100, "Snacks"), ("4u Nimko Mix Rs.50", 50, "Snacks"),
+        ].enumerated().map { i, item in
+            ProductRow(key: "shot\(i)", id: Int64(i + 1), name: item.0,
+                       barcode: "", price: Double(item.1), stock: 100,
+                       category: item.2, costPrice: 0)
+        }
+        expenses = [ExpenseRow(key: "e1", amount: 17135, description: "Lays",
+                               category: "General", loggedBy: "Admin",
+                               timestamp: "2026-09-09T12:00:00",
+                               paymentMethod: "Cash")]
+        let today = DayKey.todayPKT()
+        dashboardRows = DayEngine.history(today: today, inputs: ShopInputs())
+            .map { DashboardHistoryRow(day: $0.day, totals: $0.totals,
+                                       summary: $0.summary) }
+        dashboardReady = true; loadedAt = Date()
     }
 
     /// Dashboard inputs with pending khata/vendor rows counted in

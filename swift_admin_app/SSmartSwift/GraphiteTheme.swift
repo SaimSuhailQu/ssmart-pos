@@ -14,6 +14,11 @@ enum Graphite {
     static let success = Color(red: 0x10 / 255, green: 0xB9 / 255, blue: 0x81 / 255)
     static let danger = Color(red: 0xEF / 255, green: 0x44 / 255, blue: 0x44 / 255)
     static let redAccent = Color(red: 0xE6 / 255, green: 0x39 / 255, blue: 0x46 / 255)
+    static let redBright = Color(red: 1, green: 0x4D / 255, blue: 0x5E / 255)
+    static let errorRed = Color(red: 0xF8 / 255, green: 0x71 / 255, blue: 0x71 / 255)
+    static let slateDim = Color(red: 0x6E / 255, green: 0x6E / 255, blue: 0x72 / 255)
+    static let screenBase = Color(red: 0x07 / 255, green: 0x07 / 255, blue: 0x08 / 255)
+    static let amber = Color(red: 0xF5 / 255, green: 0x9E / 255, blue: 0x0B / 255)
 
     /// Pattern-in-cards alpha (Flutter patternCardAlpha, default ON):
     /// card gradient stops drop so the screen-fixed ASCII layer shows
@@ -22,13 +27,39 @@ enum Graphite {
     static let patternCardAlpha = 0.42
     static let cardAlpha = 0.82
     static let floatingAlpha = 0.50
+    static let modalAlpha = 0.90
+    static let inputAlpha = 0.65
+    static let chipAlpha = 0.65
     static let cardRadius: CGFloat = 16
+    static let heroRadius: CGFloat = 22
 
     static func cardGradient(patternInCards: Bool) -> LinearGradient {
         let alpha = patternInCards ? patternCardAlpha : cardAlpha
         return LinearGradient(
             colors: [cardStart.opacity(alpha), cardEnd.opacity(alpha)],
             startPoint: .top, endPoint: .bottom)
+    }
+    static var modalGradient: LinearGradient {
+        LinearGradient(colors: [cardStart.opacity(modalAlpha),
+                                cardEnd.opacity(modalAlpha)],
+                       startPoint: .top, endPoint: .bottom)
+    }
+    static var screenGradient: LinearGradient {
+        LinearGradient(colors: [deep, screenBase, deep],
+                       startPoint: .top, endPoint: .bottom)
+    }
+    // Flutter Inter metrics, mapped to SF (same weights/sizes).
+    static func eyebrow(_ size: CGFloat = 10) -> Font {
+        .system(size: size, weight: .bold)
+    }
+    static func title(_ size: CGFloat = 20) -> Font {
+        .system(size: size, weight: .bold)
+    }
+    static func bodyStrong(_ size: CGFloat = 15) -> Font {
+        .system(size: size, weight: .bold)
+    }
+    static func body(_ size: CGFloat = 13) -> Font {
+        .system(size: size, weight: .medium)
     }
 }
 
@@ -43,20 +74,56 @@ struct GraphiteCard: ViewModifier {
     @AppStorage(AppearanceKeys.patternInCards)
     private var patternInCards = true
     @AppStorage("card_style") private var cardStyle = "pattern"
+    var radius: CGFloat = Graphite.cardRadius
+    var border: Color = Color.white.opacity(0.08)
     func body(content: Content) -> some View {
         content
             .background(Graphite.cardGradient(
                 patternInCards: cardStyle == "solid" ? false
                     : cardStyle == "glass" ? true : patternInCards))
-            .clipShape(RoundedRectangle(cornerRadius: Graphite.cardRadius))
+            .clipShape(RoundedRectangle(cornerRadius: radius))
+            .overlay(alignment: .top) {
+                LinearGradient(colors: [.clear,
+                                        Graphite.platinum.opacity(0.35),
+                                        .clear],
+                               startPoint: .leading, endPoint: .trailing)
+                    .frame(height: 1).padding(.horizontal, radius)
+            }
             .overlay(
-                RoundedRectangle(cornerRadius: Graphite.cardRadius)
-                    .stroke(Color.white.opacity(0.08), lineWidth: 1))
+                RoundedRectangle(cornerRadius: radius)
+                    .stroke(border, lineWidth: 1))
+            .shadow(color: .black.opacity(0.35), radius: 8, x: 0, y: 4)
+    }
+}
+
+struct FrostedSurface: ViewModifier {
+    var radius: CGFloat = 28
+    func body(content: Content) -> some View {
+        content
+            .background(Graphite.cardStart.opacity(Graphite.floatingAlpha))
+            .background(.ultraThinMaterial)
+            .clipShape(RoundedRectangle(cornerRadius: radius))
+            .overlay(RoundedRectangle(cornerRadius: radius)
+                .stroke(Color.white.opacity(0.16), lineWidth: 1))
+            .shadow(color: .black.opacity(0.45), radius: 14, x: 0, y: 6)
     }
 }
 
 extension View {
-    func graphiteCard() -> some View { modifier(GraphiteCard()) }
+    func graphiteCard(radius: CGFloat = Graphite.cardRadius,
+                      border: Color = Color.white.opacity(0.08)) -> some View {
+        modifier(GraphiteCard(radius: radius, border: border))
+    }
+    func frostedSurface(radius: CGFloat = 28) -> some View {
+        modifier(FrostedSurface(radius: radius))
+    }
+    /// Every sheet/dialog gets the Flutter modal surface, never
+    /// system grey. Apply at the sheet content root.
+    func graphiteSheet() -> some View {
+        presentationBackground(Graphite.modalGradient)
+            .presentationCornerRadius(22)
+            .presentationDragIndicator(.visible)
+    }
 }
 
 extension AsciiInk {
@@ -81,7 +148,10 @@ struct AsciiBackground: View {
         let entry = previewEntry ?? AsciiCatalogue.byId(designId)
         GeometryReader { geo in
             ZStack {
-                Graphite.deep
+                Graphite.screenGradient
+                RadialGradient(colors: [Graphite.platinum.opacity(0.07),
+                                        .clear],
+                               center: .top, startRadius: 0, endRadius: 420)
                 if wallpaperOn && !entry.isOff {
                     VStack(alignment: .leading, spacing: 4) {
                         ForEach(Array(Self.rows(entry: entry, size: geo.size)
@@ -101,6 +171,8 @@ struct AsciiBackground: View {
             }
         }
         .ignoresSafeArea(previewEntry == nil ? .all : [])
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     static func rows(entry: AsciiDesignEntry, size: CGSize) -> [String] {

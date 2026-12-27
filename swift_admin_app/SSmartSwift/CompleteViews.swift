@@ -390,7 +390,7 @@ struct BillPhotoView: View {
             PhotosPicker(selection: $item, matching: .images) {
                 Label("Pick bill photo", systemImage: "camera.fill").bold()
                     .frame(maxWidth: .infinity).padding(12)
-                    .background(Graphite.success).foregroundColor(.black)
+                    .background(Graphite.platinum).foregroundColor(.black)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             if !ocrText.isEmpty {

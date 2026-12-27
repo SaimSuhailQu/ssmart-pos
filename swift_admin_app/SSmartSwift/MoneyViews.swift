@@ -12,17 +12,21 @@ struct MoneyView: View {
             AsciiBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    ScreenHeader(title: "Kharcha",
-                                 subtitle: "Expenses, closing, cash moves, bills.")
+                    TopBar(title: "Expense Counter")
                     ReadOnlyNote()
                     PendingSection()
-                    ChoiceRow(label: "Section", options: [
-                        ("kharcha", "Kharcha"),
-                        ("closing", "Closing"),
-                        ("cash", "Cash"),
-                        ("bills", "Bills"),
-                    ], selection: Binding(
-                        get: { section }, set: { section = $0 ?? "kharcha" }))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach([("kharcha","Kharcha"),("closing","Closing"),
+                                     ("cash","Cash"),("bills","Bills")],
+                                    id: \.0) { item in
+                                FilterChip(title: item.1,
+                                           selected: section == item.0) {
+                                    section = item.0
+                                }
+                            }
+                        }.padding(.vertical, 2)
+                    }
                     switch section {
                     case "closing": ClosingSection()
                     case "cash": MovementsSection()
@@ -67,20 +71,32 @@ struct ExpensesSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("TOTAL EXPENSES").font(Graphite.eyebrow()).tracking(2.8)
+                    .foregroundColor(Graphite.slate)
+                HStack {
+                    Text(Money.rs(store.expenses.reduce(0) { $0 + $1.amount }))
+                        .font(.system(size: 34, weight: .heavy))
+                        .foregroundColor(Graphite.redBright)
+                    Spacer()
+                    Image(systemName: "dollarsign.circle.fill")
+                        .font(.system(size: 28)).foregroundColor(Graphite.redBright)
+                }
                 Text("Kharcha today \(Money.rs(todayTotal))")
-                    .font(.headline).foregroundColor(Graphite.ink)
+                    .font(Graphite.body(12)).foregroundColor(Graphite.slate)
+            }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                .graphiteCard(radius: Graphite.heroRadius)
+            HStack {
                 Spacer()
                 Button { showAdd = true } label: {
-                    Label("Add kharcha", systemImage: "plus")
-                        .font(.subheadline.bold())
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(Graphite.success).foregroundColor(.black)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                }
-                .buttonStyle(.plain)
+                    Label("Log Expense", systemImage: "plus")
+                        .font(Graphite.body(13).bold())
+                        .padding(.horizontal, 16).padding(.vertical, 11)
+                        .frostedSurface(radius: 14)
+                        .foregroundColor(Graphite.platinum)
+                }.buttonStyle(.plain)
             }
-            SearchField(placeholder: "Search kharcha", text: $query)
+            SearchField(placeholder: "Search expenses by description, category", text: $query)
             if shown.isEmpty {
                 Text("No kharcha matches.")
                     .foregroundColor(Graphite.slate)
@@ -121,7 +137,7 @@ struct ExpensesSection: View {
             }
         }
         .sheet(isPresented: $showAdd) {
-            ExpenseEditView(existing: nil).environmentObject(store)
+            ExpenseEditView(existing: nil).environmentObject(store).graphiteSheet()
         }
         .sheet(item: Binding(
             get: { editingKey.map { SheetKey(id: $0) } },
@@ -129,7 +145,7 @@ struct ExpensesSection: View {
             if let expense = store.expenses.first(
                 where: { $0.key == sheet.id }) {
                 ExpenseEditView(existing: expense)
-                    .environmentObject(store)
+                    .environmentObject(store).graphiteSheet()
             }
         }
     }
@@ -308,7 +324,7 @@ struct ClosingSection: View {
                     Label("Save closing", systemImage: "lock.fill")
                         .font(.subheadline.bold())
                         .frame(maxWidth: .infinity).padding(12)
-                        .background(Graphite.success).foregroundColor(.black)
+                        .background(Graphite.platinum).foregroundColor(.black)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
                 .buttonStyle(.plain)
@@ -404,10 +420,10 @@ struct ClosingSection: View {
             }
         }
         .sheet(isPresented: $showAdd) {
-            ClosingEditView().environmentObject(store)
+            ClosingEditView().environmentObject(store).graphiteSheet()
         }
         .sheet(isPresented: $showCorrection) {
-            CorrectionEditView().environmentObject(store)
+            CorrectionEditView().environmentObject(store).graphiteSheet()
         }
     }
 
@@ -580,7 +596,7 @@ struct MovementsSection: View {
                     Label("Add movement", systemImage: "plus")
                         .font(.subheadline.bold())
                         .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(Graphite.success).foregroundColor(.black)
+                        .background(Graphite.platinum).foregroundColor(.black)
                         .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
@@ -622,7 +638,7 @@ struct MovementsSection: View {
             }
         }
         .sheet(isPresented: $showAdd) {
-            MovementEditView().environmentObject(store)
+            MovementEditView().environmentObject(store).graphiteSheet()
         }
     }
 }
@@ -788,7 +804,7 @@ struct TransactionsSection: View {
                     landed: !store.pending.contains {
                         $0.kind == .sale && $0.targetKey == row.saleId
                     })
-                    .environmentObject(store)
+                    .environmentObject(store).graphiteSheet()
             }
         }
     }

@@ -16,7 +16,7 @@ struct DashboardView: View {
     @AppStorage("dash_show_brain") private var showBrain = true
     @AppStorage("dash_show_history") private var showHistory = true
     @AppStorage("dash_show_quick") private var showQuick = true
-    @AppStorage("dash_order") private var orderRaw = "hero,tiles,quick,brain,statement,history"
+    @AppStorage("dash_order") private var orderRaw = "hero,tiles,statement,quick,brain,history"
     @AppStorage("text_size") private var textSize = "normal"
 
     // Snapshot only — computed once in ShopStore off-main.
@@ -48,6 +48,8 @@ struct DashboardView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     header
+                    vendorAlert
+                    greeting
                     if !store.failedNodes.isEmpty {
                         Text("Could not load: \(store.failedNodes.joined(separator: ", ")). Figures may be incomplete — pull to retry.")
                             .foregroundColor(Graphite.danger)
@@ -118,15 +120,15 @@ struct DashboardView: View {
             .refreshable { await store.load() }
         }
         .sheet(isPresented: $showBatch) {
-            BatchPasteView().environmentObject(store)
+            BatchPasteView().environmentObject(store).graphiteSheet()
         }
         .sheet(isPresented: $showAsk) {
-            AskView().environmentObject(store)
+            AskView().environmentObject(store).graphiteSheet()
         }
         .sheet(isPresented: $showSettings) {
             SettingsView(signedInEmail: signedInEmail,
                          onSignOut: onSignOut)
-                .environmentObject(store)
+                .environmentObject(store).graphiteSheet()
         }
     }
 
@@ -137,48 +139,108 @@ struct DashboardView: View {
     }
 
     private var header: some View {
-        HStack {
-            Text("SS")
-                .font(.headline.bold())
-                .foregroundColor(.black)
-                .frame(width: 40, height: 40)
-                .background(Graphite.platinum)
+        HStack(spacing: 10) {
+            Text("SS").font(.system(size: 15, weight: .heavy))
+                .foregroundColor(.black).frame(width: 38, height: 38)
+                .background(LinearGradient(colors: [.white, Graphite.platinum],
+                                           startPoint: .top, endPoint: .bottom))
                 .clipShape(RoundedRectangle(cornerRadius: 10))
-            Text("SS MART")
-                .font(.title3.bold())
-                .foregroundColor(Graphite.ink)
+            Button { showSettings = true } label: {
+                HStack(spacing: 4) {
+                    Text("SS MART").font(.system(size: 17, weight: .heavy))
+                        .foregroundColor(Graphite.ink)
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundColor(Graphite.slate)
+                }
+            }.buttonStyle(.plain).accessibilityLabel("SS MART settings")
             Spacer()
             Circle().fill(model.loading ? Graphite.slate : Graphite.success)
-                .frame(width: 8, height: 8)
-            Text(model.loading ? "Loading" : "Live")
-                .font(.subheadline)
+                .frame(width: 7, height: 7)
+            Text(model.loading ? "Loading" : "Online")
+                .font(.system(size: 12, weight: .semibold))
                 .foregroundColor(Graphite.slate)
+            Text(store.failedNodes.isEmpty ? "Live" : "Failed")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(store.failedNodes.isEmpty
+                                 ? Graphite.slate : Graphite.danger)
             Button { showSettings = true } label: {
                 Label("Settings", systemImage: "gearshape.fill")
-                    .font(.subheadline.bold())
+                    .labelStyle(.iconOnly).accessibilityLabel("Settings")
                     .foregroundColor(Graphite.platinum)
-            }
-            if signedInEmail != nil {
-                Button("Sign out") { onSignOut() }
-                    .font(.subheadline)
-                    .foregroundColor(Graphite.platinum)
-            }
+            }.buttonStyle(.plain)
         }
+    }
+
+    private var oldestVendorDue: (VendorAccount, Int)? {
+        let today = DayKey.todayPKT()
+        return store.vendors.compactMap { account -> (VendorAccount, Int)? in
+            guard store.shownDue(account) > 0,
+                  let oldest = account.bills.compactMap(\.day).min()
+            else { return nil }
+            let age = today.daysSince(oldest)
+            return age > 30 ? (account, age) : nil
+        }.max { $0.1 < $1.1 }
+    }
+    @ViewBuilder private var vendorAlert: some View {
+        if let (account, age) = oldestVendorDue {
+            Button { tab = "vendor" } label: {
+                HStack(alignment: .top, spacing: 12) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundColor(Graphite.redBright)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("You still owe \(account.name) \(Money.rs(store.shownDue(account))) — \(age) days old")
+                            .font(Graphite.bodyStrong()).foregroundColor(Graphite.ink)
+                            .multilineTextAlignment(.leading)
+                        Text("\(account.name) is still owed \(Money.rs(store.shownDue(account))) on a bill from \(age) days old. That is over a month — pay before it gets older.")
+                            .font(Graphite.body(12)).foregroundColor(Graphite.slate)
+                            .multilineTextAlignment(.leading)
+                    }
+                    Spacer(minLength: 4)
+                    Text("Check it ›").font(Graphite.body(12).bold())
+                        .foregroundColor(Graphite.platinum)
+                }
+                .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .background(Graphite.redAccent.opacity(0.14))
+                .clipShape(RoundedRectangle(cornerRadius: 16))
+                .overlay(RoundedRectangle(cornerRadius: 16)
+                    .stroke(Graphite.redAccent.opacity(0.45), lineWidth: 1))
+            }.buttonStyle(.plain)
+        }
+    }
+    private var greeting: some View {
+        let hour = Calendar.current.component(.hour, from: Date())
+        let word = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"
+        return VStack(alignment: .leading, spacing: 3) {
+            Text("\(word), Saim").font(.system(size: 17, weight: .heavy))
+                .foregroundColor(Graphite.ink)
+            Text("Here's your store today · \(shortDay(model.selectedDay))")
+                .font(Graphite.body(12)).foregroundColor(Graphite.slate)
+        }
+    }
+    private func shortDay(_ day: DayKey) -> String {
+        let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+        let months = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"]
+        return "\(days[day.weekday]) , \(day.day) \(months[max(0,min(11,day.month-1))])"
+            .replacingOccurrences(of: " ,", with: ",")
     }
 
     private var hero: some View {
         let totals = model.totals
         let sale = totals?.totalSale ?? 0
         return VStack(alignment: .leading, spacing: 8) {
-            Text("TOTAL SALE")
-                .font(.caption.bold())
-                .tracking(2)
-                .foregroundColor(Graphite.slate)
+            HStack(spacing: 6) {
+                Image(systemName: "chart.bar.fill").font(.system(size: 10))
+                Text("TOTAL SALE").font(Graphite.eyebrow()).tracking(3.2)
+            }
+            .foregroundColor(Graphite.slate)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(Color.white.opacity(0.06)).clipShape(Capsule())
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Rs.").foregroundColor(Graphite.slate)
+                Text("Rs.").font(.system(size: 13, weight: .bold)).tracking(2).foregroundColor(Graphite.slate)
                 Text(format(sale))
-                    .font(.system(size: textSize == "big" ? 62 : 52, weight: .heavy, design: .rounded))
-                    .foregroundColor(sale > 0 ? Graphite.success : Graphite.platinum)
+                    .font(.system(size: textSize == "big" ? 58 : 48, weight: .heavy)).tracking(-1)
+                    .foregroundColor(.white)
             }
             if let totals {
                 Text(totals.breakdownLine(format))
@@ -214,30 +276,43 @@ struct DashboardView: View {
                 .font(.subheadline)
             }
         }
+            Sparkline(values: model.history.reversed().map(\.totals.totalSale))
+                .frame(height: 28).padding(.top, 4)
+            Text("Long-press for sale history")
+                .font(Graphite.body(11)).foregroundColor(Graphite.slateDim)
+        }
         .padding(18)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .graphiteCard()
+        .graphiteCard(radius: Graphite.heroRadius,
+                      border: Graphite.platinum.opacity(0.13))
     }
 
     private var performanceTiles: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("PERFORMANCE")
-                .font(.caption.bold()).tracking(2)
-                .foregroundColor(Graphite.slate)
+            SectionHeader(label: "Performance",
+                          trailing: "\(model.totals?.billCount ?? 0) bills")
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                tile("TOTAL ONLINE", "Rs. \(format(model.totals?.totalOnline ?? 0))")
-                tile("TOTAL OFFLINE", "Rs. \(format(model.totals?.totalOffline ?? 0))")
-                tile("TOTAL EXPENSES", "Rs. \(format(model.totals?.expensesTotal ?? 0))")
-                tile("VENDOR", "Rs. \(format(model.totals?.vendorPaymentsTotal ?? 0))")
+                tile("TOTAL ONLINE", "wifi", "Rs. \(format(model.totals?.totalOnline ?? 0))")
+                tile("TOTAL OFFLINE", "banknote", "Rs. \(format(model.totals?.totalOffline ?? 0))")
+                tile("TOTAL EXPENSES", "dollarsign.circle", "Rs. \(format(model.totals?.expensesTotal ?? 0))")
+                tile("VENDOR", "cube.box", "Rs. \(format(model.totals?.vendorPaymentsTotal ?? 0))")
             }
         }
     }
 
-    private func tile(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(label).font(.caption.bold()).tracking(1.5)
-                .foregroundColor(Graphite.slate)
-            Text(value).font(.title3.bold()).foregroundColor(Graphite.ink)
+    private func tile(_ label: String, _ icon: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Image(systemName: icon).font(.system(size: 15, weight: .semibold))
+                .foregroundColor(Graphite.platinum)
+                .frame(width: 34, height: 34)
+                .background(Color.white.opacity(0.06))
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+            Text(label).font(Graphite.eyebrow(9)).tracking(2.2)
+                .foregroundColor(Graphite.slate).lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(value).font(.system(size: 20, weight: .heavy))
+                .foregroundColor(Graphite.ink).lineLimit(1)
+                .minimumScaleFactor(0.65)
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -248,10 +323,42 @@ struct DashboardView: View {
     /// day's in/out, drawer + pile as two numbers, closing balances.
     private var statement: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("DAILY STATEMENT · \(dayLabel(model.selectedDay))")
-                .font(.caption.bold()).tracking(2)
+            Text("DAILY STATEMENT").font(Graphite.eyebrow()).tracking(2.8)
                 .foregroundColor(Graphite.slate)
+            HStack {
+                Text("Daily Statement").font(.system(size: 20, weight: .heavy))
+                    .foregroundColor(Graphite.ink)
+                Spacer()
+                HStack(spacing: 5) {
+                    Circle().fill(Graphite.success).frame(width: 7, height: 7)
+                    Text("Synced").font(Graphite.body(12).bold())
+                        .foregroundColor(Graphite.success)
+                }.padding(.horizontal, 10).padding(.vertical, 6)
+                    .overlay(Capsule().stroke(Graphite.success.opacity(0.5), lineWidth: 1))
+            }
+            Text("\(shortDay(model.selectedDay)) \(model.selectedDay.year) · Opening \(Money.rs((model.summary?.openingCash ?? 0) + (model.summary?.pile ?? 0)))")
+                .font(Graphite.body(12)).foregroundColor(Graphite.slate)
+            Button { showAsk = true } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "sparkles").foregroundColor(Graphite.success)
+                    Text("Tell me what happened — I'll handle it")
+                        .font(Graphite.body()).foregroundColor(Graphite.platinum)
+                    Spacer()
+                    Text("AI").font(.system(size: 10, weight: .heavy))
+                        .foregroundColor(Graphite.success)
+                        .padding(.horizontal, 7).padding(.vertical, 3)
+                        .background(Graphite.success.opacity(0.14))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                }.padding(12).graphiteCard(radius: 14)
+            }.buttonStyle(.plain)
+            Text("SUMMARY").font(Graphite.eyebrow()).tracking(2.8)
+                .foregroundColor(Graphite.slate).padding(.top, 4)
             if let s = model.summary, let t = model.totals {
+                row("Total sale", t.totalSale, bold: true)
+                row("Cash in", s.effectiveCashIn)
+                row("Cash out", -t.accounting.todayCashOut)
+                row("Closing cash", s.hasClosingRecord ? s.closingCashBalance : 0, bold: true)
+                Divider().background(Color.white.opacity(0.10))
                 row("Opening cash", s.openingCash)
                 row("Opening online", s.openingOnline)
                 row("Cash in (today)", s.effectiveCashIn)

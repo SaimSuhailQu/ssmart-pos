@@ -34,23 +34,30 @@ struct KhataListView: View {
             AsciiBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    ScreenHeader(
-                        title: "Khata",
-                        subtitle: "Who owes the shop. Total udhaar \(Money.rs(totalOwed))")
+                    TopBar(title: "Customers & Khata")
+                    Text("Total udhaar \(Money.rs(totalOwed)) · tap a person for statement")
+                        .font(Graphite.body(12)).foregroundColor(Graphite.slate)
                     ReadOnlyNote()
                     PendingSection()
                     SearchField(placeholder: "Search name", text: $query)
-                    ChoiceRow(label: "Show", options: [
-                        ("all", "All"), ("owes", "Owes"),
-                        ("cleared", "Cleared"), ("quick", "Quick"),
-                    ], selection: Binding(
-                        get: { filter }, set: { filter = $0 ?? "all" }))
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach([("all","All"),("owes","Owes"),
+                                     ("cleared","Cleared"),("quick","Quick")],
+                                    id: \.0) { item in
+                                FilterChip(title: item.1,
+                                           selected: filter == item.0) {
+                                    filter = item.0
+                                }
+                            }
+                        }.padding(.vertical, 2)
+                    }
                     HStack(spacing: 10) {
                         Button { showNew = true } label: {
                             Label("New person", systemImage: "person.badge.plus")
                                 .font(.subheadline.bold())
                                 .frame(maxWidth: .infinity).padding(12)
-                                .background(Graphite.success).foregroundColor(.black)
+                                .background(Graphite.platinum).foregroundColor(.black)
                                 .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
                         Button { showBatch = true } label: {
@@ -84,51 +91,84 @@ struct KhataListView: View {
             get: { selectedKey.map { SheetKey(id: $0) } },
             set: { selectedKey = $0?.id })) { sheet in
             KhataDetailView(personKey: sheet.id)
-                .environmentObject(store)
+                .environmentObject(store).graphiteSheet()
         }
         .sheet(isPresented: $showNew) {
             NewPersonView { key in selectedKey = key }
-                .environmentObject(store)
+                .environmentObject(store).graphiteSheet()
         }
         .sheet(isPresented: $showBatch) {
-            BatchPasteView().environmentObject(store)
+            BatchPasteView().environmentObject(store).graphiteSheet()
         }
     }
 
     private func personRow(_ person: KhataPerson) -> some View {
         let balance = store.shownBalance(person)
         let pendingCount = store.pendingForPerson(person.key).count
-        return HStack(spacing: 12) {
-            Text(String(person.name.prefix(1)).uppercased())
-                .font(.headline.bold()).foregroundColor(.black)
-                .frame(width: 42, height: 42)
-                .background(Graphite.platinum)
-                .clipShape(Circle())
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(person.name).font(.headline).foregroundColor(Graphite.ink)
-                    if person.isQuick {
-                        Text("Quick").font(.caption2.bold())
-                            .foregroundColor(Graphite.slate)
-                            .padding(.horizontal, 6).padding(.vertical, 2)
-                            .overlay(Capsule().stroke(Graphite.slate, lineWidth: 1))
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "person.fill")
+                    .foregroundColor(person.isQuick
+                                     ? Graphite.redBright : Graphite.platinum)
+                    .frame(width: 38, height: 38)
+                    .background(Color.white.opacity(0.06))
+                    .clipShape(Circle())
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(person.name).font(Graphite.bodyStrong())
+                            .foregroundColor(Graphite.ink).lineLimit(1)
+                        if person.isQuick {
+                            Text("Quick").font(.caption2.bold())
+                                .foregroundColor(Graphite.slate)
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .overlay(Capsule().stroke(Graphite.slate, lineWidth: 1))
+                        }
+                        if pendingCount > 0 { PendingChip() }
                     }
-                    if pendingCount > 0 { PendingChip() }
+                    Text(person.isQuick ? "Quick khata · No customer record"
+                         : (person.phone.isEmpty || person.phone == "0"
+                            ? "No Phone Listed" : person.phone))
+                        .font(Graphite.body(12)).foregroundColor(Graphite.slate)
+                        .lineLimit(1)
+                    Text(person.isQuick
+                         ? "\(person.entries.count) entries · Tap for statement"
+                         : "Loyalty Points: 0")
+                        .font(Graphite.body(11).bold())
+                        .foregroundColor(Graphite.platinum)
                 }
-                Text(person.entries.isEmpty
-                     ? "No entries yet"
-                     : "Last entry \(Money.stampLabel(person.lastTimestamp)) · \(person.entries.count) entries")
-                    .font(.caption).foregroundColor(Graphite.slate)
+                Spacer(minLength: 6)
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(Money.rs(abs(balance)))
+                        .font(.system(size: 16, weight: .heavy))
+                        .foregroundColor(balance > 0.005 ? Graphite.redBright
+                                         : Graphite.success)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                    Text(balance > 0.005 ? "owes shop" : "cleared")
+                        .font(Graphite.body(11)).foregroundColor(Graphite.slate)
+                }
             }
-            Spacer()
-            VStack(alignment: .trailing, spacing: 2) {
-                Text(Money.rs(abs(balance)))
-                    .font(.headline.bold())
-                    .foregroundColor(balance > 0.005 ? Graphite.danger
-                        : Graphite.success)
-                Text(balance > 0.005 ? "owes shop"
-                     : (balance < -0.005 ? "advance / overpaid" : "cleared"))
-                    .font(.caption).foregroundColor(Graphite.slate)
+            HStack(spacing: 16) {
+                if !person.isQuick, !person.phone.isEmpty, person.phone != "0" {
+                    Label("WhatsApp", systemImage: "message.fill")
+                        .font(Graphite.body(12).bold())
+                        .foregroundColor(Graphite.success)
+                }
+                Label("Loan Entry", systemImage: "dollarsign.circle")
+                    .font(Graphite.body(12).bold())
+                    .foregroundColor(Graphite.platinum)
+                if person.isQuick {
+                    Label("Make customer", systemImage: "person.badge.plus")
+                        .font(Graphite.body(12).bold())
+                        .foregroundColor(Graphite.platinum)
+                } else {
+                    Label("Edit", systemImage: "pencil")
+                        .font(Graphite.body(12).bold())
+                        .foregroundColor(Graphite.slate)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundColor(Graphite.slate)
             }
         }
         .padding(14)
@@ -226,11 +266,11 @@ struct KhataDetailView: View {
             set: { entryKind = $0?.id })) { sheet in
             if let person {
                 KhataEntrySheet(person: person, kind: sheet.id)
-                    .environmentObject(store)
+                    .environmentObject(store).graphiteSheet()
             }
         }
         .sheet(item: $editing) { entry in
-            KhataEditSheet(entry: entry).environmentObject(store)
+            KhataEditSheet(entry: entry).environmentObject(store).graphiteSheet()
         }
         .confirmationDialog(
             "Delete this entry?",
@@ -437,7 +477,7 @@ struct KhataEntrySheet: View {
                                 }
                                 .font(.headline).foregroundColor(.black)
                                 .padding(.horizontal, 16).padding(.vertical, 10)
-                                .background(Graphite.success)
+                                .background(Graphite.platinum)
                                 .clipShape(RoundedRectangle(cornerRadius: 10))
                                 Button("Cancel") { duplicateWarning = nil }
                                     .font(.headline).foregroundColor(Graphite.ink)
@@ -620,7 +660,7 @@ struct NewPersonView: View {
             }) { sheet in
             if let quickPerson {
                 KhataEntrySheet(person: quickPerson, kind: sheet.id)
-                    .environmentObject(store)
+                    .environmentObject(store).graphiteSheet()
             }
         }
     }

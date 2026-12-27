@@ -21,11 +21,13 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     HStack {
-                        ScreenHeader(
-                            title: pageTitle,
-                            subtitle: signedInEmail.map {
-                                "Signed in as \($0)"
-                            } ?? "Read-only (not signed in)")
+                        VStack(alignment: .leading, spacing: 3) {
+                            TopBar(title: pageTitle)
+                            Text(signedInEmail.map { "Signed in as \($0)" }
+                                 ?? "Read-only (not signed in)")
+                                .font(Graphite.body(12))
+                                .foregroundColor(Graphite.slate)
+                        }
                         if page != "hub" {
                             Button("Back") { page = "hub" }
                                 .font(.subheadline.bold())
@@ -96,6 +98,7 @@ struct SettingsView: View {
 
     private var hub: some View {
         VStack(alignment: .leading, spacing: 12) {
+            SectionHeader(label: "Appearance")
             row("wallpaper", "Background designs",
                 "Now: \(AsciiCatalogue.byId(designId).label) · \(AsciiCatalogue.catalogue.count) designs") {
                 page = "designs"
@@ -110,6 +113,7 @@ struct SettingsView: View {
             }
             .tint(Graphite.success)
             .padding(14).graphiteCard()
+            SectionHeader(label: "Data")
             row("person.2", "Allowed accounts",
                 store.isOwner
                     ? "Who can sign in, and access requests."
@@ -130,6 +134,7 @@ struct SettingsView: View {
                 "\(store.itemsToBring.filter { !$0.isBrought }.count) still to bring.") {
                 page = "items"
             }
+            SectionHeader(label: "New shop setup")
             row("checklist", "Setup checklist",
                 SetupChecklist.summaryLine(checklistSteps)) {
                 page = "checklist"
@@ -138,6 +143,7 @@ struct SettingsView: View {
                 "State and what activation needs.") {
                 page = "license"
             }
+            SectionHeader(label: "Performance")
             row("speedometer", "Speed timings",
                 PerfTimings.shared.slowestLine().isEmpty
                     ? "Measured on this phone, in memory."
@@ -189,8 +195,10 @@ struct SettingsView: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 Image(systemName: icon)
-                    .foregroundColor(Graphite.success)
-                    .frame(width: 28)
+                    .foregroundColor(Graphite.platinum)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title).font(.headline)
                         .foregroundColor(Graphite.ink)
@@ -390,7 +398,7 @@ struct AllowedAccountsView: View {
                             .foregroundColor(.black)
                             .padding(.horizontal, 14)
                             .padding(.vertical, 9)
-                            .background(Graphite.success)
+                            .background(Graphite.platinum)
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                             Button("Deny") {
                                 Task {

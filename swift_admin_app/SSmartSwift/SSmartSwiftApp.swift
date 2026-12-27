@@ -16,7 +16,8 @@ struct SSmartSwiftApp: App {
     @State private var signedInEmail: String?
     @State private var previewMode = false
     @State private var checkedSession = false
-    @State private var opened = false
+    @State private var opened = ProcessInfo.processInfo
+        .environment["SSMART_SCREENSHOT"] != nil
 
     var body: some Scene {
         WindowGroup {
@@ -27,25 +28,33 @@ struct SSmartSwiftApp: App {
                     // first frame cannot be watchdog-killed. v0.5.2
                     // closed on device while simulator passed.
                     VStack(spacing: 18) {
+                        Text("SS").font(.title.bold()).foregroundColor(.black)
+                            .frame(width: 64, height: 64)
+                            .background(LinearGradient(
+                                colors: [.white, Graphite.platinum],
+                                startPoint: .top, endPoint: .bottom))
+                            .clipShape(RoundedRectangle(cornerRadius: 16))
                         Text("SS MART").font(.largeTitle.bold())
                         Text(AppVersion.label)
-                            .foregroundColor(.gray)
+                            .foregroundColor(Graphite.slate)
                         Button("Open app") {
                             BootMark.set("opening gate")
                             opened = true
                         }
                         .font(.headline)
                         .padding(.horizontal, 28).padding(.vertical, 14)
-                        .background(Color(red: 0.06, green: 0.73, blue: 0.51))
+                        .background(LinearGradient(colors: [.white, Graphite.platinum], startPoint: .top, endPoint: .bottom))
                         .foregroundColor(.black)
                         .clipShape(Capsule())
                         Text("Last stage: \(BootMark.last)")
                             .font(.footnote).foregroundColor(.gray)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Color.black)
-                    .foregroundColor(.white)
-                } else if signedInEmail != nil || previewMode {
+                    .background(Graphite.screenGradient)
+                    .foregroundColor(Graphite.ink)
+                } else if signedInEmail != nil || previewMode
+                            || ProcessInfo.processInfo
+                                .environment["SSMART_SCREENSHOT"] != nil {
                     RootView(signedInEmail: signedInEmail) {
                         Task {
                             await AuthSession.shared.signOut()
@@ -90,7 +99,10 @@ struct SSmartSwiftApp: App {
 struct RootView: View {
     @StateObject private var store = ShopStore()
     @State private var liveSync = LiveSync()
-    @State private var tab = "dashboard"
+    @State private var tab = ProcessInfo.processInfo
+        .environment["SSMART_SCREENSHOT"] ?? "dashboard"
+    @State private var showSettings = ProcessInfo.processInfo
+        .environment["SSMART_SCREENSHOT"] == "settings"
     @State private var showAsk = false
     @AppStorage("pill_icons") private var pillIcons = true
     var signedInEmail: String?
@@ -115,6 +127,8 @@ struct RootView: View {
                 }
             }
             .environmentObject(store)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+            .animation(.easeInOut(duration: 0.22), value: tab)
             dock
             if let toast = store.toast {
                 Text(toast)
@@ -132,7 +146,12 @@ struct RootView: View {
         }
         .environmentObject(store)
         .sheet(isPresented: $showAsk) {
-            AskView().environmentObject(store)
+            AskView().environmentObject(store).graphiteSheet()
+        }
+        .sheet(isPresented: $showSettings) {
+            SettingsView(signedInEmail: signedInEmail,
+                         onSignOut: onSignOut)
+                .environmentObject(store).graphiteSheet()
         }
         .onAppear {
             if let deep = UserDefaults.standard.string(forKey: "deep_link_tab"),
@@ -183,14 +202,11 @@ struct RootView: View {
                 tab = tab == "vendor" ? "dashboard" : "vendor"
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 8)
-        .background(Graphite.cardStart.opacity(Graphite.floatingAlpha))
-        .background(.ultraThinMaterial)
-        .clipShape(Capsule())
-        .overlay(Capsule().stroke(Color.white.opacity(0.10), lineWidth: 1))
-        .padding(.horizontal, 16)
-        .padding(.bottom, 10)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .frostedSurface(radius: 28)
+        .padding(.horizontal, 14)
+        .padding(.bottom, 8)
     }
 
     private func dockItem(_ icon: String, _ label: String,
@@ -205,18 +221,16 @@ struct RootView: View {
                             .font(.system(size: 9, weight: .bold))
                             .foregroundColor(.black)
                             .padding(.horizontal, 4).padding(.vertical, 1)
-                            .background(Color(red: 0xF5 / 255,
-                                              green: 0x9E / 255,
-                                              blue: 0x0B / 255))
+                            .background(Graphite.amber)
                             .clipShape(Capsule())
                             .offset(x: 10, y: -6)
                     }
                 }
                 Text(label).font(.system(size: 10, weight: .semibold))
             }
-            .foregroundColor(selected ? Graphite.success : Graphite.platinum)
+            .foregroundColor(selected ? Graphite.platinum : Graphite.slate)
             .frame(maxWidth: .infinity)
-            .frame(height: 48)
+            .frame(height: 44)
         }
         .buttonStyle(.plain)
     }
