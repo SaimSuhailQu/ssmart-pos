@@ -275,7 +275,6 @@ struct DashboardView: View {
                 }
                 .font(.subheadline)
             }
-        }
             Sparkline(values: model.history.reversed().map(\.totals.totalSale))
                 .frame(height: 28).padding(.top, 4)
             Text("Long-press for sale history")
