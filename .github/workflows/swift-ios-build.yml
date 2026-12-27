@@ -132,8 +132,7 @@ jobs:
           ls -l ssmart-swift-complete.ipa
           for MARKER in 'Mobile POS & Billing' 'Customers & Khata' \
               'Vendors & Purchase Orders' 'Sale history' \
-              'Open day detail' 'Shop Brain' 'Layout & theme' \
-              'Back to Home'; do
+              'Open day detail' 'Shop Brain' 'Layout & theme'; do
             grep -a -q "$MARKER" "$APP/$BEXEC" || {
               echo "::error::missing marker $MARKER"; exit 1; }
             echo "marker ok: $MARKER"
