@@ -127,7 +127,7 @@ struct SettingsView: View {
             row("person.crop.circle", "Google & Drive",
                 GoogleAuth.isConfigured
                     ? "Google set up on this phone · Drive backup."
-                    : "One-time iOS client setup, then Google sign-in + Drive.") {
+                    : "Google client built in · Drive backup.") {
                 page = "google"
             }
             row("cart.badge.plus", "Items to bring",
@@ -162,7 +162,7 @@ struct SettingsView: View {
                 Text("GOOGLE SETUP + PRINTER — PLAIN WORDS")
                     .font(.caption.bold()).tracking(1.5)
                     .foregroundColor(Graphite.slate)
-                Text("Google sign-in + Drive are built in. Google needs a one-time iOS client registration for com.ssmartpos.swift — steps in Google & Drive above; email sign-in works without it. USB-B printer direct from iPhone is not possible; shop-computer relay / LAN relay / Wi-Fi / AirPrint are the routes.")
+                Text("Google sign-in + Drive use the same Flutter client, built in. This app replaces Flutter (same bundle com.ssmartpos). USB-B printer direct from iPhone is not possible; shop-computer relay / LAN relay / Wi-Fi / AirPrint are the routes.")
                     .font(.subheadline).foregroundColor(Graphite.platinum)
             }
             .padding(14)
@@ -914,58 +914,26 @@ struct HelpView: View {
     }
 }
 
-// MARK: - Google & Drive setup
+// MARK: - Google & Drive
 
-/// One-time Google setup, plain steps. The flow itself is fully
-/// built (ASWebAuthenticationSession + PKCE -> Firebase
-/// signInWithIdp -> Drive REST appDataFolder); Google only needs
-/// the iOS OAuth client registered for this bundle id, which only
-/// the project owner can create in Firebase Console.
+/// Same Flutter iOS OAuth client, built in by CI. No paste/setup.
+/// Bundle com.ssmartpos: installing replaces the Flutter app.
 struct GoogleDriveView: View {
     @EnvironmentObject var store: ShopStore
-    @State private var clientIdText = ""
     @State private var note: String?
     @State private var busy = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text(GoogleAuth.isConfigured
-                 ? "Google is set up on this phone."
-                 : "Google needs a one-time setup (2 minutes, owner only).")
+                 ? "Google is built in — same client as Flutter."
+                 : "Google client missing in this build.")
                 .font(.headline).foregroundColor(Graphite.ink)
-            Text("""
-                1. Open Firebase Console → project ssmart-c6e43 → \
-                Project settings → Your apps → Add app → iOS.
-                2. Bundle ID: com.ssmartpos.swift — register the app. \
-                No need to download the plist for this app.
-                3. Copy the iOS client ID (ends with \
-                .apps.googleusercontent.com) and paste it below.
-                4. Tap Save, then Connect Google. Sign-in and Drive \
-                backup then work here with no update needed.
-                Email sign-in and everything else work without this.
-                """)
+            Text("Tap Connect Google. Sign-in and Drive backup work with no setup. This Swift app replaces the Flutter app (same bundle).")
                 .font(.subheadline).foregroundColor(Graphite.platinum)
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .graphiteCard()
-            TextField("Paste iOS client ID here", text: $clientIdText)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .padding(12)
-                .background(Graphite.cardStart)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-                .foregroundColor(Graphite.ink)
-            PrimaryButton(title: "Save Google client ID on this phone",
-                          disabled: clientIdText.isEmpty) {
-                if GoogleAuth.saveClientId(clientIdText) {
-                    clientIdText = ""
-                    note = "Saved. Now tap Connect Google below."
-                } else {
-                    note = "That does not look like a Google client ID "
-                        + "(it ends with .apps.googleusercontent.com). "
-                        + "Nothing saved."
-                }
-            }
             PrimaryButton(
                 title: busy ? "Opening Google…" : "Connect Google (sign-in + Drive)",
                 disabled: busy) {

@@ -3,7 +3,7 @@
 Native SwiftUI rebuild of the Flutter admin app: same Firebase backend
 (`ssmart-c6e43` RTDB), same Noir Graphite design (ASCII background,
 pattern-in-cards, floating labelled pill, TOTAL SALE hero + 4
-PERFORMANCE tiles + Quick work). Bundle id `com.ssmartpos.swift` so it
+PERFORMANCE tiles + Quick work). Bundle id `com.ssmartpos (replaces Flutter)` so it
 installs **beside** the Flutter app (`com.ssmartpos`) during the
 migration — the Flutter app stays the shop's live app until the Swift
 app is device-proven phase by phase.
@@ -38,7 +38,7 @@ app is device-proven phase by phase.
    30-day Total Sale history, tap a day to see its statement.
    Sign-in: real Firebase email+password with owner/`allowed_admins`
    allowlist. **Google sign-in is blocked, not faked**: it needs an
-   iOS OAuth client registered for `com.ssmartpos.swift` (the
+   iOS OAuth client registered for `com.ssmartpos (replaces Flutter)` (the
    Flutter client id is a CI secret for `com.ssmartpos`). Anonymous
    read-only preview remains, clearly labelled. No writes anywhere.
 3. **Phase 3 (v0.3.0): Khata + Vendor read/write.**

@@ -16,36 +16,23 @@ import UIKit
 /// Firebase Auth REST `signInWithIdp`, then Drive REST with the
 /// Google access token (appDataFolder only, same scope as Flutter).
 ///
-/// Honest external step: Google only accepts the reversed-client-id
-/// redirect for an *iOS* OAuth client registered for bundle id
-/// com.ssmartpos.swift. The repo's web client (used by Flutter on
-/// Android + Firebase web) is rejected for that redirect — verified
-/// against Firebase `createAuthUri`, which also refuses a custom
-/// continue URI. So the full flow ships ready: the owner registers
-/// the iOS app once in Firebase Console, pastes the iOS client id
-/// in Settings → Google & Drive (stored in Keychain), and sign-in +
-/// Drive work with no rebuild. Email sign-in works today either way.
+/// Uses the Flutter iOS OAuth client: CI injects it from the
+/// same GOOGLE_SERVICE_INFO_PLIST secret into GIDClientID +
+/// reversed scheme. Bundle com.ssmartpos matches registration,
+/// so no paste/setup. Installing replaces the Flutter app.
 enum GoogleAuth {
-    static var savedClientId: String? {
-        Keychain.load("googleIosClientId")
-    }
     static var clientId: String {
-        savedClientId ?? BackendConfig.googleWebClientId
+        Bundle.main.object(forInfoDictionaryKey: "GIDClientID")
+            as? String ?? ""
     }
-    static var isConfigured: Bool { savedClientId != nil }
+    static var isConfigured: Bool {
+        GoogleOAuthCore.looksLikeClientId(clientId)
+    }
     static var hasDriveSession: Bool {
         Keychain.load("googleRefreshToken") != nil
             || Keychain.load("googleAccessToken") != nil
     }
 
-    static func saveClientId(_ text: String) -> Bool {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard GoogleOAuthCore.looksLikeClientId(trimmed) else {
-            return false
-        }
-        Keychain.save(trimmed, for: "googleIosClientId")
-        return true
-    }
 
     private static func randomToken(_ count: Int) -> String {
         let chars = Array(
@@ -87,7 +74,7 @@ enum GoogleAuth {
                 + (isConfigured
                    ? "Try again."
                    : "This build still needs the one-time iOS client "
-                     + "registration — see Settings → Google & Drive. "
+                     + "registration. "
                      + "Email sign-in works now."))
         }
         guard value("state") == state, let code = value("code") else {

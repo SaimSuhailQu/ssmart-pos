@@ -1,13 +1,13 @@
 # SSmart POS — Flutter vs Swift parity matrix (complete v1.1.0)
 
 Audit date: 2026-12-26. Flutter = `flutter_admin_app` (live shop
-app, v2.7.235). Swift = this preview (`com.ssmartpos.swift`),
+app, v2.7.235). Swift = this preview (`com.ssmartpos (replaces Flutter)`),
 installs beside Flutter on the same Firebase backend.
 
 Complete Swift app v1.1.0 (on v1.0.0): Google sign-in + Drive
 backup/restore fully wired (ASWebAuthenticationSession PKCE ->
 Firebase signInWithIdp -> Drive appDataFolder REST; one-time owner
-step: register iOS app for com.ssmartpos.swift in Firebase Console
+step: register iOS app for com.ssmartpos (replaces Flutter) in Firebase Console
 and paste the iOS client id in Settings → Google & Drive — Google
 rejects the repo web client for the iOS redirect, verified live),
 cloud AI calls (Gemini/NVIDIA keys in Keychain; Ask proposal ->
@@ -115,7 +115,7 @@ keys, hardware, owner decision).
 ## Cutover checklist (all must be true, owner decides)
 
 - [ ] Google sign-in: iOS OAuth client registered for
-      `com.ssmartpos.swift`, client id pasted in Settings,
+      `com.ssmartpos (replaces Flutter)`, client id pasted in Settings,
       sign-in proven on device.
 - [ ] Drive backup proven in Swift after that registration.
 - [ ] Firebase Console node rules for `allowed_admins` /

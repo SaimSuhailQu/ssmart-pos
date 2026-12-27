@@ -9,10 +9,9 @@ enum BackendConfig {
     static let databaseURL = "https://ssmart-c6e43-default-rtdb.firebaseio.com"
     static let projectId = "ssmart-c6e43"
     static let authDomain = "ssmart-c6e43.firebaseapp.com"
-    /// Web OAuth client of this Firebase project (same id Flutter
-    /// uses as serverClientId). Google only accepts the iOS
-    /// reversed-client redirect for a registered iOS client, so
-    /// GoogleAuth prefers the iOS client id saved in Settings.
+    /// Web OAuth client (serverClientId). The iOS client is the
+    /// Flutter one, injected by CI into Info.plist GIDClientID;
+    /// bundle id com.ssmartpos matches its registration.
     static let googleWebClientId =
         "3113728357-6oa94bop9p3i4do6cirels6hj431rffr.apps.googleusercontent.com"
 }

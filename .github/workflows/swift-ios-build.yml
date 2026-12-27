@@ -24,6 +24,20 @@ jobs:
       - name: Core tests (Dec 7/8 golden + Phase 3/4/5 rules, mocks only)
         working-directory: swift_admin_app
         run: swift test
+      - name: Inject Flutter Google iOS client (same secret)
+        env:
+          GOOGLE_SERVICE_INFO_PLIST: ${{ secrets.GOOGLE_SERVICE_INFO_PLIST }}
+        run: |
+          test -n "$GOOGLE_SERVICE_INFO_PLIST" || { echo '::error::GOOGLE_SERVICE_INFO_PLIST secret missing'; exit 1; }
+          printf '%s' "$GOOGLE_SERVICE_INFO_PLIST" | tr -d '\n\r\t ' | base64 --decode > /tmp/GoogleService-Info.plist 2>/dev/null || printf '%s' "$GOOGLE_SERVICE_INFO_PLIST" | tr -d '\n\r\t ' | base64 -D > /tmp/GoogleService-Info.plist
+          CID=$(/usr/libexec/PlistBuddy -c 'Print :CLIENT_ID' /tmp/GoogleService-Info.plist)
+          REV=$(/usr/libexec/PlistBuddy -c 'Print :REVERSED_CLIENT_ID' /tmp/GoogleService-Info.plist)
+          BID=$(/usr/libexec/PlistBuddy -c 'Print :BUNDLE_ID' /tmp/GoogleService-Info.plist)
+          test "$BID" = "com.ssmartpos" || { echo "::error::Flutter plist bundle mismatch"; exit 1; }
+          test -n "$CID" && test -n "$REV"
+          sed -i.bak -e "s|GOOGLE_OAUTH_CLIENT_ID_PLACEHOLDER|$CID|g" -e "s|GOOGLE_REVERSED_CLIENT_ID_PLACEHOLDER|$REV|g" swift_admin_app/SSmartSwift/Info.plist
+          rm -f swift_admin_app/SSmartSwift/Info.plist.bak /tmp/GoogleService-Info.plist
+          echo 'Flutter Google iOS client injected (values not printed)'
       - name: Install XcodeGen
         run: brew install xcodegen
       - name: Generate project
@@ -53,15 +67,15 @@ jobs:
           xcrun simctl boot "$UDID" || true
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl install "$UDID" "$APP"
-          xcrun simctl launch "$UDID" com.ssmartpos.swift
+          xcrun simctl launch "$UDID" com.ssmartpos
           sleep 10
           # Theme-parity captures: deterministic fixture, every
           # main screen, side-by-side against the Flutter video.
           mkdir -p screenshots
           for SCREEN in dashboard bill khata kharcha vendor settings; do
-            xcrun simctl terminate "$UDID" com.ssmartpos.swift || true
+            xcrun simctl terminate "$UDID" com.ssmartpos || true
             SIMCTL_CHILD_SSMART_SCREENSHOT=$SCREEN \
-              xcrun simctl launch "$UDID" com.ssmartpos.swift
+              xcrun simctl launch "$UDID" com.ssmartpos
             sleep 4
             xcrun simctl io "$UDID" screenshot "screenshots/$SCREEN.png"
             test -s "screenshots/$SCREEN.png"
@@ -94,6 +108,10 @@ jobs:
           BSHORT=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
           BEXEC=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Info.plist")
           test -n "$BID" && test -n "$BVER" && test -n "$BSHORT" && test -n "$BEXEC"
+          test "$BID" = "com.ssmartpos" || { echo "::error::bundle must replace Flutter com.ssmartpos, got $BID"; exit 1; }
+          GID=$(/usr/libexec/PlistBuddy -c 'Print :GIDClientID' "$APP/Info.plist")
+          case "$GID" in *apps.googleusercontent.com) echo 'GIDClientID embedded';; *) echo '::error::GIDClientID missing/placeholder'; exit 1;; esac
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleURLTypes' "$APP/Info.plist" | grep -q 'com.googleusercontent.apps' || { echo '::error::reversed Google scheme missing'; exit 1; }
           test -x "$APP/$BEXEC"
           echo "BundleID=$BID Version=$BSHORT ($BVER) Executable=$BEXEC"
           /usr/libexec/PlistBuddy -c 'Print :SSmartSwiftPhase' "$APP/Info.plist"

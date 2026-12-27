@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>CFBundleDisplayName</key>
-	<string>SS Mart Swift</string>
+	<string>SS Mart</string>
 	<key>CFBundleName</key>
 	<string>SSmartSwift</string>
 	<key>CFBundleExecutable</key>
@@ -33,7 +33,7 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>SSmartSwiftPhase</key>
-	<string>complete-v1.1</string>
+	<string>complete-v1.3</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan barcodes and photograph khata/vendor bill pages to review before saving.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
@@ -42,10 +42,12 @@
 	<string>Send bills to a Wi-Fi thermal printer on the shop network.</string>
 	<key>UIUserInterfaceStyle</key>
 	<string>Dark</string>
+	<key>GIDClientID</key>
+	<string>GOOGLE_OAUTH_CLIENT_ID_PLACEHOLDER</string>
 	<key>CFBundleURLTypes</key>
 	<array><dict>
-		<key>CFBundleURLName</key><string>com.ssmartpos.swift</string>
-		<key>CFBundleURLSchemes</key><array><string>ssmart</string></array>
+		<key>CFBundleURLName</key><string>com.ssmartpos</string>
+		<key>CFBundleURLSchemes</key><array><string>ssmart</string><string>GOOGLE_REVERSED_CLIENT_ID_PLACEHOLDER</string></array>
 	</dict></array>
 </dict>
 </plist>

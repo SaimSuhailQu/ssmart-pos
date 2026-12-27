@@ -9,7 +9,7 @@ import SwiftUI
 /// email + password via Identity Toolkit REST, and Google via
 /// ASWebAuthenticationSession + PKCE -> `signInWithIdp` (see
 /// GoogleAuth in CompleteServices.swift for the one-time iOS OAuth
-/// client registration Google requires). Writes require this
+/// client injected by CI). Writes require this
 /// signed-in session — the anonymous preview below is read-only.
 enum OwnerConfig {
     static let ownerEmail = "saim.suhail.5@gmail.com"
@@ -272,7 +272,7 @@ struct AuthGateView: View {
                             .font(.headline).foregroundColor(Graphite.ink)
                         Text(GoogleAuth.isConfigured
                              ? "Google is set up on this phone. Sign in with the owner Google account — same allowed-list check."
-                             : "One-time setup first: register this app in Firebase Console (Add app → iOS → bundle com.ssmartpos.swift), then paste the iOS client id in Settings → Google & Drive after email sign-in. Until then Google will refuse this app; email above works now.")
+                             : "Google client is built in (same as Flutter). If this build lacks it, email above works now.")
                             .font(.subheadline).foregroundColor(Graphite.slate)
                         Button(busy ? "Opening Google…" : "Sign in with Google") {
                             Task { await googleSignIn() }
