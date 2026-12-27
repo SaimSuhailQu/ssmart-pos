@@ -5,6 +5,67 @@ import Foundation
 /// URL building, and the full-restore plan. No UIKit, no network —
 /// unit-tested in Phase5CoreTests with mocks only.
 
+
+// MARK: - Huge-string stripping (real-data memory guard)
+
+/// The live `purchase_orders` node is ~32 MB of JSON because
+/// bill photos are stored as base64 `bill_url` strings, repeated
+/// inside order_entries/payments rows. Parsing that whole graph
+/// on every load (and re-streaming it over SSE) is what kept
+/// auto-closing the app on device at real data scale, while
+/// every simulator fixture stayed tiny. The shop screens never
+/// read those image strings, so loads blank any string longer
+/// than `maxStringBytes` BEFORE JSONSerialization builds the
+/// object graph. Single byte pass, valid JSON out, every other
+/// value byte-identical. Backup export does NOT strip — a
+/// backup must keep the bill photos.
+public enum HugeStringStripper {
+    public static func strip(_ data: Data,
+                             maxStringBytes: Int = 16384) -> Data {
+        // Fast path: nothing that large can hide in a small body.
+        if data.count <= maxStringBytes { return data }
+        let bytes = [UInt8](data)
+        var out = Data()
+        out.reserveCapacity(min(data.count, 1 << 20))
+        var i = 0
+        var segmentStart = 0
+        var stripped = false
+        while i < bytes.count {
+            if bytes[i] != 0x22 { // not a quote
+                i += 1
+                continue
+            }
+            // Scan one string literal, honouring backslash escapes.
+            var j = i + 1
+            var escaped = false
+            while j < bytes.count {
+                let b = bytes[j]
+                if escaped {
+                    escaped = false
+                } else if b == 0x5C { // backslash
+                    escaped = true
+                } else if b == 0x22 {
+                    break
+                }
+                j += 1
+            }
+            if j >= bytes.count { break } // unterminated: leave as-is
+            if j - i - 1 > maxStringBytes {
+                // Keep everything up to and including the opening
+                // quote, drop the content, keep the closing quote
+                // as the start of the next segment.
+                out.append(contentsOf: bytes[segmentStart...i])
+                segmentStart = j
+                stripped = true
+            }
+            i = j + 1
+        }
+        if !stripped { return data }
+        out.append(contentsOf: bytes[segmentStart...])
+        return out
+    }
+}
+
 // MARK: - RTDB REST streaming (Server-Sent Events)
 
 /// Incremental parser for the RTDB REST stream format:

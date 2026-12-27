@@ -60,6 +60,7 @@ struct DashboardView: View {
                     } else {
                         vendorAlert
                         greeting
+                        dashboardTaps
                     }
                     if !store.failedNodes.isEmpty {
                         Text("Could not load: \(store.failedNodes.joined(separator: ", ")). Figures may be incomplete — pull to retry.")
@@ -190,10 +191,41 @@ struct DashboardView: View {
                                  ? Graphite.slate : Graphite.danger)
             Button { tab = "settings" } label: {
                 Label("Settings", systemImage: "gearshape.fill")
-                    .labelStyle(.iconOnly).accessibilityLabel("Settings")
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundColor(Graphite.platinum)
-            }.buttonStyle(.plain)
+            }.buttonStyle(.plain).accessibilityLabel("Settings")
         }
+    }
+
+    /// History / Shop Brain / Settings live here as labelled
+    /// dashboard taps — never in the bottom pill, which is
+    /// exactly Bill / Entry / Khata / Kharcha / Vendor.
+    private var dashboardTaps: some View {
+        HStack(spacing: 8) {
+            dashboardTap("clock.arrow.circlepath", "History") {
+                tab = "history"
+            }
+            dashboardTap("brain.head.profile", "Shop Brain") {
+                tab = "brain"
+            }
+            dashboardTap("gearshape.fill", "Settings") {
+                tab = "settings"
+            }
+        }
+    }
+    private func dashboardTap(_ icon: String, _ label: String,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(label, systemImage: icon)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundColor(Graphite.platinum)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(Color.white.opacity(0.06))
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(
+                    Graphite.platinum.opacity(0.22), lineWidth: 1))
+        }.buttonStyle(.plain).accessibilityLabel(label)
     }
 
     private var oldestVendorDue: (VendorAccount, Int)? {

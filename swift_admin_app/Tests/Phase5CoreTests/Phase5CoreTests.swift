@@ -362,6 +362,50 @@ final class Phase5CoreTests: XCTestCase {
         XCTAssertEqual(events.last?.name, "patch")
     }
 
+
+    func testHugeStringStripperRealPurchaseOrdersScale() {
+        // Live purchase_orders is ~32 MB: base64 bill_url strings
+        // repeated in order_entries/payments. Stripping must
+        // shrink it to a small graph, keep valid JSON, and keep
+        // every amount/name byte-identical.
+        let photo = String(repeating: "aGVsbG8=", count: 12500) // 100 KB
+        var pos: [String] = []
+        for i in 0..<200 {
+            pos.append(
+                "\"po\(i)\":{\"vendor_name\":\"Vendor \(i)\","
+                + "\"total_cost\":\(1000 + i),\"bill_url\":\"\(photo)\","
+                + "\"order_entries\":[{\"amount\":\(500 + i),"
+                + "\"notes\":\"mix \\\"items\\\" \(i)\","
+                + "\"bill_url\":\"\(photo)\"}]}")
+        }
+        let json = "{" + pos.joined(separator: ",") + "}"
+        let data = Data(json.utf8)
+        XCTAssertGreaterThan(data.count, 20_000_000)
+        let stripped = HugeStringStripper.strip(data)
+        XCTAssertLessThan(stripped.count, 200_000)
+        let parsed = try! JSONSerialization.jsonObject(with: stripped)
+            as! [String: Any]
+        XCTAssertEqual(parsed.count, 200)
+        let po7 = parsed["po7"] as! [String: Any]
+        XCTAssertEqual(po7["vendor_name"] as? String, "Vendor 7")
+        XCTAssertEqual((po7["total_cost"] as? NSNumber)?.intValue, 1007)
+        XCTAssertEqual(po7["bill_url"] as? String, "")
+        let entry = (po7["order_entries"] as! [[String: Any]])[0]
+        XCTAssertEqual((entry["amount"] as? NSNumber)?.intValue, 507)
+        XCTAssertEqual(entry["notes"] as? String, "mix \"items\" 7")
+        // Small bodies and short strings pass through untouched.
+        let small = Data("{\"a\":\"hello\"}".utf8)
+        XCTAssertEqual(HugeStringStripper.strip(small), small)
+        // Escaped quotes inside a huge string must not end it early.
+        let tricky = "{\"x\":\"" + String(repeating: "\\\"", count: 9000)
+            + "\",\"y\":42}"
+        let out = HugeStringStripper.strip(Data(tricky.utf8))
+        let reparsed = try! JSONSerialization.jsonObject(with: out)
+            as! [String: Any]
+        XCTAssertEqual((reparsed["y"] as? NSNumber)?.intValue, 42)
+        XCTAssertEqual(reparsed["x"] as? String, "")
+    }
+
     func testCloudAIEntryCanonicalMapping() {
         XCTAssertEqual(
             CloudAIEntry.canonicalText(json: [

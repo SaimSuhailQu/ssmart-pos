@@ -507,8 +507,13 @@ enum CloudAI {
 /// patch event reloads the shop (debounced). A slow safety poll in
 /// RootView remains only as a backstop if a stream dies silently.
 final class LiveSync: NSObject, URLSessionDataDelegate {
+    // purchase_orders is deliberately NOT streamed: live it is
+    // ~32 MB (base64 bill photos), so its initial SSE put and
+    // every vendor change re-stream megabytes to the phone.
+    // Vendor changes still land via the 60s poll and the reload
+    // after this phone's own writes.
     static let nodes = [
-        "sales", "expenses", "purchase_orders", "customer_khata",
+        "sales", "expenses", "customer_khata",
         "deleted_khata_entries", "daily_closings",
         "daily_cash_adjustments", "cash_movements", "customers",
         "vendors", "products", "items_to_bring",

@@ -44,7 +44,12 @@ actor BackendClient {
     }
 
     /// GET one RTDB node as raw JSON object (nil when empty).
-    func node(_ path: String) async throws -> [String: Any]? {
+    /// Shop loads strip huge embedded strings (base64 bill
+    /// photos in purchase_orders, ~32 MB live) before parsing;
+    /// backup export passes stripHugeStrings: false so a backup
+    /// keeps every bill photo.
+    func node(_ path: String,
+              stripHugeStrings: Bool = true) async throws -> [String: Any]? {
         let auth = try await token()
         let encoded = path.addingPercentEncoding(
             withAllowedCharacters: .urlPathAllowed) ?? path
@@ -66,7 +71,9 @@ actor BackendClient {
                               "Read failed (\(http.statusCode)) for \(path)"])
         }
         if data == Data("null".utf8) { return nil }
-        return try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let body = stripHugeStrings
+            ? HugeStringStripper.strip(data) : data
+        return try JSONSerialization.jsonObject(with: body) as? [String: Any]
     }
 
     struct LoadResult {
@@ -159,7 +166,7 @@ extension BackendClient {
         await withTaskGroup(of: (String, Any?, Bool).self) { group in
             for path in BackupCore.nodes {
                 group.addTask {
-                    do { return (path, try await self.node(path), true) }
+                    do { return (path, try await self.node(path, stripHugeStrings: false), true) }
                     catch { return (path, nil, false) }
                 }
             }

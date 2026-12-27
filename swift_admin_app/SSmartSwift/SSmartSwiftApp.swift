@@ -70,18 +70,17 @@ struct SSmartSwiftApp: App {
     }
 }
 
-/// Separate-page shell. Every page shows only its own things:
-/// Home (dashboard only) / History / Shop Brain / Bill / Entry /
-/// Khata / Kharcha / Vendor / Settings. The floating pill is a
-/// labelled, sideways-scrollable page bar — word labels always.
+/// Separate-page shell. Every page shows only its own things.
+/// The bottom pill is exactly Bill / Entry / Khata / Kharcha /
+/// Vendor with word labels always — nothing else in the pill.
+/// Home, History, Shop Brain and Settings open from labelled
+/// dashboard/header taps, never from the pill.
 struct RootView: View {
     @StateObject private var store = ShopStore()
     @State private var liveSync = LiveSync()
     @State private var tab = ProcessInfo.processInfo
         .environment["SSMART_SCREENSHOT"] ?? "home"
     @AppStorage("pill_icons") private var pillIcons = true
-    @AppStorage("dash_show_history") private var showHistoryPage = true
-    @AppStorage("dash_show_brain") private var showBrainPage = true
     var signedInEmail: String?
     var onSignOut: () -> Void
 
@@ -135,6 +134,9 @@ struct RootView: View {
             }
         }
         .environmentObject(store)
+        .onChange(of: store.requestedTab) { _, requested in
+            if let requested { tab = requested; store.requestedTab = nil }
+        }
         .onAppear {
             if let deep = UserDefaults.standard.string(forKey: "deep_link_tab"),
                ["home", "dashboard", "history", "brain", "bill",
@@ -178,40 +180,26 @@ struct RootView: View {
         }
     }
 
+    /// Bottom pill: exactly these five, word labels always.
+    /// No Home, History, Brain or Settings in the pill.
     private var dock: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 2) {
-                dockItem("house.fill", "Home",
-                         selected: tab == "home" || tab == "dashboard") {
-                    tab = "home"
-                }
-                if showHistoryPage {
-                    dockItem("clock.arrow.circlepath", "History",
-                             selected: tab == "history") { tab = "history" }
-                }
-                if showBrainPage {
-                    dockItem("brain.head.profile", "Brain",
-                             selected: tab == "brain") { tab = "brain" }
-                }
-                dockItem("cart.fill", "Bill", selected: tab == "bill",
-                         badge: store.pending.filter { $0.kind == .sale }.count) {
-                    tab = "bill"
-                }
-                dockItem("bolt.fill", "Entry", selected: tab == "entry") {
-                    tab = "entry"
-                }
-                dockItem("book.fill", "Khata", selected: tab == "khata",
-                         badge: store.pending.count) { tab = "khata" }
-                dockItem("dollarsign.circle.fill", "Kharcha",
-                         selected: tab == "kharcha") { tab = "kharcha" }
-                dockItem("cube.box.fill", "Vendor",
-                         selected: tab == "vendor") { tab = "vendor" }
-                dockItem("gearshape.fill", "Settings",
-                         selected: tab == "settings") { tab = "settings" }
+        HStack(spacing: 2) {
+            dockItem("cart.fill", "Bill", selected: tab == "bill",
+                     badge: store.pending.filter { $0.kind == .sale }.count) {
+                tab = "bill"
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
+            dockItem("bolt.fill", "Entry", selected: tab == "entry") {
+                tab = "entry"
+            }
+            dockItem("book.fill", "Khata", selected: tab == "khata",
+                     badge: store.pending.count) { tab = "khata" }
+            dockItem("dollarsign.circle.fill", "Kharcha",
+                     selected: tab == "kharcha") { tab = "kharcha" }
+            dockItem("cube.box.fill", "Vendor",
+                     selected: tab == "vendor") { tab = "vendor" }
         }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
         .frostedSurface(radius: 28)
         .padding(.horizontal, 14)
         .padding(.bottom, 8)
@@ -237,7 +225,7 @@ struct RootView: View {
                 Text(label).font(.system(size: 10, weight: .semibold))
             }
             .foregroundColor(selected ? Graphite.platinum : Graphite.slate)
-            .frame(width: 62)
+            .frame(maxWidth: .infinity)
             .frame(height: 44)
         }
         .buttonStyle(.plain)

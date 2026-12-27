@@ -42,9 +42,20 @@ struct AskView: View {
             AsciiBackground()
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    ScreenHeader(
-                        title: "Entry",
-                        subtitle: "Type it like you say it. Nothing is written until you Confirm.")
+                    HStack(alignment: .top, spacing: 10) {
+                        ScreenHeader(
+                            title: "Entry",
+                            subtitle: "Type it like you say it. Nothing is written until you Confirm.")
+                        Button { store.requestedTab = "home" } label: {
+                            Label("Home", systemImage: "house.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(Graphite.platinum)
+                                .padding(.horizontal, 10).padding(.vertical, 7)
+                                .background(Color.white.opacity(0.06))
+                                .clipShape(Capsule())
+                        }.buttonStyle(.plain)
+                        .accessibilityLabel("Home dashboard")
+                    }
                     ReadOnlyNote()
                     HStack(spacing: 8) {
                         TextField("e.g. jamshad mamu loan 700", text: $text)

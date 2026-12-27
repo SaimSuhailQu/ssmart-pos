@@ -154,7 +154,8 @@ struct AsciiBackground: View {
                                center: .top, startRadius: 0, endRadius: 420)
                 if wallpaperOn && !entry.isOff {
                     VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(Self.rows(entry: entry, size: geo.size)
+                        ForEach(Array(AsciiRowCache.shared.rows(
+                                        entry: entry, size: geo.size)
                                         .enumerated()),
                                 id: \.offset) { _, row in
                             Text(row)
@@ -260,5 +261,30 @@ struct AsciiBackground: View {
                                 y: CGFloat(row) * stepY + stepY / 2))
             }
         }
+    }
+}
+
+/// ASCII rows are pure functions of design + size, but SwiftUI
+/// re-renders the background on every store publish during a
+/// load. Recomputing ~60x65 brightness cells per render is
+/// wasted main-thread work on device; cache by design + size.
+final class AsciiRowCache {
+    static let shared = AsciiRowCache()
+    private var cache: [String: [String]] = [:]
+    private let lock = NSLock()
+    func rows(entry: AsciiDesignEntry, size: CGSize) -> [String] {
+        let key = "\(entry.id)|\(Int(size.width))x\(Int(size.height))"
+        lock.lock()
+        if let hit = cache[key] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+        let rows = AsciiBackground.rows(entry: entry, size: size)
+        lock.lock()
+        if cache.count > 24 { cache.removeAll() }
+        cache[key] = rows
+        lock.unlock()
+        return rows
     }
 }

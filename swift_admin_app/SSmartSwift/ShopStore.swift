@@ -36,6 +36,9 @@ final class ShopStore: ObservableObject {
     @Published var dashboardReady = false
     @Published var loadError: String?
     @Published var adminUnlocked = false
+    /// Header Home tap on non-dashboard pages asks RootView
+    /// to switch page (Home is not in the bottom pill).
+    @Published var requestedTab: String?
 
     private(set) var inputs = ShopInputs()
     private let outbox = OutboxStore.appDefault()
@@ -166,6 +169,38 @@ final class ShopStore: ObservableObject {
         // CI stress only: thousands of rows must not auto-close
         // any main screen (lazy lists + bounded SSE parser).
         if ProcessInfo.processInfo.environment["SSMART_STRESS"] != nil {
+            // Real-scale day engine: thousands of sales/khata/
+            // vendor rows over 60 days through history() — the
+            // dashboard must build its snapshot and stay open.
+            var stress = ShopInputs()
+            for i in 0..<5000 {
+                let day = today.adding(days: -(i % 60))
+                stress.sales.append(SaleInput(
+                    id: "s\(i)", total: Double(100 + i % 900),
+                    paymentMethod: i % 3 == 0 ? "Bank Transfer" : "Cash",
+                    timestamp: "\(day.description)T12:00:00"))
+            }
+            for i in 0..<8000 {
+                let day = today.adding(days: -(i % 60))
+                stress.khata.append(KhataEntryInput(
+                    customerId: "c\(i % 300)", key: "k\(i)",
+                    type: i % 4 == 0 ? "PAYMENT" : "LOAN",
+                    amount: Double(50 + i % 700),
+                    paymentMethod: "Cash",
+                    timestamp: "\(day.description)T12:00:00"))
+            }
+            for i in 0..<2000 {
+                let day = today.adding(days: -(i % 60))
+                stress.vendorPayments.append(VendorPaymentInput(
+                    amount: Double(200 + i % 5000),
+                    paymentMethod: i % 2 == 0 ? "Cash" : "Bank Transfer",
+                    timestamp: "\(day.description)T12:00:00",
+                    vendorName: "Stress Vendor \(i % 100)"))
+            }
+            stress.closings = fixture.closings
+            dashboardRows = DayEngine.history(today: today, inputs: stress)
+                .map { DashboardHistoryRow(day: $0.day, totals: $0.totals,
+                                           summary: $0.summary) }
             people = (0..<3000).map { i in
                 KhataPerson(key: "stress\(i)", name: "Stress Person \(i)",
                             phone: "", isQuick: i % 2 == 0,

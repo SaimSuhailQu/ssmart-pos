@@ -63,10 +63,21 @@ struct ScreenHeader: View {
 /// Flutter AppBar: back chevron + 20pt title + labelled actions,
 /// transparent over the ASCII layer (no system nav bar slab).
 struct TopBar: View {
+    @EnvironmentObject var store: ShopStore
     var title: String
     var onBack: (() -> Void)? = nil
     var body: some View {
         HStack(spacing: 10) {
+            // Home lives in the header, not the bottom pill
+            // (pill is Bill/Entry/Khata/Kharcha/Vendor only).
+            Button { store.requestedTab = "home" } label: {
+                Label("Home", systemImage: "house.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundColor(Graphite.platinum)
+                    .padding(.horizontal, 10).padding(.vertical, 7)
+                    .background(Color.white.opacity(0.06))
+                    .clipShape(Capsule())
+            }.buttonStyle(.plain).accessibilityLabel("Home dashboard")
             if let onBack {
                 Button(action: onBack) {
                     Label("Back", systemImage: "chevron.left")
