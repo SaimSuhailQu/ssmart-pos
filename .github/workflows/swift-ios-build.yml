@@ -112,20 +112,20 @@ jobs:
           unzip -l ssmart-swift-complete.ipa | grep -q 'Payload/SSmartSwift.app/Info.plist'
           unzip -l ssmart-swift-complete.ipa | grep -q 'Payload/SSmartSwift.app/SSmartSwift'
           ls -l ssmart-swift-complete.ipa
-          strings "$APP/$BEXEC" | grep -q 'Loading shop figures'
-          strings "$APP/$BEXEC" | grep -q 'Scan barcode with camera'
-          strings "$APP/$BEXEC" | grep -q 'SHOP BRAIN'
-          strings "$APP/$BEXEC" | grep -q 'Sign in with Google'
-          strings "$APP/$BEXEC" | grep -q 'Back up to Google Drive now'
-          strings "$APP/$BEXEC" | grep -q 'Ask cloud AI'
-          strings "$APP/$BEXEC" | grep -q 'Full restore'
-          strings "$APP/$BEXEC" | grep -q 'text/event-stream'
-          strings "$APP/$BEXEC" | grep -q 'Print via LAN relay'
-          strings "$APP/$BEXEC" | grep -q 'Mobile POS & Billing'
-          strings "$APP/$BEXEC" | grep -q 'Customers & Khata'
-          strings "$APP/$BEXEC" | grep -q 'Expense Counter'
-          strings "$APP/$BEXEC" | grep -q 'Vendors & Purchase Orders'
-          strings "$APP/$BEXEC" | grep -q 'Daily Statement'
+          grep -a -q 'Loading shop figures' "$APP/$BEXEC"
+          grep -a -q 'Scan barcode with camera' "$APP/$BEXEC"
+          grep -a -q 'SHOP BRAIN' "$APP/$BEXEC"
+          grep -a -q 'Sign in with Google' "$APP/$BEXEC"
+          grep -a -q 'Back up to Google Drive now' "$APP/$BEXEC"
+          grep -a -q 'Ask cloud AI' "$APP/$BEXEC"
+          grep -a -q 'Full restore' "$APP/$BEXEC"
+          grep -a -q 'text/event-stream' "$APP/$BEXEC"
+          grep -a -q 'Print via LAN relay' "$APP/$BEXEC"
+          grep -a -q 'Mobile POS & Billing' "$APP/$BEXEC"
+          grep -a -q 'Customers & Khata' "$APP/$BEXEC"
+          grep -a -q 'Expense Counter' "$APP/$BEXEC"
+          grep -a -q 'Vendors & Purchase Orders' "$APP/$BEXEC"
+          grep -a -q 'Daily Statement' "$APP/$BEXEC"
       - uses: actions/upload-artifact@v4
         with:
           name: ssmart-swift-complete-ipa

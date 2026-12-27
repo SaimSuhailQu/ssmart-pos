@@ -63,8 +63,7 @@ struct VendorListView: View {
                         Label("New Purchase Order", systemImage: "plus")
                             .font(.subheadline.bold())
                             .frame(maxWidth: .infinity).padding(12)
-                            .background(Graphite.platinum).foregroundColor(.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            .frostedSurface(radius: 14).foregroundColor(Graphite.platinum)
                     }
                     if store.loading && store.vendors.isEmpty {
                         Text("Loading vendors…").foregroundColor(Graphite.slate)

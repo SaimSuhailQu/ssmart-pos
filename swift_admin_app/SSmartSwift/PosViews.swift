@@ -43,7 +43,7 @@ struct BillView: View {
                                 .foregroundColor(Graphite.platinum)
                         }.buttonStyle(.plain)
                         Button { showManual = true } label: {
-                            Label("General item", systemImage: "plus")
+                            Label("General", systemImage: "plus")
                                 .font(Graphite.body(12).bold())
                                 .foregroundColor(Graphite.platinum)
                         }.buttonStyle(.plain)

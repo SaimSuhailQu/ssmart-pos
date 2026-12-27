@@ -154,7 +154,12 @@ final class ShopStore: ObservableObject {
                                timestamp: "2026-09-09T12:00:00",
                                paymentMethod: "Cash")]
         let today = DayKey.todayPKT()
-        dashboardRows = DayEngine.history(today: today, inputs: ShopInputs())
+        var fixture = ShopInputs()
+        fixture.closings = [ClosingInput(
+            id: "shot", date: today.description, total: 0,
+            cashAmount: 0, onlineAmount: 0,
+            timestamp: "\(today.description)T12:00:00")]
+        dashboardRows = DayEngine.history(today: today, inputs: fixture)
             .map { DashboardHistoryRow(day: $0.day, totals: $0.totals,
                                        summary: $0.summary) }
         dashboardReady = true; loadedAt = Date()
