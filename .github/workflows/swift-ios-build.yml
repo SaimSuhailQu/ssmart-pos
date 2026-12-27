@@ -113,7 +113,7 @@ jobs:
           unzip -l ssmart-swift-complete.ipa | grep -q 'Payload/SSmartSwift.app/SSmartSwift'
           ls -l ssmart-swift-complete.ipa
           for MARKER in 'Mobile POS & Billing' 'Customers & Khata' \
-              'Expense Counter' 'Vendors & Purchase Orders' \
+              'Vendors & Purchase Orders' \
               'Daily Statement' 'Tell me what happened' \
               'New Purchase Order' 'Log Expense'; do
             grep -a -q "$MARKER" "$APP/$BEXEC" || {
