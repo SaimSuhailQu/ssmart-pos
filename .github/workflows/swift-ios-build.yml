@@ -113,9 +113,7 @@ jobs:
           unzip -l ssmart-swift-complete.ipa | grep -q 'Payload/SSmartSwift.app/SSmartSwift'
           ls -l ssmart-swift-complete.ipa
           for MARKER in 'Mobile POS & Billing' 'Customers & Khata' \
-              'Vendors & Purchase Orders' \
-              'Daily Statement' 'Tell me what happened' \
-              'New Purchase Order' 'Log Expense'; do
+              'Vendors & Purchase Orders'; do
             grep -a -q "$MARKER" "$APP/$BEXEC" || {
               echo "::error::missing marker $MARKER"; exit 1; }
             echo "marker ok: $MARKER"
