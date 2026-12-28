@@ -8,6 +8,12 @@ actor BackendClient {
     static let shared = BackendClient()
     private var anonymousToken: String?
     private var tokenTask: Task<String, Error>?
+    /// Parsed-node cache. purchase_orders is ~32 MB on the wire
+    /// (bill photos); re-downloading + stripping it on every
+    /// 60s poll and every SSE change was the main slowness.
+    /// It is reused for 5 minutes unless forced (pull-refresh /
+    /// after this phone's own write).
+    private var nodeCache: [String: (at: Date, value: [String: Any]?)] = [:]
 
     private func token() async throws -> String {
         if let signedIn = await AuthSession.shared.validIdToken() {
@@ -76,6 +82,45 @@ actor BackendClient {
         return try JSONSerialization.jsonObject(with: body) as? [String: Any]
     }
 
+    /// Fetch ONE stored string (a single bill photo) — never the
+    /// whole purchase_orders node. Returns nil when absent.
+    func rawString(_ path: String) async throws -> String? {
+        let auth = try await token()
+        let encoded = path.split(separator: "/").map {
+            String($0).addingPercentEncoding(
+                withAllowedCharacters: .urlPathAllowed) ?? String($0)
+        }.joined(separator: "/")
+        let url = URL(string: "\(BackendConfig.databaseURL)/\(encoded).json?auth=\(auth)")!
+        var req = URLRequest(url: url)
+        req.timeoutInterval = 30
+        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let (data, response) = try await URLSession.shared.data(for: req)
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw NSError(domain: "SSmartSwift", code: http.statusCode,
+                          userInfo: [NSLocalizedDescriptionKey:
+                              "Photo read failed (\(http.statusCode)). Check internet and tap Retry."])
+        }
+        if data == Data("null".utf8) { return nil }
+        return try JSONSerialization.jsonObject(
+            with: data, options: [.allowFragments]) as? String
+    }
+
+    /// One vendor bill/receipt photo, fetched only on tap:
+    /// purchase_orders/<po>/<field>/<row>/bill_url (or the PO's
+    /// own bill_url when field is nil). A receipt_url fallback
+    /// covers payment rows stored under that name.
+    func billPhoto(poKey: String, field: String?,
+                   sourceKey: String?) async throws -> String? {
+        if let field, let sourceKey, !sourceKey.isEmpty {
+            if let v = try await rawString(
+                "purchase_orders/\(poKey)/\(field)/\(sourceKey)/bill_url"),
+               !v.isEmpty { return v }
+            return try await rawString(
+                "purchase_orders/\(poKey)/\(field)/\(sourceKey)/receipt_url")
+        }
+        return try await rawString("purchase_orders/\(poKey)/bill_url")
+    }
+
     struct LoadResult {
         var inputs: ShopInputs
         /// Nodes that failed to load — figures may be incomplete and
@@ -95,7 +140,7 @@ actor BackendClient {
     /// All dashboard nodes, concurrently. A refused optional node
     /// (adjustments/movements rules) degrades to empty + named in
     /// failedNodes, exactly like Flutter's stream degrade.
-    func loadShopInputs() async -> LoadResult {
+    func loadShopInputs(force: Bool = false) async -> LoadResult {
         let paths = ["sales", "expenses", "purchase_orders", "customer_khata",
                      "deleted_khata_entries", "daily_closings",
                      "daily_cash_adjustments", "cash_movements",
@@ -103,21 +148,34 @@ actor BackendClient {
                      "items_to_bring"]
         var nodes: [String: [String: Any]?] = [:]
         var failed: [String] = []
-        // Batches of 3, not all 12 at once: sales/khata/PO JSON
-        // trees held simultaneously spiked memory on device
-        // (simulator fixture never showed it).
-        for start in stride(from: 0, to: paths.count, by: 3) {
-            let batch = Array(paths[start..<min(start + 3, paths.count)])
-            await withTaskGroup(of: (String, [String: Any]?, Bool).self) { group in
-                for path in batch {
-                    group.addTask {
-                        do { return (path, try await self.node(path), true) }
-                        catch { return (path, nil, false) }
-                    }
+        // All small nodes concurrently (the old batches-of-3 made
+        // four sequential network rounds). purchase_orders comes
+        // from the 5-minute cache unless forced — it is ~32 MB
+        // of bill photos and must not ride every poll/SSE reload.
+        var toFetch = paths
+        if !force, let hit = nodeCache["purchase_orders"],
+           Date().timeIntervalSince(hit.at) < 300 {
+            nodes["purchase_orders"] = hit.value
+            toFetch.removeAll { $0 == "purchase_orders" }
+        }
+        await withTaskGroup(of: (String, [String: Any]?, Bool).self) { group in
+            for path in toFetch {
+                group.addTask {
+                    do { return (path, try await self.node(path), true) }
+                    catch { return (path, nil, false) }
                 }
-                for await (path, value, ok) in group {
-                    nodes[path] = value
-                    if !ok { failed.append(path) }
+            }
+            for await (path, value, ok) in group {
+                nodes[path] = value
+                if ok {
+                    nodeCache[path] = (Date(), value)
+                } else {
+                    failed.append(path)
+                    // A failed refresh keeps the last good copy
+                    // rather than zeroing figures.
+                    if let hit = nodeCache[path] {
+                        nodes[path] = hit.value
+                    }
                 }
             }
         }

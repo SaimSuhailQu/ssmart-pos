@@ -85,7 +85,7 @@ struct KhataListView: View {
                 }
                 .padding(16)
             }
-            .refreshable { await store.load() }
+            .refreshable { await store.load(force: true) }
         }
         .sheet(item: Binding(
             get: { selectedKey.map { SheetKey(id: $0) } },
@@ -186,6 +186,7 @@ struct KhataDetailView: View {
     @State private var entryKind: String? // udhaar / loan / wasool
     @State private var editing: KhataEntryRow?
     @State private var deleting: KhataEntryRow?
+    @State private var entryLimit = 40
 
     private var person: KhataPerson? { store.person(key: personKey) }
 
@@ -249,8 +250,17 @@ struct KhataDetailView: View {
                                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                                 .graphiteCard()
                         }
-                        ForEach(person.entries) { entry in
+                        ForEach(Array(person.entries.prefix(entryLimit))) { entry in
                             entryRow(entry)
+                        }
+                        if person.entries.count > entryLimit {
+                            Button("Show more (\(person.entries.count - entryLimit) older)") {
+                                entryLimit += 60
+                            }
+                            .font(.subheadline.bold())
+                            .foregroundColor(Graphite.platinum)
+                            .frame(maxWidth: .infinity).padding(12)
+                            .graphiteCard()
                         }
                     } else {
                         Text("This khata is not loaded. Pull to refresh on the list.")

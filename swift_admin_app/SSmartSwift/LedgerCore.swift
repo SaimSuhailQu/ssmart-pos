@@ -143,7 +143,10 @@ public struct KhataPerson: Identifiable {
     public var id: String { key }
     /// Ledger-computed balance (tombstone-filtered, deduped). Raw:
     /// negative = overpaid / advance, shown as such, never hidden.
-    public var balance: Double { entries.reduce(0) { $0 + $1.balanceDelta } }
+    public var cachedBalance: Double?
+    public var balance: Double {
+        cachedBalance ?? entries.reduce(0) { $0 + $1.balanceDelta }
+    }
     public var lastTimestamp: String { entries.first?.timestamp ?? "" }
 }
 
@@ -239,6 +242,12 @@ public enum KhataCore {
                 key: key, name: "Unnamed", phone: "",
                 isQuick: QuickKhata.isQuickKey(key), storedBalance: 0,
                 entries: entries))
+        }
+        // Balance computed once here, not re-reduced over every
+        // entry on every SwiftUI render of list/dashboard/brain.
+        for i in people.indices {
+            people[i].cachedBalance =
+                people[i].entries.reduce(0) { $0 + $1.balanceDelta }
         }
         return people.sorted {
             if abs($0.balance - $1.balance) > 0.005 { return $0.balance > $1.balance }
@@ -399,6 +408,12 @@ public struct VendorRecordRow: Identifiable {
     public var notes: String
     public var timestamp: String
     public var createdAt: String
+    /// RTDB child key/index inside order_entries/payments, for
+    /// fetching ONLY this row's bill photo on tap.
+    public var sourceKey: String = ""
+    /// A bill/receipt photo is stored on this row (the load
+    /// strips the megabytes to a marker; photo loads on tap).
+    public var hasBillPhoto: Bool = false
     public var day: DayKey? { DayKey.parse(timestamp) }
     public func pastGrace(now: Date = Date()) -> Bool {
         let probe = KhataEntryRow(
@@ -407,6 +422,14 @@ public struct VendorRecordRow: Identifiable {
             notes: notes, wasoolFor: nil, saleId: nil, quickName: "")
         return KhataCore.pastEditWindow(probe, now: now)
     }
+}
+
+public struct VendorItemRow: Identifiable {
+    public var id: String
+    public var name: String
+    public var qty: Double
+    public var cost: Double
+    public var total: Double { qty * cost }
 }
 
 public struct VendorAccount: Identifiable {
@@ -423,6 +446,9 @@ public struct VendorAccount: Identifiable {
     public var paymentStatus: String
     public var bills: [VendorRecordRow] // newest first
     public var payments: [VendorRecordRow]
+    public var items: [VendorItemRow] = []
+    public var notes: String = ""
+    public var hasBillPhoto: Bool = false
     public var id: String { poKey ?? ("vendor:" + (vendorKey ?? name)) }
     public var due: Double { max(0, billed - paid) }
     public var isCleared: Bool { due <= 0.005 && billed > 0 }
@@ -436,16 +462,40 @@ public enum VendorCore {
     }
 
     static func recordRows(_ value: Any?) -> [VendorRecordRow] {
-        LedgerJSON.poRows(value).enumerated().map { index, row in
-            VendorRecordRow(
-                id: LedgerJSON.string(row["id"]) ?? String(index),
+        LedgerJSON.rows(value).map { key, row in
+            let photo = LedgerJSON.string(row["bill_url"])
+                ?? LedgerJSON.string(row["receipt_url"]) ?? ""
+            return VendorRecordRow(
+                id: LedgerJSON.string(row["id"]) ?? key,
                 amount: LedgerJSON.number(row["amount"]),
                 method: LedgerJSON.string(row["payment_method"]) ?? "",
                 notes: LedgerJSON.string(row["notes"]) ?? "",
                 timestamp: LedgerJSON.string(row["timestamp"]) ?? "",
                 createdAt: LedgerJSON.string(row["created_at"])
-                    ?? LedgerJSON.string(row["createdAt"]) ?? "")
+                    ?? LedgerJSON.string(row["createdAt"]) ?? "",
+                sourceKey: key,
+                hasBillPhoto: !photo.isEmpty)
         }.sorted { $0.timestamp > $1.timestamp }
+    }
+
+    static func itemRows(_ value: Any?) -> [VendorItemRow] {
+        LedgerJSON.rows(value).compactMap { key, row in
+            let name = (LedgerJSON.string(row["name"])
+                ?? LedgerJSON.string(row["product_name"])
+                ?? LedgerJSON.string(row["item_name"]) ?? "")
+                .trimmingCharacters(in: .whitespaces)
+            if name.isEmpty { return nil }
+            let qty = LedgerJSON.number(
+                row["quantity"] ?? row["qty"] ?? row["units"])
+            var cost = LedgerJSON.number(
+                row["cost_price"] ?? row["unit_cost"]
+                ?? row["price"] ?? row["rate"])
+            let total = LedgerJSON.number(
+                row["total"] ?? row["amount"] ?? row["line_total"])
+            if cost == 0, qty > 0, total > 0 { cost = total / qty }
+            return VendorItemRow(id: key, name: name,
+                                 qty: qty == 0 ? 1 : qty, cost: cost)
+        }
     }
 
     /// PO accounts (the Flutter vendors list) + vendor records that
@@ -495,7 +545,10 @@ public enum VendorCore {
                 status: LedgerJSON.string(po["status"]) ?? "Pending",
                 paymentStatus: LedgerJSON.string(po["payment_status"])
                     ?? paymentStatus(billed: billed, paid: paid),
-                bills: bills, payments: payments))
+                bills: bills, payments: payments,
+                items: itemRows(po["items"]),
+                notes: LedgerJSON.string(po["notes"]) ?? "",
+                hasBillPhoto: !(LedgerJSON.string(po["bill_url"]) ?? "").isEmpty))
         }
         for vendor in vendors where !matchedVendorKeys.contains(vendor.key) {
             accounts.append(VendorAccount(

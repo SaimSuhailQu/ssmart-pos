@@ -121,7 +121,7 @@ struct DashboardView: View {
                 }
                 .padding(16)
             }
-            .refreshable { await store.load() }
+            .refreshable { await store.load(force: true) }
         }
         .sheet(item: $detailRow) { entry in
             SaleDayDetailView(entry: entry)

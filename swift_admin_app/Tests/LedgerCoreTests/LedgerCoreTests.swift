@@ -191,8 +191,13 @@ final class LedgerCoreTests: XCTestCase {
                 "id": 900, "vendor_id": 7, "vendor_name": "Falak Naz",
                 "total_cost": 7850, "paid_amount": 3050,
                 "status": "Pending", "payment_status": "Partially Paid",
+                "notes": "Coca-Cola delivery",
+                "bill_url": HugeStringStripper.marker,
+                "items": [["name": "Coke 1.5L", "quantity": 10,
+                           "cost_price": 785]],
                 "order_entries": [[
                     "id": 1, "amount": 7850, "notes": "bill",
+                    "bill_url": HugeStringStripper.marker,
                     "timestamp": "2026-12-23T10:00:00"]],
                 "payments": [
                     "paykey": ["amount": 3050, "payment_method": "Cash",
@@ -207,6 +212,14 @@ final class LedgerCoreTests: XCTestCase {
         XCTAssertEqual(falak.paid, 3050)
         XCTAssertEqual(falak.due, 4800)
         XCTAssertEqual(falak.payments.first?.id, "paykey") // keyed-map id
+        // Bill details + photo presence survive the strip marker;
+        // the photo itself loads lazily by sourceKey on tap.
+        XCTAssertTrue(falak.hasBillPhoto)
+        XCTAssertEqual(falak.notes, "Coca-Cola delivery")
+        XCTAssertEqual(falak.items.first?.name, "Coke 1.5L")
+        XCTAssertEqual(falak.items.first?.total, 7850)
+        XCTAssertTrue(falak.bills.first?.hasBillPhoto ?? false)
+        XCTAssertEqual(falak.bills.first?.sourceKey, "0")
         let noBill = accounts.first { $0.name == "No Bill Yet" }!
         XCTAssertNil(noBill.poKey)
         XCTAssertEqual(noBill.due, 0)

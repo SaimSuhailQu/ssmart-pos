@@ -98,7 +98,7 @@ struct BillView: View {
                 }
                 .padding(16)
             }
-            .refreshable { await store.load() }
+            .refreshable { await store.load(force: true) }
             checkoutBar
         }
         .sheet(isPresented: $showCheckout) {
@@ -666,7 +666,7 @@ struct CatalogView: View {
                 }
                 .padding(16)
             }
-            .refreshable { await store.load() }
+            .refreshable { await store.load(force: true) }
         }
         .sheet(isPresented: $showScanner) {
             VStack(spacing: 12) {

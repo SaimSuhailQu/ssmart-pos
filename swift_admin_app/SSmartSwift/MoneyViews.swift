@@ -37,7 +37,7 @@ struct MoneyView: View {
                 }
                 .padding(16)
             }
-            .refreshable { await store.load() }
+            .refreshable { await store.load(force: true) }
         }
     }
 }

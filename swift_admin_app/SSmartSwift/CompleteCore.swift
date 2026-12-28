@@ -20,6 +20,7 @@ import Foundation
 /// value byte-identical. Backup export does NOT strip — a
 /// backup must keep the bill photos.
 public enum HugeStringStripper {
+    public static let marker = "__SSMART_PHOTO__"
     public static func strip(_ data: Data,
                              maxStringBytes: Int = 16384) -> Data {
         // Fast path: nothing that large can hide in a small body.
@@ -51,10 +52,11 @@ public enum HugeStringStripper {
             }
             if j >= bytes.count { break } // unterminated: leave as-is
             if j - i - 1 > maxStringBytes {
-                // Keep everything up to and including the opening
-                // quote, drop the content, keep the closing quote
-                // as the start of the next segment.
+                // Replace content with a tiny marker: screens can
+                // still know a bill photo EXISTS (and fetch just
+                // that one on tap) without holding megabytes.
                 out.append(contentsOf: bytes[segmentStart...i])
+                out.append(contentsOf: Array(marker.utf8))
                 segmentStart = j
                 stripped = true
             }

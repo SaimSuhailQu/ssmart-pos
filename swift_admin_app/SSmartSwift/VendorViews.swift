@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import ImageIO
 
 /// Vendor (Phase 3): list/detail with billed / paid / due, add
 /// bill, add payment (today's cash / previous cash / online —
@@ -83,7 +85,7 @@ struct VendorListView: View {
                 }
                 .padding(16)
             }
-            .refreshable { await store.load() }
+            .refreshable { await store.load(force: true) }
         }
         .sheet(item: Binding(
             get: { selectedId.map { SheetKey(id: $0) } },
@@ -138,6 +140,9 @@ struct VendorDetailView: View {
     @State private var editing: (field: String, record: VendorRecordRow)?
     @State private var deleting: (field: String, record: VendorRecordRow)?
     @State private var showFirstBill = false
+    @State private var photoRequest: BillPhotoRequest?
+    @State private var billLimit = 30
+    @State private var paymentLimit = 30
 
     private var account: VendorAccount? {
         store.vendors.first { $0.id == accountId }
@@ -162,6 +167,49 @@ struct VendorDetailView: View {
                         }
                         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                         .graphiteCard()
+                        if !account.items.isEmpty || !account.notes.isEmpty
+                            || account.hasBillPhoto {
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text("BILL DETAILS").font(.caption.bold())
+                                    .tracking(1.5).foregroundColor(Graphite.slate)
+                                ForEach(account.items) { item in
+                                    HStack {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(item.name)
+                                                .font(.subheadline.bold())
+                                                .foregroundColor(Graphite.ink)
+                                            Text("\(Money.fmt(item.qty)) units @ \(Money.rs(item.cost))")
+                                                .font(.caption)
+                                                .foregroundColor(Graphite.slate)
+                                        }
+                                        Spacer()
+                                        Text(Money.rs(item.total))
+                                            .font(.subheadline.bold())
+                                            .foregroundColor(Graphite.ink)
+                                    }
+                                }
+                                if !account.notes.isEmpty {
+                                    Text(account.notes).font(.caption)
+                                        .foregroundColor(Graphite.slate)
+                                }
+                                if account.hasBillPhoto, let poKey = account.poKey {
+                                    Button {
+                                        photoRequest = BillPhotoRequest(
+                                            title: "\(account.name) bill photo",
+                                            poKey: poKey, field: nil,
+                                            sourceKey: nil)
+                                    } label: {
+                                        Label("View bill photo",
+                                              systemImage: "photo.fill")
+                                            .font(.subheadline.bold())
+                                    }
+                                    .foregroundColor(Graphite.platinum)
+                                }
+                            }
+                            .padding(14)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .graphiteCard()
+                        }
                         if !store.pendingForPO(account.poKey).isEmpty {
                             HStack(spacing: 6) {
                                 PendingChip(text: "includes Pending")
@@ -222,6 +270,9 @@ struct VendorDetailView: View {
                 }
                 .padding(16)
             }
+        }
+        .sheet(item: $photoRequest) { request in
+            BillPhotoView(request: request).graphiteSheet()
         }
         .sheet(isPresented: $showFirstBill) {
             if let account {
@@ -311,7 +362,8 @@ struct VendorDetailView: View {
                     .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                     .graphiteCard()
             }
-            ForEach(records) { record in
+            ForEach(Array(records.prefix(
+                field == "payments" ? paymentLimit : billLimit))) { record in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
                         Text(field == "payments" ? "Payment" : "Bill")
@@ -327,6 +379,22 @@ struct VendorDetailView: View {
                     if !record.notes.isEmpty {
                         Text(record.notes).font(.caption)
                             .foregroundColor(Graphite.slate)
+                    }
+                    if record.hasBillPhoto, let poKey = account.poKey {
+                        Button {
+                            photoRequest = BillPhotoRequest(
+                                title: field == "payments"
+                                    ? "Payment receipt photo"
+                                    : "Bill photo — \(Money.rs(record.amount))",
+                                poKey: poKey, field: field,
+                                sourceKey: record.sourceKey)
+                        } label: {
+                            Label(field == "payments"
+                                  ? "View receipt photo" : "View bill photo",
+                                  systemImage: "photo.fill")
+                                .font(.subheadline.bold())
+                        }
+                        .foregroundColor(Graphite.platinum)
                     }
                     if store.canWrite {
                         if record.pastGrace() {
@@ -349,6 +417,17 @@ struct VendorDetailView: View {
                     }
                 }
                 .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                .graphiteCard()
+            }
+            let limit = field == "payments" ? paymentLimit : billLimit
+            if records.count > limit {
+                Button("Show more (\(records.count - limit) older)") {
+                    if field == "payments" { paymentLimit += 50 }
+                    else { billLimit += 50 }
+                }
+                .font(.subheadline.bold())
+                .foregroundColor(Graphite.platinum)
+                .frame(maxWidth: .infinity).padding(12)
                 .graphiteCard()
             }
         }
@@ -675,5 +754,141 @@ struct NewVendorView: View {
             paymentMethod: method ?? "Cash",
             bookDay: day == DayKey.todayPKT() ? nil : day)
         if ok { dismiss() }
+    }
+}
+
+
+/// One bill photo, loaded only when tapped. The shop load strips
+/// photo megabytes to a marker; this fetches exactly one stored
+/// string, decodes + downsamples off the main thread, and caches
+/// the result so re-opening is instant.
+struct BillPhotoRequest: Identifiable {
+    var title: String
+    var poKey: String
+    var field: String?
+    var sourceKey: String?
+    var id: String { "\(poKey)/\(field ?? "po")/\(sourceKey ?? "")" }
+}
+
+struct BillPhotoView: View {
+    var request: BillPhotoRequest
+    @Environment(\.dismiss) var dismiss
+    @State private var image: UIImage?
+    @State private var errorText: String?
+    @State private var loading = true
+    @State private var scale: CGFloat = 1
+
+    var body: some View {
+        ZStack {
+            AsciiBackground()
+            VStack(alignment: .leading, spacing: 14) {
+                ScreenHeader(title: request.title,
+                             subtitle: "Loaded on tap — pinch to zoom")
+                if loading {
+                    VStack(spacing: 10) {
+                        ProgressView().tint(Graphite.platinum)
+                        Text("Loading bill photo…")
+                            .foregroundColor(Graphite.slate)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let image {
+                    ScrollView([.vertical, .horizontal]) {
+                        Image(uiImage: image)
+                            .resizable().scaledToFit()
+                            .scaleEffect(scale)
+                            .gesture(MagnificationGesture()
+                                .onChanged { scale = max(1, min(4, $0)) })
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .graphiteCard()
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(errorText ?? "No photo is stored on this bill.")
+                            .foregroundColor(Graphite.slate)
+                        Button("Retry") { Task { await load() } }
+                            .font(.headline).foregroundColor(Graphite.platinum)
+                    }
+                    .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+                    .graphiteCard()
+                    Spacer()
+                }
+                Button("Close") { dismiss() }
+                    .font(.headline).foregroundColor(Graphite.platinum)
+                    .frame(maxWidth: .infinity).padding(12)
+                    .graphiteCard()
+            }
+            .padding(16)
+        }
+        .task { await load() }
+    }
+
+    private func load() async {
+        loading = true; errorText = nil
+        if let hit = BillPhotoCache.shared.image(for: request.id) {
+            image = hit; loading = false; return
+        }
+        do {
+            guard let stored = try await BackendClient.shared.billPhoto(
+                poKey: request.poKey, field: request.field,
+                sourceKey: request.sourceKey), !stored.isEmpty else {
+                errorText = "No photo is stored on this bill."
+                loading = false; return
+            }
+            let decoded = await Task.detached(priority: .userInitiated) {
+                BillPhotoDecoder.decode(stored)
+            }.value
+            guard let decoded else {
+                errorText = "This bill photo could not be opened. "
+                    + "It may be stored in a shape the phone cannot read."
+                loading = false; return
+            }
+            BillPhotoCache.shared.store(decoded, for: request.id)
+            image = decoded
+        } catch {
+            errorText = (error as NSError).localizedDescription
+        }
+        loading = false
+    }
+}
+
+final class BillPhotoCache {
+    static let shared = BillPhotoCache()
+    private let cache = NSCache<NSString, UIImage>()
+    init() { cache.countLimit = 12 }
+    func image(for key: String) -> UIImage? {
+        cache.object(forKey: key as NSString)
+    }
+    func store(_ image: UIImage, for key: String) {
+        cache.setObject(image, forKey: key as NSString)
+    }
+}
+
+enum BillPhotoDecoder {
+    /// Stored shape: base64 data URL (Flutter/desktop) or a plain
+    /// https URL. Downsampled to 1800px so a multi-MB photo never
+    /// spikes memory on device.
+    static func decode(_ stored: String) -> UIImage? {
+        let data: Data?
+        if stored.hasPrefix("data:"),
+           let comma = stored.firstIndex(of: ",") {
+            data = Data(base64Encoded: String(stored[stored.index(after: comma)...]),
+                        options: [.ignoreUnknownCharacters])
+        } else if stored.hasPrefix("http"),
+                  let url = URL(string: stored) {
+            data = try? Data(contentsOf: url)
+        } else {
+            data = Data(base64Encoded: stored,
+                        options: [.ignoreUnknownCharacters])
+        }
+        guard let data,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let thumb = CGImageSourceCreateThumbnailAtIndex(
+                source, 0,
+                [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                 kCGImageSourceThumbnailMaxPixelSize: 1800,
+                 kCGImageSourceCreateThumbnailWithTransform: true]
+                    as CFDictionary)
+        else { return nil }
+        return UIImage(cgImage: thumb)
     }
 }

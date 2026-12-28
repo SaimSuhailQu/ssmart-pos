@@ -92,7 +92,8 @@ struct GraphiteCard: ViewModifier {
             .overlay(
                 RoundedRectangle(cornerRadius: radius)
                     .stroke(border, lineWidth: 1))
-            .shadow(color: .black.opacity(0.35), radius: 8, x: 0, y: 4)
+            // No per-card shadow: dozens of blurred shadows in a
+            // scrolling list was a major scroll cost on device.
     }
 }
 
@@ -153,18 +154,15 @@ struct AsciiBackground: View {
                                         .clear],
                                center: .top, startRadius: 0, endRadius: 420)
                 if wallpaperOn && !entry.isOff {
-                    VStack(alignment: .leading, spacing: 4) {
-                        ForEach(Array(AsciiRowCache.shared.rows(
-                                        entry: entry, size: geo.size)
-                                        .enumerated()),
-                                id: \.offset) { _, row in
-                            Text(row)
-                                .font(.system(size: 9, design: .monospaced))
-                                .foregroundColor(entry.ink.color)
-                                .lineLimit(1)
-                                .fixedSize(horizontal: true, vertical: false)
-                        }
-                    }
+                    // ONE Text for the whole pattern, not ~60 row
+                    // Texts re-laid-out on every render/scroll.
+                    Text(AsciiRowCache.shared.rows(
+                            entry: entry, size: geo.size)
+                            .joined(separator: "\n"))
+                        .font(.system(size: 9, design: .monospaced))
+                        .foregroundColor(entry.ink.color)
+                        .lineSpacing(4)
+                        .fixedSize(horizontal: true, vertical: false)
                     .frame(maxWidth: .infinity, maxHeight: .infinity,
                            alignment: .topLeading)
                     .clipped()

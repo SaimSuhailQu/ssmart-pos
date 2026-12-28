@@ -389,7 +389,7 @@ final class Phase5CoreTests: XCTestCase {
         let po7 = parsed["po7"] as! [String: Any]
         XCTAssertEqual(po7["vendor_name"] as? String, "Vendor 7")
         XCTAssertEqual((po7["total_cost"] as? NSNumber)?.intValue, 1007)
-        XCTAssertEqual(po7["bill_url"] as? String, "")
+        XCTAssertEqual(po7["bill_url"] as? String, HugeStringStripper.marker)
         let entry = (po7["order_entries"] as! [[String: Any]])[0]
         XCTAssertEqual((entry["amount"] as? NSNumber)?.intValue, 507)
         XCTAssertEqual(entry["notes"] as? String, "mix \"items\" 7")
@@ -403,7 +403,7 @@ final class Phase5CoreTests: XCTestCase {
         let reparsed = try! JSONSerialization.jsonObject(with: out)
             as! [String: Any]
         XCTAssertEqual((reparsed["y"] as? NSNumber)?.intValue, 42)
-        XCTAssertEqual(reparsed["x"] as? String, "")
+        XCTAssertEqual(reparsed["x"] as? String, HugeStringStripper.marker)
     }
 
     func testCloudAIEntryCanonicalMapping() {

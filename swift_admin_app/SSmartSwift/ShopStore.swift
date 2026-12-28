@@ -21,14 +21,14 @@ final class ShopStore: ObservableObject {
     @Published var failedNodes: [String] = []
     @Published var people: [KhataPerson] = []
     @Published var vendors: [VendorAccount] = []
-    @Published var products: [ProductRow] = []
+    @Published var products: [ProductRow] = [] { didSet { refreshShownProducts() } }
     @Published var expenses: [ExpenseRow] = []
     @Published var closings: [ClosingRow] = []
     @Published var adjustments: [AdjustmentRow] = []
     @Published var movements: [MovementRow] = []
     @Published var transactions: [TransactionRow] = []
     @Published var itemsToBring: [ItemToBringRow] = []
-    @Published var pending: [PendingWrite] = []
+    @Published var pending: [PendingWrite] = [] { didSet { refreshShownProducts() } }
     @Published var toast: String?
     @Published var loadedAt: Date?
     @Published var signedInEmail: String?
@@ -39,6 +39,9 @@ final class ShopStore: ObservableObject {
     /// Header Home tap on non-dashboard pages asks RootView
     /// to switch page (Home is not in the bottom pill).
     @Published var requestedTab: String?
+    /// Catalog overlay cached: rebuilding + sorting the whole
+    /// catalog on every access made Bill/Catalog typing lag.
+    @Published private(set) var shownProducts: [ProductRow] = []
 
     private(set) var inputs = ShopInputs()
     private let outbox = OutboxStore.appDefault()
@@ -63,7 +66,7 @@ final class ShopStore: ObservableObject {
 
     // MARK: Load
 
-    func load(flush: Bool = true) async {
+    func load(flush: Bool = true, force: Bool = false) async {
         if ProcessInfo.processInfo.environment["SSMART_SCREENSHOT"] != nil {
             seedScreenshotFixture(); return
         }
@@ -78,7 +81,7 @@ final class ShopStore: ObservableObject {
                 "shop load",
                 ms: Date().timeIntervalSince(loadStart) * 1000)
         }
-        let result = await BackendClient.shared.loadShopInputs()
+        let result = await BackendClient.shared.loadShopInputs(force: force)
         inputs = result.inputs
         failedNodes = result.failedNodes
         people = result.people
@@ -351,7 +354,7 @@ final class ShopStore: ObservableObject {
 
     /// Catalog with pending product saves overlaid (amber Pending
     /// in the UI; never called saved until server-proven).
-    var shownProducts: [ProductRow] {
+    private func refreshShownProducts() {
         var byKey: [String: ProductRow] = [:]
         for product in products { byKey[product.key] = product }
         for item in pending where item.kind == .product {
@@ -361,7 +364,7 @@ final class ShopStore: ObservableObject {
                 if let first = parsed.first { byKey[item.targetKey] = first }
             }
         }
-        return byKey.values.sorted {
+        shownProducts = byKey.values.sorted {
             $0.name.lowercased() < $1.name.lowercased()
         }
     }
@@ -473,7 +476,7 @@ final class ShopStore: ObservableObject {
                 what: "khata entry")
             await persistKhataBalance(customerKey: entry.customerId)
             show("Khata entry updated — proven on the server.")
-            await load(flush: false)
+            await load(flush: false, force: true)
             return true
         } catch {
             show(error.localizedDescription)
@@ -510,7 +513,7 @@ final class ShopStore: ObservableObject {
                 what: "delete marker")
             await persistKhataBalance(customerKey: entry.customerId)
             show("Khata entry deleted — proven gone on the server.")
-            await load(flush: false)
+            await load(flush: false, force: true)
             return true
         } catch {
             show(error.localizedDescription)
@@ -569,7 +572,7 @@ final class ShopStore: ObservableObject {
         outbox.upsert(item)
         pending = outbox.items
         if await send(item, announce: true) {
-            await load(flush: false)
+            await load(flush: false, force: true)
             return person(key: key)
         }
         return nil
@@ -733,7 +736,7 @@ final class ShopStore: ObservableObject {
                 },
                 what: field == "payments" ? "payment" : "bill")
             show("Updated — proven on the server.")
-            await load(flush: false)
+            await load(flush: false, force: true)
             return true
         } catch {
             show(error.localizedDescription)
@@ -759,7 +762,7 @@ final class ShopStore: ObservableObject {
                 verify: { !VendorCore.poContains($0, field: field, recordId: record.id) },
                 what: field == "payments" ? "payment" : "bill")
             show("Deleted — proven gone on the server.")
-            await load(flush: false)
+            await load(flush: false, force: true)
             return true
         } catch {
             show(error.localizedDescription)
@@ -821,7 +824,7 @@ final class ShopStore: ObservableObject {
             try await WriteClient.shared.deleteVerified(
                 path: "products/\(product.key)", what: "item")
             show("Item deleted — proven gone on the server.")
-            await load(flush: false)
+            await load(flush: false, force: true)
             return true
         } catch { show(error.localizedDescription); return false }
     }
@@ -966,7 +969,7 @@ final class ShopStore: ObservableObject {
                 },
                 what: "expense")
             show("Kharcha updated — proven on the server.")
-            await load(flush: false)
+            await load(flush: false, force: true)
             return true
         } catch {
             show(error.localizedDescription)
@@ -980,7 +983,7 @@ final class ShopStore: ObservableObject {
             try await WriteClient.shared.deleteVerified(
                 path: "expenses/\(expense.key)", what: "expense")
             show("Kharcha deleted — proven gone on the server.")
-            await load(flush: false)
+            await load(flush: false, force: true)
             return true
         } catch {
             show(error.localizedDescription)
@@ -1034,7 +1037,7 @@ final class ShopStore: ObservableObject {
                 fields: ["counted_pile": amount],
                 verify: { abs(LedgerJSON.number($0["counted_pile"]) - amount) < 0.005 },
                 what: "counted pile")
-            await load(flush: false)
+            await load(flush: false, force: true)
             let pile = dashboardRows.first?.summary.pile ?? 0
             return "Counted pile Rs. \(Money.fmt(amount)) saved. App pile Rs. \(Money.fmt(pile)), gap Rs. \(Money.fmt(amount - pile))."
         } catch { return error.localizedDescription }
@@ -1046,7 +1049,7 @@ final class ShopStore: ObservableObject {
             try await WriteClient.shared.deleteVerified(
                 path: "daily_closings/\(closing.key)", what: "daily closing")
             show("Closing deleted — proven gone on the server.")
-            await load(flush: false)
+            await load(flush: false, force: true)
             return true
         } catch {
             show(error.localizedDescription)
@@ -1182,7 +1185,7 @@ final class ShopStore: ObservableObject {
                     : "\(item.label) saved — proven on the server. "
                         + warnings.joined(separator: " "))
             }
-            await load(flush: false)
+            await load(flush: false, force: true)
             return true
         } catch let error as WriteError where error.isRefused {
             outbox.remove(key: item.key)
@@ -1628,7 +1631,7 @@ extension ShopStore {
                 },
                 what: "item to bring")
             show("Item saved — proven on the server.")
-            await load(flush: false)
+            await load(flush: false, force: true)
             return true
         } catch {
             show(error.localizedDescription)
@@ -1653,7 +1656,7 @@ extension ShopStore {
                 what: "item to bring")
             show(brought ? "\(item.name) marked brought — proven on the server."
                          : "\(item.name) back on the list — proven on the server.")
-            await load(flush: false)
+            await load(flush: false, force: true)
             return true
         } catch {
             show(error.localizedDescription)
@@ -1672,7 +1675,7 @@ extension ShopStore {
                 path: "items_to_bring/\(item.key)",
                 what: "item to bring")
             show("Item removed — proven gone on the server.")
-            await load(flush: false)
+            await load(flush: false, force: true)
             return true
         } catch {
             show(error.localizedDescription)
@@ -1901,7 +1904,7 @@ extension ShopStore {
             }
             try await WriteClient.shared.deleteVerified(
                 path: "customer_khata/\(person.key)", what: "quick khata")
-            await load(flush: false)
+            await load(flush: false, force: true)
             return "\(person.name) promoted: \(entryKeys.count) entries copied and proven."
         } catch { return error.localizedDescription }
     }
@@ -1961,7 +1964,7 @@ extension ShopStore {
                     expectedRecords: section.records)
                 done.append("\(section.node) (\(section.records))")
             } catch {
-                await load(flush: false)
+                await load(flush: false, force: true)
                 return "Restore stopped at \(section.node): "
                     + error.localizedDescription
                     + " Sections already restored and proven: "
@@ -1970,7 +1973,7 @@ extension ShopStore {
                     + safetyName + "."
             }
         }
-        await load(flush: false)
+        await load(flush: false, force: true)
         var message = "Full restore done and proven on the server: "
         message += done.joined(separator: ", ")
         message += " — \(plan.totalRecords) records. "
@@ -2006,7 +2009,7 @@ extension ShopStore {
                 } catch { skipped += 1 }
             }
         }
-        await load(flush: false)
+        await load(flush: false, force: true)
         return "Restore done: \(restored) missing records added, \(skipped) existing/unknown kept as-is. Nothing overwritten."
     }
 }
