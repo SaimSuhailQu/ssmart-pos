@@ -650,14 +650,22 @@ struct DashboardView: View {
 
     /// Local brain cards with workings (labels + arithmetic shown).
     private var brainCards: some View {
-        let debtors = store.people.filter { store.shownBalance($0) > 0 }
-            .sorted { store.shownBalance($0) > store.shownBalance($1) }
-        let dueVendors = store.vendors.filter { store.shownDue($0) > 0 }
-            .sorted { store.shownDue($0) > store.shownDue($1) }
+        // Balances computed ONCE per person/vendor, not inside
+        // sort comparators (each call filters pending writes).
+        let debtorRows = store.people
+            .map { (person: $0, balance: store.shownBalance($0)) }
+            .filter { $0.balance > 0 }
+            .sorted { $0.balance > $1.balance }
+        let debtors = debtorRows.map(\.person)
+        let vendorRows = store.vendors
+            .map { (vendor: $0, due: store.shownDue($0)) }
+            .filter { $0.due > 0 }
+            .sorted { $0.due > $1.due }
+        let dueVendors = vendorRows.map(\.vendor)
         let lowStock = store.products.filter { $0.stock <= 5 }
             .sorted { $0.stock < $1.stock }
-        let totalKhata = debtors.reduce(0) { $0 + store.shownBalance($1) }
-        let totalVendorDue = dueVendors.reduce(0) { $0 + store.shownDue($1) }
+        let totalKhata = debtorRows.reduce(0) { $0 + $1.balance }
+        let totalVendorDue = vendorRows.reduce(0) { $0 + $1.due }
         return VStack(alignment: .leading, spacing: 10) {
             Text("SHOP BRAIN — TODAY ONLY").font(.caption.bold()).tracking(2)
                 .foregroundColor(Graphite.slate)

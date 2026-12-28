@@ -141,8 +141,11 @@ actor BackendClient {
     }
     private static func diskSave(_ path: String, _ data: Data) {
         let name = path.replacingOccurrences(of: "/", with: "_")
-        try? data.write(to: diskDir.appendingPathComponent(name),
-                        options: .atomic)
+        let url = diskDir.appendingPathComponent(name)
+        // Every load rewrote every node to disk; skip identical.
+        if let existing = try? Data(contentsOf: url),
+           existing == data { return }
+        try? data.write(to: url, options: .atomic)
     }
     private static func diskLoad(_ path: String) -> [String: Any]? {
         let name = path.replacingOccurrences(of: "/", with: "_")

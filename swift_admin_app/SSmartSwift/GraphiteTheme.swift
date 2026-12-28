@@ -103,8 +103,10 @@ struct FrostedSurface: ViewModifier {
     var radius: CGFloat = 28
     func body(content: Content) -> some View {
         content
-            .background(Graphite.cardStart.opacity(Graphite.floatingAlpha))
-            .background(.ultraThinMaterial)
+            // No live material blur: ultraThinMaterial under a
+            // scrolling list re-blurs every frame (scroll lag).
+            // Near-opaque graphite reads the same on true black.
+            .background(Graphite.cardStart.opacity(0.92))
             .clipShape(RoundedRectangle(cornerRadius: radius))
             .overlay(RoundedRectangle(cornerRadius: radius)
                 .stroke(Color.white.opacity(0.16), lineWidth: 1))

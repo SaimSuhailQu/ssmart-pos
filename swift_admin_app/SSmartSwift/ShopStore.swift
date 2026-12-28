@@ -47,6 +47,7 @@ final class ShopStore: ObservableObject {
     /// Catalog overlay cached: rebuilding + sorting the whole
     /// catalog on every access made Bill/Catalog typing lag.
     @Published private(set) var shownProducts: [ProductRow] = []
+    @Published private(set) var productCategories: [String] = ["ALL"]
 
     private(set) var inputs = ShopInputs()
     private let outbox = OutboxStore.appDefault()
@@ -132,15 +133,49 @@ final class ShopStore: ObservableObject {
         failedNodes = result.failedNodes
         degradedNodes = result.degradedNodes
         figuresComplete = result.figuresComplete
-        people = result.people
-        vendors = result.vendors
-        products = result.products
-        expenses = result.expenses
-        closings = result.closings
-        adjustments = result.adjustments
-        movements = result.movements
-        transactions = result.transactions
-        itemsToBring = result.itemsToBring
+        // Assign only changed collections: every @Published set
+        // re-renders the visible page, and products also rebuilds
+        // + sorts the 1,455-item catalog. Identical reloads
+        // (poll/SSE) now publish nothing.
+        if result.people.count != people.count
+            || result.people.reduce(0, { $0 + $1.entries.count })
+                != people.reduce(0, { $0 + $1.entries.count })
+            || result.people.reduce(0, { $0 + $1.balance })
+                != people.reduce(0, { $0 + $1.balance }) {
+            people = result.people
+        }
+        if result.vendors.count != vendors.count
+            || result.vendors.reduce(0, { $0 + $1.bills.count + $1.payments.count })
+                != vendors.reduce(0, { $0 + $1.bills.count + $1.payments.count })
+            || result.vendors.reduce(0, { $0 + $1.billed + $1.paid })
+                != vendors.reduce(0, { $0 + $1.billed + $1.paid }) {
+            vendors = result.vendors
+        }
+        if result.products.count != products.count
+            || result.products.reduce(0, { $0 + $1.price + Double($1.stock) })
+                != products.reduce(0, { $0 + $1.price + Double($1.stock) }) {
+            products = result.products
+        }
+        if result.expenses.count != expenses.count
+            || result.expenses.reduce(0, { $0 + $1.amount })
+                != expenses.reduce(0, { $0 + $1.amount }) {
+            expenses = result.expenses
+        }
+        if result.closings.count != closings.count { closings = result.closings }
+        if result.adjustments.count != adjustments.count {
+            adjustments = result.adjustments
+        }
+        if result.movements.count != movements.count {
+            movements = result.movements
+        }
+        if result.transactions.count != transactions.count
+            || result.transactions.reduce(0, { $0 + $1.receipt.total })
+                != transactions.reduce(0, { $0 + $1.receipt.total }) {
+            transactions = result.transactions
+        }
+        if result.itemsToBring.count != itemsToBring.count {
+            itemsToBring = result.itemsToBring
+        }
         loadedAt = Date()
         pending = outbox.items
         loadError = result.figuresComplete ? nil
@@ -431,6 +466,8 @@ final class ShopStore: ObservableObject {
         shownProducts = byKey.values.sorted {
             $0.name.lowercased() < $1.name.lowercased()
         }
+        productCategories = ["ALL"] + Array(Set(
+            shownProducts.map(\.category).filter { !$0.isEmpty })).sorted()
     }
     func isPendingProduct(_ key: String) -> Bool {
         pending.contains { $0.kind == .product && $0.targetKey == key }

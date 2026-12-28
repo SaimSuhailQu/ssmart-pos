@@ -213,7 +213,7 @@ struct RootView: View {
                 }
             }
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                try? await Task.sleep(nanoseconds: 120_000_000_000)
                 if Task.isCancelled { break }
                 await store.load()
             }

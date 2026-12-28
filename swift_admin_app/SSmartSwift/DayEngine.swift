@@ -81,8 +81,26 @@ public struct DayKey: Hashable, Comparable, CustomStringConvertible {
     }
     /// The business day of a stored timestamp, or nil when unparseable
     /// (Dart cashFlowDay, with the device zone fixed to PKT).
+    private static var parseCache: [String: DayKey?] = [:]
+    private static let parseCacheLock = NSLock()
     public static func parse(_ raw: String?) -> DayKey? {
         guard let raw else { return nil }
+        // History scans parse the same timestamps 30x (once per
+        // day). Cache: pure function of the string.
+        parseCacheLock.lock()
+        if let hit = parseCache[raw] {
+            parseCacheLock.unlock()
+            return hit
+        }
+        parseCacheLock.unlock()
+        let result = parseUncached(raw)
+        parseCacheLock.lock()
+        if parseCache.count > 20000 { parseCache.removeAll() }
+        parseCache[raw] = result
+        parseCacheLock.unlock()
+        return result
+    }
+    private static func parseUncached(_ raw: String) -> DayKey? {
         let s = raw.trimmingCharacters(in: .whitespaces)
         if s.isEmpty || s == "null" || s == "undefined" { return nil }
         // Epoch string (Dart parseDateTime numeric rule).

@@ -13,15 +13,13 @@ struct BillView: View {
     @State private var receiptOutcome: ShopStore.CheckoutOutcome?
     @State private var showScanner = false
     @State private var category = "ALL"
-    private var categories: [String] {
-        ["ALL"] + Array(Set(store.shownProducts.map(\.category)
-            .filter { !$0.isEmpty })).sorted()
-    }
-
-    private var shown: [ProductRow] {
-        Array(CatalogCore.search(store.shownProducts, query: query)
+    private var categories: [String] { store.productCategories }
+    private var searchResults: [ProductRow] {
+        CatalogCore.search(store.shownProducts, query: query)
             .filter { category == "ALL" || $0.category == category }
-            .prefix(80))
+    }
+    private var shown: [ProductRow] {
+        Array(searchResults.prefix(80))
     }
     private var cartTotal: Double { PosCore.subtotal(lines) }
     private var cartCount: Int { lines.reduce(0) { $0 + $1.qty } }
@@ -89,8 +87,7 @@ struct BillView: View {
                             productCard(product)
                         }
                     }
-                    if CatalogCore.search(store.shownProducts,
-                                          query: query).count > shown.count {
+                    if searchResults.count > shown.count {
                         Text("Showing first \(shown.count) — search to narrow.")
                             .font(.caption).foregroundColor(Graphite.slate)
                     }
