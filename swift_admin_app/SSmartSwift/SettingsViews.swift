@@ -77,6 +77,17 @@ struct SettingsView: View {
                 .padding(16)
             }
         }
+        // Edge-swipe back steps sub-page -> hub first (RootView
+        // reads store.settingsPage), then hub -> previous page.
+        .onChange(of: page) { _, newPage in
+            if store.settingsPage != newPage {
+                store.settingsPage = newPage
+            }
+        }
+        .onChange(of: store.settingsPage) { _, newPage in
+            if page != newPage { page = newPage }
+        }
+        .onAppear { store.settingsPage = page }
     }
 
     private var pageTitle: String {

@@ -186,7 +186,7 @@ jobs:
           unzip -l ssmart-swift-complete.ipa | grep -q 'Payload/SSmartSwift.app/Info.plist'
           unzip -l ssmart-swift-complete.ipa | grep -q 'Payload/SSmartSwift.app/SSmartSwift'
           ls -l ssmart-swift-complete.ipa
-          for MARKER in 'Mobile POS & Billing' 'Customer Khata' 'TOTAL UDHAAR (LOAN)' 'Long-press for sale history' \
+          for MARKER in 'Mobile POS & Billing' 'Swipe from left edge to go back' 'TOTAL UDHAAR (LOAN)' 'Long-press for sale history' \
               'Vendors & Purchase Orders' 'Sale history' \
               'Open day detail' 'Shop Brain' 'Layout & theme' \
               'Loading shop figures' 'Background ASCII'; do
@@ -195,7 +195,7 @@ jobs:
             echo "marker ok: $MARKER"
           done
           # Direct launch: no safe-boot screen strings in binary.
-          for GONE in 'Open without live sync (safe)' 'Last stage:'; do
+          for GONE in 'Open without live sync (safe)' 'Last stage:' 'Home dashboard' 'Back to Home'; do
             if grep -a -q "$GONE" "$APP/$BEXEC"; then
               echo "::error::safe-boot string still present: $GONE"; exit 1
             fi

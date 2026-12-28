@@ -140,14 +140,6 @@ struct DashboardView: View {
 
     private func pageHeader(_ title: String, _ subtitle: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Button { tab = "home" } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "house.fill")
-                    Text("Back to Home")
-                }
-                    .font(.subheadline.bold())
-                    .foregroundColor(Graphite.success)
-            }.buttonStyle(.plain)
             Text(title).font(.system(size: 26, weight: .heavy))
                 .foregroundColor(Graphite.ink)
             Text(subtitle).font(Graphite.body(13))

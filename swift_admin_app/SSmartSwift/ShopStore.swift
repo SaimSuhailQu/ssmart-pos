@@ -36,9 +36,12 @@ final class ShopStore: ObservableObject {
     @Published var dashboardReady = false
     @Published var loadError: String?
     @Published var adminUnlocked = false
-    /// Header Home tap on non-dashboard pages asks RootView
-    /// to switch page (Home is not in the bottom pill).
+    /// Programmatic page switch asks RootView to switch page
+    /// (Home is not in the bottom pill; back is edge-swipe).
     @Published var requestedTab: String?
+    /// Settings inner page, so edge-swipe back steps to the
+    /// Settings hub before leaving Settings.
+    @Published var settingsPage = "hub"
     /// Catalog overlay cached: rebuilding + sorting the whole
     /// catalog on every access made Bill/Catalog typing lag.
     @Published private(set) var shownProducts: [ProductRow] = []

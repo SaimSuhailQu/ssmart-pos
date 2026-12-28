@@ -140,16 +140,10 @@ struct KhataListView: View {
         }
     }
 
-    /// Flutter AppBar: back, "Customer Khata", camera / bolt /
+    /// AppBar: "Customer Khata" (edge-swipe goes back), camera / bolt /
     /// add-person / overflow — word labels in accessibility.
     private var khataHeader: some View {
         HStack(spacing: 0) {
-            Button { store.requestedTab = "home" } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundColor(Graphite.platinum)
-                    .frame(width: 36, height: 44)
-            }.buttonStyle(.plain).accessibilityLabel("Back to Home")
             Text("Customer Khata").font(Graphite.title()).tracking(-0.4)
                 .foregroundColor(Graphite.ink).lineLimit(1)
                 .minimumScaleFactor(0.7)

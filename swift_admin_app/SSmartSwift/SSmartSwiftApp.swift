@@ -71,13 +71,19 @@ struct SSmartSwiftApp: App {
 /// Separate-page shell. Every page shows only its own things.
 /// The bottom pill is exactly Bill / Entry / Khata / Kharcha /
 /// Vendor with word labels always — nothing else in the pill.
-/// Home, History, Shop Brain and Settings open from labelled
-/// dashboard/header taps, never from the pill.
+/// History, Shop Brain and Settings open from labelled
+/// dashboard/header taps, never from the pill. No Home button:
+/// swipe from the left edge goes back to the previous page
+/// (dashboard when there is no previous page).
 struct RootView: View {
     @StateObject private var store = ShopStore()
     @State private var liveSync = LiveSync()
     @State private var tab = ProcessInfo.processInfo
         .environment["SSMART_SCREENSHOT"] ?? "home"
+    /// Page history for iPhone-style swipe-from-left-edge back.
+    @State private var history: [String] = []
+    @State private var suppressHistory = false
+    @State private var edgeDrag: CGFloat = 0
     @AppStorage("pill_icons") private var pillIcons = true
     var signedInEmail: String?
     var onSignOut: () -> Void
@@ -114,8 +120,15 @@ struct RootView: View {
                 }
             }
             .environmentObject(store)
+            .offset(x: edgeDrag)
             .transition(.opacity.combined(with: .move(edge: .bottom)))
             .animation(.easeInOut(duration: 0.22), value: tab)
+            // Swipe from the left edge to go back, like iPhone:
+            // previous page, or dashboard when no history.
+            // Simultaneous so lists/buttons keep working.
+            .simultaneousGesture(edgeBackGesture)
+            .accessibilityHint(
+                "Swipe from left edge to go back")
             dock
             if let toast = store.toast {
                 Text(toast)
@@ -141,6 +154,14 @@ struct RootView: View {
         }
         .onChange(of: store.requestedTab) { _, requested in
             if let requested { tab = requested; store.requestedTab = nil }
+        }
+        .onChange(of: tab) { oldTab, newTab in
+            if suppressHistory {
+                suppressHistory = false
+            } else if oldTab != newTab {
+                history.append(oldTab)
+                if history.count > 30 { history.removeFirst() }
+            }
         }
         .onAppear {
             if let deep = UserDefaults.standard.string(forKey: "deep_link_tab"),
@@ -191,6 +212,47 @@ struct RootView: View {
             }
             liveSync.stop()
         }
+    }
+
+    private var edgeBackGesture: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { value in
+                guard tab != "home",
+                      value.startLocation.x < 28,
+                      value.translation.width > 0,
+                      abs(value.translation.width)
+                        > abs(value.translation.height) else {
+                    return
+                }
+                edgeDrag = min(value.translation.width * 0.55, 120)
+            }
+            .onEnded { value in
+                let fromEdge = value.startLocation.x < 28
+                let farEnough = value.translation.width > 70
+                let horizontal = abs(value.translation.width)
+                    > abs(value.translation.height) * 1.5
+                withAnimation(.easeOut(duration: 0.18)) {
+                    edgeDrag = 0
+                }
+                if fromEdge && farEnough && horizontal {
+                    goBack()
+                }
+            }
+    }
+
+    private func goBack() {
+        // Settings sub-page steps back to the hub first.
+        if tab == "settings", store.settingsPage != "hub" {
+            withAnimation(.easeInOut(duration: 0.22)) {
+                store.settingsPage = "hub"
+            }
+            return
+        }
+        guard tab != "home" else { return }
+        let target = history.popLast() ?? "home"
+        guard target != tab else { return }
+        suppressHistory = true
+        withAnimation(.easeInOut(duration: 0.22)) { tab = target }
     }
 
     /// Bottom pill: exactly these five, word labels always.
