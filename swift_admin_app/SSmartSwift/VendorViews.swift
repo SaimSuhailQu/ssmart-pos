@@ -140,7 +140,7 @@ struct VendorDetailView: View {
     @State private var editing: (field: String, record: VendorRecordRow)?
     @State private var deleting: (field: String, record: VendorRecordRow)?
     @State private var showFirstBill = false
-    @State private var photoRequest: BillPhotoRequest?
+    @State private var photoRequest: VendorBillPhotoRequest?
     @State private var billLimit = 30
     @State private var paymentLimit = 30
 
@@ -194,7 +194,7 @@ struct VendorDetailView: View {
                                 }
                                 if account.hasBillPhoto, let poKey = account.poKey {
                                     Button {
-                                        photoRequest = BillPhotoRequest(
+                                        photoRequest = VendorBillPhotoRequest(
                                             title: "\(account.name) bill photo",
                                             poKey: poKey, field: nil,
                                             sourceKey: nil)
@@ -272,7 +272,7 @@ struct VendorDetailView: View {
             }
         }
         .sheet(item: $photoRequest) { request in
-            BillPhotoView(request: request).graphiteSheet()
+            VendorBillPhotoView(request: request).graphiteSheet()
         }
         .sheet(isPresented: $showFirstBill) {
             if let account {
@@ -382,7 +382,7 @@ struct VendorDetailView: View {
                     }
                     if record.hasBillPhoto, let poKey = account.poKey {
                         Button {
-                            photoRequest = BillPhotoRequest(
+                            photoRequest = VendorBillPhotoRequest(
                                 title: field == "payments"
                                     ? "Payment receipt photo"
                                     : "Bill photo — \(Money.rs(record.amount))",
@@ -762,7 +762,7 @@ struct NewVendorView: View {
 /// photo megabytes to a marker; this fetches exactly one stored
 /// string, decodes + downsamples off the main thread, and caches
 /// the result so re-opening is instant.
-struct BillPhotoRequest: Identifiable {
+struct VendorBillPhotoRequest: Identifiable {
     var title: String
     var poKey: String
     var field: String?
@@ -770,8 +770,8 @@ struct BillPhotoRequest: Identifiable {
     var id: String { "\(poKey)/\(field ?? "po")/\(sourceKey ?? "")" }
 }
 
-struct BillPhotoView: View {
-    var request: BillPhotoRequest
+struct VendorBillPhotoView: View {
+    var request: VendorBillPhotoRequest
     @Environment(\.dismiss) var dismiss
     @State private var image: UIImage?
     @State private var errorText: String?
@@ -824,7 +824,7 @@ struct BillPhotoView: View {
 
     private func load() async {
         loading = true; errorText = nil
-        if let hit = BillPhotoCache.shared.image(for: request.id) {
+        if let hit = VendorBillPhotoCache.shared.image(for: request.id) {
             image = hit; loading = false; return
         }
         do {
@@ -835,14 +835,14 @@ struct BillPhotoView: View {
                 loading = false; return
             }
             let decoded = await Task.detached(priority: .userInitiated) {
-                BillPhotoDecoder.decode(stored)
+                VendorBillPhotoDecoder.decode(stored)
             }.value
             guard let decoded else {
                 errorText = "This bill photo could not be opened. "
                     + "It may be stored in a shape the phone cannot read."
                 loading = false; return
             }
-            BillPhotoCache.shared.store(decoded, for: request.id)
+            VendorBillPhotoCache.shared.store(decoded, for: request.id)
             image = decoded
         } catch {
             errorText = (error as NSError).localizedDescription
@@ -851,8 +851,8 @@ struct BillPhotoView: View {
     }
 }
 
-final class BillPhotoCache {
-    static let shared = BillPhotoCache()
+final class VendorBillPhotoCache {
+    static let shared = VendorBillPhotoCache()
     private let cache = NSCache<NSString, UIImage>()
     init() { cache.countLimit = 12 }
     func image(for key: String) -> UIImage? {
@@ -863,7 +863,7 @@ final class BillPhotoCache {
     }
 }
 
-enum BillPhotoDecoder {
+enum VendorBillPhotoDecoder {
     /// Stored shape: base64 data URL (Flutter/desktop) or a plain
     /// https URL. Downsampled to 1800px so a multi-MB photo never
     /// spikes memory on device.

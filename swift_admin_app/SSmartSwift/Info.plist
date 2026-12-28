@@ -33,7 +33,7 @@
 		<string>UIInterfaceOrientationPortrait</string>
 	</array>
 	<key>SSmartSwiftPhase</key>
-	<string>complete-v1.4.5</string>
+	<string>complete-v1.4.6</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan barcodes and photograph khata/vendor bill pages to review before saving.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
