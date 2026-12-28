@@ -240,7 +240,7 @@ struct RootView: View {
             .foregroundColor(Graphite.platinum)
             .frame(maxWidth: .infinity)
             .frame(height: 56)
-            .background(selected ? Graphite.platinum.opacity(0.10) : Color.clear)
+            .background(Color.clear)
             .clipShape(Capsule())
         }
         .buttonStyle(.plain)

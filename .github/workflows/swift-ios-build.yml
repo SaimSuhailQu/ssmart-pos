@@ -186,7 +186,7 @@ jobs:
           unzip -l ssmart-swift-complete.ipa | grep -q 'Payload/SSmartSwift.app/Info.plist'
           unzip -l ssmart-swift-complete.ipa | grep -q 'Payload/SSmartSwift.app/SSmartSwift'
           ls -l ssmart-swift-complete.ipa
-          for MARKER in 'Mobile POS & Billing' 'Customers & Khata' \
+          for MARKER in 'Mobile POS & Billing' 'Customer Khata' 'TOTAL UDHAAR (LOAN)' 'Long-press for sale history' \
               'Vendors & Purchase Orders' 'Sale history' \
               'Open day detail' 'Shop Brain' 'Layout & theme' \
               'Loading shop figures' 'Background ASCII'; do

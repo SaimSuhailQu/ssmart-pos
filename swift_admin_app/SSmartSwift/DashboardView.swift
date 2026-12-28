@@ -275,7 +275,7 @@ struct DashboardView: View {
             Text("\(word), Saim").font(.system(size: 15, weight: .semibold))
                 .foregroundColor(Graphite.ink)
             Text("Here's your store today · \(shortDay(model.selectedDay))")
-                .font(Graphite.eyebrow(9)).tracking(2.2).foregroundColor(Graphite.slate)
+                .font(.system(size: 11, weight: .bold)).tracking(0.6).foregroundColor(Graphite.slate)
         }
     }
     private func shortDay(_ day: DayKey) -> String {
@@ -452,7 +452,7 @@ struct DashboardView: View {
                         .foregroundColor(Graphite.slateDim)
                 }
                 Spacer().frame(height: 10)
-                Text(label).font(Graphite.eyebrow(9)).tracking(2.2)
+                Text(label).font(.system(size: 11, weight: .bold)).tracking(0.6)
                     .foregroundColor(Graphite.slate).lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Spacer().frame(height: 4)
