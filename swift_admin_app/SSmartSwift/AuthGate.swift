@@ -48,6 +48,7 @@ actor AuthSession {
         var req = URLRequest(url: URL(string:
             "https://securetoken.googleapis.com/v1/token?key=\(BackendConfig.apiKey)")!)
         req.httpMethod = "POST"
+        req.timeoutInterval = 10
         req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         let body = "grant_type=refresh_token&refresh_token="
             + (refresh.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? refresh)

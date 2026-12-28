@@ -25,7 +25,7 @@ actor BackendClient {
             var req = URLRequest(url: URL(string:
                 "https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=\(BackendConfig.apiKey)")!)
             req.httpMethod = "POST"
-            req.timeoutInterval = 20
+            req.timeoutInterval = 10
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = Data(#"{"returnSecureToken":true}"#.utf8)
             let (data, response) = try await URLSession.shared.data(for: req)
@@ -61,14 +61,19 @@ actor BackendClient {
             withAllowedCharacters: .urlPathAllowed) ?? path
         let url = URL(string: "\(BackendConfig.databaseURL)/\(encoded).json?auth=\(auth)")!
         var req = URLRequest(url: url)
-        req.timeoutInterval = 25
+        // purchase_orders is ~32 MB: on shop internet it can
+        // legitimately take over a minute. The old 25s timeout
+        // + unconditional retry re-downloaded it forever and
+        // the dashboard never left "Loading shop figures".
+        let isBig = path == "purchase_orders"
+        req.timeoutInterval = isBig ? 90 : 15
         req.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await URLSession.shared.data(for: req)
+        } catch let error as URLError where error.code == .timedOut || isBig {
+            throw error // never retry a timeout or the big node
         } catch {
-            // One retry for a dropped connection; never retry a
-            // permission refusal (handled by status below).
             (data, response) = try await URLSession.shared.data(for: req)
         }
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
@@ -79,6 +84,7 @@ actor BackendClient {
         if data == Data("null".utf8) { return nil }
         let body = stripHugeStrings
             ? HugeStringStripper.strip(data) : data
+        if stripHugeStrings { Self.diskSave(path, body) }
         return try JSONSerialization.jsonObject(with: body) as? [String: Any]
     }
 
@@ -121,6 +127,30 @@ actor BackendClient {
         return try await rawString("purchase_orders/\(poKey)/bill_url")
     }
 
+    // MARK: Disk cache (instant figures on open)
+    // Stripped node JSON on disk: last good shop data shows
+    // immediately on launch while the network refresh runs.
+    private static var diskDir: URL {
+        let base = FileManager.default.urls(
+            for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        let dir = base.appendingPathComponent("node-cache")
+        try? FileManager.default.createDirectory(
+            at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+    private static func diskSave(_ path: String, _ data: Data) {
+        let name = path.replacingOccurrences(of: "/", with: "_")
+        try? data.write(to: diskDir.appendingPathComponent(name),
+                        options: .atomic)
+    }
+    private static func diskLoad(_ path: String) -> [String: Any]? {
+        let name = path.replacingOccurrences(of: "/", with: "_")
+        guard let data = try? Data(contentsOf:
+            diskDir.appendingPathComponent(name)) else { return nil }
+        return try? JSONSerialization.jsonObject(with: data)
+            as? [String: Any]
+    }
+
     struct LoadResult {
         var inputs: ShopInputs
         /// Nodes that failed to load — figures may be incomplete and
@@ -140,12 +170,25 @@ actor BackendClient {
     /// All dashboard nodes, concurrently. A refused optional node
     /// (adjustments/movements rules) degrades to empty + named in
     /// failedNodes, exactly like Flutter's stream degrade.
-    func loadShopInputs(force: Bool = false) async -> LoadResult {
-        let paths = ["sales", "expenses", "purchase_orders", "customer_khata",
-                     "deleted_khata_entries", "daily_closings",
-                     "daily_cash_adjustments", "cash_movements",
-                     "customers", "vendors", "products",
-                     "items_to_bring"]
+    /// Last good figures from disk, nil on first ever run.
+    func cachedShopInputs() -> LoadResult? {
+        var nodes: [String: [String: Any]?] = [:]
+        for path in Self.shopPaths { nodes[path] = Self.diskLoad(path) }
+        guard nodes["sales"] != nil || nodes["customer_khata"] != nil
+        else { return nil }
+        return Self.makeResult(nodes: nodes, failed: [])
+    }
+
+    static let shopPaths = ["sales", "expenses", "purchase_orders",
+        "customer_khata", "deleted_khata_entries", "daily_closings",
+        "daily_cash_adjustments", "cash_movements", "customers",
+        "vendors", "products", "items_to_bring"]
+
+    func loadShopInputs(
+        force: Bool = false,
+        onEssential: (@Sendable (LoadResult) -> Void)? = nil
+    ) async -> LoadResult {
+        let paths = Self.shopPaths
         var nodes: [String: [String: Any]?] = [:]
         var failed: [String] = []
         // All small nodes concurrently (the old batches-of-3 made
@@ -158,27 +201,53 @@ actor BackendClient {
             nodes["purchase_orders"] = hit.value
             toFetch.removeAll { $0 == "purchase_orders" }
         }
-        await withTaskGroup(of: (String, [String: Any]?, Bool).self) { group in
-            for path in toFetch {
-                group.addTask {
-                    do { return (path, try await self.node(path), true) }
-                    catch { return (path, nil, false) }
+        // Essential phase: everything except the 32 MB vendor
+        // node publishes first, so figures appear in seconds
+        // even on first run / slow internet. Vendor payments
+        // ride the disk/memory PO copy until the fresh one lands.
+        let essential = toFetch.filter { $0 != "purchase_orders" }
+        let big = toFetch.filter { $0 == "purchase_orders" }
+        func fetch(_ list: [String]) async {
+            await withTaskGroup(of: (String, [String: Any]?, Bool).self) { group in
+                for path in list {
+                    group.addTask {
+                        do { return (path, try await self.node(path), true) }
+                        catch { return (path, nil, false) }
+                    }
                 }
-            }
-            for await (path, value, ok) in group {
-                nodes[path] = value
-                if ok {
-                    nodeCache[path] = (Date(), value)
-                } else {
-                    failed.append(path)
-                    // A failed refresh keeps the last good copy
-                    // rather than zeroing figures.
-                    if let hit = nodeCache[path] {
-                        nodes[path] = hit.value
+                for await (path, value, ok) in group {
+                    nodes[path] = value
+                    if ok {
+                        nodeCache[path] = (Date(), value)
+                    } else {
+                        failed.append(path)
+                        if let hit = nodeCache[path] {
+                            nodes[path] = hit.value
+                        } else if let disk = Self.diskLoad(path) {
+                            nodes[path] = disk
+                        }
                     }
                 }
             }
         }
+        await fetch(essential)
+        if !big.isEmpty, let onEssential {
+            var partial = nodes
+            if partial["purchase_orders"] == nil {
+                partial["purchase_orders"] =
+                    nodeCache["purchase_orders"]?.value
+                    ?? Self.diskLoad("purchase_orders")
+            }
+            onEssential(Self.makeResult(nodes: partial,
+                                        failed: failed.sorted()))
+        }
+        await fetch(big)
+        return Self.makeResult(nodes: nodes, failed: failed.sorted())
+    }
+
+    private static func makeResult(
+        nodes: [String: [String: Any]?], failed: [String]
+    ) -> LoadResult {
         var inputs = ShopInputs()
         inputs.sales = ShopData.parseSales(nodes["sales"] ?? nil)
         inputs.expenses = ShopData.parseExpenses(nodes["expenses"] ?? nil)
@@ -196,7 +265,7 @@ actor BackendClient {
             vendorsNode: nodes["vendors"] ?? nil,
             poNode: nodes["purchase_orders"] ?? nil)
         return LoadResult(
-            inputs: inputs, failedNodes: failed.sorted(),
+            inputs: inputs, failedNodes: failed,
             people: people, vendors: vendors,
             products: CatalogCore.parseProducts(nodes["products"] ?? nil),
             expenses: MoneyCore.parseExpenses(nodes["expenses"] ?? nil),
@@ -211,6 +280,8 @@ actor BackendClient {
     }
 }
 
+
+extension BackendClient.LoadResult: @unchecked Sendable {}
 
 extension BackendClient {
     /// Whole-dataset export fetch (Phase 5): the same 13 business

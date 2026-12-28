@@ -66,6 +66,8 @@ final class ShopStore: ObservableObject {
 
     // MARK: Load
 
+    private var loadGeneration = 0
+
     func load(flush: Bool = true, force: Bool = false) async {
         if ProcessInfo.processInfo.environment["SSMART_SCREENSHOT"] != nil {
             seedScreenshotFixture(); return
@@ -81,7 +83,34 @@ final class ShopStore: ObservableObject {
                 "shop load",
                 ms: Date().timeIntervalSince(loadStart) * 1000)
         }
-        let result = await BackendClient.shared.loadShopInputs(force: force)
+        loadGeneration += 1
+        let generation = loadGeneration
+        // Instant figures: last good shop data from disk shows
+        // at once; network refresh replaces it when it lands.
+        if !dashboardReady,
+           let cached = await BackendClient.shared.cachedShopInputs() {
+            await apply(cached)
+        }
+        let result = await BackendClient.shared.loadShopInputs(
+            force: force,
+            onEssential: { [weak self] partial in
+                // Essential nodes (all but 32 MB purchase_orders)
+                // publish first — dashboard never waits on the
+                // big vendor download.
+                Task { @MainActor [weak self] in
+                    guard let self,
+                          self.loadGeneration == generation else { return }
+                    await self.apply(partial)
+                }
+            })
+        guard loadGeneration == generation else { return }
+        await apply(result)
+        if flush && canWrite && !pending.isEmpty {
+            await flushOutbox(manual: false)
+        }
+    }
+
+    private func apply(_ result: BackendClient.LoadResult) async {
         inputs = result.inputs
         failedNodes = result.failedNodes
         people = result.people
@@ -97,10 +126,6 @@ final class ShopStore: ObservableObject {
         pending = outbox.items
         loadError = result.failedNodes.isEmpty ? nil
             : "Could not load \(result.failedNodes.joined(separator: ", ")). Figures may be incomplete."
-        // Dashboard figures are computed ONCE, off the main thread,
-        // and published as a snapshot. The view never recomputes
-        // 30 days of history per render (that froze/killed v0.5.3
-        // on device while showing Rs. 0 / Loading).
         let snapshotInputs = inputsWithPending
         let today = DayKey.todayPKT()
         let rows = await Task.detached(priority: .userInitiated) {
@@ -112,9 +137,6 @@ final class ShopStore: ObservableObject {
         dashboardReady = true
         BootMark.set("dashboard ready")
         objectWillChange.send()
-        if flush && canWrite && !pending.isEmpty {
-            await flushOutbox(manual: false)
-        }
     }
 
     /// CI screenshot fixture only (env-gated, never in normal use):
