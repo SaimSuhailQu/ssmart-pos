@@ -154,9 +154,12 @@ struct RootView: View {
             // Fall back to the saved session itself: if this
             // view appeared before restore finished, the prop
             // is nil but the owner is signed in on this phone.
-            let email = signedInEmail
-                ?? await AuthSession.shared.restoreSession()
-            store.setSignedIn(email)
+            if let signedInEmail {
+                store.setSignedIn(signedInEmail)
+            } else {
+                store.setSignedIn(
+                    await AuthSession.shared.restoreSession())
+            }
             await store.load()
             // Live: RTDB REST streaming (SSE) per shop node — a
             // change on any device reloads here within about a
