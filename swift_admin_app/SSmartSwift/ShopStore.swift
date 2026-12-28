@@ -148,16 +148,22 @@ final class ShopStore: ObservableObject {
         let snapshotInputs = inputsWithPending
         // Refresh/SSE often lands identical data: skip the
         // 30-day history recompute + dashboard re-render then.
-        let signature = [
-            snapshotInputs.sales.count, snapshotInputs.khata.count,
-            snapshotInputs.vendorPayments.count,
-            snapshotInputs.closings.count, snapshotInputs.expenses.count,
-            snapshotInputs.adjustments.count,
-            snapshotInputs.movements.count, pending.count,
-        ].map(String.init).joined(separator: "/")
-            + "|\(snapshotInputs.sales.reduce(0) { $0 + $1.total })"
-            + "|\(snapshotInputs.khata.reduce(0) { $0 + $1.amount })"
-            + "|\(snapshotInputs.vendorPayments.reduce(0) { $0 + $1.amount })"
+        var signatureParts: [String] = []
+        signatureParts.append(String(snapshotInputs.sales.count))
+        signatureParts.append(String(snapshotInputs.khata.count))
+        signatureParts.append(String(snapshotInputs.vendorPayments.count))
+        signatureParts.append(String(snapshotInputs.closings.count))
+        signatureParts.append(String(snapshotInputs.expenses.count))
+        signatureParts.append(String(snapshotInputs.adjustments.count))
+        signatureParts.append(String(snapshotInputs.movements.count))
+        signatureParts.append(String(pending.count))
+        let salesSum: Double = snapshotInputs.sales.reduce(0) { $0 + $1.total }
+        let khataSum: Double = snapshotInputs.khata.reduce(0) { $0 + $1.amount }
+        let vendorSum: Double = snapshotInputs.vendorPayments.reduce(0) { $0 + $1.amount }
+        signatureParts.append(String(salesSum))
+        signatureParts.append(String(khataSum))
+        signatureParts.append(String(vendorSum))
+        let signature = signatureParts.joined(separator: "/")
         if signature == lastInputsSignature, dashboardReady {
             objectWillChange.send()
             return
