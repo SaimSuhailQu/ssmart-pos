@@ -211,11 +211,11 @@ struct RootView: View {
             dockItem("cube.box.fill", "Vendor",
                      selected: tab == "vendor") { tab = "vendor" }
         }
-        .padding(.horizontal, 8)
+        .padding(.horizontal, 6)
         .padding(.vertical, 6)
-        .frostedSurface(radius: 28)
-        .padding(.horizontal, 14)
-        .padding(.bottom, 8)
+        .frostedSurface(radius: 999)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 14)
     }
 
     private func dockItem(_ icon: String, _ label: String,
@@ -224,7 +224,7 @@ struct RootView: View {
         Button(action: action) {
             VStack(spacing: 2) {
                 ZStack(alignment: .topTrailing) {
-                    if pillIcons { Image(systemName: icon).font(.system(size: 18)) }
+                    if pillIcons { Image(systemName: icon).font(.system(size: 20)) }
                     if badge > 0 {
                         Text("\(badge)")
                             .font(.system(size: 9, weight: .bold))
@@ -237,9 +237,11 @@ struct RootView: View {
                 }
                 Text(label).font(.system(size: 10, weight: .semibold))
             }
-            .foregroundColor(selected ? Graphite.platinum : Graphite.slate)
+            .foregroundColor(Graphite.platinum)
             .frame(maxWidth: .infinity)
-            .frame(height: 44)
+            .frame(height: 56)
+            .background(selected ? Graphite.platinum.opacity(0.10) : Color.clear)
+            .clipShape(Capsule())
         }
         .buttonStyle(.plain)
     }

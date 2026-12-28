@@ -11,6 +11,8 @@ struct KhataListView: View {
     @State private var selectedKey: String?
     @State private var showNew = false
     @State private var showBatch = false
+    @State private var showPhoto = false
+    @State private var overdueOnly = false
 
     private var shown: [KhataPerson] {
         store.people.filter { person in
@@ -21,56 +23,78 @@ struct KhataListView: View {
             case "quick": if !person.isQuick { return false }
             default: break
             }
+            if overdueOnly && !isOverdue(person) { return false }
             if query.isEmpty { return true }
-            return person.name.lowercased().contains(query.lowercased())
+            let q = query.lowercased()
+            return person.name.lowercased().contains(q)
+                || person.phone.contains(query)
         }
     }
+    /// Flutter aging: balance > 0 and last PAYMENT 30+ days ago.
+    private func overdueDays(_ person: KhataPerson) -> Int? {
+        guard store.shownBalance(person) > 0.005,
+              let last = person.entries.first(where: { $0.type == "PAYMENT" }),
+              let day = DayKey.parse(last.timestamp) else { return nil }
+        let days = DayKey.todayPKT().daysSince(day)
+        return days >= 30 ? days : nil
+    }
+    private func isOverdue(_ person: KhataPerson) -> Bool {
+        overdueDays(person) != nil
+    }
+    private var overdueCount: Int { store.people.filter(isOverdue).count }
     private var totalOwed: Double {
         store.people.reduce(0) { $0 + max(0, store.shownBalance($1)) }
     }
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .bottomTrailing) {
             AsciiBackground()
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    TopBar(title: "Customers & Khata")
-                    Text("Total udhaar \(Money.rs(totalOwed)) · tap a person for statement")
-                        .font(Graphite.body(12)).foregroundColor(Graphite.slate)
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    khataHeader
+                    totalCard
+                    SearchField(
+                        placeholder: "Search name, phone or quick khata...",
+                        text: $query)
+                    Button { showBatch = true } label: {
+                        Label("Batch khata paste — add many at once",
+                              systemImage: "doc.on.clipboard")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundColor(Graphite.success)
+                            .frame(maxWidth: .infinity).frame(height: 44)
+                            .overlay(RoundedRectangle(cornerRadius: 10)
+                                .stroke(Graphite.success.opacity(0.5), lineWidth: 1))
+                    }.buttonStyle(.plain)
+                    .accessibilityLabel("Batch khata paste — add many at once")
+                    HStack(spacing: 8) {
+                        Button { overdueOnly.toggle() } label: {
+                            Text("Overdue (30d+)" + (overdueCount > 0 ? " · \(overdueCount)" : ""))
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundColor(overdueOnly ? Graphite.errorRed : Graphite.slate)
+                                .padding(.horizontal, 12).padding(.vertical, 7)
+                                .background(overdueOnly
+                                            ? Graphite.errorRed.opacity(0.2)
+                                            : Graphite.cardStart.opacity(Graphite.chipAlpha))
+                                .clipShape(Capsule())
+                                .overlay(Capsule().stroke(
+                                    overdueOnly ? Graphite.errorRed.opacity(0.5)
+                                                : Color.white.opacity(0.10),
+                                    lineWidth: 1))
+                        }.buttonStyle(.plain)
+                        .accessibilityLabel("Overdue 30 days or more filter")
+                        if overdueOnly {
+                            Text("Longest waiting first")
+                                .font(.system(size: 11))
+                                .foregroundColor(Graphite.slate)
+                        }
+                    }
                     ReadOnlyNote()
                     PendingSection()
-                    SearchField(placeholder: "Search name", text: $query)
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach([("all","All"),("owes","Owes"),
-                                     ("cleared","Cleared"),("quick","Quick")],
-                                    id: \.0) { item in
-                                FilterChip(title: item.1,
-                                           selected: filter == item.0) {
-                                    filter = item.0
-                                }
-                            }
-                        }.padding(.vertical, 2)
-                    }
-                    HStack(spacing: 10) {
-                        Button { showNew = true } label: {
-                            Label("New person", systemImage: "person.badge.plus")
-                                .font(.subheadline.bold())
-                                .frame(maxWidth: .infinity).padding(12)
-                                .background(Graphite.platinum).foregroundColor(.black)
-                                .clipShape(RoundedRectangle(cornerRadius: 12))
-                        }
-                        Button { showBatch = true } label: {
-                            Label("Batch paste", systemImage: "doc.on.clipboard")
-                                .font(.subheadline.bold())
-                                .frame(maxWidth: .infinity).padding(12)
-                                .graphiteCard().foregroundColor(Graphite.ink)
-                        }
-                    }
                     if store.loading && store.people.isEmpty {
                         Text("Loading khata…").foregroundColor(Graphite.slate)
                     } else if shown.isEmpty {
-                        Text("No one matches. Try another search or filter.")
+                        Text(overdueOnly ? "No Overdue Customers"
+                             : "No Matching Customers")
                             .foregroundColor(Graphite.slate)
                             .padding(14).frame(maxWidth: .infinity, alignment: .leading)
                             .graphiteCard()
@@ -87,6 +111,20 @@ struct KhataListView: View {
             }
             .refreshable { await store.load(force: true) }
         }
+        .overlay(alignment: .bottomTrailing) {
+            Button { showNew = true } label: {
+                Label("Add Customer", systemImage: "plus.square.fill")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(Graphite.platinum)
+                    .padding(.horizontal, 16).padding(.vertical, 12)
+                    .frostedSurface(radius: 999)
+            }.buttonStyle(.plain)
+            .accessibilityLabel("Add Customer")
+            .padding(.trailing, 16).padding(.bottom, 86)
+        }
+        .sheet(isPresented: $showPhoto) {
+            PhotoKhataView().environmentObject(store).graphiteSheet()
+        }
         .sheet(item: Binding(
             get: { selectedKey.map { SheetKey(id: $0) } },
             set: { selectedKey = $0?.id })) { sheet in
@@ -102,28 +140,118 @@ struct KhataListView: View {
         }
     }
 
+    /// Flutter AppBar: back, "Customer Khata", camera / bolt /
+    /// add-person / overflow — word labels in accessibility.
+    private var khataHeader: some View {
+        HStack(spacing: 0) {
+            Button { store.requestedTab = "home" } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundColor(Graphite.platinum)
+                    .frame(width: 36, height: 44)
+            }.buttonStyle(.plain).accessibilityLabel("Back to Home")
+            Text("Customer Khata").font(Graphite.title()).tracking(-0.4)
+                .foregroundColor(Graphite.ink).lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Spacer(minLength: 0)
+            headerIcon("camera.fill", "Photograph khata page") { showPhoto = true }
+            headerIcon("bolt.fill", "Quick khata (name only)") { showNew = true }
+            headerIcon("person.fill.badge.plus", "Add New Customer") { showNew = true }
+            Menu {
+                Button("Batch khata paste", systemImage: "doc.on.clipboard") {
+                    showBatch = true
+                }
+                Button("Photograph khata page", systemImage: "camera") {
+                    showPhoto = true
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 20, weight: .bold))
+                    .rotationEffect(.degrees(90))
+                    .foregroundColor(Graphite.slate)
+                    .frame(width: 36, height: 44)
+            }.accessibilityLabel("More khata actions")
+        }
+    }
+    private func headerIcon(_ icon: String, _ label: String,
+                            action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 21))
+                .foregroundColor(Graphite.platinum)
+                .frame(width: 40, height: 44)
+        }.buttonStyle(.plain).accessibilityLabel(label)
+    }
+    /// Flutter TOTAL UDHAAR (LOAN) hero card.
+    private var totalCard: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("TOTAL UDHAAR (LOAN)")
+                    .font(Graphite.eyebrow()).tracking(3.2)
+                    .foregroundColor(Graphite.slate).lineLimit(2)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    Text("Rs.").font(.system(size: 13, weight: .bold)).tracking(2)
+                        .foregroundColor(Graphite.slate)
+                    Text(Money.fmt(totalOwed))
+                        .font(.system(size: 36, weight: .heavy)).tracking(-1)
+                        .foregroundColor(totalOwed > 0 ? Graphite.errorRed : Graphite.slate)
+                        .lineLimit(1).minimumScaleFactor(0.55)
+                }
+                if !store.pending.isEmpty {
+                    Text("Includes \(store.pending.count) pending \(store.pending.count == 1 ? "entry" : "entries") — not yet on the server")
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundColor(Graphite.amber)
+                }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "book.fill")
+                .font(.system(size: 28)).foregroundColor(Graphite.platinum)
+                .padding(12)
+                .background(Color.white.opacity(0.05))
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1))
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .graphiteCard(radius: Graphite.heroRadius,
+                      border: Graphite.platinum.opacity(0.13))
+    }
+
+    /// Flutter customer card, literal: red avatar when due,
+    /// name/phone/loyalty, red amount + Udhaar Due / OVERDUE
+    /// badges, divider, WhatsApp / Loan Entry / Edit / trash.
     private func personRow(_ person: KhataPerson) -> some View {
         let balance = store.shownBalance(person)
+        let hasDebt = balance > 0.005
+        let hasCredit = balance < -0.005
         let pendingCount = store.pendingForPerson(person.key).count
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 12) {
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .top, spacing: 16) {
                 Image(systemName: "person.fill")
-                    .foregroundColor(person.isQuick
-                                     ? Graphite.redBright : Graphite.platinum)
-                    .frame(width: 38, height: 38)
-                    .background(Color.white.opacity(0.06))
+                    .font(.system(size: 20))
+                    .foregroundColor(hasDebt ? Graphite.redAccent : Graphite.platinum)
+                    .frame(width: 40, height: 40)
+                    .background(hasDebt ? Graphite.redAccent.opacity(0.12)
+                                        : Color.white.opacity(0.05))
                     .clipShape(Circle())
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: 6) {
                         Text(person.name).font(Graphite.bodyStrong())
                             .foregroundColor(Graphite.ink).lineLimit(1)
                         if person.isQuick {
-                            Text("Quick").font(.caption2.bold())
-                                .foregroundColor(Graphite.slate)
+                            Text("Quick").font(.system(size: 10, weight: .bold))
+                                .foregroundColor(Graphite.platinum)
                                 .padding(.horizontal, 6).padding(.vertical, 2)
-                                .overlay(Capsule().stroke(Graphite.slate, lineWidth: 1))
+                                .background(Color.white.opacity(0.05))
+                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .overlay(RoundedRectangle(cornerRadius: 8)
+                                    .stroke(Color.white.opacity(0.10), lineWidth: 1))
                         }
-                        if pendingCount > 0 { PendingChip() }
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundColor(Graphite.slateDim)
                     }
                     Text(person.isQuick ? "Quick khata · No customer record"
                          : (person.phone.isEmpty || person.phone == "0"
@@ -133,47 +261,65 @@ struct KhataListView: View {
                     Text(person.isQuick
                          ? "\(person.entries.count) entries · Tap for statement"
                          : "Loyalty Points: 0")
-                        .font(Graphite.body(11).bold())
+                        .font(.system(size: 10, weight: .bold))
                         .foregroundColor(Graphite.platinum)
                 }
-                Spacer(minLength: 6)
                 VStack(alignment: .trailing, spacing: 2) {
-                    Text(Money.rs(abs(balance)))
-                        .font(.system(size: 16, weight: .heavy))
-                        .foregroundColor(balance > 0.005 ? Graphite.redBright
-                                         : Graphite.success)
-                        .lineLimit(1).minimumScaleFactor(0.7)
-                    Text(balance > 0.005 ? "owes shop" : "cleared")
-                        .font(Graphite.body(11)).foregroundColor(Graphite.slate)
+                    Text(Money.rs(balance))
+                        .font(.system(size: 18, weight: .heavy)).tracking(-0.5)
+                        .foregroundColor(hasDebt ? Graphite.redAccent
+                                         : hasCredit ? Graphite.slate
+                                         : Graphite.platinum)
+                        .lineLimit(1).minimumScaleFactor(0.65)
+                    badge(hasDebt ? "Udhaar Due"
+                          : hasCredit ? "Advance / Credit" : "Cleared",
+                          color: hasDebt ? Graphite.redAccent : Graphite.slate)
+                    if pendingCount > 0 {
+                        badge("Pending", color: Graphite.amber)
+                    }
+                    if let days = overdueDays(person) {
+                        badge("OVERDUE \(days)d+", color: Graphite.errorRed)
+                    }
                 }
             }
-            HStack(spacing: 16) {
+            Divider().background(Color.white.opacity(0.08))
+                .padding(.vertical, 8)
+            HStack(spacing: 2) {
+                Spacer(minLength: 0)
                 if !person.isQuick, !person.phone.isEmpty, person.phone != "0" {
-                    Label("WhatsApp", systemImage: "message.fill")
-                        .font(Graphite.body(12).bold())
-                        .foregroundColor(Graphite.success)
+                    actionLabel("message.fill", "WhatsApp",
+                                Color(red: 0x25/255, green: 0xD3/255, blue: 0x66/255))
                 }
-                Label("Loan Entry", systemImage: "dollarsign.circle")
-                    .font(Graphite.body(12).bold())
-                    .foregroundColor(Graphite.platinum)
+                actionLabel("dollarsign.circle", "Loan Entry", Graphite.platinum)
                 if person.isQuick {
-                    Label("Make customer", systemImage: "person.badge.plus")
-                        .font(Graphite.body(12).bold())
-                        .foregroundColor(Graphite.platinum)
+                    actionLabel("person.crop.circle.badge.plus",
+                                "Make customer", Graphite.platinum)
                 } else {
-                    Label("Edit", systemImage: "pencil")
-                        .font(Graphite.body(12).bold())
-                        .foregroundColor(Graphite.slate)
+                    actionLabel("pencil", "Edit", Graphite.slate)
                 }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundColor(Graphite.slate)
+                Image(systemName: "trash")
+                    .font(.system(size: 15)).foregroundColor(Graphite.errorRed)
+                    .frame(width: 30, height: 30)
+                    .accessibilityLabel("Delete — open statement to delete")
             }
         }
-        .padding(14)
+        .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)
         .graphiteCard()
+    }
+    private func badge(_ text: String, color: Color) -> some View {
+        Text(text).font(.system(size: 10, weight: .bold))
+            .foregroundColor(color)
+            .padding(.horizontal, 8).padding(.vertical, 2)
+            .background(color.opacity(0.12))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+    private func actionLabel(_ icon: String, _ title: String,
+                             _ color: Color) -> some View {
+        Label(title, systemImage: icon)
+            .font(.system(size: 12, weight: .bold))
+            .foregroundColor(color)
+            .padding(.horizontal, 6).padding(.vertical, 6)
     }
 }
 

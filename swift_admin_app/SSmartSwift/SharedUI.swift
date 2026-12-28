@@ -265,10 +265,10 @@ struct SearchField: View {
                 }
             }
         }
-        .padding(12)
+        .padding(.horizontal, 10).frame(height: 36)
         .background(Graphite.cardStart.opacity(Graphite.inputAlpha))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.08), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.white.opacity(0.08), lineWidth: 1))
     }
 }
 
@@ -352,6 +352,7 @@ struct ReadOnlyNote: View {
 /// line, no axes, last point dotted. Values are display only.
 struct Sparkline: View {
     var values: [Double]
+    var color: Color = Graphite.platinum.opacity(0.55)
     var body: some View {
         GeometryReader { geo in
             let vals = values.isEmpty ? [0.0, 0.0] : values
@@ -368,8 +369,8 @@ struct Sparkline: View {
                         else { path.addLine(to: CGPoint(x: x, y: y)) }
                     }
                 }
-                .stroke(Graphite.platinum.opacity(0.55), lineWidth: 1.5)
-                Circle().fill(Graphite.platinum).frame(width: 5, height: 5)
+                .stroke(color, lineWidth: 1.5)
+                Circle().fill(color).frame(width: 5, height: 5)
                     .position(x: geo.size.width - 3,
                               y: geo.size.height
                                 - CGFloat((vals.last ?? 0) / maxV)

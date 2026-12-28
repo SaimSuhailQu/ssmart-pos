@@ -15,6 +15,7 @@ struct DashboardView: View {
     var onSignOut: () -> Void
     @State private var selectedDay = DayKey.todayPKT()
     @State private var detailRow: DashboardHistoryRow?
+    @State private var headerExpanded = true
     @AppStorage("dash_show_brain") private var showBrain = true
     @AppStorage("dash_show_history") private var showHistory = true
     @AppStorage("dash_show_quick") private var showQuick = true
@@ -29,11 +30,12 @@ struct DashboardView: View {
     }
     private var summary: DaySummary? { row?.summary }
     private var totals: DashboardTotals? { row?.totals }
-    private var yesterdaySale: Double {
+    private var yesterdayTotals: DashboardTotals? {
         store.dashboardRows.first {
             $0.day == selectedDay.adding(days: -1)
-        }?.totals.totalSale ?? 0
+        }?.totals
     }
+    private var yesterdaySale: Double { yesterdayTotals?.totalSale ?? 0 }
     private var history: [DashboardHistoryRow] { store.dashboardRows }
     private var isToday: Bool { selectedDay == DayKey.todayPKT() }
     private var model: DashboardShim {
@@ -51,7 +53,6 @@ struct DashboardView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     header
-                    accountRow
                     if page == "history" {
                         pageHeader("Sale history",
                                    "Tap any day to open that day's full detail.")
@@ -61,7 +62,6 @@ struct DashboardView: View {
                     } else {
                         vendorAlert
                         greeting
-                        dashboardTaps
                     }
                     if !store.failedNodes.isEmpty {
                         Text("Could not load: \(store.failedNodes.joined(separator: ", ")). Figures may be incomplete — pull to retry.")
@@ -155,89 +155,80 @@ struct DashboardView: View {
         }
     }
 
+    /// Flutter Option J header: SS block + SS MART + flipping
+    /// chevron; tap swaps status cluster for the five action
+    /// icons (cart+, calendar+, items, catalog, account).
     private var header: some View {
-        HStack(spacing: 10) {
-            Text("SS").font(.system(size: 15, weight: .heavy))
-                .foregroundColor(.black).frame(width: 38, height: 38)
-                .background(LinearGradient(colors: [.white, Graphite.platinum],
-                                           startPoint: .top, endPoint: .bottom))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            Button { tab = "settings" } label: {
-                HStack(spacing: 4) {
-                    Text("SS MART").font(.system(size: 17, weight: .heavy))
+        HStack(spacing: 0) {
+            Button {
+                withAnimation(.easeOut(duration: 0.25)) {
+                    headerExpanded.toggle()
+                }
+            } label: {
+                HStack(spacing: 8) {
+                    Text("SS").font(.system(size: 13, weight: .black))
+                        .foregroundColor(Graphite.deep)
+                        .frame(width: 34, height: 34)
+                        .background(LinearGradient(
+                            colors: [.white, Graphite.platinum],
+                            startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        .shadow(color: Graphite.platinum.opacity(0.25),
+                                radius: 12, y: 3)
+                    Text("SS MART")
+                        .font(.system(size: 16, weight: .heavy)).tracking(0.6)
                         .foregroundColor(Graphite.ink)
                     Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundColor(Graphite.slate)
+                        .rotationEffect(.degrees(headerExpanded ? 180 : 0))
                 }
-            }.buttonStyle(.plain).accessibilityLabel("SS MART settings")
-            Spacer()
-            Circle().fill(model.loading ? Graphite.slate : Graphite.success)
-                .frame(width: 7, height: 7)
-            Text(model.loading ? "Loading" : "Online")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(Graphite.slate)
-            Text(store.failedNodes.isEmpty ? "Live" : "Failed")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundColor(store.failedNodes.isEmpty
-                                 ? Graphite.slate : Graphite.danger)
-            Button { tab = "settings" } label: {
-                Label("Settings", systemImage: "gearshape.fill")
-                    .font(.system(size: 12, weight: .bold))
-                    .foregroundColor(Graphite.platinum)
-            }.buttonStyle(.plain).accessibilityLabel("Settings")
-        }
-    }
-
-    /// Signed-in account at the top (never a footer).
-    private var accountRow: some View {
-        Button { tab = "settings" } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "person.crop.circle.fill")
-                    .foregroundColor(Graphite.platinum)
-                Text(signedInEmail.map { "Signed in as \($0)" }
-                     ?? "Read-only — not signed in")
-                    .font(Graphite.body(12).bold())
-                    .foregroundColor(Graphite.platinum)
-                    .lineLimit(1).minimumScaleFactor(0.75)
-                Spacer()
-                Text("Account ›").font(Graphite.body(12).bold())
-                    .foregroundColor(Graphite.slate)
-            }
-            .padding(.horizontal, 12).padding(.vertical, 9)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .graphiteCard(radius: 14)
-        }.buttonStyle(.plain).accessibilityLabel("Account")
-    }
-
-    /// History / Shop Brain / Settings live here as labelled
-    /// dashboard taps — never in the bottom pill, which is
-    /// exactly Bill / Entry / Khata / Kharcha / Vendor.
-    private var dashboardTaps: some View {
-        HStack(spacing: 8) {
-            dashboardTap("clock.arrow.circlepath", "History") {
-                tab = "history"
-            }
-            dashboardTap("brain.head.profile", "Shop Brain") {
-                tab = "brain"
-            }
-            dashboardTap("gearshape.fill", "Settings") {
-                tab = "settings"
+            }.buttonStyle(.plain)
+            .accessibilityLabel("SS MART — show or hide header actions")
+            Spacer(minLength: 4)
+            if headerExpanded {
+                HStack(spacing: 0) {
+                    headerIcon("cart.badge.plus", "Mobile POS Billing") { tab = "bill" }
+                    headerIcon("calendar.badge.plus", "Daily Closing Sales") { tab = "kharcha" }
+                    headerIcon("list.bullet.rectangle", "Items to Bring") { tab = "settings" }
+                    headerIcon("square.grid.2x2.fill", "Items Catalog") { tab = "bill" }
+                    Menu {
+                        if let signedInEmail {
+                            Text(signedInEmail)
+                        }
+                        Button("Settings", systemImage: "gearshape") { tab = "settings" }
+                        Button("Shop Brain", systemImage: "brain.head.profile") { tab = "brain" }
+                        Button("Sale history", systemImage: "clock.arrow.circlepath") { tab = "history" }
+                        Divider()
+                        Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right",
+                               role: .destructive) { onSignOut() }
+                    } label: {
+                        Image(systemName: "person.circle")
+                            .font(.system(size: 24))
+                            .foregroundColor(Graphite.platinum)
+                            .frame(width: 40, height: 48)
+                    }.accessibilityLabel("Account")
+                }
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+            } else {
+                HStack(spacing: 6) {
+                    Circle().fill(model.loading ? Graphite.slate : Graphite.success)
+                        .frame(width: 7, height: 7)
+                    Text(model.loading ? "Loading" : "Online · Live")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundColor(Graphite.slate)
+                }.transition(.opacity)
             }
         }
+        .frame(height: 48)
     }
-    private func dashboardTap(_ icon: String, _ label: String,
-                              action: @escaping () -> Void) -> some View {
+    private func headerIcon(_ icon: String, _ label: String,
+                            action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Label(label, systemImage: icon)
-                .font(.system(size: 12, weight: .bold))
+            Image(systemName: icon)
+                .font(.system(size: 22))
                 .foregroundColor(Graphite.platinum)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 10)
-                .background(Color.white.opacity(0.06))
-                .clipShape(Capsule())
-                .overlay(Capsule().stroke(
-                    Graphite.platinum.opacity(0.22), lineWidth: 1))
+                .frame(width: 40, height: 48)
         }.buttonStyle(.plain).accessibilityLabel(label)
     }
 
@@ -281,10 +272,10 @@ struct DashboardView: View {
         let hour = Calendar.current.component(.hour, from: Date())
         let word = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening"
         return VStack(alignment: .leading, spacing: 3) {
-            Text("\(word), Saim").font(.system(size: 17, weight: .heavy))
+            Text("\(word), Saim").font(.system(size: 15, weight: .semibold))
                 .foregroundColor(Graphite.ink)
             Text("Here's your store today · \(shortDay(model.selectedDay))")
-                .font(Graphite.body(12)).foregroundColor(Graphite.slate)
+                .font(Graphite.eyebrow(9)).tracking(2.2).foregroundColor(Graphite.slate)
         }
     }
     private func shortDay(_ day: DayKey) -> String {
@@ -294,115 +285,205 @@ struct DashboardView: View {
             .replacingOccurrences(of: " ,", with: ",")
     }
 
+    /// Flutter GraphiteHeroCard, literal: badge, green numeral,
+    /// breakdown, of-which, delta pill, 52pt sparkline, footer
+    /// trio, long-press hint. Long-press opens Sale history.
     private var hero: some View {
         let totals = model.totals
         let sale = totals?.totalSale ?? 0
-        return VStack(alignment: .leading, spacing: 8) {
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                Image(systemName: "chart.bar.fill").font(.system(size: 10))
-                Text("TOTAL SALE").font(Graphite.eyebrow()).tracking(3.2)
+                Image(systemName: "lock.shield.fill").font(.system(size: 12))
+                Text("TOTAL SALE").font(Graphite.eyebrow()).tracking(2.4)
             }
             .foregroundColor(Graphite.slate)
             .padding(.horizontal, 10).padding(.vertical, 6)
-            .background(Color.white.opacity(0.06)).clipShape(Capsule())
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Rs.").font(.system(size: 13, weight: .bold)).tracking(2).foregroundColor(Graphite.slate)
+            .background(Color.white.opacity(0.05))
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+            .overlay(RoundedRectangle(cornerRadius: 10)
+                .stroke(Color.white.opacity(0.08), lineWidth: 1))
+            Spacer().frame(height: 12)
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text("Rs.").font(.system(size: 20, weight: .heavy)).tracking(0.5)
+                    .foregroundColor(Graphite.slate)
                 Text(format(sale))
-                    .font(.system(size: textSize == "big" ? 58 : 48, weight: .heavy)).tracking(-1)
-                    .foregroundColor(.white)
+                    .font(.system(size: textSize == "big" ? 56 : 48, weight: .heavy))
+                    .tracking(-1)
+                    .foregroundColor(sale > 0 ? Graphite.success : Graphite.platinum)
+                    .lineLimit(1).minimumScaleFactor(0.55)
             }
+            Spacer().frame(height: 10)
             Text(totals?.breakdownLine(format)
                  ?? "Bills 0 + Unbilled cash 0 + Unbilled online 0")
-                .font(Graphite.body()).foregroundColor(Graphite.ink)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Graphite.slate).lineLimit(2)
+            Spacer().frame(height: 10)
             Text(totals?.ofWhichUdhaarLine(format)
                  ?? "of which Udhaar 0 on credit")
-                .font(Graphite.body()).foregroundColor(Graphite.slate)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundColor(Graphite.slate).lineLimit(2)
+            Spacer().frame(height: 10)
             if sale == 0 {
-                Text("No sales yet today · Rs. \(format(model.yesterdaySale)) yesterday")
-                    .font(Graphite.body()).foregroundColor(Graphite.slate)
-            }
-            if let totals {
-                Text(totals.inflowLine(format))
-                    .font(.subheadline).foregroundColor(Graphite.slate)
-                Text(totals.outflowLine(format))
-                    .font(.subheadline).foregroundColor(Graphite.slate)
-                let transfers = totals.transfersLine(format)
-                if !transfers.isEmpty {
-                    Text(transfers).font(.subheadline).foregroundColor(Graphite.slate)
-                }
-            }
-            if model.yesterdaySale > 0 {
+                Text(model.yesterdaySale > 0
+                     ? "No sales yet today · Rs. \(format(model.yesterdaySale)) yesterday"
+                     : "No sales yet today")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundColor(Graphite.slate)
+            } else if model.yesterdaySale > 0 {
                 let pct = (sale - model.yesterdaySale) / model.yesterdaySale * 100
-                Text("\(pct >= 0 ? "▲" : "▼") \(String(format: "%.1f", abs(pct)))% vs yesterday")
-                    .font(.subheadline.bold())
-                    .foregroundColor(pct >= 0 ? Graphite.success : Graphite.danger)
-            }
-            if let totals {
-                HStack {
-                    Text("\(totals.billCount) bills").foregroundColor(Graphite.slate)
-                    Spacer()
-                    if totals.billCount > 0 {
-                        Text("avg bill Rs. \(format(sale / Double(totals.billCount)))")
-                            .foregroundColor(Graphite.slate)
-                    }
-                    Spacer()
-                    Text(dayLabel(model.selectedDay)).foregroundColor(Graphite.slate)
-                }
-                .font(.subheadline)
-            }
-            Sparkline(values: model.history.reversed().map(\.totals.totalSale))
-                .frame(height: 28).padding(.top, 4)
-            Button { tab = "history" } label: {
                 HStack(spacing: 6) {
-                    Image(systemName: "clock.arrow.circlepath")
-                    Text("Sale history").bold()
-                    Spacer()
-                    Text("Open history page ›").bold()
+                    Text(pct >= 0 ? "▲" : "▼")
+                        .font(.system(size: 11, weight: .heavy))
+                    Text("\(String(format: "%.1f", abs(pct)))% vs yesterday")
+                        .font(.system(size: 12, weight: .bold))
                 }
-                .font(Graphite.body(12))
-                .foregroundColor(Graphite.platinum)
-                .padding(.horizontal, 12).padding(.vertical, 10)
-                .background(Color.white.opacity(0.06))
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-            }.buttonStyle(.plain)
-            .accessibilityLabel("Sale history — open history page")
+                .foregroundColor(pct >= 0 ? Graphite.success : Graphite.danger)
+                .padding(.horizontal, 12).padding(.vertical, 7)
+                .background((pct >= 0 ? Graphite.success : Graphite.danger).opacity(0.14))
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(
+                    (pct >= 0 ? Graphite.success : Graphite.danger).opacity(0.35),
+                    lineWidth: 1))
+            }
+            Spacer().frame(height: 12)
+            Sparkline(values: model.history.reversed().map(\.totals.totalSale),
+                      color: sale > 0 ? Graphite.success : Graphite.slateDim)
+                .frame(height: 52)
+            Spacer().frame(height: 12)
+            Rectangle().fill(Graphite.platinum.opacity(0.12)).frame(height: 1)
+            Spacer().frame(height: 12)
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    Text("\(totals?.billCount ?? 0)")
+                        .font(.system(size: 11.5, weight: .heavy))
+                        .foregroundColor(Graphite.ink)
+                    Text("bills").font(.system(size: 11.5))
+                        .foregroundColor(Graphite.slate)
+                }
+                Rectangle().fill(Graphite.platinum.opacity(0.14))
+                    .frame(width: 1, height: 12)
+                HStack(spacing: 4) {
+                    Text("avg bill").font(.system(size: 11.5, weight: .heavy))
+                        .foregroundColor(Graphite.ink)
+                    Text("Rs. \(format((totals?.billCount ?? 0) > 0 ? sale / Double(totals!.billCount) : 0))")
+                        .font(.system(size: 11.5)).foregroundColor(Graphite.slate)
+                }.lineLimit(1).minimumScaleFactor(0.7)
+                Rectangle().fill(Graphite.platinum.opacity(0.14))
+                    .frame(width: 1, height: 12)
+                Spacer(minLength: 0)
+                Text(dayLabel(model.selectedDay))
+                    .font(.system(size: 11.5)).foregroundColor(Graphite.slate)
+                    .lineLimit(1)
+            }
+            Spacer().frame(height: 10)
+            HStack(spacing: 5) {
+                Image(systemName: "hand.draw").font(.system(size: 11))
+                Text("Long-press for sale history")
+                    .font(.system(size: 10))
+            }.foregroundColor(Graphite.slateDim)
         }
-        .padding(18)
+        .padding(EdgeInsets(top: 20, leading: 22, bottom: 18, trailing: 22))
         .frame(maxWidth: .infinity, alignment: .leading)
         .graphiteCard(radius: Graphite.heroRadius,
                       border: Graphite.platinum.opacity(0.13))
+        .contentShape(RoundedRectangle(cornerRadius: Graphite.heroRadius))
+        .onLongPressGesture { tab = "history" }
+        .accessibilityLabel("Total sale. Long-press for sale history")
     }
 
+    /// Flutter PERFORMANCE: Online / Offline / Udhaar / Expenses.
     private var performanceTiles: some View {
         VStack(alignment: .leading, spacing: 10) {
             SectionHeader(label: "Performance",
                           trailing: "\(model.totals?.billCount ?? 0) bills")
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 12) {
-                tile("TOTAL ONLINE", "wifi", "Rs. \(format(model.totals?.totalOnline ?? 0))")
-                tile("TOTAL OFFLINE", "banknote", "Rs. \(format(model.totals?.totalOffline ?? 0))")
-                tile("TOTAL EXPENSES", "dollarsign.circle", "Rs. \(format(model.totals?.expensesTotal ?? 0))")
-                tile("VENDOR", "cube.box", "Rs. \(format(model.totals?.vendorPaymentsTotal ?? 0))")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10),
+                                GridItem(.flexible(), spacing: 10)],
+                      spacing: 10) {
+                tile("TOTAL ONLINE", "dollarsign.circle.fill",
+                     model.totals?.totalOnline ?? 0,
+                     delta: deltaText(model.totals?.totalOnline ?? 0,
+                                      yesterdayTotals?.totalOnline ?? 0),
+                     up: (model.totals?.totalOnline ?? 0)
+                         >= (yesterdayTotals?.totalOnline ?? 0),
+                     valueColor: Graphite.success,
+                     hint: "Tap or hold for detail") { tab = "kharcha" }
+                tile("TOTAL OFFLINE", "doc.text.fill",
+                     model.totals?.totalOffline ?? 0,
+                     delta: deltaText(model.totals?.totalOffline ?? 0,
+                                      yesterdayTotals?.totalOffline ?? 0),
+                     up: (model.totals?.totalOffline ?? 0)
+                         >= (yesterdayTotals?.totalOffline ?? 0),
+                     valueColor: Graphite.ink,
+                     hint: "Tap or hold for detail") { tab = "kharcha" }
+                tile("TOTAL UDHAAR", "chart.bar.fill",
+                     model.totals?.saleLinkedUdhaar ?? 0,
+                     delta: "goods on credit", up: nil,
+                     valueColor: Graphite.danger, hint: nil) { tab = "khata" }
+                tile("TOTAL EXPENSES", "creditcard.fill",
+                     model.totals?.expensesTotal ?? 0,
+                     delta: "spent today", up: nil,
+                     valueColor: Graphite.danger, hint: nil) { tab = "kharcha" }
             }
         }
     }
-
-    private func tile(_ label: String, _ icon: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Image(systemName: icon).font(.system(size: 15, weight: .semibold))
-                .foregroundColor(Graphite.platinum)
-                .frame(width: 34, height: 34)
-                .background(Color.white.opacity(0.06))
-                .clipShape(RoundedRectangle(cornerRadius: 10))
-            Text(label).font(Graphite.eyebrow(9)).tracking(2.2)
-                .foregroundColor(Graphite.slate).lineLimit(1)
-                .minimumScaleFactor(0.7)
-            Text(value).font(.system(size: 20, weight: .heavy))
-                .foregroundColor(Graphite.ink).lineLimit(1)
-                .minimumScaleFactor(0.65)
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .graphiteCard()
+    private func deltaText(_ today: Double, _ yesterday: Double) -> String {
+        if (model.totals?.totalSale ?? 0) == 0 { return "— vs yesterday" }
+        guard yesterday > 0 else { return "— vs yesterday" }
+        return "\(String(format: "%.1f", abs((today - yesterday) / yesterday * 100)))% vs yesterday"
+    }
+    private func tile(_ label: String, _ icon: String, _ value: Double,
+                      delta: String, up: Bool?, valueColor: Color,
+                      hint: String?,
+                      action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 0) {
+                HStack {
+                    Image(systemName: icon)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundColor(Graphite.platinum)
+                        .frame(width: 32, height: 32)
+                        .background(Color.white.opacity(0.05))
+                        .clipShape(RoundedRectangle(cornerRadius: 11))
+                        .overlay(RoundedRectangle(cornerRadius: 11)
+                            .stroke(Graphite.platinum.opacity(0.28), lineWidth: 1))
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundColor(Graphite.slateDim)
+                }
+                Spacer().frame(height: 10)
+                Text(label).font(Graphite.eyebrow(9)).tracking(2.2)
+                    .foregroundColor(Graphite.slate).lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                Spacer().frame(height: 4)
+                Text("Rs. \(format(value))")
+                    .font(.system(size: 24, weight: .heavy)).tracking(-0.5)
+                    .foregroundColor(valueColor).lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                Spacer().frame(height: 4)
+                HStack(spacing: 4) {
+                    if let up {
+                        Text(up ? "▲" : "▼")
+                            .font(.system(size: 10, weight: .heavy))
+                            .foregroundColor(up ? Graphite.success : Graphite.danger)
+                    }
+                    Text(delta).font(.system(size: 11, weight: .bold))
+                        .foregroundColor(up == nil ? Graphite.slateDim
+                                         : (up! ? Graphite.success : Graphite.danger))
+                        .lineLimit(1).minimumScaleFactor(0.75)
+                }
+                if let hint {
+                    Spacer().frame(height: 5)
+                    HStack(spacing: 4) {
+                        Image(systemName: "hand.draw").font(.system(size: 10))
+                        Text(hint).font(.system(size: 10))
+                    }.foregroundColor(Graphite.slateDim)
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 154, alignment: .topLeading)
+            .graphiteCard()
+        }.buttonStyle(.plain).accessibilityLabel(label)
     }
 
     /// Daily closing statement for the selected day: opening, the
@@ -606,34 +687,17 @@ struct DashboardView: View {
         .graphiteCard()
     }
 
+    /// Flutter Quick work: exactly the four daily jobs.
     private var quickWork: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Quick work").font(.headline).foregroundColor(Graphite.ink)
-            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                quickButton("book.fill", "Khata", "Udhaar · wasool") { tab = "khata" }
-                quickButton("cube.box.fill", "Vendor", "Bill · payment") { tab = "vendor" }
-                quickButton("doc.on.clipboard", "Entry", "Batch paste · photo") {
-                    tab = "entry"
-                }
-                if showHistory {
-                    quickButton("clock.arrow.circlepath", "History",
-                                "Sale days · day detail") { tab = "history" }
-                }
-                if showBrain {
-                    quickButton("brain.head.profile", "Shop Brain",
-                                "Brief · dues · stock") { tab = "brain" }
-                }
-                quickButton("cart.fill", "New Bill", "Catalog · checkout") {
-                    tab = "bill"
-                }
-                quickButton("dollarsign.circle.fill", "Kharcha",
-                            "Expenses · closing") {
-                    tab = "kharcha"
-                }
-                quickButton("gearshape.fill", "Settings",
-                            "Layout · designs · backup") {
-                    tab = "settings"
-                }
+            SectionHeader(label: "Quick work")
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 10),
+                                GridItem(.flexible(), spacing: 10)],
+                      spacing: 10) {
+                quickButton("cart.fill", "New Bill", "Customer ko bill") { tab = "bill" }
+                quickButton("book.fill", "Khata", "Udhaar / wasool") { tab = "khata" }
+                quickButton("dollarsign.circle.fill", "Kharcha", "Expense likho") { tab = "kharcha" }
+                quickButton("cube.box.fill", "Vendor", "Stock / payment") { tab = "vendor" }
             }
         }
     }
