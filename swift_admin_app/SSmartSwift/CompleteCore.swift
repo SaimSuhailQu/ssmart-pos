@@ -347,3 +347,33 @@ public enum DriveBackupCore {
         return Array(idsNewestFirst.dropFirst(max(0, keep)))
     }
 }
+
+// MARK: - Firebase session restore
+
+/// securetoken.googleapis.com answers snake_case
+/// (id_token / refresh_token / expires_in), unlike Identity
+/// Toolkit sign-in which answers camelCase. Decoding the refresh
+/// reply as camelCase failed every time, so a saved session never
+/// restored and the sign-in screen returned on every reopen.
+public struct FirebaseRefreshResponse: Decodable {
+    public let idToken: String
+    public let refreshToken: String?
+    public let expiresIn: String?
+    enum CodingKeys: String, CodingKey {
+        case idToken = "id_token"
+        case refreshToken = "refresh_token"
+        case expiresIn = "expires_in"
+        case camelId = "idToken"
+        case camelRefresh = "refreshToken"
+        case camelExpires = "expiresIn"
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        idToken = try c.decodeIfPresent(String.self, forKey: .idToken)
+            ?? c.decode(String.self, forKey: .camelId)
+        refreshToken = try c.decodeIfPresent(String.self, forKey: .refreshToken)
+            ?? c.decodeIfPresent(String.self, forKey: .camelRefresh)
+        expiresIn = try c.decodeIfPresent(String.self, forKey: .expiresIn)
+            ?? c.decodeIfPresent(String.self, forKey: .camelExpires)
+    }
+}

@@ -6,8 +6,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    MARKETING_VERSION: "1.4.6"
-    CURRENT_PROJECT_VERSION: "20"
+    MARKETING_VERSION: "1.4.7"
+    CURRENT_PROJECT_VERSION: "21"
 targets:
   SSmartSwift:
     type: application

@@ -478,4 +478,13 @@ final class Phase5CoreTests: XCTestCase {
         XCTAssertEqual(DriveBackupCore.fileName(stamp: "20261227-0100"),
                        "ssmart-pos-backup-20261227-0100.json")
     }
+
+    func testFirebaseRefreshSnakeCase() throws {
+        let json = "{\"id_token\":\"abc\",\"refresh_token\":\"def\",\"expires_in\":\"3600\"}"
+        let r = try JSONDecoder().decode(
+            FirebaseRefreshResponse.self, from: Data(json.utf8))
+        XCTAssertEqual(r.idToken, "abc")
+        XCTAssertEqual(r.refreshToken, "def")
+        XCTAssertEqual(r.expiresIn, "3600")
+    }
 }

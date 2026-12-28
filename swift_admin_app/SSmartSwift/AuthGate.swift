@@ -38,11 +38,6 @@ actor AuthSession {
         let email: String?
         let expiresIn: String?
     }
-    private struct RefreshResponse: Decodable {
-        let idToken: String
-        let refreshToken: String?
-        let expiresIn: String?
-    }
 
     /// A live id token, refreshing from the Keychain refresh token
     /// when needed. Nil when signed out (anonymous preview reads).
@@ -57,9 +52,15 @@ actor AuthSession {
         let body = "grant_type=refresh_token&refresh_token="
             + (refresh.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? refresh)
         req.httpBody = Data(body.utf8)
-        guard let (data, response) = try? await URLSession.shared.data(for: req),
-              (response as? HTTPURLResponse)?.statusCode == 200,
-              let resp = try? JSONDecoder().decode(RefreshResponse.self, from: data)
+        guard let (data, response) = try? await URLSession.shared.data(for: req)
+        else { return nil } // offline: keep saved session, retry later
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 400 || status == 401 {
+            signOut() // refresh token revoked/expired for real
+            return nil
+        }
+        guard status == 200,
+              let resp = try? JSONDecoder().decode(FirebaseRefreshResponse.self, from: data)
         else { return nil }
         idToken = resp.idToken
         expiresAt = Date().addingTimeInterval(Double(resp.expiresIn ?? "3600") ?? 3600)
@@ -70,6 +71,20 @@ actor AuthSession {
     func currentEmail() async -> String? {
         if email == nil { email = Keychain.load("email") }
         return email
+    }
+
+    /// Durable restore on launch/reopen/reinstall-update: a saved
+    /// refresh token + email means signed in. Refresh the id token
+    /// now; a network failure must not bounce the owner back to
+    /// sign-in (writes refresh again when back online). Only a
+    /// real 400/401 from Firebase clears the session (above).
+    func restoreSession() async -> String? {
+        guard Keychain.load("refreshToken") != nil,
+              let saved = Keychain.load("email") else { return nil }
+        email = saved
+        _ = await validIdToken()
+        // validIdToken cleared everything only on revoked token.
+        return Keychain.load("refreshToken") == nil ? nil : saved
     }
 
     /// Email + password sign-in, then allowlist enforcement. Throws
@@ -176,15 +191,37 @@ actor AuthSession {
 
 enum Keychain {
     private static let service = "com.ssmartpos.swift.auth"
-    static func save(_ value: String, for key: String) {
-        delete(key)
+    // Sideloaded builds can lack a keychain access-group
+    // entitlement, making SecItemAdd fail silently (-34018).
+    // Mirror to the app sandbox only when Keychain refuses, so
+    // the session still survives reopen/update; delete clears both.
+    private static func mirrorKey(_ key: String) -> String {
+        "ssmart_kc_mirror_\(key)"
+    }
+    @discardableResult
+    static func save(_ value: String, for key: String) -> Bool {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: key,
-            kSecValueData as String: Data(value.utf8),
         ]
-        SecItemAdd(query as CFDictionary, nil)
+        let attrs: [String: Any] = [
+            kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String:
+                kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(query as CFDictionary,
+                                   attrs as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = query; add.merge(attrs) { _, new in new }
+            status = SecItemAdd(add as CFDictionary, nil)
+        }
+        if status == errSecSuccess {
+            UserDefaults.standard.removeObject(forKey: mirrorKey(key))
+            return true
+        }
+        UserDefaults.standard.set(value, forKey: mirrorKey(key))
+        return false
     }
     static func load(_ key: String) -> String? {
         let query: [String: Any] = [
@@ -195,9 +232,12 @@ enum Keychain {
             kSecMatchLimit as String: kSecMatchLimitOne,
         ]
         var item: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
-              let data = item as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        if SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+           let data = item as? Data,
+           let value = String(data: data, encoding: .utf8) {
+            return value
+        }
+        return UserDefaults.standard.string(forKey: mirrorKey(key))
     }
     static func delete(_ key: String) {
         let query: [String: Any] = [
@@ -206,6 +246,7 @@ enum Keychain {
             kSecAttrAccount as String: key,
         ]
         SecItemDelete(query as CFDictionary)
+        UserDefaults.standard.removeObject(forKey: mirrorKey(key))
     }
 }
 

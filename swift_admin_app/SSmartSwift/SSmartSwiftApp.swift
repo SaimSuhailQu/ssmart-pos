@@ -60,9 +60,7 @@ struct SSmartSwiftApp: App {
             .task {
                 guard !checkedSession else { return }
                 BootMark.set("checking session")
-                if await AuthSession.shared.validIdToken() != nil {
-                    signedInEmail = await AuthSession.shared.currentEmail()
-                }
+                signedInEmail = await AuthSession.shared.restoreSession()
                 BootMark.set("gate shown")
                 checkedSession = true
             }
