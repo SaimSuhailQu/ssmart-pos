@@ -60,8 +60,10 @@ final class ShopStore: ObservableObject {
     }
 
     func setSignedIn(_ email: String?) {
-        signedInEmail = email
-        if email != nil { Task { await flushOutbox(manual: false) } }
+        let normalized = email.map(OwnerConfig.normalize)
+        guard normalized != signedInEmail else { return }
+        signedInEmail = normalized
+        if normalized != nil { Task { await flushOutbox(manual: false) } }
     }
 
     // MARK: Load

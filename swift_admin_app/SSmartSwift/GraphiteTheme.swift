@@ -68,6 +68,7 @@ enum Graphite {
 enum AppearanceKeys {
     static let design = "sspos_ascii_background_design"
     static let patternInCards = "sspos_ascii_pattern_in_cards"
+    static let wallpaper = "wallpaper_on"
 }
 
 struct GraphiteCard: ViewModifier {
@@ -137,7 +138,7 @@ extension AsciiInk {
 /// Static per size, never animated, so scrolling never pays for it.
 struct AsciiBackground: View {
     @AppStorage(AppearanceKeys.design) private var designId = "waves"
-    @AppStorage("wallpaper_on") private var wallpaperOn = true
+    @AppStorage(AppearanceKeys.wallpaper) private var wallpaperOn = true
     /// Preview override for the designs picker (nil = chosen design).
     var previewEntry: AsciiDesignEntry?
 

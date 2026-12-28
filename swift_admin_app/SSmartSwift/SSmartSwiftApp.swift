@@ -132,6 +132,13 @@ struct RootView: View {
             }
         }
         .environmentObject(store)
+        .onChange(of: signedInEmail) { _, email in
+            // Sign-in/restore can land after RootView first
+            // appears (preview/deep-link first, owner session
+            // second). The store must follow it, or every page
+            // stays read-only while Settings shows signed in.
+            store.setSignedIn(email)
+        }
         .onChange(of: store.requestedTab) { _, requested in
             if let requested { tab = requested; store.requestedTab = nil }
         }
@@ -144,7 +151,12 @@ struct RootView: View {
             }
         }
         .task {
-            store.setSignedIn(signedInEmail)
+            // Fall back to the saved session itself: if this
+            // view appeared before restore finished, the prop
+            // is nil but the owner is signed in on this phone.
+            let email = signedInEmail
+                ?? await AuthSession.shared.restoreSession()
+            store.setSignedIn(email)
             await store.load()
             // Live: RTDB REST streaming (SSE) per shop node — a
             // change on any device reloads here within about a

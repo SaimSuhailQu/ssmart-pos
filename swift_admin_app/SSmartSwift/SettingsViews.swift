@@ -14,6 +14,8 @@ struct SettingsView: View {
     @AppStorage(AppearanceKeys.design) private var designId = "waves"
     @AppStorage(AppearanceKeys.patternInCards)
     private var patternInCards = true
+    @AppStorage(AppearanceKeys.wallpaper)
+    private var wallpaperOn = true
 
     var body: some View {
         ZStack {
@@ -107,6 +109,18 @@ struct SettingsView: View {
     private var hub: some View {
         VStack(alignment: .leading, spacing: 12) {
             SectionHeader(label: "Appearance")
+            Toggle(isOn: $wallpaperOn) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Background ASCII")
+                        .font(.headline).foregroundColor(Graphite.ink)
+                    Text(wallpaperOn
+                         ? "On — ASCII design behind every page."
+                         : "Off — plain background, no ASCII.")
+                        .font(.caption).foregroundColor(Graphite.slate)
+                }
+            }
+            .tint(Graphite.success)
+            .padding(14).graphiteCard()
             row("wallpaper", "Background designs",
                 "Now: \(AsciiCatalogue.byId(designId).label) · \(AsciiCatalogue.catalogue.count) designs") {
                 page = "designs"
@@ -123,7 +137,7 @@ struct SettingsView: View {
             .padding(14).graphiteCard()
             SectionHeader(label: "Data")
             row("person.2", "Allowed accounts",
-                store.isOwner
+                (store.isOwner || OwnerConfig.isOwner(signedInEmail))
                     ? "Who can sign in, and access requests."
                     : "Owner only — your account cannot manage this list.") {
                 page = "allowed"

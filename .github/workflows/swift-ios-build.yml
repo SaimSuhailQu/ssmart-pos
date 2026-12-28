@@ -189,7 +189,7 @@ jobs:
           for MARKER in 'Mobile POS & Billing' 'Customers & Khata' \
               'Vendors & Purchase Orders' 'Sale history' \
               'Open day detail' 'Shop Brain' 'Layout & theme' \
-              'Loading shop figures'; do
+              'Loading shop figures' 'Background ASCII'; do
             grep -a -q "$MARKER" "$APP/$BEXEC" || {
               echo "::error::missing marker $MARKER"; exit 1; }
             echo "marker ok: $MARKER"
