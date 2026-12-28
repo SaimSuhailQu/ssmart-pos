@@ -262,3 +262,33 @@ final class DayEngineTests: XCTestCase {
         XCTAssertNil(DayKey.parse(nil))
     }
 }
+
+extension DayEngineTests {
+    /// Dec 28 opening regression: vendor payments are part of the
+    /// opening chain. Without them opening inflated by every
+    /// saved/online vendor payment that month (Rs. 250,371 shown
+    /// vs Rs. 11,750 correct on device, v1.5.2).
+    func testOpeningChainIncludesVendorPayments() {
+        var inputs = ShopInputs()
+        inputs.closings = [
+            ClosingInput(id: "c1", date: "2026-12-01", total: 30000,
+                         cashAmount: 20000, onlineAmount: 10000,
+                         timestamp: "2026-12-01T21:00:00"),
+        ]
+        inputs.vendorPayments = [
+            VendorPaymentInput(amount: 8000,
+                               paymentMethod: "Cash (Previous Day)",
+                               timestamp: "2026-12-02T10:00:00"),
+            VendorPaymentInput(amount: 3000, paymentMethod: "Bank Transfer",
+                               timestamp: "2026-12-02T11:00:00"),
+        ]
+        let day = DayKey(2026, 12, 3)
+        let withVendor = DayEngine.summarize(day: day, inputs: inputs)
+        XCTAssertEqual(withVendor.openingCash, 12000)
+        XCTAssertEqual(withVendor.openingOnline, 7000)
+        inputs.vendorPayments = []
+        let without = DayEngine.summarize(day: day, inputs: inputs)
+        XCTAssertEqual(without.openingCash, 20000)
+        XCTAssertEqual(without.openingOnline, 10000)
+    }
+}

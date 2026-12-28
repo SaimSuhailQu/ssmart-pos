@@ -979,7 +979,14 @@ extension DayEngine {
     /// Closed-day refunds are not in the dashboard inputs (same known
     /// gap as Flutter history) and are not folded here.
     public static func summarize(day: DayKey, inputs: ShopInputs) -> DaySummary {
-        let (cashEvents, onlineEvents) = buildEvents(inputs)
+        summarize(day: day, inputs: inputs, events: buildEvents(inputs))
+    }
+
+    static func summarize(
+        day: DayKey, inputs: ShopInputs,
+        events: (cash: [FlowEvent], online: [FlowEvent])
+    ) -> DaySummary {
+        let (cashEvents, onlineEvents) = events
         let monthStart = day.monthStart
         var hasHistory = false
         var cashSales = 0.0, onlineSales = 0.0
@@ -1159,9 +1166,12 @@ extension DayEngine {
     public static func history(today: DayKey, inputs: ShopInputs, daysBack: Int = 30)
         -> [(day: DayKey, totals: DashboardTotals, summary: DaySummary)] {
         var rows: [(DayKey, DashboardTotals, DaySummary)] = []
+        // Events built ONCE for all 30 days (was rebuilt per day:
+        // refresh lag on every load/SSE change).
+        let events = buildEvents(inputs)
         for i in 0..<daysBack {
             let day = today.adding(days: -i)
-            let summary = summarize(day: day, inputs: inputs)
+            let summary = summarize(day: day, inputs: inputs, events: events)
             let totals = dashboardTotals(day: day, inputs: inputs,
                                          openingCash: summary.openingCash,
                                          openingOnline: summary.openingOnline)

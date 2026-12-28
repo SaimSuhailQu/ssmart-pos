@@ -14,6 +14,7 @@ actor BackendClient {
     /// It is reused for 5 minutes unless forced (pull-refresh /
     /// after this phone's own write).
     private var nodeCache: [String: (at: Date, value: [String: Any]?)] = [:]
+    private var paymentsCache: (at: Date, value: [VendorPaymentInput])?
 
     private func token() async throws -> String {
         if let signedIn = await AuthSession.shared.validIdToken() {
@@ -156,6 +157,15 @@ actor BackendClient {
         /// Nodes that failed to load — figures may be incomplete and
         /// the dashboard says so, never silently zeroes them.
         var failedNodes: [String]
+        /// Nodes served from cache after a failed refresh.
+        /// Figures are complete; this is NOT an error banner.
+        var degradedNodes: [String] = []
+        /// False only when vendor payments (or another figure
+        /// node) are missing with no cache to fall back on.
+        /// Opening/closing balances must never publish then:
+        /// without vendor payments the Dec 28 opening read
+        /// Rs. 250,371 instead of Rs. 11,750.
+        var figuresComplete: Bool = true
         var people: [KhataPerson] = []
         var vendors: [VendorAccount] = []
         var products: [ProductRow] = []
@@ -176,13 +186,110 @@ actor BackendClient {
         for path in Self.shopPaths { nodes[path] = Self.diskLoad(path) }
         guard nodes["sales"] != nil || nodes["customer_khata"] != nil
         else { return nil }
-        return Self.makeResult(nodes: nodes, failed: [])
+        return Self.makeResult(nodes: nodes, failed: [],
+                               vendorPayments: Self.diskLoadVendorPayments())
     }
 
     static let shopPaths = ["sales", "expenses", "purchase_orders",
         "customer_khata", "deleted_khata_entries", "daily_closings",
         "daily_cash_adjustments", "cash_movements", "customers",
         "vendors", "products", "items_to_bring"]
+
+    /// Vendor payments WITHOUT the 32 MB purchase_orders node:
+    /// shallow PO keys, then each PO's payments subnode only
+    /// (~8 MB with photos, stripped before parse), concurrently.
+    /// These payments are figure-critical (saved/online vendor
+    /// outflows build the opening chain), so they are essential
+    /// — the old essential-first publish skipped them and the
+    /// opening inflated by every December vendor payment.
+    /// Extracted payments are disk-cached (small JSON) so the
+    /// first publish is instant and a failed refresh keeps the
+    /// last good chain instead of wrong figures.
+    private func fetchVendorPayments() async -> [VendorPaymentInput]? {
+        do {
+            let auth = try await token()
+            var req = URLRequest(url: URL(string:
+                "\(BackendConfig.databaseURL)/purchase_orders.json?auth=\(auth)&shallow=true")!)
+            req.timeoutInterval = 15
+            req.cachePolicy = .reloadIgnoringLocalCacheData
+            let (data, response) = try await URLSession.shared.data(for: req)
+            guard (response as? HTTPURLResponse)?.statusCode == 200,
+                  let keys = try JSONSerialization.jsonObject(with: data)
+                    as? [String: Any] else { return nil }
+            let poKeys = Array(keys.keys)
+            var payments: [VendorPaymentInput] = []
+            var failures = 0
+            await withTaskGroup(
+                of: (String, [String: Any]?, String?, Bool).self) { group in
+                for poKey in poKeys {
+                    group.addTask {
+                        // nil node = PO with no payments (fine);
+                        // a thrown error = incomplete list (not fine).
+                        do {
+                            let node = try await self.node(
+                                "purchase_orders/\(poKey)/payments")
+                            let name = try? await self.rawString(
+                                "purchase_orders/\(poKey)/vendor_name")
+                            return (poKey, node, name ?? nil, true)
+                        } catch {
+                            return (poKey, nil, nil, false)
+                        }
+                    }
+                }
+                for await (poKey, node, name, ok) in group {
+                    if !ok { failures += 1; continue }
+                    for (_, pay) in ShopData.rows(node) {
+                        payments.append(VendorPaymentInput(
+                            amount: ShopData.number(pay["amount"]),
+                            paymentMethod: ShopData.string(
+                                pay["payment_method"]),
+                            timestamp: ShopData.string(
+                                pay["timestamp"]) ?? "",
+                            vendorName: name ?? ""))
+                    }
+                    _ = poKey
+                }
+            }
+            // A partial payments list would silently corrupt the
+            // opening chain — only a complete list is usable.
+            guard failures == 0 else { return nil }
+            Self.diskSaveVendorPayments(payments)
+            paymentsCache = (Date(), payments)
+            return payments
+        } catch {
+            return nil
+        }
+    }
+
+    private static func diskSaveVendorPayments(
+        _ payments: [VendorPaymentInput]) {
+        let rows: [[String: Any]] = payments.map {
+            ["amount": $0.amount,
+             "payment_method": $0.paymentMethod ?? "",
+             "timestamp": $0.timestamp,
+             "vendor_name": $0.vendorName]
+        }
+        if let data = try? JSONSerialization.data(withJSONObject: rows) {
+            try? data.write(
+                to: diskDir.appendingPathComponent("vendor_payments"),
+                options: .atomic)
+        }
+    }
+
+    private static func diskLoadVendorPayments()
+        -> [VendorPaymentInput]? {
+        guard let data = try? Data(contentsOf:
+                diskDir.appendingPathComponent("vendor_payments")),
+              let rows = try? JSONSerialization.jsonObject(with: data)
+                as? [[String: Any]], !rows.isEmpty else { return nil }
+        return rows.map {
+            VendorPaymentInput(
+                amount: ShopData.number($0["amount"]),
+                paymentMethod: ShopData.string($0["payment_method"]),
+                timestamp: ShopData.string($0["timestamp"]) ?? "",
+                vendorName: ShopData.string($0["vendor_name"]) ?? "")
+        }
+    }
 
     func loadShopInputs(
         force: Bool = false,
@@ -191,20 +298,18 @@ actor BackendClient {
         let paths = Self.shopPaths
         var nodes: [String: [String: Any]?] = [:]
         var failed: [String] = []
-        // All small nodes concurrently (the old batches-of-3 made
-        // four sequential network rounds). purchase_orders comes
-        // from the 5-minute cache unless forced — it is ~32 MB
-        // of bill photos and must not ride every poll/SSE reload.
+        var degraded: [String] = []
+        // Full purchase_orders (vendor bills/photos) is NOT
+        // figure-critical and is ~32 MB: 5-minute cache, and a
+        // pull-refresh does not re-download it while fresh.
+        // Vendor PAYMENTS are figure-critical and ride the
+        // lightweight payments fetch below on every load.
         var toFetch = paths
-        if !force, let hit = nodeCache["purchase_orders"],
+        if let hit = nodeCache["purchase_orders"],
            Date().timeIntervalSince(hit.at) < 300 {
             nodes["purchase_orders"] = hit.value
             toFetch.removeAll { $0 == "purchase_orders" }
         }
-        // Essential phase: everything except the 32 MB vendor
-        // node publishes first, so figures appear in seconds
-        // even on first run / slow internet. Vendor payments
-        // ride the disk/memory PO copy until the fresh one lands.
         let essential = toFetch.filter { $0 != "purchase_orders" }
         let big = toFetch.filter { $0 == "purchase_orders" }
         func fetch(_ list: [String]) async {
@@ -216,42 +321,87 @@ actor BackendClient {
                     }
                 }
                 for await (path, value, ok) in group {
-                    nodes[path] = value
                     if ok {
+                        nodes[path] = value
                         nodeCache[path] = (Date(), value)
+                    } else if let hit = nodeCache[path] {
+                        // Cache fallback: figures stay complete,
+                        // no red banner for a refresh hiccup.
+                        nodes[path] = hit.value
+                        degraded.append(path)
+                    } else if let disk = Self.diskLoad(path) {
+                        nodes[path] = disk
+                        degraded.append(path)
                     } else {
+                        nodes[path] = nil
                         failed.append(path)
-                        if let hit = nodeCache[path] {
-                            nodes[path] = hit.value
-                        } else if let disk = Self.diskLoad(path) {
-                            nodes[path] = disk
-                        }
                     }
                 }
             }
         }
+        // Payments fetch runs beside the small nodes. 45s memory
+        // cache so SSE/poll reloads don't re-download ~8 MB of
+        // payment photos every change; pull-refresh forces fresh.
+        let paymentsFresh = !force && paymentsCache.map {
+            Date().timeIntervalSince($0.at) < 45
+        } ?? false
+        async let paymentsTask: [VendorPaymentInput]? = paymentsFresh
+            ? paymentsCache?.value : fetchVendorPayments()
         await fetch(essential)
-        if !big.isEmpty, let onEssential {
+        let cachedPayments = Self.diskLoadVendorPayments()
+        if !big.isEmpty || cachedPayments != nil, let onEssential {
             var partial = nodes
             if partial["purchase_orders"] == nil {
                 partial["purchase_orders"] =
                     nodeCache["purchase_orders"]?.value
                     ?? Self.diskLoad("purchase_orders")
             }
-            onEssential(Self.makeResult(nodes: partial,
-                                        failed: failed.sorted()))
+            // Publish early ONLY with a payments list (cached or
+            // full-PO). Never publish opening figures without
+            // vendor payments — that was the Rs. 250,371 bug.
+            if cachedPayments != nil
+                || partial["purchase_orders"] != nil {
+                onEssential(Self.makeResult(
+                    nodes: partial, failed: failed.sorted(),
+                    degraded: degraded.sorted(),
+                    vendorPayments: cachedPayments))
+            }
         }
-        await fetch(big)
-        return Self.makeResult(nodes: nodes, failed: failed.sorted())
+        let freshPayments = await paymentsTask
+        let payments = freshPayments ?? cachedPayments
+        if freshPayments == nil, cachedPayments != nil {
+            degraded.append("vendor payments")
+        }
+        if !big.isEmpty {
+            // Vendor bills/photos behind the figures. A failure
+            // here degrades to cache/disk, never a banner while
+            // figures + vendor list are present.
+            await fetch(big)
+        }
+        return Self.makeResult(
+            nodes: nodes, failed: failed.sorted(),
+            degraded: degraded.sorted(), vendorPayments: payments)
     }
 
     private static func makeResult(
-        nodes: [String: [String: Any]?], failed: [String]
+        nodes: [String: [String: Any]?], failed: [String],
+        degraded: [String] = [],
+        vendorPayments: [VendorPaymentInput]? = nil
     ) -> LoadResult {
         var inputs = ShopInputs()
         inputs.sales = ShopData.parseSales(nodes["sales"] ?? nil)
         inputs.expenses = ShopData.parseExpenses(nodes["expenses"] ?? nil)
-        inputs.vendorPayments = ShopData.parseVendorPayments(nodes["purchase_orders"] ?? nil)
+        // Fresh/cached payments list wins; full PO is the fallback.
+        inputs.vendorPayments = vendorPayments
+            ?? ShopData.parseVendorPayments(nodes["purchase_orders"] ?? nil)
+        let figuresComplete = !inputs.vendorPayments.isEmpty
+            && nodes["sales"] != nil && nodes["customer_khata"] != nil
+            && nodes["daily_closings"] != nil
+        var failed = failed
+        if !figuresComplete,
+           !failed.contains("vendor payments") {
+            failed.append("vendor payments")
+        }
         inputs.khata = ShopData.parseKhata(nodes["customer_khata"] ?? nil,
                                            deletedNode: nodes["deleted_khata_entries"] ?? nil)
         inputs.closings = ShopData.parseClosings(nodes["daily_closings"] ?? nil)
@@ -266,6 +416,7 @@ actor BackendClient {
             poNode: nodes["purchase_orders"] ?? nil)
         return LoadResult(
             inputs: inputs, failedNodes: failed,
+            degradedNodes: degraded, figuresComplete: figuresComplete,
             people: people, vendors: vendors,
             products: CatalogCore.parseProducts(nodes["products"] ?? nil),
             expenses: MoneyCore.parseExpenses(nodes["expenses"] ?? nil),

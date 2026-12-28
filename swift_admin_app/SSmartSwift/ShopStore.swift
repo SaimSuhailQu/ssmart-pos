@@ -19,6 +19,8 @@ struct DashboardHistoryRow: Identifiable {
 final class ShopStore: ObservableObject {
     @Published var loading = true
     @Published var failedNodes: [String] = []
+    @Published var degradedNodes: [String] = []
+    @Published var figuresComplete = false
     @Published var people: [KhataPerson] = []
     @Published var vendors: [VendorAccount] = []
     @Published var products: [ProductRow] = [] { didSet { refreshShownProducts() } }
@@ -115,9 +117,21 @@ final class ShopStore: ObservableObject {
         }
     }
 
+    private var lastInputsSignature = ""
+
     private func apply(_ result: BackendClient.LoadResult) async {
+        // Never regress complete figures to an incomplete load
+        // (e.g. vendor payments missing): keep last good rows,
+        // say so plainly, no wrong opening ever shows.
+        if !result.figuresComplete, dashboardReady, figuresComplete {
+            degradedNodes = result.degradedNodes
+            loadError = "Vendor payments could not load — showing last good figures. Pull to retry."
+            return
+        }
         inputs = result.inputs
         failedNodes = result.failedNodes
+        degradedNodes = result.degradedNodes
+        figuresComplete = result.figuresComplete
         people = result.people
         vendors = result.vendors
         products = result.products
@@ -129,9 +143,26 @@ final class ShopStore: ObservableObject {
         itemsToBring = result.itemsToBring
         loadedAt = Date()
         pending = outbox.items
-        loadError = result.failedNodes.isEmpty ? nil
+        loadError = result.figuresComplete ? nil
             : "Could not load \(result.failedNodes.joined(separator: ", ")). Figures may be incomplete."
         let snapshotInputs = inputsWithPending
+        // Refresh/SSE often lands identical data: skip the
+        // 30-day history recompute + dashboard re-render then.
+        let signature = [
+            snapshotInputs.sales.count, snapshotInputs.khata.count,
+            snapshotInputs.vendorPayments.count,
+            snapshotInputs.closings.count, snapshotInputs.expenses.count,
+            snapshotInputs.adjustments.count,
+            snapshotInputs.movements.count, pending.count,
+        ].map(String.init).joined(separator: "/")
+            + "|\(snapshotInputs.sales.reduce(0) { $0 + $1.total })"
+            + "|\(snapshotInputs.khata.reduce(0) { $0 + $1.amount })"
+            + "|\(snapshotInputs.vendorPayments.reduce(0) { $0 + $1.amount })"
+        if signature == lastInputsSignature, dashboardReady {
+            objectWillChange.send()
+            return
+        }
+        lastInputsSignature = signature
         let today = DayKey.todayPKT()
         let rows = await Task.detached(priority: .userInitiated) {
             DayEngine.history(today: today, inputs: snapshotInputs)
@@ -148,7 +179,7 @@ final class ShopStore: ObservableObject {
     /// deterministic rows so simulator captures prove layout/theme
     /// on every screen without touching shop data.
     func seedScreenshotFixture() {
-        loading = false; failedNodes = []; pending = []
+        loading = false; failedNodes = []; degradedNodes = []; figuresComplete = true; pending = []
         signedInEmail = "saim.suhail.5@gmail.com"
         func entry(_ id: String, _ amount: Double) -> KhataEntryRow {
             KhataEntryRow(customerId: id, key: "shot_\(id)", rawKey: "shot_\(id)",

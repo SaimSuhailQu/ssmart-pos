@@ -83,7 +83,6 @@ struct RootView: View {
     /// Page history for iPhone-style swipe-from-left-edge back.
     @State private var history: [String] = []
     @State private var suppressHistory = false
-    @State private var edgeDrag: CGFloat = 0
     @AppStorage("pill_icons") private var pillIcons = true
     var signedInEmail: String?
     var onSignOut: () -> Void
@@ -120,15 +119,23 @@ struct RootView: View {
                 }
             }
             .environmentObject(store)
-            .offset(x: edgeDrag)
-            .transition(.opacity.combined(with: .move(edge: .bottom)))
-            .animation(.easeInOut(duration: 0.22), value: tab)
-            // Swipe from the left edge to go back, like iPhone:
-            // previous page, or dashboard when no history.
-            // Simultaneous so lists/buttons keep working.
-            .simultaneousGesture(edgeBackGesture)
+            .transition(.opacity)
+            .animation(.easeInOut(duration: 0.16), value: tab)
             .accessibilityHint(
                 "Swipe from left edge to go back")
+            // Swipe from the left edge to go back, like iPhone.
+            // Edge strip ONLY: the old whole-page simultaneous
+            // gesture + per-frame offset state re-rendered the
+            // heavy page on every drag tick (swipe lag).
+            .overlay(alignment: .leading) {
+                if tab != "home" {
+                    Color.clear
+                        .frame(width: 20)
+                        .frame(maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(edgeBackGesture)
+                }
+            }
             dock
             if let toast = store.toast {
                 Text(toast)
@@ -215,26 +222,14 @@ struct RootView: View {
     }
 
     private var edgeBackGesture: some Gesture {
-        DragGesture(minimumDistance: 12, coordinateSpace: .global)
-            .onChanged { value in
-                guard tab != "home",
-                      value.startLocation.x < 28,
-                      value.translation.width > 0,
-                      abs(value.translation.width)
-                        > abs(value.translation.height) else {
-                    return
-                }
-                edgeDrag = min(value.translation.width * 0.55, 120)
-            }
+        // No onChanged state: recognition only, zero re-renders
+        // while dragging; back fires once on release.
+        DragGesture(minimumDistance: 24, coordinateSpace: .global)
             .onEnded { value in
-                let fromEdge = value.startLocation.x < 28
-                let farEnough = value.translation.width > 70
+                let farEnough = value.translation.width > 56
                 let horizontal = abs(value.translation.width)
                     > abs(value.translation.height) * 1.5
-                withAnimation(.easeOut(duration: 0.18)) {
-                    edgeDrag = 0
-                }
-                if fromEdge && farEnough && horizontal {
+                if farEnough && horizontal {
                     goBack()
                 }
             }
@@ -243,7 +238,7 @@ struct RootView: View {
     private func goBack() {
         // Settings sub-page steps back to the hub first.
         if tab == "settings", store.settingsPage != "hub" {
-            withAnimation(.easeInOut(duration: 0.22)) {
+            withAnimation(.easeInOut(duration: 0.16)) {
                 store.settingsPage = "hub"
             }
             return
@@ -252,7 +247,7 @@ struct RootView: View {
         let target = history.popLast() ?? "home"
         guard target != tab else { return }
         suppressHistory = true
-        withAnimation(.easeInOut(duration: 0.22)) { tab = target }
+        withAnimation(.easeInOut(duration: 0.16)) { tab = target }
     }
 
     /// Bottom pill: exactly these five, word labels always.

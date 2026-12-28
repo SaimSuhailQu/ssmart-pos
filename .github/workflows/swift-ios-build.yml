@@ -189,7 +189,7 @@ jobs:
           for MARKER in 'Mobile POS & Billing' 'Swipe from left edge to go back' 'TOTAL UDHAAR (LOAN)' 'Long-press for sale history' \
               'Vendors & Purchase Orders' 'Sale history' \
               'Open day detail' 'Shop Brain' 'Layout & theme' \
-              'Loading shop figures' 'Background ASCII'; do
+              'Loading shop figures' 'Background ASCII' 'Vendor payments could not load'; do
             grep -a -q "$MARKER" "$APP/$BEXEC" || {
               echo "::error::missing marker $MARKER"; exit 1; }
             echo "marker ok: $MARKER"

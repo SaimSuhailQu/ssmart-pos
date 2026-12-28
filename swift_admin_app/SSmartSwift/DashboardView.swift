@@ -63,7 +63,7 @@ struct DashboardView: View {
                         vendorAlert
                         greeting
                     }
-                    if !store.failedNodes.isEmpty {
+                    if !store.figuresComplete, store.dashboardReady {
                         Text("Could not load: \(store.failedNodes.joined(separator: ", ")). Figures may be incomplete — pull to retry.")
                             .foregroundColor(Graphite.danger)
                             .padding()
@@ -480,6 +480,16 @@ struct DashboardView: View {
 
     /// Daily closing statement for the selected day: opening, the
     /// day's in/out, drawer + pile as two numbers, closing balances.
+    private var syncLabel: String {
+        if store.loading { return "Updating" }
+        if !store.figuresComplete { return "Incomplete" }
+        if !store.degradedNodes.isEmpty { return "Cached" }
+        return "Synced"
+    }
+    private var syncColor: Color {
+        store.figuresComplete ? Graphite.success : Graphite.amber
+    }
+
     private var statement: some View {
         statementCard(entry: row, includeAsk: true)
     }
@@ -494,13 +504,13 @@ struct DashboardView: View {
                     .foregroundColor(Graphite.ink)
                 Spacer()
                 HStack(spacing: 5) {
-                    Circle().fill(Graphite.success).frame(width: 7, height: 7)
-                    Text("Synced").font(Graphite.body(12).bold())
-                        .foregroundColor(Graphite.success)
+                    Circle().fill(syncColor).frame(width: 7, height: 7)
+                    Text(syncLabel).font(Graphite.body(12).bold())
+                        .foregroundColor(syncColor)
                 }.padding(.horizontal, 10).padding(.vertical, 6)
-                    .overlay(Capsule().stroke(Graphite.success.opacity(0.5), lineWidth: 1))
+                    .overlay(Capsule().stroke(syncColor.opacity(0.5), lineWidth: 1))
             }
-            Text("\(shortDay(entry?.day ?? model.selectedDay)) \((entry?.day ?? model.selectedDay).year) · Opening \(Money.rs((entry?.summary.openingCash ?? 0) + (entry?.summary.pile ?? 0)))")
+            Text("\(shortDay(entry?.day ?? model.selectedDay)) \((entry?.day ?? model.selectedDay).year) · Opening \(Money.rs((entry?.summary.openingCash ?? 0) + (entry?.summary.openingOnline ?? 0)))")
                 .font(Graphite.body(12)).foregroundColor(Graphite.slate)
             if includeAsk {
             Button { tab = "entry" } label: {
@@ -523,7 +533,7 @@ struct DashboardView: View {
                 row("Total sale", t.totalSale, bold: true)
                 row("Cash in", s.effectiveCashIn)
                 row("Cash out", -t.accounting.todayCashOut)
-                row("Closing cash", s.hasClosingRecord ? s.closingCashBalance : 0, bold: true)
+                row("Closing cash", s.closingCashBalance, bold: true)
                 Divider().background(Color.white.opacity(0.10))
                 row("Opening cash", s.openingCash)
                 row("Opening online", s.openingOnline)
