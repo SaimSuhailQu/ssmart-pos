@@ -982,7 +982,7 @@ extension DayEngine {
         summarize(day: day, inputs: inputs, events: buildEvents(inputs))
     }
 
-    static func summarize(
+    fileprivate static func summarize(
         day: DayKey, inputs: ShopInputs,
         events: (cash: [FlowEvent], online: [FlowEvent])
     ) -> DaySummary {
