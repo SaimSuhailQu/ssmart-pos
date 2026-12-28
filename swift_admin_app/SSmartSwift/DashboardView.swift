@@ -51,6 +51,7 @@ struct DashboardView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 16) {
                     header
+                    accountRow
                     if page == "history" {
                         pageHeader("Sale history",
                                    "Tap any day to open that day's full detail.")
@@ -114,9 +115,6 @@ struct DashboardView: View {
                             }
                         }
                     }
-                    Text(footerText)
-                        .font(.footnote)
-                        .foregroundColor(Graphite.slate)
                     Color.clear.frame(height: 94)
                 }
                 .padding(16)
@@ -127,12 +125,6 @@ struct DashboardView: View {
             SaleDayDetailView(entry: entry)
                 .environmentObject(store).graphiteSheet()
         }
-    }
-
-    private var footerText: String {
-        let who = signedInEmail.map { "Signed in as \($0)." }
-            ?? "Read-only (not signed in)."
-        return "\(AppVersion.label) — complete Swift app. " + who
     }
 
     private var homeOrder: [String] {
@@ -195,6 +187,27 @@ struct DashboardView: View {
                     .foregroundColor(Graphite.platinum)
             }.buttonStyle(.plain).accessibilityLabel("Settings")
         }
+    }
+
+    /// Signed-in account at the top (never a footer).
+    private var accountRow: some View {
+        Button { tab = "settings" } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "person.crop.circle.fill")
+                    .foregroundColor(Graphite.platinum)
+                Text(signedInEmail.map { "Signed in as \($0)" }
+                     ?? "Read-only — not signed in")
+                    .font(Graphite.body(12).bold())
+                    .foregroundColor(Graphite.platinum)
+                    .lineLimit(1).minimumScaleFactor(0.75)
+                Spacer()
+                Text("Account ›").font(Graphite.body(12).bold())
+                    .foregroundColor(Graphite.slate)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .graphiteCard(radius: 14)
+        }.buttonStyle(.plain).accessibilityLabel("Account")
     }
 
     /// History / Shop Brain / Settings live here as labelled
@@ -630,14 +643,25 @@ struct DashboardView: View {
                              action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: icon).foregroundColor(Graphite.success)
-                VStack(alignment: .leading) {
-                    Text(title).font(.subheadline.bold()).foregroundColor(Graphite.ink)
-                    Text(subtitle).font(.caption).foregroundColor(Graphite.slate)
+                Image(systemName: icon)
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundColor(Graphite.platinum)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.06))
+                    .clipShape(RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(.subheadline.bold())
+                        .foregroundColor(Graphite.ink)
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                    Text(subtitle).font(.caption)
+                        .foregroundColor(Graphite.slate)
+                        .lineLimit(2).minimumScaleFactor(0.85)
                 }
-                Spacer()
+                Spacer(minLength: 0)
             }
             .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 86, maxHeight: 86,
+                   alignment: .leading)
             .graphiteCard()
         }
         .buttonStyle(.plain)

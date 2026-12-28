@@ -234,7 +234,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity).padding(14)
                     .graphiteCard()
             }
-            Text("\(AppVersion.label) — complete Swift app, same shop data.")
+            Text(AppVersion.label)
                 .font(.caption).foregroundColor(Graphite.slate)
         }
     }

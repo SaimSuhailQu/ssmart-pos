@@ -75,13 +75,14 @@ struct GraphiteCard: ViewModifier {
     @AppStorage(AppearanceKeys.patternInCards)
     private var patternInCards = true
     @AppStorage("card_style") private var cardStyle = "pattern"
+    @AppStorage(AppearanceKeys.wallpaper) private var wallpaperOn = true
     var radius: CGFloat = Graphite.cardRadius
     var border: Color = Color.white.opacity(0.08)
     func body(content: Content) -> some View {
         content
             .background(Graphite.cardGradient(
-                patternInCards: cardStyle == "solid" ? false
-                    : cardStyle == "glass" ? true : patternInCards))
+                patternInCards: wallpaperOn && (cardStyle == "solid" ? false
+                    : cardStyle == "glass" ? true : patternInCards)))
             .clipShape(RoundedRectangle(cornerRadius: radius))
             .overlay(alignment: .top) {
                 LinearGradient(colors: [.clear,
@@ -152,8 +153,12 @@ struct AsciiBackground: View {
             ZStack {
                 Graphite.screenGradient
                 RadialGradient(colors: [Graphite.platinum.opacity(0.07),
+                                        Graphite.slate.opacity(0.04),
                                         .clear],
                                center: .top, startRadius: 0, endRadius: 420)
+                RadialGradient(colors: [Graphite.slate.opacity(0.05),
+                                        .clear],
+                               center: .bottom, startRadius: 0, endRadius: 420)
                 if wallpaperOn && !entry.isOff {
                     // ONE Text for the whole pattern, not ~60 row
                     // Texts re-laid-out on every render/scroll.
