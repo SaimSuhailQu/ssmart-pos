@@ -492,7 +492,7 @@ final class ShopStore: ObservableObject {
         return out + transactions
     }
 
-    private func show(_ message: String) {
+    func show(_ message: String) {
         toast = message
         Task {
             try? await Task.sleep(nanoseconds: 4_500_000_000)
