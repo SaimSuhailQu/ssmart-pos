@@ -17,6 +17,9 @@ struct DashboardView: View {
     @State private var selectedDay = DayKey.todayPKT()
     @State private var detailRow: DashboardHistoryRow?
     @State private var cashDetailOnline: Bool?
+    /// A long-press on a tile must not also fire the tile's tap
+    /// when the finger lifts (that sent Online/Offline to Kharcha).
+    @State private var tileTapSuppressedUntil = Date.distantPast
     @State private var showDailyCash = false
     @State private var showDayUdhaar = false
     @AppStorage("dash_statement_collapsed") private var statementCollapsed = false
@@ -428,7 +431,8 @@ struct DashboardView: View {
                          >= (yesterdayTotals?.totalOnline ?? 0),
                      valueColor: Graphite.success,
                      hint: "Tap or hold for detail",
-                     longPress: { cashDetailOnline = true }) { tab = "kharcha" }
+                     longPress: { cashDetailOnline = true })
+                { cashDetailOnline = true }
                 tile("TOTAL OFFLINE", "doc.text.fill",
                      model.totals?.totalOffline ?? 0,
                      delta: deltaText(model.totals?.totalOffline ?? 0,
@@ -437,15 +441,18 @@ struct DashboardView: View {
                          >= (yesterdayTotals?.totalOffline ?? 0),
                      valueColor: Graphite.ink,
                      hint: "Tap or hold for detail",
-                     longPress: { cashDetailOnline = false }) { tab = "kharcha" }
+                     longPress: { cashDetailOnline = false })
+                { cashDetailOnline = false }
+                // Flutter: Udhaar/Expenses tiles are inert (no tap,
+                // no chevron) — only Online/Offline drill down.
                 tile("TOTAL UDHAAR", "chart.bar.fill",
                      model.totals?.saleLinkedUdhaar ?? 0,
                      delta: "goods on credit", up: nil,
-                     valueColor: Graphite.danger, hint: nil) { tab = "khata" }
+                     valueColor: Graphite.danger, hint: nil) {}
                 tile("TOTAL EXPENSES", "creditcard.fill",
                      model.totals?.expensesTotal ?? 0,
                      delta: "spent today", up: nil,
-                     valueColor: Graphite.danger, hint: nil) { tab = "kharcha" }
+                     valueColor: Graphite.danger, hint: nil) {}
             }
         }
     }
@@ -459,7 +466,10 @@ struct DashboardView: View {
                       hint: String?,
                       longPress: (() -> Void)? = nil,
                       action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button(action: {
+            guard Date() >= tileTapSuppressedUntil else { return }
+            action()
+        }) {
             VStack(alignment: .leading, spacing: 0) {
                 HStack {
                     Image(systemName: icon)
@@ -471,9 +481,11 @@ struct DashboardView: View {
                         .overlay(RoundedRectangle(cornerRadius: 11)
                             .stroke(Graphite.platinum.opacity(0.28), lineWidth: 1))
                     Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundColor(Graphite.slateDim)
+                    if longPress != nil {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(Graphite.slateDim)
+                    }
                 }
                 Spacer().frame(height: 10)
                 Text(label).font(.system(size: 11, weight: .bold)).tracking(0.6)
@@ -508,6 +520,12 @@ struct DashboardView: View {
             .frame(maxWidth: .infinity, minHeight: 154, alignment: .topLeading)
             .graphiteCard()
         }.buttonStyle(.plain).accessibilityLabel(label)
+        .simultaneousGesture(LongPressGesture(minimumDuration: 0.45)
+            .onEnded { _ in
+                guard let longPress else { return }
+                tileTapSuppressedUntil = Date().addingTimeInterval(1)
+                longPress()
+            })
     }
 
     /// Daily closing statement for the selected day: opening, the
