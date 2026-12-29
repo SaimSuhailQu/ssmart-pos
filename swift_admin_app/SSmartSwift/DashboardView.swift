@@ -251,7 +251,6 @@ struct DashboardView: View {
                 .foregroundColor(Graphite.platinum)
                 .frame(width: 40, height: 48)
         }.buttonStyle(.plain).accessibilityLabel(label)
-        .onLongPressGesture { longPress?() }
     }
 
     private var oldestVendorDue: (VendorAccount, Int)? {
