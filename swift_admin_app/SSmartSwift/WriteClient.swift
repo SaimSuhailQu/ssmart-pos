@@ -11,9 +11,10 @@ import Foundation
 /// - Vendor PO mutations are compare-and-swap: GET with ETag, PUT
 ///   with if-match, re-read on 412 — a stale copy can never wipe
 ///   billing/payment history (the 2026-10-05 lost-update class).
-/// - A server-refused write (401/403/400) fails plainly and is
-///   never queued. A connection failure / unproven verify is
-///   queued in the outbox with the same key by the caller.
+/// - NO error ever drops a queued write: offline, token-refresh
+///   failure, 401/403/400 and unproven verify all keep the entry
+///   Pending with a plain reason and the same key (2026-12-29
+///   incident class). Only the shopkeeper's Discard removes it.
 enum WriteError: Error, LocalizedError {
     case refused(String)
     case connection(String)
@@ -31,9 +32,12 @@ actor WriteClient {
 
     private func signedInToken() async throws -> String {
         guard let token = await AuthSession.shared.validIdToken() else {
-            throw WriteError.refused(
-                "Sign in as the owner to save entries. "
-                + "The read-only preview never writes shop data.")
+            // Token refresh fails offline too — that is NOT a
+            // refusal and must never discard a pending entry.
+            throw WriteError.connection(
+                "Sign-in could not refresh (no internet, or sign in "
+                + "again). Kept as Pending with the same key — "
+                + "tap Retry when internet is back.")
         }
         return token
     }
@@ -67,8 +71,32 @@ actor WriteClient {
         if let etag { req.setValue(etag, forHTTPHeaderField: "if-match") }
         if wantETag { req.setValue("true", forHTTPHeaderField: "X-Firebase-ETag") }
         do {
-            let (data, response) = try await URLSession.shared.data(for: req)
-            let http = response as? HTTPURLResponse
+            var (data, response) = try await URLSession.shared.data(for: req)
+            var http = response as? HTTPURLResponse
+            if http?.statusCode == 401 {
+                // Stale cached token: force one refresh + retry
+                // with the same key/path before giving up.
+                await AuthSession.shared.invalidateIdToken()
+                if let fresh = try? await signedInToken() {
+                    var retry = URLRequest(url: url(path, token: fresh))
+                    retry.httpMethod = method
+                    retry.timeoutInterval = 12
+                    retry.httpBody = body
+                    if body != nil {
+                        retry.setValue("application/json",
+                                       forHTTPHeaderField: "Content-Type")
+                    }
+                    if let etag {
+                        retry.setValue(etag, forHTTPHeaderField: "if-match")
+                    }
+                    if wantETag {
+                        retry.setValue("true",
+                                       forHTTPHeaderField: "X-Firebase-ETag")
+                    }
+                    (data, response) = try await URLSession.shared.data(for: retry)
+                    http = response as? HTTPURLResponse
+                }
+            }
             return Response(status: http?.statusCode ?? 0, data: data,
                             etag: http?.value(forHTTPHeaderField: "ETag"))
         } catch let error as WriteError {
@@ -84,12 +112,15 @@ actor WriteClient {
         switch resp.status {
         case 200...299: return
         case 401, 403:
-            throw WriteError.refused(
-                "The shop database refused this \(what) (sign-in not allowed). "
-                + "Nothing was saved.")
+            throw WriteError.connection(
+                "The shop database refused this \(what) (sign-in "
+                + "expired or not allowed). Kept as Pending — "
+                + "sign in again, then tap Retry. Same key.")
         case 400:
-            throw WriteError.refused(
-                "The shop database rejected this \(what) as invalid. Nothing was saved.")
+            throw WriteError.connection(
+                "The shop database rejected this \(what) as invalid. "
+                + "Kept as Pending so you can see it — Retry, or "
+                + "Discard it from Pending if it is wrong.")
         default:
             throw WriteError.connection(
                 "The shop database answered \(resp.status) for this \(what). "

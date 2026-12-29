@@ -80,7 +80,7 @@ struct ExpensesSection: View {
         let today = DayKey.todayPKT()
         return store.expenses.filter { $0.day == today }
             .reduce(0) { $0 + $1.amount }
-            + store.pending.filter {
+            + store.visiblePending.filter {
                 $0.kind == .expense
                     && DayKey.parse($0.timestampIso) == today
             }.reduce(0) { $0 + $1.amount }
@@ -898,6 +898,7 @@ struct TransactionsSection: View {
                                 if store.pending.contains(where: {
                                     $0.kind == .sale
                                         && $0.targetKey == row.saleId
+                                        && !$0.confirmedOnServer
                                 }) {
                                     PendingChip()
                                 }
@@ -1025,6 +1026,7 @@ struct TransactionsSection: View {
                     receipt: row.receipt,
                     landed: !store.pending.contains {
                         $0.kind == .sale && $0.targetKey == row.saleId
+                            && !$0.confirmedOnServer
                     })
                     .environmentObject(store).graphiteSheet()
             }

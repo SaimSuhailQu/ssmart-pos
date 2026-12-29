@@ -69,6 +69,13 @@ actor AuthSession {
         return idToken
     }
 
+    /// Drop the cached id token so the next call refreshes it
+    /// (401 retry). The saved session itself is untouched.
+    func invalidateIdToken() {
+        idToken = nil
+        expiresAt = .distantPast
+    }
+
     func currentEmail() async -> String? {
         if email == nil { email = Keychain.load("email") }
         return email

@@ -254,7 +254,8 @@ struct VendorListView: View {
         let billed = store.shownBilled(account)
         let paid = store.shownPaid(account)
         let due = store.shownDue(account)
-        let pendingCount = store.pendingForPO(account.poKey).count
+        let pendingCount = store.pendingForPO(account.poKey)
+            .filter { !$0.confirmedOnServer }.count
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text(account.name).font(.headline).foregroundColor(Graphite.ink)
@@ -385,7 +386,8 @@ struct VendorDetailView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .graphiteCard()
                         }
-                        if !store.pendingForPO(account.poKey).isEmpty {
+                        if store.pendingForPO(account.poKey)
+                            .contains(where: { !$0.confirmedOnServer }) {
                             HStack(spacing: 6) {
                                 PendingChip(text: "includes Pending")
                                 Text("Pending rows are counted, not saved yet.")
@@ -549,9 +551,16 @@ struct VendorDetailView: View {
                         HStack(spacing: 6) {
                             Text(item.label).font(.subheadline.bold())
                                 .foregroundColor(Graphite.ink)
-                            PendingChip()
+                            if item.confirmedOnServer {
+                                Text("Saved").font(.caption2.bold())
+                                    .foregroundColor(Graphite.success)
+                            } else {
+                                PendingChip()
+                            }
                         }
-                        Text("\(Money.stampLabel(item.timestampIso)) · counted, not saved yet")
+                        Text(item.confirmedOnServer
+                             ? "\(Money.stampLabel(item.timestampIso)) · Saved — proven on the server"
+                             : "\(Money.stampLabel(item.timestampIso)) · counted, not saved yet")
                             .font(.caption).foregroundColor(Graphite.slate)
                     }
                     Spacer()

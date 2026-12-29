@@ -1,4 +1,5 @@
 import Foundation
+import Network
 import SwiftUI
 
 /// Shared shop state (Phase 3): server inputs + khata people +
@@ -52,11 +53,47 @@ final class ShopStore: ObservableObject {
     private(set) var inputs = ShopInputs()
     private let outbox = OutboxStore.appDefault()
     private var flushing = false
+    private var flushQueued = false
     private var loadInFlight = false
+    private var reloadQueued: (flush: Bool, force: Bool)?
+    /// Internet-return trigger: pending entries flush the moment
+    /// connectivity comes back — not only on the 120s poll, and
+    /// never blocked by an attempt cap.
+    private let pathMonitor = NWPathMonitor()
+    private var pathWasSatisfied = true
+
+    /// Unconfirmed pending count for badges/banners. Confirmed
+    /// overlay rows are saved, not Pending.
+    var pendingCount: Int { pending.filter { !$0.confirmedOnServer }.count }
+    var hasUnconfirmedPending: Bool { pendingCount > 0 }
 
     var canWrite: Bool { signedInEmail != nil }
 
-    init() { pending = outbox.items }
+    init() {
+        pending = outbox.items
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let satisfied = path.status == .satisfied
+                let cameBack = satisfied && !self.pathWasSatisfied
+                self.pathWasSatisfied = satisfied
+                if cameBack, self.hasUnconfirmedPending {
+                    self.show("Internet is back — sending Pending entries with their same keys.")
+                    await self.flushOutbox(manual: false)
+                    await self.load(flush: false, force: true)
+                }
+            }
+        }
+        pathMonitor.start(queue: DispatchQueue(label: "ssmart.path"))
+    }
+
+    /// App came to the front: retry pending + refresh figures.
+    func appBecameActive() {
+        Task {
+            if hasUnconfirmedPending { await flushOutbox(manual: false) }
+            await load(flush: false, force: false)
+        }
+    }
 
     @discardableResult
     func unlockAdmin(_ password: String) -> Bool {
@@ -81,7 +118,16 @@ final class ShopStore: ObservableObject {
             seedScreenshotFixture(); return
         }
         AutoBackup.maybeRun(store: self, reason: "nightly")
-        if loadInFlight { return }
+        // Never drop a reload: a post-write reload that arrived
+        // while an older (pre-write) load was in flight used to
+        // vanish, and the stale snapshot then hid the just-saved
+        // entry. Queue it; it runs right after the current load.
+        if loadInFlight {
+            let queued = reloadQueued ?? (flush: false, force: false)
+            reloadQueued = (flush: queued.flush || flush,
+                            force: queued.force || force)
+            return
+        }
         loadInFlight = true
         loading = true
         let loadStart = Date()
@@ -91,6 +137,11 @@ final class ShopStore: ObservableObject {
             PerfTimings.shared.record(
                 "shop load",
                 ms: Date().timeIntervalSince(loadStart) * 1000)
+            if let queued = reloadQueued {
+                reloadQueued = nil
+                Task { await self.load(flush: queued.flush,
+                                       force: queued.force) }
+            }
         }
         loadGeneration += 1
         let generation = loadGeneration
@@ -108,11 +159,14 @@ final class ShopStore: ObservableObject {
                 // big vendor download.
                 Task { @MainActor [weak self] in
                     guard let self,
-                          self.loadGeneration == generation else { return }
+                          self.loadGeneration == generation,
+                          self.fullAppliedGeneration != generation
+                    else { return }
                     await self.apply(partial)
                 }
             })
         guard loadGeneration == generation else { return }
+        fullAppliedGeneration = generation
         await apply(result)
         if flush && canWrite && !pending.isEmpty {
             await flushOutbox(manual: false)
@@ -120,6 +174,7 @@ final class ShopStore: ObservableObject {
     }
 
     private var lastInputsSignature = ""
+    private var fullAppliedGeneration = -1
 
     private func apply(_ result: BackendClient.LoadResult) async {
         // Never regress complete figures to an incomplete load
@@ -178,6 +233,12 @@ final class ShopStore: ObservableObject {
             itemsToBring = result.itemsToBring
         }
         loadedAt = Date()
+        // Confirmed overlay rows prune only when this snapshot
+        // actually contains their exact key. A stale/cache
+        // snapshot without the key keeps the saved row visible
+        // and counted once — it can never vanish on reload.
+        outbox.pruneConfirmed(
+            snapshotKeys: Self.snapshotKeys(of: result))
         pending = outbox.items
         loadError = result.figuresComplete ? nil
             : "Could not load \(result.failedNodes.joined(separator: ", ")). Figures may be incomplete."
@@ -215,6 +276,78 @@ final class ShopStore: ObservableObject {
         dashboardReady = true
         BootMark.set("dashboard ready")
         objectWillChange.send()
+    }
+
+
+    /// Exact-key identities present in one loaded snapshot.
+    private static func snapshotKeys(
+        of result: BackendClient.LoadResult) -> Set<String> {
+        var keys: Set<String> = []
+        for person in result.people {
+            keys.insert(person.key)
+            for entry in person.entries {
+                keys.insert(entry.key); keys.insert(entry.rawKey)
+            }
+        }
+        for entry in result.inputs.khata { keys.insert(entry.key) }
+        for sale in result.inputs.sales { keys.insert(sale.id) }
+        for txn in result.transactions { keys.insert(txn.saleId) }
+        for row in result.expenses { keys.insert(row.key) }
+        for row in result.closings { keys.insert(row.key) }
+        for row in result.adjustments { keys.insert(row.key) }
+        for row in result.movements { keys.insert(row.key) }
+        for row in result.products { keys.insert(row.key) }
+        for vendor in result.vendors {
+            if let poKey = vendor.poKey {
+                keys.insert(poKey)
+                for bill in vendor.bills {
+                    keys.insert("bill:\(poKey):\(bill.id)")
+                }
+                for payment in vendor.payments {
+                    keys.insert("payment:\(poKey):\(payment.id)")
+                }
+            }
+        }
+        return keys
+    }
+
+    /// Identities in the currently shown snapshot (for counting
+    /// pending/confirmed rows exactly once).
+    private var shownSnapshotKeys: Set<String> {
+        var keys: Set<String> = []
+        for person in people {
+            keys.insert(person.key)
+            for entry in person.entries {
+                keys.insert(entry.key); keys.insert(entry.rawKey)
+            }
+        }
+        for entry in inputs.khata { keys.insert(entry.key) }
+        for sale in inputs.sales { keys.insert(sale.id) }
+        for txn in transactions { keys.insert(txn.saleId) }
+        for row in expenses { keys.insert(row.key) }
+        for row in closings { keys.insert(row.key) }
+        for row in adjustments { keys.insert(row.key) }
+        for row in movements { keys.insert(row.key) }
+        for vendor in vendors {
+            if let poKey = vendor.poKey {
+                keys.insert(poKey)
+                for bill in vendor.bills {
+                    keys.insert("bill:\(poKey):\(bill.id)")
+                }
+                for payment in vendor.payments {
+                    keys.insert("payment:\(poKey):\(payment.id)")
+                }
+            }
+        }
+        return keys
+    }
+
+    /// Pending/confirmed rows not already in the shown snapshot:
+    /// counted once, from the overlay until the snapshot lands.
+    var visiblePending: [PendingWrite] {
+        let shown = Set(pending.map(\.key))
+        return outbox.visibleItems(snapshotKeys: shownSnapshotKeys)
+            .filter { shown.contains($0.key) }
     }
 
     /// CI screenshot fixture only (env-gated, never in normal use):
@@ -330,7 +463,10 @@ final class ShopStore: ObservableObject {
     /// (marked Pending on screen; never reported as saved).
     var inputsWithPending: ShopInputs {
         var merged = inputs
-        for item in pending {
+        // Exactly once: a row already in the snapshot (landed +
+        // reloaded, or seen via live sync before flush) is not
+        // appended again from the outbox.
+        for item in visiblePending {
             switch item.kind {
             case .khata:
                 let p = item.payload
@@ -427,7 +563,7 @@ final class ShopStore: ObservableObject {
 
     func person(key: String) -> KhataPerson? { people.first { $0.key == key } }
     func pendingForPerson(_ key: String) -> [PendingWrite] {
-        pending.filter { $0.kind == .khata && $0.targetKey == key }
+        visiblePending.filter { $0.kind == .khata && $0.targetKey == key }
     }
     /// Shown balance = server ledger + pending delta.
     func shownBalance(_ person: KhataPerson) -> Double {
@@ -435,7 +571,7 @@ final class ShopStore: ObservableObject {
     }
     func pendingForPO(_ poKey: String?) -> [PendingWrite] {
         guard let poKey else { return [] }
-        return pending.filter {
+        return visiblePending.filter {
             ($0.kind == .vendorBill || $0.kind == .vendorPayment)
                 && $0.targetKey == poKey
         }
@@ -457,7 +593,7 @@ final class ShopStore: ObservableObject {
     private func refreshShownProducts() {
         var byKey: [String: ProductRow] = [:]
         for product in products { byKey[product.key] = product }
-        for item in pending where item.kind == .product {
+        for item in pending where item.kind == .product && !item.confirmedOnServer {
             if let row = item.payload["row"] as? [String: Any] {
                 let parsed = CatalogCore.parseProducts(
                     [item.targetKey: row])
@@ -471,10 +607,14 @@ final class ShopStore: ObservableObject {
             shownProducts.map(\.category).filter { !$0.isEmpty })).sorted()
     }
     func isPendingProduct(_ key: String) -> Bool {
-        pending.contains { $0.kind == .product && $0.targetKey == key }
+        pending.contains {
+            $0.kind == .product && $0.targetKey == key
+                && !$0.confirmedOnServer
+        }
     }
     func pendingKeys(_ kind: PendingKind) -> Set<String> {
-        Set(pending.filter { $0.kind == kind }.map(\.targetKey))
+        Set(pending.filter { $0.kind == kind && !$0.confirmedOnServer }
+            .map(\.targetKey))
     }
     /// Pending bills first, then server transactions.
     var shownTransactions: [TransactionRow] {
@@ -1017,7 +1157,8 @@ final class ShopStore: ObservableObject {
         pending = outbox.items
         let ok = await send(item, announce: true)
         if !ok { return nil }
-        let landed = !outbox.items.contains { $0.key == clientTxId }
+        let landed = outbox.items.first { $0.key == clientTxId }?
+            .confirmedOnServer ?? true
         if landed {
             AutoBackup.maybeRun(store: self, reason: "sale")
             if UserDefaults.standard.bool(
@@ -1294,39 +1435,128 @@ final class ShopStore: ObservableObject {
 
     // MARK: Outbox send / flush
 
-    /// Attempt one pending item now. Landed → removed + reload.
-    /// Refused → removed (never queued) + plain error. Connection /
-    /// unconfirmed → stays Pending with the same key.
+    /// Attempt one pending item now via the tested flush engine.
+    /// Landed -> confirmed overlay (visible until a snapshot
+    /// contains the exact key) + reload. Held duplicate -> stays
+    /// Pending with Send anyway / Discard reachable. ANY error
+    /// (offline, token refresh, 401/403/400, timeout, refusal)
+    /// -> stays Pending with a plain reason, same key. Nothing
+    /// is ever removed here; only explicit Discard removes.
     @discardableResult
     private func send(_ item: PendingWrite, announce: Bool) async -> Bool {
-        do {
-            let warnings = try await perform(item)
-            outbox.remove(key: item.key)
-            pending = outbox.items
+        var warnings: [String] = []
+        let outcome = await OutboxFlusher.flushOne(
+            store: outbox, item: item,
+            serverHasExactKey: { [weak self] row in
+                await self?.serverHasExactKey(row) ?? false
+            },
+            duplicateWarning: { [weak self] row in
+                await self?.duplicateOnServer(row)?.detail
+            },
+            perform: { [weak self] row in
+                guard let self else { throw WriteError.connection(
+                    "App is closing. Kept as Pending with the same key.") }
+                warnings = try await self.perform(row)
+            })
+        pending = outbox.items
+        switch outcome {
+        case .landed, .alreadyConfirmed:
             if announce {
                 show(warnings.isEmpty
-                    ? "\(item.label) saved — proven on the server."
+                    ? "\(item.label) saved — proven on the server. Saved — waiting to show in the list if it is not there yet."
                     : "\(item.label) saved — proven on the server. "
                         + warnings.joined(separator: " "))
             }
             await load(flush: false, force: true)
             return true
-        } catch let error as WriteError where error.isRefused {
-            outbox.remove(key: item.key)
-            pending = outbox.items
-            if announce { show(error.localizedDescription) }
-            return false
-        } catch {
-            outbox.update(key: item.key) {
-                $0.attempts += 1
-                $0.lastError = error.localizedDescription
+        case .heldDuplicate(let detail):
+            if announce {
+                show("Possible duplicate held as Pending: \(detail) "
+                     + "Open Pending to send anyway or discard. "
+                     + "It was not sent and not dropped.")
             }
-            pending = outbox.items
+            return true // safely held, decision reachable
+        case .keptPending(let reason):
             if announce {
                 show("\(item.label) is Pending — counted in the figures, "
-                     + "will send with the same key when connection is back.")
+                     + "kept as Pending — tap Retry when internet is back. "
+                     + "Same key, so it cannot double-add. (\(reason))")
             }
             return true // safely pending, not lost
+        }
+    }
+
+    /// Exact-key server proof for the timeout-retry case: the
+    /// first attempt landed but its verify/retry never saw it.
+    /// True only on a fresh read matching amount/type/method.
+    private func serverHasExactKey(_ item: PendingWrite) async -> Bool {
+        let p = item.payload
+        do {
+            switch item.kind {
+            case .khata:
+                guard let existing = try await WriteClient.shared.readNode(
+                        "customer_khata/\(item.targetKey)/\(item.key)")
+                else { return false }
+                return abs(LedgerJSON.number(existing["amount"])
+                           - item.amount) < 0.005
+                    && (LedgerJSON.string(existing["type"]) ?? "")
+                        == (p["type"] as? String ?? "")
+                    && (LedgerJSON.string(existing["payment_method"]) ?? "")
+                        == (p["payment_method"] as? String ?? "")
+            case .vendorBill, .vendorPayment:
+                guard let po = try await WriteClient.shared.readNode(
+                        "purchase_orders/\(item.targetKey)")
+                else { return false }
+                if item.kind == .vendorBill {
+                    return VendorCore.poContains(
+                        po, field: "order_entries",
+                        recordId: String(Int64(LedgerJSON.number(p["entryId"]))))
+                }
+                return VendorCore.poContains(
+                    po, field: "payments",
+                    recordId: String(Int64(LedgerJSON.number(p["paymentId"]))))
+            case .vendorCreate:
+                return try await WriteClient.shared.readNode(
+                    "purchase_orders/\(item.targetKey)") != nil
+            case .customerCreate:
+                return try await WriteClient.shared.readNode(
+                    "customers/\(item.targetKey)") != nil
+            case .sale:
+                // Never shortcut a bill: performSale completes
+                // stock + khata leg idempotently with same ids.
+                return false
+            case .product:
+                guard let row = p["row"] as? [String: Any],
+                      let existing = try await WriteClient.shared.readNode(
+                        "products/\(item.targetKey)") else { return false }
+                // Edit rows exist before the write: only the new
+                // values prove this attempt landed.
+                return (LedgerJSON.string(existing["name"]) ?? "")
+                        == (row["name"] as? String ?? "")
+                    && abs(LedgerJSON.number(existing["price"])
+                           - LedgerJSON.number(row["price"])) < 0.005
+                    && Int(LedgerJSON.number(existing["stock"]))
+                        == Int(LedgerJSON.number(row["stock"]))
+            case .expense, .closing, .adjustment, .movement:
+                let node: String
+                switch item.kind {
+                case .expense: node = "expenses"
+                case .closing: node = "daily_closings"
+                case .adjustment: node = "daily_cash_adjustments"
+                default: node = "cash_movements"
+                }
+                guard let row = p["row"] as? [String: Any],
+                      let existing = try await WriteClient.shared.readNode(
+                        "\(node)/\(item.targetKey)") else { return false }
+                if item.kind == .closing {
+                    return abs(LedgerJSON.number(existing["total"])
+                               - LedgerJSON.number(row["total"])) < 0.005
+                }
+                return abs(LedgerJSON.number(existing["amount"])
+                           - LedgerJSON.number(row["amount"])) < 0.005
+            }
+        } catch {
+            return false // unreadable is not proof; perform decides
         }
     }
 
@@ -1602,30 +1832,30 @@ final class ShopStore: ObservableObject {
         return warnings
     }
 
-    /// Flush pending items FIFO. Before sending, a look-alike
-    /// already on the server (entered on another device while
-    /// offline) flags Possible duplicate and stops that item —
-    /// never sent, never dropped, until Send anyway / Discard.
+    /// Flush pending items FIFO. No attempt cap: entries entered
+    /// offline keep auto-sending on internet return / foreground
+    /// / poll however many tries they already had. A manual
+    /// Retry during an in-flight flush queues another pass
+    /// instead of silently doing nothing. Duplicate holds and
+    /// exact-key confirmation are decided inside the engine.
     func flushOutbox(manual: Bool) async {
-        guard canWrite, !flushing else { return }
+        guard canWrite else {
+            if manual {
+                show("Sign in as the owner to send Pending entries. "
+                     + "They are kept on this phone, not dropped.")
+            }
+            return
+        }
+        if flushing { flushQueued = true; return }
         flushing = true
         defer { flushing = false }
-        for item in outbox.items {
-            if item.duplicateSuspected && !item.duplicateAllowed { continue }
-            if !manual && item.attempts >= 5 { continue }
-            if !item.duplicateAllowed, let warning = await duplicateOnServer(item) {
-                outbox.update(key: item.key) {
-                    $0.duplicateSuspected = true
-                    $0.duplicateDetail = warning.detail
-                }
-                pending = outbox.items
-                show("Possible duplicate held as Pending: \(warning.detail) "
-                     + "Open Pending to send anyway or discard.")
-                continue
+        repeat {
+            flushQueued = false
+            for item in outbox.unconfirmedItems {
+                await send(item, announce: manual)
             }
-            await send(item, announce: manual)
-        }
-        pending = outbox.items
+            pending = outbox.items
+        } while flushQueued
     }
 
     private func duplicateOnServer(_ item: PendingWrite) async -> DuplicateWarning? {
@@ -1693,6 +1923,12 @@ final class ShopStore: ObservableObject {
     }
 
     func retryPending(_ item: PendingWrite) async {
+        if item.duplicateSuspected && !item.duplicateAllowed {
+            show("Possible duplicate held as Pending: "
+                 + "\(item.duplicateDetail ?? "") Your call: "
+                 + "Send anyway or Discard. Retry alone will not send it.")
+            return
+        }
         outbox.update(key: item.key) { $0.attempts = 0 }
         pending = outbox.items
         await flushOutbox(manual: true)

@@ -86,10 +86,10 @@ struct DashboardView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .graphiteCard()
                     }
-                    if !store.pending.isEmpty {
+                    if store.hasUnconfirmedPending {
                         Button { tab = "khata" } label: {
                             HStack(spacing: 8) {
-                                PendingChip(text: "\(store.pending.count) Pending")
+                                PendingChip(text: "\(store.pendingCount) Pending")
                                 Text("Counted in these figures, not saved yet. Tap to review.")
                                     .font(.subheadline).foregroundColor(Graphite.ink)
                                 Spacer()

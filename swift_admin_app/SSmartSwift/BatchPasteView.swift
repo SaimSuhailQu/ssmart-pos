@@ -355,7 +355,9 @@ struct BatchPasteView: View {
             if !ok {
                 reviews[i].outcome = "Failed"
                 failed += 1
-            } else if store.pending.contains(where: { $0.key == review.entryKey }) {
+            } else if store.pending.contains(where: {
+                $0.key == review.entryKey && !$0.confirmedOnServer
+            }) {
                 reviews[i].outcome = "Pending"
                 pendingCount += 1
                 _ = before

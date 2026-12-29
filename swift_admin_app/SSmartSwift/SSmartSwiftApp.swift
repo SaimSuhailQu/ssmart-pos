@@ -84,6 +84,7 @@ struct RootView: View {
     @State private var history: [String] = []
     @State private var suppressHistory = false
     @AppStorage("pill_icons") private var pillIcons = true
+    @Environment(\.scenePhase) private var scenePhase
     var signedInEmail: String?
     var onSignOut: () -> Void
 
@@ -152,6 +153,11 @@ struct RootView: View {
             }
         }
         .environmentObject(store)
+        .onChange(of: scenePhase) { _, phase in
+            // Back to the front (internet may have returned while
+            // away): send Pending entries, refresh figures.
+            if phase == .active { store.appBecameActive() }
+        }
         .onChange(of: signedInEmail) { _, email in
             // Sign-in/restore can land after RootView first
             // appears (preview/deep-link first, owner session
@@ -255,14 +261,16 @@ struct RootView: View {
     private var dock: some View {
         HStack(spacing: 2) {
             dockItem("cart.fill", "Bill", selected: tab == "bill",
-                     badge: store.pending.filter { $0.kind == .sale }.count) {
+                     badge: store.pending.filter {
+                         $0.kind == .sale && !$0.confirmedOnServer
+                     }.count) {
                 tab = "bill"
             }
             dockItem("bolt.fill", "Entry", selected: tab == "entry") {
                 tab = "entry"
             }
             dockItem("book.fill", "Khata", selected: tab == "khata",
-                     badge: store.pending.count) { tab = "khata" }
+                     badge: store.pendingCount) { tab = "khata" }
             dockItem("dollarsign.circle.fill", "Kharcha",
                      selected: tab == "kharcha") { tab = "kharcha" }
             dockItem("cube.box.fill", "Vendor",

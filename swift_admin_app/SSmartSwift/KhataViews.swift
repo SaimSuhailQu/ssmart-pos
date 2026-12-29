@@ -214,8 +214,8 @@ struct KhataListView: View {
                         .foregroundColor(totalOwed > 0 ? Graphite.errorRed : Graphite.slate)
                         .lineLimit(1).minimumScaleFactor(0.55)
                 }
-                if !store.pending.isEmpty {
-                    Text("Includes \(store.pending.count) pending \(store.pending.count == 1 ? "entry" : "entries") — not yet on the server")
+                if store.hasUnconfirmedPending {
+                    Text("Includes \(store.pendingCount) pending \(store.pendingCount == 1 ? "entry" : "entries") — not yet on the server")
                         .font(.system(size: 12, weight: .bold))
                         .foregroundColor(Graphite.amber)
                 }
@@ -242,7 +242,8 @@ struct KhataListView: View {
         let balance = store.shownBalance(person)
         let hasDebt = balance > 0.005
         let hasCredit = balance < -0.005
-        let pendingCount = store.pendingForPerson(person.key).count
+        let pendingCount = store.pendingForPerson(person.key)
+            .filter { !$0.confirmedOnServer }.count
         return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .top, spacing: 16) {
                 Image(systemName: "person.fill")
@@ -389,7 +390,8 @@ struct KhataDetailView: View {
                                     .font(.system(size: 40, weight: .heavy, design: .rounded))
                                     .foregroundColor(balance > 0.005
                                         ? Graphite.danger : Graphite.success)
-                                if !store.pendingForPerson(person.key).isEmpty {
+                                if store.pendingForPerson(person.key)
+                                    .contains(where: { !$0.confirmedOnServer }) {
                                     PendingChip(text: "includes Pending")
                                 }
                             }
@@ -506,19 +508,57 @@ struct KhataDetailView: View {
     }
 
     private func pendingRow(_ item: PendingWrite) -> some View {
-        HStack {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
-                    Text(item.label).font(.subheadline.bold())
-                        .foregroundColor(Graphite.ink)
-                    PendingChip()
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(spacing: 6) {
+                        Text(item.label).font(.subheadline.bold())
+                            .foregroundColor(Graphite.ink)
+                        if item.confirmedOnServer {
+                            Text("Saved").font(.caption2.bold())
+                                .foregroundColor(Graphite.success)
+                        } else {
+                            PendingChip()
+                        }
+                    }
+                    Text(item.confirmedOnServer
+                         ? "\(Money.stampLabel(item.timestampIso)) · Saved — proven on the server"
+                         : "\(Money.stampLabel(item.timestampIso)) · counted, not saved yet")
+                        .font(.caption).foregroundColor(Graphite.slate)
+                    if item.duplicateSuspected && !item.confirmedOnServer {
+                        Text("Possible duplicate — \(item.duplicateDetail ?? "") It was not sent and not dropped. Your call:")
+                            .font(.caption.bold())
+                            .foregroundColor(Graphite.amber)
+                    } else if let error = item.lastError,
+                              !item.confirmedOnServer {
+                        Text(error).font(.caption)
+                            .foregroundColor(Graphite.slate)
+                    }
                 }
-                Text("\(Money.stampLabel(item.timestampIso)) · counted, not saved yet")
-                    .font(.caption).foregroundColor(Graphite.slate)
+                Spacer()
+                Text(Money.rs(item.amount)).font(.headline.bold())
+                    .foregroundColor(Graphite.ink)
             }
-            Spacer()
-            Text(Money.rs(item.amount)).font(.headline.bold())
-                .foregroundColor(Graphite.ink)
+            if !item.confirmedOnServer {
+                HStack(spacing: 14) {
+                    if item.duplicateSuspected {
+                        Button("Send anyway") {
+                            Task { await store.sendAnyway(item) }
+                        }
+                        .font(.subheadline.bold())
+                        .foregroundColor(Graphite.success)
+                    } else {
+                        Button("Retry") {
+                            Task { await store.retryPending(item) }
+                        }
+                        .font(.subheadline.bold())
+                        .foregroundColor(Graphite.success)
+                    }
+                    Button("Discard") { store.discardPending(item) }
+                        .font(.subheadline.bold())
+                        .foregroundColor(Graphite.danger)
+                }
+            }
         }
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)
         .graphiteCard()

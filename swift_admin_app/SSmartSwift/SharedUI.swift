@@ -269,13 +269,13 @@ struct SearchField: View {
 struct PendingSection: View {
     @EnvironmentObject var store: ShopStore
     var body: some View {
-        if !store.pending.isEmpty {
+        if store.hasUnconfirmedPending {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
                     Text("PENDING — NOT SAVED YET")
                         .font(.caption.bold()).tracking(1.5)
                         .foregroundColor(Graphite.slate)
-                    PendingChip(text: "\(store.pending.count)")
+                    PendingChip(text: "\(store.pendingCount)")
                     Spacer()
                     Button("Retry all") {
                         Task { await store.flushOutbox(manual: true) }
@@ -284,7 +284,7 @@ struct PendingSection: View {
                 }
                 Text("Counted in the figures below. Each sends with its same key when connection is back — it cannot double-add.")
                     .font(.caption).foregroundColor(Graphite.slate)
-                ForEach(store.pending) { item in
+                ForEach(store.pending.filter { !$0.confirmedOnServer }) { item in
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
                             Text(item.label).font(.subheadline.bold())
