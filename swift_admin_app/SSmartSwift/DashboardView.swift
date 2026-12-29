@@ -746,7 +746,6 @@ struct DashboardView: View {
 
     /// Flutter brain modules: anomaly, due age, price watch,
     /// smart order, cash check, counted-pile prompt, dismiss.
-    @ViewBuilder
     private func brainExtraCards(
         debtorRows: [(person: KhataPerson, balance: Double)],
         vendorRows: [(vendor: VendorAccount, due: Double)],
@@ -809,6 +808,7 @@ struct DashboardView: View {
              ? "Closing saved today. Counted pile prompt is in Kharcha → Closing."
              : "No closing yet today — count drawer and pile separately in Kharcha → Closing."),
         ]
+        return VStack(alignment: .leading, spacing: 10) {
         ForEach(cards, id: \.0) { card in
             if !dismissed.contains(card.0) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -844,6 +844,7 @@ struct DashboardView: View {
             Button("Show hidden brain cards again") {
                 brainDismissed = ""
             }.font(.caption.bold()).foregroundColor(Graphite.platinum)
+        }
         }
     }
     private func brainCard(_ title: String, _ body: String) -> some View {
