@@ -189,7 +189,7 @@ jobs:
           for MARKER in 'Mobile POS & Billing' 'Swipe from left edge to go back' 'TOTAL UDHAAR (LOAN)' 'Long-press for sale history' \
               'Vendors & Purchase Orders' 'Sale history' \
               'Open day detail' 'Shop Brain' 'Layout & theme' \
-              'Loading shop figures' 'Background ASCII' 'Vendor payments could not load' 'Daily Cash' 'Day Udhaar' 'Payment Ledger' 'Order Entries' 'License manager' 'Auto backup' 'Forgot password' 'Bulk edit' 'Swipe left to delete' 'Cost & Margin'; do
+              'Loading shop figures' 'Background ASCII' 'Vendor payments could not load' 'Daily Cash page' 'Day Udhaar page' 'Payment Ledger' 'Order Entries' 'License manager' 'Auto backup' 'Forgot password' 'Bulk edit saved' 'Swipe left to delete' 'Cost & Margin'; do
             grep -a -q "$MARKER" "$APP/$BEXEC" || {
               echo "::error::missing marker $MARKER"; exit 1; }
             echo "marker ok: $MARKER"
