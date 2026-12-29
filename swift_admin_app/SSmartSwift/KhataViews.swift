@@ -15,7 +15,7 @@ struct KhataListView: View {
     @State private var overdueOnly = false
 
     private var shown: [KhataPerson] {
-        store.people.filter { person in
+        let filtered = store.people.filter { person in
             let balance = store.shownBalance(person)
             switch filter {
             case "owes": if balance <= 0.005 { return false }
@@ -25,10 +25,16 @@ struct KhataListView: View {
             }
             if overdueOnly && !isOverdue(person) { return false }
             if query.isEmpty { return true }
-            let q = query.lowercased()
-            return person.name.lowercased().contains(q)
-                || person.phone.contains(query)
+            let hay = (person.name + " " + person.phone).lowercased()
+            return query.lowercased().split(separator: " ")
+                .allSatisfy { hay.contains($0) }
         }
+        if overdueOnly {
+            return filtered.sorted {
+                (overdueDays($0) ?? 0) > (overdueDays($1) ?? 0)
+            }
+        }
+        return filtered
     }
     /// Flutter aging: balance > 0 and last PAYMENT 30+ days ago.
     private func overdueDays(_ person: KhataPerson) -> Int? {
@@ -86,6 +92,23 @@ struct KhataListView: View {
                             Text("Longest waiting first")
                                 .font(.system(size: 11))
                                 .foregroundColor(Graphite.slate)
+                        }
+                    }
+                    HStack(spacing: 8) {
+                        ForEach([("all", "All"), ("owes", "Owes"),
+                                 ("cleared", "Cleared"),
+                                 ("quick", "Quick")], id: \.0) { item in
+                            Button(item.1) { filter = item.0 }
+                                .font(.caption.bold())
+                                .foregroundColor(filter == item.0
+                                                 ? Color.black
+                                                 : Graphite.slate)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(filter == item.0
+                                            ? Graphite.platinum
+                                            : Graphite.cardStart)
+                                .clipShape(Capsule())
                         }
                     }
                     ReadOnlyNote()
@@ -281,19 +304,33 @@ struct KhataListView: View {
             HStack(spacing: 2) {
                 Spacer(minLength: 0)
                 if !person.isQuick, !person.phone.isEmpty, person.phone != "0" {
-                    actionLabel("message.fill", "WhatsApp",
-                                Color(red: 0x25/255, green: 0xD3/255, blue: 0x66/255))
+                    Button {
+                        WhatsAppReceipt.open(
+                            text: "Assalamualaikum \(person.name), your SS Mart khata balance is \(Money.rs(balance)).",
+                            phone: person.phone)
+                    } label: {
+                        actionLabel("message.fill", "WhatsApp",
+                                    Color(red: 0x25/255, green: 0xD3/255, blue: 0x66/255))
+                    }.buttonStyle(.plain)
                 }
-                actionLabel("dollarsign.circle", "Loan Entry", Graphite.platinum)
-                if person.isQuick {
-                    actionLabel("person.crop.circle.badge.plus",
-                                "Make customer", Graphite.platinum)
-                } else {
-                    actionLabel("pencil", "Edit", Graphite.slate)
-                }
-                Image(systemName: "trash")
-                    .font(.system(size: 15)).foregroundColor(Graphite.errorRed)
-                    .frame(width: 30, height: 30)
+                Button { selectedKey = person.key } label: {
+                    actionLabel("dollarsign.circle", "Loan Entry",
+                                Graphite.platinum)
+                }.buttonStyle(.plain)
+                Button { selectedKey = person.key } label: {
+                    if person.isQuick {
+                        actionLabel("person.crop.circle.badge.plus",
+                                    "Make customer", Graphite.platinum)
+                    } else {
+                        actionLabel("pencil", "Edit", Graphite.slate)
+                    }
+                }.buttonStyle(.plain)
+                Button { selectedKey = person.key } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 15))
+                        .foregroundColor(Graphite.errorRed)
+                        .frame(width: 30, height: 30)
+                }.buttonStyle(.plain)
                     .accessibilityLabel("Delete — open statement to delete")
             }
         }

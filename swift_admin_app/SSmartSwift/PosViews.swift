@@ -214,6 +214,12 @@ struct BillView: View {
     }
 
     private func add(_ product: ProductRow) {
+        let current = lines.first {
+            $0.productKey == product.key }?.qty ?? 0
+        guard product.stock <= 0 || current < product.stock else {
+            store.show("Only \(product.stock) in stock for \(product.name).")
+            return
+        }
         if let index = lines.firstIndex(
             where: { $0.productKey == product.key }) {
             lines[index].qty += 1
@@ -274,6 +280,13 @@ struct BillView: View {
     private func changeQty(_ line: CartLine, delta: Int) {
         guard let index = lines.firstIndex(
             where: { $0.productKey == line.productKey }) else { return }
+        if delta > 0,
+           let product = store.shownProducts.first(
+               where: { $0.key == line.productKey }),
+           product.stock > 0, lines[index].qty >= product.stock {
+            store.show("Only \(product.stock) in stock for \(product.name).")
+            return
+        }
         lines[index].qty += delta
         if lines[index].qty <= 0 { lines.remove(at: index) }
     }
