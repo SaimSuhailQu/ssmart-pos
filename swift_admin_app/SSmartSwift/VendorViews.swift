@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import ImageIO
+import PhotosUI
 
 /// Vendor (Phase 3): list/detail with billed / paid / due, add
 /// bill, add payment (today's cash / previous cash / online —
@@ -12,6 +13,9 @@ struct VendorListView: View {
     @State private var filter = "all" // all / payable / cleared
     @State private var selectedId: String?
     @State private var showNew = false
+    @State private var vendorTab = 0
+    @State private var statusFilter = "all"
+    @State private var deletingAccount: VendorAccount?
 
     private var shown: [VendorAccount] {
         store.vendors.filter { account in
@@ -22,8 +26,18 @@ struct VendorListView: View {
                      && store.shownBilled(account) > 0) { return false }
             default: break
             }
+            if statusFilter == "pending",
+               account.status.lowercased() != "pending" { return false }
+            if statusFilter == "received",
+               account.status.lowercased() != "received" { return false }
             if query.isEmpty { return true }
-            return account.name.lowercased().contains(query.lowercased())
+            let hay = "\(account.name) \(account.contact) "
+                + "\(account.category) \(account.notes) "
+                + "\(account.poKey ?? "") "
+                + account.items.map(\.name).joined(separator: " ")
+            return query.lowercased()
+                .split(whereSeparator: { $0.isWhitespace })
+                .allSatisfy { hay.lowercased().contains($0) }
         }
     }
     private var totalDue: Double {
@@ -44,25 +58,58 @@ struct VendorListView: View {
                     ReadOnlyNote()
                     PendingSection()
                     SearchField(placeholder: "Search vendor", text: $query)
-                    HStack(spacing: 18) {
-                        ForEach([("all","Purchase Orders"),("payable","Vendors Directory"),
-                                 ("cleared","Payments")], id: \.0) { item in
-                            Button(item.1) { filter = item.0 }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 18) {
+                            ForEach(Array(["Purchase Orders",
+                                           "Vendors Directory",
+                                           "Payment Ledger",
+                                           "Order Entries"].enumerated()),
+                                    id: \.offset) { index, title in
+                                Button(title) {
+                                    withAnimation { vendorTab = index }
+                                }
                                 .font(Graphite.body(12).bold())
-                                .foregroundColor(filter == item.0
+                                .foregroundColor(vendorTab == index
                                                  ? Graphite.platinum : Graphite.slate)
                                 .padding(.bottom, 7)
                                 .overlay(alignment: .bottom) {
-                                    if filter == item.0 {
+                                    if vendorTab == index {
                                         Rectangle().fill(Graphite.platinum)
                                             .frame(height: 2)
                                     }
                                 }
+                            }
                         }
-                        Spacer()
                     }
+                    Text("Swipe left or right to change vendor tab")
+                        .font(.caption).foregroundColor(Graphite.slateDim)
+                    if vendorTab == 0 {
+                        HStack(spacing: 8) {
+                            ForEach([("all","All"),("payable","Payable"),
+                                     ("cleared","Cleared")], id: \.0) { item in
+                                FilterChip(title: item.1,
+                                           selected: filter == item.0) {
+                                    filter = item.0
+                                }
+                            }
+                            ForEach([("all","Any status"),
+                                     ("pending","Pending"),
+                                     ("received","Received")], id: \.0) { item in
+                                FilterChip(title: item.1,
+                                           selected: statusFilter == item.0) {
+                                    statusFilter = item.0
+                                }
+                            }
+                        }
+                    }
+                    if vendorTab == 2 {
+                        vendorLedger(payments: true)
+                    } else if vendorTab == 3 {
+                        vendorLedger(payments: false)
+                    } else {
                     Button { showNew = true } label: {
-                        Label("New Purchase Order", systemImage: "plus")
+                        Label(vendorTab == 1 ? "Add New Vendor"
+                              : "New Purchase Order", systemImage: "plus")
                             .font(.subheadline.bold())
                             .frame(maxWidth: .infinity).padding(12)
                             .frostedSurface(radius: 14).foregroundColor(Graphite.platinum)
@@ -76,16 +123,74 @@ struct VendorListView: View {
                             .graphiteCard()
                     }
                     ForEach(shown) { account in
-                        Button { selectedId = account.id } label: {
-                            accountRow(account)
+                        SwipeDeleteRow(onDelete: {
+                            deletingAccount = account
+                        }) {
+                            Button { selectedId = account.id } label: {
+                                accountRow(account)
+                            }
+                            .buttonStyle(.plain)
+                            .contextMenu {
+                                Button("Open account",
+                                       systemImage: "doc.text") {
+                                    selectedId = account.id
+                                }
+                                if !account.contact.isEmpty {
+                                    Button("Call vendor",
+                                           systemImage: "phone") {
+                                        ParityLinks.call(account.contact)
+                                    }
+                                    Button("WhatsApp vendor",
+                                           systemImage: "message") {
+                                        WhatsAppReceipt.open(
+                                            text: "Assalam-o-Alaikum \(account.name)",
+                                            phone: account.contact)
+                                    }
+                                }
+                                Button("Delete vendor",
+                                       systemImage: "trash",
+                                       role: .destructive) {
+                                    deletingAccount = account
+                                }
+                            }
                         }
-                        .buttonStyle(.plain)
+                    }
                     }
                     Color.clear.frame(height: 94)
                 }
                 .padding(16)
             }
             .refreshable { await store.load(force: true) }
+            .simultaneousGesture(DragGesture(minimumDistance: 60)
+                .onEnded { value in
+                    guard abs(value.translation.width)
+                            > abs(value.translation.height) * 2
+                    else { return }
+                    if value.translation.width < -60, vendorTab < 3 {
+                        vendorTab += 1
+                    } else if value.translation.width > 60,
+                              vendorTab > 0 {
+                        vendorTab -= 1
+                    }
+                })
+        }
+        .confirmationDialog("Delete this vendor account?",
+                            isPresented: Binding(
+                                get: { deletingAccount != nil },
+                                set: { if !$0 { deletingAccount = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete vendor", role: .destructive) {
+                if let deletingAccount {
+                    Task {
+                        _ = await store.deleteVendorAccount(
+                            deletingAccount)
+                    }
+                }
+                deletingAccount = nil
+            }
+            Button("Cancel", role: .cancel) { deletingAccount = nil }
+        } message: {
+            Text("Bills and payments on this account are deleted too. This cannot be undone.")
         }
         .sheet(item: Binding(
             get: { selectedId.map { SheetKey(id: $0) } },
@@ -94,6 +199,54 @@ struct VendorListView: View {
         }
         .sheet(isPresented: $showNew) {
             NewVendorView().environmentObject(store).graphiteSheet()
+        }
+    }
+
+    private func vendorLedger(payments: Bool) -> some View {
+        let rows: [(account: VendorAccount, record: VendorRecordRow)] =
+            store.vendors.flatMap { account in
+                (payments ? account.payments : account.bills)
+                    .map { (account: account, record: $0) }
+            }.sorted { $0.record.timestamp > $1.record.timestamp }
+        let total = rows.reduce(0) { $0 + $1.record.amount }
+        return VStack(alignment: .leading, spacing: 10) {
+            Text(payments ? "PAYMENT LEDGER — ALL VENDORS"
+                          : "ORDER ENTRIES — ALL VENDORS")
+                .font(.caption.bold()).tracking(1.5)
+                .foregroundColor(Graphite.slate)
+            Text("Total: \(rows.prefix(8).map { Money.fmt($0.record.amount) }.joined(separator: " + "))\(rows.count > 8 ? " + …" : "") = \(Money.rs(total))")
+                .font(.caption).foregroundColor(Graphite.slate)
+            if rows.isEmpty {
+                Text(payments ? "No payments yet." : "No order entries yet.")
+                    .foregroundColor(Graphite.slate)
+                    .padding(14).graphiteCard()
+            }
+            ForEach(Array(rows.prefix(80)), id: \.record.id) { row in
+                Button { selectedId = row.account.id } label: {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(row.account.name)
+                                .font(.subheadline.bold())
+                                .foregroundColor(Graphite.ink)
+                            Text("\(Money.stampLabel(row.record.timestamp))"
+                                 + (row.record.method.isEmpty
+                                    ? "" : " · \(row.record.method)")
+                                 + (row.record.notes.isEmpty
+                                    ? "" : " · \(row.record.notes)"))
+                                .font(.caption)
+                                .foregroundColor(Graphite.slate)
+                        }
+                        Spacer()
+                        Text(Money.rs(row.record.amount))
+                            .foregroundColor(payments
+                                             ? Graphite.success
+                                             : Graphite.danger).bold()
+                    }
+                    .padding(12).frame(maxWidth: .infinity,
+                                       alignment: .leading)
+                    .graphiteCard(radius: 12)
+                }.buttonStyle(.plain)
+            }
         }
     }
 
@@ -143,6 +296,11 @@ struct VendorDetailView: View {
     @State private var photoRequest: VendorBillPhotoRequest?
     @State private var billLimit = 30
     @State private var paymentLimit = 30
+    @State private var showProfile = false
+    @State private var showCSV = false
+    @State private var photoItem: PhotosPickerItem?
+    @State private var actionNote = ""
+    @State private var shareText: String?
 
     private var account: VendorAccount? {
         store.vendors.first { $0.id == accountId }
@@ -167,6 +325,12 @@ struct VendorDetailView: View {
                         }
                         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                         .graphiteCard()
+                        vendorActions(account)
+                        if !actionNote.isEmpty {
+                            Text(actionNote).font(.subheadline)
+                                .foregroundColor(Graphite.success)
+                                .padding(12).graphiteCard(radius: 12)
+                        }
                         if !account.items.isEmpty || !account.notes.isEmpty
                             || account.hasBillPhoto {
                             VStack(alignment: .leading, spacing: 8) {
@@ -183,9 +347,20 @@ struct VendorDetailView: View {
                                                 .foregroundColor(Graphite.slate)
                                         }
                                         Spacer()
-                                        Text(Money.rs(item.total))
-                                            .font(.subheadline.bold())
-                                            .foregroundColor(Graphite.ink)
+                                        VStack(alignment: .trailing, spacing: 2) {
+                                            Text(Money.rs(item.total))
+                                                .font(.subheadline.bold())
+                                                .foregroundColor(Graphite.ink)
+                                            Button("Cost & Margin check") {
+                                                Task {
+                                                    actionNote = await store
+                                                        .updateProductCost(
+                                                            name: item.name,
+                                                            cost: item.cost)
+                                                }
+                                            }.font(.caption.bold())
+                                                .foregroundColor(Graphite.success)
+                                        }
                                     }
                                 }
                                 if !account.notes.isEmpty {
@@ -269,6 +444,36 @@ struct VendorDetailView: View {
                     Color.clear.frame(height: 30)
                 }
                 .padding(16)
+            }
+        }
+        .sheet(isPresented: $showProfile) {
+            if let account {
+                VendorProfileEditView(account: account)
+                    .environmentObject(store).graphiteSheet()
+            }
+        }
+        .sheet(isPresented: $showCSV) {
+            if let account {
+                VendorCSVImportView(account: account)
+                    .environmentObject(store).graphiteSheet()
+            }
+        }
+        .sheet(item: Binding(
+            get: { shareText.map { SheetKey(id: $0) } },
+            set: { shareText = $0?.id })) { sheet in
+            ShareSheet(items: [sheet.id])
+        }
+        .onChange(of: photoItem) { _, item in
+            guard let item, let account else { return }
+            Task {
+                if let data = try? await item.loadTransferable(
+                    type: Data.self) {
+                    actionNote = await store.attachVendorPhoto(
+                        account, imageData: data)
+                } else {
+                    actionNote = "That photo could not be read."
+                }
+                photoItem = nil
             }
         }
         .sheet(item: $photoRequest) { request in
@@ -890,5 +1095,182 @@ enum VendorBillPhotoDecoder {
                     as CFDictionary)
         else { return nil }
         return UIImage(cgImage: thumb)
+    }
+}
+
+
+extension VendorDetailView {
+    fileprivate func vendorActions(_ account: VendorAccount) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Vendor actions · Order status: \(account.status)")
+                .font(.caption.bold()).tracking(1.5)
+                .foregroundColor(Graphite.slate)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 8),
+                                GridItem(.flexible(), spacing: 8)],
+                      spacing: 8) {
+                actionButton("Edit vendor profile", "pencil") {
+                    showProfile = true
+                }
+                if !account.contact.isEmpty {
+                    actionButton("Call vendor", "phone") {
+                        ParityLinks.call(account.contact)
+                    }
+                    actionButton("WhatsApp vendor", "message") {
+                        WhatsAppReceipt.open(
+                            text: ParityText.vendorStatement(
+                                account,
+                                billed: store.shownBilled(account),
+                                paid: store.shownPaid(account),
+                                due: store.shownDue(account)),
+                            phone: account.contact)
+                    }
+                }
+                actionButton("Share account statement", "square.and.arrow.up") {
+                    shareText = ParityText.vendorStatement(
+                        account, billed: store.shownBilled(account),
+                        paid: store.shownPaid(account),
+                        due: store.shownDue(account))
+                }
+                actionButton(account.status.lowercased() == "received"
+                             ? "Mark order Pending"
+                             : "Mark order Received",
+                             "shippingbox") {
+                    Task {
+                        actionNote = await store.setPOStatus(
+                            account,
+                            received: account.status.lowercased()
+                                != "received")
+                    }
+                }
+                actionButton("Import CSV rows", "tablecells") {
+                    showCSV = true
+                }
+            }
+            PhotosPicker(selection: $photoItem, matching: .images) {
+                Label("Attach bill / receipt photo", systemImage: "photo")
+                    .font(.subheadline.bold())
+                    .frame(maxWidth: .infinity).padding(12)
+                    .graphiteCard().foregroundColor(Graphite.platinum)
+            }
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .graphiteCard()
+    }
+    fileprivate func actionButton(_ title: String, _ icon: String,
+                                  action: @escaping () -> Void)
+        -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+                .font(.caption.bold())
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .padding(.horizontal, 8)
+                .graphiteCard(radius: 12)
+                .foregroundColor(Graphite.platinum)
+        }.buttonStyle(.plain)
+    }
+}
+
+struct VendorProfileEditView: View {
+    @EnvironmentObject var store: ShopStore
+    @Environment(\.dismiss) var dismiss
+    var account: VendorAccount
+    @State private var name = ""
+    @State private var contact = ""
+    @State private var category = ""
+    @State private var note = ""
+    var body: some View {
+        ZStack {
+            AsciiBackground()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ScreenHeader(title: "Edit vendor profile",
+                                 subtitle: "Name, phone and category — saved and proven.")
+                    NoteField(label: "Vendor name", text: $name)
+                    NoteField(label: "Phone / contact", text: $contact)
+                    NoteField(label: "Category", text: $category)
+                    if !note.isEmpty {
+                        Text(note).foregroundColor(Graphite.success)
+                    }
+                    PrimaryButton(title: "Save vendor profile",
+                                  disabled: name.isEmpty) {
+                        Task {
+                            note = await store.updateVendorProfile(
+                                account, name: name, contact: contact,
+                                category: category)
+                        }
+                    }
+                    Button("Close") { dismiss() }
+                        .font(.subheadline.bold())
+                        .foregroundColor(Graphite.platinum)
+                        .frame(maxWidth: .infinity).padding(8)
+                }.padding(16)
+            }
+        }
+        .onAppear {
+            name = account.name
+            contact = account.contact
+            category = account.category
+        }
+    }
+}
+
+struct VendorCSVImportView: View {
+    @EnvironmentObject var store: ShopStore
+    @Environment(\.dismiss) var dismiss
+    var account: VendorAccount
+    @State private var text = ""
+    @State private var note = ""
+    @State private var saving = false
+    private var rows: [VendorCSVRow] { VendorCSVRow.parse(text) }
+    var body: some View {
+        ZStack {
+            AsciiBackground()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ScreenHeader(
+                        title: "Import CSV · \(account.name)",
+                        subtitle: "One row per line: date,kind,amount,method,note — kind bill or payment. Duplicates are checked and skipped, never guessed.")
+                    TextEditor(text: $text)
+                        .frame(minHeight: 160)
+                        .padding(10)
+                        .background(Graphite.cardStart)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .foregroundColor(Graphite.ink)
+                    if !rows.isEmpty {
+                        let bills = rows.filter { !$0.isPayment }
+                            .reduce(0) { $0 + $1.amount }
+                        let payments = rows.filter(\.isPayment)
+                            .reduce(0) { $0 + $1.amount }
+                        Text("Preview: \(rows.count) rows · bills \(Money.rs(bills)) · payments \(Money.rs(payments)) · due after ≈ \(Money.rs(store.shownDue(account) + bills - payments))")
+                            .font(.subheadline)
+                            .foregroundColor(Graphite.platinum)
+                        ForEach(rows) { row in
+                            Text("\(Money.dayLabel(row.day)) · \(row.isPayment ? "Payment" : "Bill") · \(Money.rs(row.amount)) · \(row.method)")
+                                .font(.caption)
+                                .foregroundColor(Graphite.slate)
+                        }
+                    }
+                    if !note.isEmpty {
+                        Text(note).foregroundColor(Graphite.success)
+                    }
+                    PrimaryButton(
+                        title: saving ? "Importing…"
+                            : "Import \(rows.count) rows",
+                        disabled: saving || rows.isEmpty
+                            || !store.canWrite) {
+                        saving = true
+                        Task {
+                            note = await store.importVendorCSV(
+                                account, rows: rows)
+                            saving = false
+                        }
+                    }
+                    Button("Close") { dismiss() }
+                        .font(.subheadline.bold())
+                        .foregroundColor(Graphite.platinum)
+                        .frame(maxWidth: .infinity).padding(8)
+                }.padding(16)
+            }
+        }
     }
 }

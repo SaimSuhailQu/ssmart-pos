@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Kharcha tab (Phase 4): expenses, daily closing + corrections,
 /// cash movements, and bills history — one money screen, four
@@ -49,15 +50,31 @@ struct ExpensesSection: View {
     @State private var query = ""
     @State private var showAdd = false
     @State private var editingKey: String?
+    @State private var categoryFilter = "All"
+    @State private var limit = 100
+    @State private var deleting: ExpenseRow?
 
-    private var shown: [ExpenseRow] {
-        let q = query.lowercased()
-        let all = q.isEmpty ? store.expenses : store.expenses.filter {
-            $0.description.lowercased().contains(q)
-                || $0.category.lowercased().contains(q)
-                || $0.paymentMethod.lowercased().contains(q)
+    private var categories: [String] {
+        ["All"] + Array(Set(store.expenses.map(\.category))).sorted()
+    }
+    private var filtered: [ExpenseRow] {
+        let tokens = query.lowercased()
+            .split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        return store.expenses.filter { expense in
+            if categoryFilter != "All",
+               expense.category != categoryFilter { return false }
+            if tokens.isEmpty { return true }
+            let hay = "\(expense.description) \(expense.category) "
+                + "\(expense.paymentMethod) \(expense.loggedBy) "
+                + "\(Int(expense.amount.rounded()))"
+            return tokens.allSatisfy {
+                hay.lowercased().contains($0)
+            }
         }
-        return Array(all.prefix(100))
+    }
+    private var shown: [ExpenseRow] { Array(filtered.prefix(limit)) }
+    private var filteredTotal: Double {
+        filtered.reduce(0) { $0 + $1.amount }
     }
     private var todayTotal: Double {
         let today = DayKey.todayPKT()
@@ -75,14 +92,14 @@ struct ExpensesSection: View {
                 Text("TOTAL EXPENSES").font(Graphite.eyebrow()).tracking(2.8)
                     .foregroundColor(Graphite.slate)
                 HStack {
-                    Text(Money.rs(store.expenses.reduce(0) { $0 + $1.amount }))
+                    Text(Money.rs(filteredTotal))
                         .font(.system(size: 34, weight: .heavy))
                         .foregroundColor(Graphite.redBright)
                     Spacer()
                     Image(systemName: "dollarsign.circle.fill")
                         .font(.system(size: 28)).foregroundColor(Graphite.redBright)
                 }
-                Text("Kharcha today \(Money.rs(todayTotal))")
+                Text("Kharcha today \(Money.rs(todayTotal)) · showing \(filtered.count) of \(store.expenses.count)")
                     .font(Graphite.body(12)).foregroundColor(Graphite.slate)
             }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
                 .graphiteCard(radius: Graphite.heroRadius)
@@ -96,7 +113,17 @@ struct ExpensesSection: View {
                         .foregroundColor(Graphite.platinum)
                 }.buttonStyle(.plain)
             }
-            SearchField(placeholder: "Search expenses by description, category", text: $query)
+            SearchField(placeholder: "Search description, category, amount, who", text: $query)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(categories, id: \.self) { category in
+                        FilterChip(title: category,
+                                   selected: categoryFilter == category) {
+                            categoryFilter = category
+                        }
+                    }
+                }.padding(.vertical, 2)
+            }
             if shown.isEmpty {
                 Text("No kharcha matches.")
                     .foregroundColor(Graphite.slate)
@@ -105,6 +132,7 @@ struct ExpensesSection: View {
                     .graphiteCard()
             }
             ForEach(shown) { expense in
+                SwipeDeleteRow(onDelete: { deleting = expense }) {
                 Button { editingKey = expense.key } label: {
                     HStack(spacing: 12) {
                         VStack(alignment: .leading, spacing: 2) {
@@ -134,7 +162,27 @@ struct ExpensesSection: View {
                     .graphiteCard()
                 }
                 .buttonStyle(.plain)
+                }
             }
+            if filtered.count > shown.count {
+                Button("Show more (\(filtered.count - shown.count) older)") {
+                    limit += 100
+                }.font(.subheadline.bold())
+                    .foregroundColor(Graphite.platinum)
+            }
+        }
+        .confirmationDialog("Delete this kharcha?",
+                            isPresented: Binding(
+                                get: { deleting != nil },
+                                set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete kharcha", role: .destructive) {
+                if let deleting {
+                    Task { _ = await store.deleteExpense(deleting) }
+                }
+                deleting = nil
+            }
+            Button("Cancel", role: .cancel) { deleting = nil }
         }
         .sheet(isPresented: $showAdd) {
             ExpenseEditView(existing: nil).environmentObject(store).graphiteSheet()
@@ -184,12 +232,29 @@ struct ExpenseEditView: View {
                         ("Bank Transfer", "Bank"),
                         ("Card", "Card"), ("Cheque", "Cheque"),
                     ], selection: $method)
+                    if existing == nil,
+                       store.closings.contains(where: {
+                           $0.day == DayKey.todayPKT()
+                       }) {
+                        Text("Today is already closed — new kharcha defaults to yesterday's saved cash so the closing does not move.")
+                            .font(.subheadline)
+                            .foregroundColor(Graphite.amber)
+                            .padding(12).graphiteCard(radius: 12)
+                    }
                     if method == "Cash" {
                         ChoiceRow(label: "Which cash?", options: [
                             ("today", "Today's drawer"),
                             ("saved", "Yesterday's saved"),
                         ], selection: $cashSource)
                         if cashSource == "saved" {
+                            if (Double(amountText) ?? 0)
+                                > DayEngine.summarize(
+                                    day: DayKey.todayPKT(),
+                                    inputs: store.inputsWithPending).pile {
+                                Text("Warning: this is more than the saved pile — the pile will go negative.")
+                                    .font(.subheadline.bold())
+                                    .foregroundColor(Graphite.danger)
+                            }
                             Text("Paid from previous days' cash — deducts from the Cash Pool, never today's sale.")
                                 .font(.caption)
                                 .foregroundColor(Graphite.slate)
@@ -236,6 +301,12 @@ struct ExpenseEditView: View {
         .onAppear {
             guard !seeded else { return }
             seeded = true
+            if existing == nil,
+               store.closings.contains(where: {
+                   $0.day == DayKey.todayPKT()
+               }) {
+                cashSource = "saved"
+            }
             if let existing {
                 amountText = plain(existing.amount)
                 description = existing.description
@@ -292,6 +363,29 @@ struct ClosingSection: View {
     @State private var showAdd = false
     @State private var showCorrection = false
     @State private var deletingKey: String?
+    @State private var rangeFilter = "all"
+    @State private var closingQuery = ""
+    @State private var closingLimit = 30
+
+    private var shownClosings: [ClosingRow] {
+        let today = DayKey.todayPKT()
+        return store.closings.filter { closing in
+            guard let day = closing.day else { return false }
+            switch rangeFilter {
+            case "today": if day != today { return false }
+            case "month":
+                if day.year != today.year || day.month != today.month {
+                    return false
+                }
+            default: break
+            }
+            if closingQuery.isEmpty { return true }
+            let hay = "\(closing.date) \(closing.notes) "
+                + "\(Int(closing.total.rounded()))"
+            return hay.lowercased()
+                .contains(closingQuery.lowercased())
+        }
+    }
 
     private var todaySummary: DaySummary {
         DayEngine.summarize(day: DayKey.todayPKT(),
@@ -338,6 +432,19 @@ struct ClosingSection: View {
             }
             Text("CLOSINGS").font(.caption.bold()).tracking(1.5)
                 .foregroundColor(Graphite.slate)
+            HStack(spacing: 8) {
+                ForEach([("today","Daily"),("month","This Month"),
+                         ("all","All History")], id: \.0) { item in
+                    FilterChip(title: item.1,
+                               selected: rangeFilter == item.0) {
+                        rangeFilter = item.0
+                    }
+                }
+            }
+            SearchField(placeholder: "Search closing date, note, amount",
+                        text: $closingQuery)
+            Text("Selected total: \(shownClosings.map { Money.fmt($0.total) }.joined(separator: " + ")) = \(Money.rs(shownClosings.reduce(0) { $0 + $1.total }))")
+                .font(.caption).foregroundColor(Graphite.slate)
             if store.closings.isEmpty {
                 Text("No closings saved yet.")
                     .foregroundColor(Graphite.slate)
@@ -345,7 +452,7 @@ struct ClosingSection: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .graphiteCard()
             }
-            ForEach(Array(store.closings.prefix(30))) { closing in
+            ForEach(Array(shownClosings.prefix(closingLimit))) { closing in
                 VStack(alignment: .leading, spacing: 4) {
                     HStack(spacing: 6) {
                         Text(closing.day.map(Money.dayLabel)
@@ -364,6 +471,14 @@ struct ClosingSection: View {
                          + (closing.notes.isEmpty
                             ? "" : " · \(closing.notes)"))
                         .font(.caption).foregroundColor(Graphite.slate)
+                    HStack(spacing: 14) {
+                    Button("Copy summary") {
+                        UIPasteboard.general.string =
+                            ParityText.closingSummary(closing)
+                        store.toast = "Closing summary copied."
+                    }
+                    .font(.caption.bold())
+                    .foregroundColor(Graphite.success)
                     Button(deletingKey == closing.key
                            ? "Tap again to delete for sure"
                            : "Delete") {
@@ -378,8 +493,14 @@ struct ClosingSection: View {
                     }
                     .font(.caption.bold())
                     .foregroundColor(Graphite.danger)
+                    }
                 }
                 .padding(14).graphiteCard()
+            }
+            if shownClosings.count > closingLimit {
+                Button("Show more closings") { closingLimit += 30 }
+                    .font(.subheadline.bold())
+                    .foregroundColor(Graphite.platinum)
             }
             Text("CORRECTIONS").font(.caption.bold()).tracking(1.5)
                 .foregroundColor(Graphite.slate)
@@ -732,10 +853,18 @@ struct TransactionsSection: View {
     @EnvironmentObject var store: ShopStore
     @State private var query = ""
     @State private var selectedId: String?
+    @State private var limit = 100
+    @State private var deleting: TransactionRow?
+    @State private var moving: TransactionRow?
+    @State private var moveQuery = ""
+    @State private var whatsappPhone = ""
+    @State private var whatsappRow: TransactionRow?
 
+    private var filtered: [TransactionRow] {
+        TransactionCore.search(store.shownTransactions, query: query)
+    }
     private var shown: [TransactionRow] {
-        Array(TransactionCore.search(store.shownTransactions,
-                                     query: query).prefix(100))
+        Array(filtered.prefix(limit))
     }
     private var todayTotal: Double {
         let today = DayKey.todayPKT()
@@ -792,7 +921,100 @@ struct TransactionsSection: View {
                     .graphiteCard()
                 }
                 .buttonStyle(.plain)
+                .onLongPressGesture { selectedId = row.saleId }
+                .contextMenu {
+                    Button("Bill details", systemImage: "doc.text") {
+                        selectedId = row.saleId
+                    }
+                    Button("Move to Khata", systemImage: "book") {
+                        moving = row
+                    }
+                    Button("WhatsApp receipt",
+                           systemImage: "message") {
+                        whatsappRow = row
+                    }
+                    Button("Delete bill", systemImage: "trash",
+                           role: .destructive) {
+                        deleting = row
+                    }
+                }
             }
+            if filtered.count > shown.count {
+                Button("Show more bills (\(filtered.count - shown.count) older)") {
+                    limit += 100
+                }.font(.subheadline.bold())
+                    .foregroundColor(Graphite.platinum)
+            }
+        }
+        .confirmationDialog("Delete this bill?",
+                            isPresented: Binding(
+                                get: { deleting != nil },
+                                set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete bill", role: .destructive) {
+                if let deleting {
+                    Task { _ = await store.deleteSale(deleting) }
+                }
+                deleting = nil
+            }
+            Button("Cancel", role: .cancel) { deleting = nil }
+        } message: {
+            Text("The bill leaves the sale figures. Khata entries linked to it stay — check khata after.")
+        }
+        .sheet(item: $moving) { bill in
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Move bill to khata").font(.headline)
+                    .foregroundColor(Graphite.ink)
+                Text("Bill \(bill.saleId) · \(Money.rs(bill.receipt.total)). Pick the person — never guessed.")
+                    .font(.subheadline).foregroundColor(Graphite.slate)
+                SearchField(placeholder: "Search khata name",
+                            text: $moveQuery)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(store.people.filter {
+                            moveQuery.isEmpty
+                                || $0.name.lowercased()
+                                    .contains(moveQuery.lowercased())
+                        }) { person in
+                            Button {
+                                Task {
+                                    await store.linkSaleToKhata(
+                                        bill, person: person)
+                                    moving = nil
+                                }
+                            } label: {
+                                HStack {
+                                    Text(person.name).bold()
+                                        .foregroundColor(Graphite.ink)
+                                    Spacer()
+                                    Text(Money.rs(store.shownBalance(person)))
+                                        .foregroundColor(Graphite.slate)
+                                }.padding(12).graphiteCard(radius: 12)
+                            }.buttonStyle(.plain)
+                        }
+                    }
+                }
+                Button("Cancel") { moving = nil }
+                    .foregroundColor(Graphite.danger).bold()
+            }.padding(16).graphiteSheet()
+        }
+        .alert("WhatsApp receipt",
+               isPresented: Binding(
+                   get: { whatsappRow != nil },
+                   set: { if !$0 { whatsappRow = nil } })) {
+            TextField("Phone (03xx…)", text: $whatsappPhone)
+                .keyboardType(.phonePad)
+            Button("Open WhatsApp") {
+                if let row = whatsappRow {
+                    WhatsAppReceipt.open(
+                        text: ReceiptText.make(row.receipt),
+                        phone: whatsappPhone)
+                }
+                whatsappRow = nil
+            }
+            Button("Cancel", role: .cancel) { whatsappRow = nil }
+        } message: {
+            Text("Type the customer's WhatsApp number.")
         }
         .sheet(item: Binding(
             get: { selectedId.map { SheetKey(id: $0) } },

@@ -35,6 +35,15 @@ struct AskView: View {
         "how much did I sell last week?",
         "who is my biggest debtor?",
         "find the lays bill",
+        "summary",
+        "debtors",
+        "vendor due",
+        "morning brief",
+        "what should I order?",
+        "price watch",
+        "cash check",
+        "cash on hand",
+        "closing today?",
     ]
 
     var body: some View {
@@ -215,6 +224,12 @@ struct AskView: View {
                 "ask parse",
                 ms: Date().timeIntervalSince(start) * 1000)
         }
+        if let brain = brainAnswer(query) {
+            answer = brain
+            hits = nil
+            entry = nil
+            return
+        }
         if let found = ShopSearch.search(query: query,
                                          records: searchRecords()) {
             hits = found
@@ -300,7 +315,7 @@ struct AskView: View {
         for person in store.people {
             for e in person.entries {
                 records.append(SearchRecord(
-                    kind: "khata",
+                    kind: e.isPayment ? "khata-payment" : "khata-loan",
                     title: "\(e.isPayment ? "Wasool" : "Udhaar") — \(person.name) \(Money.rs(e.amount))",
                     names: person.name, amount: e.amount,
                     day: e.day, method: e.method))
@@ -309,14 +324,14 @@ struct AskView: View {
         for vendor in store.vendors {
             for bill in vendor.bills {
                 records.append(SearchRecord(
-                    kind: "vendor",
+                    kind: "vendor-bill",
                     title: "Bill — \(vendor.name) \(Money.rs(bill.amount))",
                     names: vendor.name, amount: bill.amount,
                     day: bill.day, method: bill.method))
             }
             for payment in vendor.payments {
                 records.append(SearchRecord(
-                    kind: "vendor",
+                    kind: "vendor-payment",
                     title: "Payment — \(vendor.name) \(Money.rs(payment.amount))",
                     names: vendor.name, amount: payment.amount,
                     day: payment.day, method: payment.method))
@@ -362,6 +377,16 @@ struct AskView: View {
                     .graphiteCard()
             }
             ForEach(Array(hits.enumerated()), id: \.offset) { _, hit in
+                Button {
+                    switch hit.kind {
+                    case "sale": store.requestedTab = "kharcha"
+                    case "khata-loan", "khata-payment":
+                        store.requestedTab = "khata"
+                    case "vendor-bill", "vendor-payment":
+                        store.requestedTab = "vendor"
+                    default: store.requestedTab = "kharcha"
+                    }
+                } label: {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(hit.title).font(.subheadline.bold())
                         .foregroundColor(Graphite.ink)
@@ -372,8 +397,94 @@ struct AskView: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .graphiteCard()
+                }.buttonStyle(.plain)
             }
+            Text("Tap a result to open that page.")
+                .font(.caption).foregroundColor(Graphite.slateDim)
         }
+    }
+
+    /// Flutter brain question intents, answered from loaded
+    /// figures with workings — never invented.
+    private func brainAnswer(_ query: String) -> ReportAnswer? {
+        let q = query.lowercased()
+        let today = DayKey.todayPKT()
+        let row = store.dashboardRows.first { $0.day == today }
+        let debtors = store.people
+            .map { (name: $0.name, balance: store.shownBalance($0)) }
+            .filter { $0.balance > 0 }
+            .sorted { $0.balance > $1.balance }
+        let vendorDue = store.vendors
+            .map { (name: $0.name, due: store.shownDue($0)) }
+            .filter { $0.due > 0 }
+            .sorted { $0.due > $1.due }
+        func answer(_ title: String, _ body: String) -> ReportAnswer {
+            ReportAnswer(title: title, body: body)
+        }
+        if q.contains("summary") || q.contains("brief") {
+            guard let row else {
+                return answer("Summary", "Figures still loading.")
+            }
+            return answer("Today summary",
+                          ParityText.dailySummary(day: today, row: row))
+        }
+        if q.contains("debtor") || q == "debtors" {
+            let total = debtors.reduce(0) { $0 + $1.balance }
+            return answer("Khata debtors",
+                          debtors.prefix(8).map {
+                              "\($0.name): \(Money.rs($0.balance))"
+                          }.joined(separator: "\n")
+                          + "\nTotal due \(Money.rs(total)) from \(debtors.count) people.")
+        }
+        if q.contains("vendor due") || q == "due" {
+            let total = vendorDue.reduce(0) { $0 + $1.due }
+            return answer("Vendor due",
+                          vendorDue.prefix(8).map {
+                              "\($0.name): \(Money.rs($0.due))"
+                          }.joined(separator: "\n")
+                          + "\nTotal vendor due \(Money.rs(total)).")
+        }
+        if q.contains("order") {
+            let low = store.products.filter { $0.stock <= 5 }
+                .sorted { $0.stock < $1.stock }
+            return answer("Smart order",
+                          low.isEmpty ? "Nothing at 5 or below."
+                          : low.prefix(10).map {
+                              "\($0.name): \($0.stock) left"
+                            }.joined(separator: "\n"))
+        }
+        if q.contains("price watch") || q.contains("margin") {
+            let bad = store.products.filter {
+                $0.costPrice > 0 && $0.price <= $0.costPrice
+            }
+            return answer("Price watch",
+                          bad.isEmpty
+                          ? "No item sells at or below cost."
+                          : bad.prefix(10).map {
+                              "\($0.name): sell \(Money.rs($0.price)) vs cost \(Money.rs($0.costPrice))"
+                            }.joined(separator: "\n"))
+        }
+        if q.contains("cash check") || q.contains("cash on hand")
+            || q.contains("pile") || q.contains("closing") {
+            guard let row else {
+                return answer("Cash check", "Figures still loading.")
+            }
+            let s = row.summary
+            return answer("Cash check",
+                          "Drawer \(Money.fmt(s.drawer)) + Pile \(Money.fmt(s.pile)) = Closing cash \(Money.fmt(s.closingCashBalance))\n"
+                          + "Closing online \(Money.fmt(s.closingOnlineBalance))\n"
+                          + (s.hasClosingRecord
+                             ? "Closing saved today: cash take \(Money.fmt(s.closingCashTake)), online take \(Money.fmt(s.closingOnlineTake))."
+                             : "No closing saved yet today."))
+        }
+        if q.contains("wasool") && q.contains("today") {
+            let total = store.people.flatMap(\.entries)
+                .filter { $0.isPayment && $0.day == today }
+                .reduce(0) { $0 + $1.amount }
+            return answer("Wasool today",
+                          "Wasool received today: \(Money.rs(total)).")
+        }
+        return nil
     }
 
     // MARK: Confirm card
@@ -429,6 +540,8 @@ struct AskView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 10))
                 }
             }
+            Text(reasoningLine(entry))
+                .font(.caption).foregroundColor(Graphite.slate)
             PrimaryButton(
                 title: busy ? "Saving…" : "Confirm — save this entry",
                 disabled: busy || !canConfirm(entry)) {
@@ -485,8 +598,8 @@ struct AskView: View {
             }
             if entry.action == .expense, let day = entry.day,
                day != DayKey.todayPKT() {
-                Text("Past-day kharcha is not saved from Ask yet — use the Kharcha tab, or remove the date.")
-                    .font(.caption).foregroundColor(Graphite.danger)
+                Text("Past-day kharcha will be booked on \(Money.dayLabel(day)).")
+                    .font(.caption).foregroundColor(Graphite.slate)
             }
             if entry.action == .expense, channel == "cash" {
                 ChoiceRow(label: "Cash came from", options: [
@@ -506,9 +619,6 @@ struct AskView: View {
             return channel != nil && wasoolFor != nil
                 && (channel != "online" || onlineMethod != nil)
         case .expense:
-            if entry.day != nil && entry.day != DayKey.todayPKT() {
-                return false
-            }
             if entry.method == nil || entry.method == "Online" {
                 if channel == nil { return false }
                 if channel == "cash" && cashSource == nil { return false }
@@ -538,9 +648,9 @@ struct AskView: View {
                 entries: person.entries, amount: amount, day: day,
                 type: entry.action == .khataLoan ? "LOAN" : "PAYMENT")?
                 .detail
-        case .vendorBill, .vendorPayment:
+        case .vendorBill, .vendorPayment, .vendorOrder:
             guard let account = vendorAccount(entry) else { return nil }
-            if entry.action == .vendorBill {
+            if entry.action == .vendorBill || entry.action == .vendorOrder {
                 return DuplicateCheck.vendorBill(
                     bills: account.bills, amount: amount, day: day)?.detail
             }
@@ -593,11 +703,37 @@ struct AskView: View {
             return "Add \(amt) bill to \(entry.entityName ?? "")'s account"
         case .vendorPayment:
             return "Pay \(amt) to \(entry.entityName ?? "")"
+        case .vendorOrder:
+            return "Order \(amt) stock from \(entry.entityName ?? "") (bill, pay later)"
         case .sale:
             return "Sell \(entry.saleQty) × \(entry.saleProduct?.name ?? "") — \(amt)"
         default:
             return entry.preview
         }
+    }
+
+    private func reasoningLine(_ entry: AskEntry) -> String {
+        let amt = entry.amount ?? 0
+        switch entry.action {
+        case .khataLoan, .khataWasool:
+            if let key = entry.entityKey,
+               let person = store.person(key: key) {
+                let before = person.balance
+                let after = entry.action == .khataLoan
+                    ? before + amt : before - amt
+                return "Why: matched \(person.name) exactly. Balance \(Money.fmt(before)) → \(Money.fmt(after)). Nothing writes until Confirm."
+            }
+        case .vendorBill, .vendorPayment, .vendorOrder:
+            if let account = vendorAccount(entry) {
+                let before = account.due
+                let after = entry.action == .vendorPayment
+                    ? before - amt : before + amt
+                return "Why: matched \(account.name) exactly. Due \(Money.fmt(before)) → \(Money.fmt(after)). Nothing writes until Confirm."
+            }
+        default:
+            break
+        }
+        return "Why: parsed from your words. Nothing writes until Confirm; unknown names are never guessed."
     }
 
     private func confirm(duplicateAllowed: Bool) async {
@@ -642,6 +778,20 @@ struct AskView: View {
                     firstPayment: 0, paymentMethod: "Cash",
                     bookDay: bookDay)
             }
+        case .vendorOrder:
+            guard let account = vendorAccount(entry) else { return }
+            if account.poKey != nil {
+                ok = await store.addVendorBill(
+                    account: account, amount: amount,
+                    notes: "Ask order: \(text)", bookDay: bookDay,
+                    duplicateAllowed: duplicateAllowed)
+            } else {
+                ok = await store.addVendor(
+                    name: account.name, contact: account.contact,
+                    category: account.category, firstBill: amount,
+                    firstPayment: 0, paymentMethod: "Cash",
+                    bookDay: bookDay)
+            }
         case .vendorPayment:
             guard let account = vendorAccount(entry) else { return }
             let method = entry.method == "Online"
@@ -676,7 +826,7 @@ struct AskView: View {
                 amount: amount,
                 description: entry.expenseLabel ?? "expense",
                 category: "General", method: method,
-                savedCash: savedCash)
+                savedCash: savedCash, bookDay: bookDay)
         case .sale:
             guard let product = entry.saleProduct,
                   let unitPrice = entry.saleUnitPrice else { return }

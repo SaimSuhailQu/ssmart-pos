@@ -80,6 +80,7 @@ final class ShopStore: ObservableObject {
         if ProcessInfo.processInfo.environment["SSMART_SCREENSHOT"] != nil {
             seedScreenshotFixture(); return
         }
+        AutoBackup.maybeRun(store: self, reason: "nightly")
         if loadInFlight { return }
         loadInFlight = true
         loading = true
@@ -1017,12 +1018,31 @@ final class ShopStore: ObservableObject {
         let ok = await send(item, announce: true)
         if !ok { return nil }
         let landed = !outbox.items.contains { $0.key == clientTxId }
+        if landed {
+            AutoBackup.maybeRun(store: self, reason: "sale")
+            if UserDefaults.standard.bool(
+                forKey: "printer_auto_print") {
+                let relay = UserDefaults.standard.string(
+                    forKey: "printer_relay") ?? ""
+                let host = UserDefaults.standard.string(
+                    forKey: "printer_host") ?? ""
+                let port = Int(UserDefaults.standard.string(
+                    forKey: "printer_port") ?? "9100") ?? 9100
+                let target: (host: String, port: Int) =
+                    relay.isEmpty ? (host: host, port: port)
+                    : PrintRelay.parseRelay(relay)
+                PrintRelay.send(
+                    bytes: Data(ReceiptText.make(receipt).utf8),
+                    host: target.host, port: target.port) { _ in }
+            }
+        }
         return CheckoutOutcome(receipt: receipt, landed: landed)
     }
 
     @discardableResult
     func addExpense(amount: Double, description: String, category: String,
-                    method: String, savedCash: Bool) async -> Bool {
+                    method: String, savedCash: Bool,
+                    bookDay: DayKey? = nil) async -> Bool {
         guard canWrite else {
             show("Sign in as the owner to save kharcha. Read-only mode.")
             return false
@@ -1038,7 +1058,8 @@ final class ShopStore: ObservableObject {
         let id = String(ms)
         let effectiveMethod = method == "Cash"
             ? MoneyCore.cashMethod(saved: savedCash) : method
-        let stamp = KhataCore.isoPKT(now)
+        let stamp = bookDay.map(KhataCore.bookStamp)
+            ?? KhataCore.isoPKT(now)
         let row = MoneyCore.expenseJSON(
             id: id, amount: amount, description: description,
             category: category.isEmpty ? "General" : category,
@@ -1119,12 +1140,14 @@ final class ShopStore: ObservableObject {
             id: id, day: day, cashAmount: cashAmount,
             onlineAmount: onlineAmount, notes: notes,
             loggedBy: "Admin", timestampIso: stamp, total: total)
-        return await enqueue(PendingWrite(
+        let ok = await enqueue(PendingWrite(
             key: "closing_\(id)", kind: .closing,
             label: "Closing — \(Money.dayLabel(day))",
             amount: cashAmount + onlineAmount, targetKey: id,
             timestampIso: stamp, createdAtMs: ms,
             payloadJSON: payloadString(["row": row])))
+        if ok { AutoBackup.maybeRun(store: self, reason: "closing") }
+        return ok
     }
 
     func setCountedPile(amount: Double) async -> String {

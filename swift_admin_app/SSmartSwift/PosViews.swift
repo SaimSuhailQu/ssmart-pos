@@ -13,6 +13,12 @@ struct BillView: View {
     @State private var receiptOutcome: ShopStore.CheckoutOutcome?
     @State private var showScanner = false
     @State private var category = "ALL"
+    @State private var stockFilter = "all"
+    @State private var selectionMode = false
+    @State private var selectedKeys: Set<String> = []
+    @State private var showBulk = false
+    @State private var deleting: ProductRow?
+    @State private var limit = 100
     private var categories: [String] { store.productCategories }
     private var searchResults: [ProductRow] {
         CatalogCore.search(store.shownProducts, query: query)
@@ -583,14 +589,41 @@ struct CatalogView: View {
     @State private var showNew = false
     @State private var showScanner = false
     @State private var category = "ALL"
+    @State private var stockFilter = "all"
+    @State private var selectionMode = false
+    @State private var selectedKeys: Set<String> = []
+    @State private var showBulk = false
+    @State private var deleting: ProductRow?
+    @State private var limit = 100
     private var categories: [String] {
         ["ALL"] + Array(Set(store.shownProducts.map(\.category)
             .filter { !$0.isEmpty })).sorted()
     }
 
-    private var shown: [ProductRow] {
-        Array(CatalogCore.search(store.shownProducts, query: query)
-            .prefix(100))
+    private var filtered: [ProductRow] {
+        CatalogCore.search(store.shownProducts, query: query)
+            .filter { product in
+                if category != "ALL", product.category != category {
+                    return false
+                }
+                switch stockFilter {
+                case "out": return product.stock <= 0
+                case "low": return product.stock > 0 && product.stock <= 5
+                default: return true
+                }
+            }
+            .sorted {
+                stockFilter == "all"
+                    ? $0.name.lowercased() < $1.name.lowercased()
+                    : $0.stock < $1.stock
+            }
+    }
+    private var shown: [ProductRow] { Array(filtered.prefix(limit)) }
+    private var outCount: Int {
+        store.shownProducts.filter { $0.stock <= 0 }.count
+    }
+    private var lowCount: Int {
+        store.shownProducts.filter { $0.stock > 0 && $0.stock <= 5 }.count
     }
 
     var body: some View {
@@ -614,13 +647,69 @@ struct CatalogView: View {
                     .buttonStyle(.plain)
                     SearchField(placeholder: "Search item, barcode, category",
                                 text: $query)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Stock Alerts: \(outCount) out of stock · \(lowCount) low (5 or less)")
+                            .font(.subheadline.bold())
+                            .foregroundColor(Graphite.amber)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach([("all","All stock"),
+                                         ("out","Out of stock"),
+                                         ("low","Low stock")],
+                                        id: \.0) { item in
+                                    FilterChip(
+                                        title: item.1,
+                                        selected: stockFilter == item.0) {
+                                        stockFilter = item.0
+                                    }
+                                }
+                                ForEach(categories, id: \.self) { cat in
+                                    FilterChip(
+                                        title: cat,
+                                        selected: category == cat) {
+                                        category = cat
+                                    }
+                                }
+                            }.padding(.vertical, 2)
+                        }
+                        HStack(spacing: 12) {
+                            Button(selectionMode
+                                   ? "Cancel selection (\(selectedKeys.count) selected)"
+                                   : "Select items for bulk edit") {
+                                selectionMode.toggle()
+                                if !selectionMode { selectedKeys = [] }
+                            }.font(.subheadline.bold())
+                                .foregroundColor(Graphite.platinum)
+                            if selectionMode {
+                                Button("Bulk Edit") { showBulk = true }
+                                    .font(.subheadline.bold())
+                                    .foregroundColor(Graphite.success)
+                                    .disabled(selectedKeys.isEmpty)
+                            }
+                        }
+                        Text("Long-press an item to select it. Swipe left to delete.")
+                            .font(.caption).foregroundColor(Graphite.slateDim)
+                    }
+                    .padding(12).graphiteCard(radius: 12)
                     Button { showScanner = true } label: {
                         Label("Scan barcode with camera", systemImage: "barcode.viewfinder")
                             .font(.subheadline.bold()).frame(maxWidth: .infinity).padding(12)
                             .graphiteCard().foregroundColor(Graphite.success)
                     }
                     ForEach(shown, id: \.key) { product in
-                        Button { editingKey = product.key } label: {
+                        SwipeDeleteRow(enabled: !selectionMode,
+                                       onDelete: { deleting = product }) {
+                        Button {
+                            if selectionMode {
+                                if selectedKeys.contains(product.key) {
+                                    selectedKeys.remove(product.key)
+                                } else {
+                                    selectedKeys.insert(product.key)
+                                }
+                            } else {
+                                editingKey = product.key
+                            }
+                        } label: {
                             HStack(spacing: 12) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     HStack(spacing: 6) {
@@ -638,6 +727,13 @@ struct CatalogView: View {
                                         .foregroundColor(Graphite.slate)
                                 }
                                 Spacer()
+                                if selectionMode {
+                                    Image(systemName: selectedKeys
+                                        .contains(product.key)
+                                        ? "checkmark.circle.fill"
+                                        : "circle")
+                                        .foregroundColor(Graphite.success)
+                                }
                                 VStack(alignment: .trailing, spacing: 2) {
                                     Text(Money.rs(product.price))
                                         .font(.headline)
@@ -655,6 +751,17 @@ struct CatalogView: View {
                             .graphiteCard()
                         }
                         .buttonStyle(.plain)
+                        .onLongPressGesture {
+                            selectionMode = true
+                            selectedKeys.insert(product.key)
+                        }
+                        }
+                    }
+                    if filtered.count > shown.count {
+                        Button("Show more items (\(filtered.count - shown.count) more)") {
+                            limit += 100
+                        }.font(.subheadline.bold())
+                            .foregroundColor(Graphite.platinum)
                     }
                     Button("Done") { dismiss() }
                         .font(.headline).foregroundColor(Graphite.platinum)
@@ -671,6 +778,25 @@ struct CatalogView: View {
                 BarcodeScannerView { code in showScanner = false; query = code }
                 Button("Cancel scanning") { showScanner = false }.bold()
             }.padding()
+        }
+        .confirmationDialog("Delete this item?",
+                            isPresented: Binding(
+                                get: { deleting != nil },
+                                set: { if !$0 { deleting = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete item", role: .destructive) {
+                if let deleting {
+                    Task { _ = await store.deleteProduct(deleting) }
+                }
+                deleting = nil
+            }
+            Button("Cancel", role: .cancel) { deleting = nil }
+        }
+        .sheet(isPresented: $showBulk) {
+            BulkEditView(keys: Array(selectedKeys)) {
+                selectionMode = false
+                selectedKeys = []
+            }.environmentObject(store).graphiteSheet()
         }
         .sheet(isPresented: $showNew) {
             ProductEditView(existing: nil).environmentObject(store).graphiteSheet()
@@ -768,5 +894,62 @@ struct ProductEditView: View {
     private func plain(_ value: Double) -> String {
         value == value.rounded() ? String(Int(value))
             : String(format: "%.2f", value)
+    }
+}
+
+
+struct BulkEditView: View {
+    @EnvironmentObject var store: ShopStore
+    @Environment(\.dismiss) var dismiss
+    var keys: [String]
+    var onDone: () -> Void
+    @State private var priceText = ""
+    @State private var costText = ""
+    @State private var stockText = ""
+    @State private var category = ""
+    @State private var note = ""
+    @State private var saving = false
+    var body: some View {
+        ZStack {
+            AsciiBackground()
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    ScreenHeader(
+                        title: "Bulk edit · \(keys.count) items",
+                        subtitle: "Only fields you type change. Empty = keep each item's own value.")
+                    AmountField(label: "Selling price for all (optional)",
+                                text: $priceText)
+                    AmountField(label: "Cost price for all (optional)",
+                                text: $costText)
+                    AmountField(label: "Stock for all (optional)",
+                                text: $stockText)
+                    NoteField(label: "Category for all (optional)",
+                              text: $category)
+                    if !note.isEmpty {
+                        Text(note).foregroundColor(Graphite.success)
+                    }
+                    PrimaryButton(
+                        title: saving ? "Saving…" : "Apply bulk edit",
+                        disabled: saving || !store.canWrite) {
+                        saving = true
+                        Task {
+                            note = await store.bulkEditProducts(
+                                keys: keys,
+                                price: Double(priceText),
+                                cost: Double(costText),
+                                stock: Int(stockText),
+                                category: category.isEmpty
+                                    ? nil : category)
+                            saving = false
+                            onDone()
+                        }
+                    }
+                    Button("Close") { dismiss() }
+                        .font(.subheadline.bold())
+                        .foregroundColor(Graphite.platinum)
+                        .frame(maxWidth: .infinity).padding(8)
+                }.padding(16)
+            }
+        }
     }
 }

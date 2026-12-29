@@ -181,6 +181,24 @@ actor AuthSession {
         return data != Data("null".utf8)
     }
 
+    /// Forgot password: Firebase reset email (Flutter parity).
+    func sendPasswordReset(email rawEmail: String) async throws {
+        var req = URLRequest(url: URL(string:
+            "https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=\(BackendConfig.apiKey)")!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "requestType": "PASSWORD_RESET",
+            "email": OwnerConfig.normalize(rawEmail),
+        ])
+        let (_, response) = try await URLSession.shared.data(for: req)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw NSError(domain: "SSmartSwift", code: 400, userInfo: [
+                NSLocalizedDescriptionKey:
+                    "Reset email could not be sent. Check the email address."])
+        }
+    }
+
     func signOut() {
         idToken = nil
         email = nil
@@ -260,6 +278,8 @@ struct AuthGateView: View {
     @State private var password = ""
     @State private var errorText: String?
     @State private var busy = false
+    @State private var showPassword = false
+    @State private var resetNote: String?
 
     var body: some View {
         ZStack {
@@ -287,11 +307,42 @@ struct AuthGateView: View {
                             .background(Graphite.cardStart)
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                             .foregroundColor(Graphite.ink)
-                        SecureField("Password", text: $password)
-                            .padding(12)
-                            .background(Graphite.cardStart)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        HStack(spacing: 8) {
+                            Group {
+                                if showPassword {
+                                    TextField("Password", text: $password)
+                                } else {
+                                    SecureField("Password", text: $password)
+                                }
+                            }
                             .foregroundColor(Graphite.ink)
+                            Button(showPassword ? "Hide" : "Show") {
+                                showPassword.toggle()
+                            }.font(.caption.bold())
+                                .foregroundColor(Graphite.platinum)
+                        }
+                        .padding(12)
+                        .background(Graphite.cardStart)
+                        .clipShape(RoundedRectangle(cornerRadius: 10))
+                        Button("Forgot password? Email me a reset link") {
+                            Task {
+                                do {
+                                    try await AuthSession.shared
+                                        .sendPasswordReset(email: email)
+                                    resetNote = "Reset email sent to \(email). Open it, set a new password, then sign in here."
+                                    errorText = nil
+                                } catch {
+                                    errorText = error.localizedDescription
+                                }
+                            }
+                        }.font(.subheadline.bold())
+                            .foregroundColor(Graphite.success)
+                        if let resetNote {
+                            Text(resetNote).font(.subheadline)
+                                .foregroundColor(Graphite.success)
+                        }
+                        Text("Not on the allowed list? Sign in once — an access request is sent to the owner automatically. Waiting for approval? Ask the owner to approve in Settings → Allowed accounts, then sign in again.")
+                            .font(.caption).foregroundColor(Graphite.slate)
                         if let errorText {
                             Text(errorText).foregroundColor(Graphite.danger)
                                 .font(.subheadline)

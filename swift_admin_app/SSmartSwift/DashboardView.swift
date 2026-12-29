@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Dashboard: real unified TOTAL SALE hero + 4 PERFORMANCE tiles
 /// + closing statement + Total Sale history, from the same RTDB
@@ -15,6 +16,11 @@ struct DashboardView: View {
     var onSignOut: () -> Void
     @State private var selectedDay = DayKey.todayPKT()
     @State private var detailRow: DashboardHistoryRow?
+    @State private var cashDetailOnline: Bool?
+    @State private var showDailyCash = false
+    @State private var showDayUdhaar = false
+    @AppStorage("dash_statement_collapsed") private var statementCollapsed = false
+    @AppStorage("brain_dismissed") private var brainDismissed = ""
     @State private var headerExpanded = true
     @AppStorage("dash_show_brain") private var showBrain = true
     @AppStorage("dash_show_history") private var showHistory = true
@@ -56,6 +62,16 @@ struct DashboardView: View {
                     if page == "history" {
                         pageHeader("Sale history",
                                    "Tap any day to open that day's full detail.")
+                        HStack(spacing: 10) {
+                            Button("Daily Cash page") {
+                                showDailyCash = true
+                            }.font(.subheadline.bold())
+                                .foregroundColor(Graphite.platinum)
+                            Button("Day Udhaar page") {
+                                showDayUdhaar = true
+                            }.font(.subheadline.bold())
+                                .foregroundColor(Graphite.platinum)
+                        }
                     } else if page == "brain" {
                         pageHeader("Shop Brain",
                                    "Today's brief, dues and low stock — with workings.")
@@ -120,6 +136,19 @@ struct DashboardView: View {
                 .padding(16)
             }
             .refreshable { await store.load(force: true) }
+        }
+        .sheet(isPresented: Binding(
+            get: { cashDetailOnline != nil },
+            set: { if !$0 { cashDetailOnline = nil } })) {
+            CashDetailSheet(startDay: model.selectedDay,
+                            online: cashDetailOnline ?? false)
+                .environmentObject(store).graphiteSheet()
+        }
+        .sheet(isPresented: $showDailyCash) {
+            DailyCashView().environmentObject(store).graphiteSheet()
+        }
+        .sheet(isPresented: $showDayUdhaar) {
+            DayUdhaarView().environmentObject(store).graphiteSheet()
         }
         .sheet(item: $detailRow) { entry in
             SaleDayDetailView(entry: entry)
@@ -222,6 +251,7 @@ struct DashboardView: View {
                 .foregroundColor(Graphite.platinum)
                 .frame(width: 40, height: 48)
         }.buttonStyle(.plain).accessibilityLabel(label)
+        .onLongPressGesture { longPress?() }
     }
 
     private var oldestVendorDue: (VendorAccount, Int)? {
@@ -398,7 +428,8 @@ struct DashboardView: View {
                      up: (model.totals?.totalOnline ?? 0)
                          >= (yesterdayTotals?.totalOnline ?? 0),
                      valueColor: Graphite.success,
-                     hint: "Tap or hold for detail") { tab = "kharcha" }
+                     hint: "Tap or hold for detail",
+                     longPress: { cashDetailOnline = true }) { tab = "kharcha" }
                 tile("TOTAL OFFLINE", "doc.text.fill",
                      model.totals?.totalOffline ?? 0,
                      delta: deltaText(model.totals?.totalOffline ?? 0,
@@ -406,7 +437,8 @@ struct DashboardView: View {
                      up: (model.totals?.totalOffline ?? 0)
                          >= (yesterdayTotals?.totalOffline ?? 0),
                      valueColor: Graphite.ink,
-                     hint: "Tap or hold for detail") { tab = "kharcha" }
+                     hint: "Tap or hold for detail",
+                     longPress: { cashDetailOnline = false }) { tab = "kharcha" }
                 tile("TOTAL UDHAAR", "chart.bar.fill",
                      model.totals?.saleLinkedUdhaar ?? 0,
                      delta: "goods on credit", up: nil,
@@ -426,6 +458,7 @@ struct DashboardView: View {
     private func tile(_ label: String, _ icon: String, _ value: Double,
                       delta: String, up: Bool?, valueColor: Color,
                       hint: String?,
+                      longPress: (() -> Void)? = nil,
                       action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 0) {
@@ -491,7 +524,26 @@ struct DashboardView: View {
     }
 
     private var statement: some View {
-        statementCard(entry: row, includeAsk: true)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 14) {
+                Button(statementCollapsed
+                       ? "Show Daily Statement" : "Hide Daily Statement") {
+                    statementCollapsed.toggle()
+                }.font(.caption.bold()).foregroundColor(Graphite.platinum)
+                if let row {
+                    Button("Copy daily summary") {
+                        UIPasteboard.general.string =
+                            ParityText.dailySummary(day: row.day, row: row)
+                        store.toast = "Daily summary copied."
+                    }.font(.caption.bold())
+                        .foregroundColor(Graphite.success)
+                }
+                Spacer()
+            }
+            if !statementCollapsed {
+                statementCard(entry: row, includeAsk: true)
+            }
+        }
     }
 
     private func statementCard(entry: DashboardHistoryRow?,
@@ -686,6 +738,112 @@ struct DashboardView: View {
                       store.failedNodes.isEmpty
                       ? "All shop sections loaded. Figures above are from the server snapshot."
                       : "Missing: \(store.failedNodes.joined(separator: ", ")). Tap Retry loading above.")
+            brainExtraCards(debtorRows: debtorRows,
+                            vendorRows: vendorRows,
+                            lowStock: lowStock)
+        }
+    }
+
+    /// Flutter brain modules: anomaly, due age, price watch,
+    /// smart order, cash check, counted-pile prompt, dismiss.
+    @ViewBuilder
+    private func brainExtraCards(
+        debtorRows: [(person: KhataPerson, balance: Double)],
+        vendorRows: [(vendor: VendorAccount, due: Double)],
+        lowStock: [ProductRow]) -> some View {
+        let dismissed = Set(brainDismissed.split(separator: ",")
+            .map(String.init))
+        let today = DayKey.todayPKT()
+        let saleToday = model.totals?.totalSale ?? 0
+        let saleYesterday = yesterdaySale
+        let anomaly: String = {
+            if saleYesterday > 0, saleToday > saleYesterday * 2 {
+                return "Sale is more than double yesterday (\(Money.rs(saleToday)) vs \(Money.rs(saleYesterday))). Check bills for a duplicate."
+            }
+            if saleYesterday > 0, saleToday < saleYesterday * 0.3,
+               saleToday > 0 {
+                return "Sale is under a third of yesterday (\(Money.rs(saleToday)) vs \(Money.rs(saleYesterday)))."
+            }
+            return "No sale anomaly against yesterday."
+        }()
+        let oldestDue = vendorRows.compactMap { item -> String? in
+            guard let oldest = item.vendor.bills
+                .compactMap(\.day).min() else { return nil }
+            let age = today.daysSince(oldest)
+            return age > 30
+                ? "\(item.vendor.name): \(Money.rs(item.due)), oldest bill \(age) days old"
+                : nil
+        }
+        let priceWatch = store.products.filter {
+            $0.costPrice > 0 && $0.price <= $0.costPrice
+        }
+        let soldNames = store.shownTransactions
+            .filter { ($0.day?.daysSince(today) ?? 999) >= -7 }
+            .flatMap { $0.receipt.items.map(\.name) }
+        var soldCount: [String: Int] = [:]
+        for name in soldNames { soldCount[name, default: 0] += 1 }
+        let smartOrder = lowStock.prefix(5).map { product in
+            "\(product.name): \(product.stock) left, sold \(soldCount[product.name] ?? 0) in 7 days"
+        }
+        let summary = model.summary
+        let cashCheck = summary.map {
+            "Drawer \(Money.fmt($0.drawer)) + Pile \(Money.fmt($0.pile)) = \(Money.fmt($0.closingCashBalance)); online \(Money.fmt($0.closingOnlineBalance)). Count drawer + pile and compare."
+        } ?? "Figures still loading."
+        let cards: [(String, String)] = [
+            ("Anomaly alerts", anomaly),
+            ("Due reminders (oldest first)",
+             oldestDue.isEmpty ? "No vendor due older than 30 days."
+             : oldestDue.prefix(4).joined(separator: " · ")),
+            ("Price watch",
+             priceWatch.isEmpty
+             ? "No item sells at or below cost."
+             : priceWatch.prefix(5).map {
+                 "\($0.name): sell \(Money.rs($0.price)) vs cost \(Money.rs($0.costPrice))"
+               }.joined(separator: " · ")),
+            ("Smart order (sales speed)",
+             smartOrder.isEmpty ? "Nothing low to reorder."
+             : smartOrder.joined(separator: " · ")),
+            ("Cash check", cashCheck),
+            ("Counted pile",
+             (summary?.hasClosingRecord ?? false)
+             ? "Closing saved today. Counted pile prompt is in Kharcha → Closing."
+             : "No closing yet today — count drawer and pile separately in Kharcha → Closing."),
+        ]
+        ForEach(cards, id: \.0) { card in
+            if !dismissed.contains(card.0) {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(card.0).font(.subheadline.bold())
+                            .foregroundColor(Graphite.ink)
+                        Spacer()
+                        Button("Hide") {
+                            var next = dismissed
+                            next.insert(card.0)
+                            brainDismissed = next.sorted()
+                                .joined(separator: ",")
+                        }.font(.caption.bold())
+                            .foregroundColor(Graphite.slate)
+                    }
+                    Text(card.1).font(.subheadline)
+                        .foregroundColor(Graphite.slate)
+                    Text("Why: computed from today's server figures, workings shown.")
+                        .font(.caption2).foregroundColor(Graphite.slateDim)
+                }
+                .padding(14).frame(maxWidth: .infinity,
+                                   alignment: .leading)
+                .graphiteCard()
+                .onLongPressGesture {
+                    var next = dismissed
+                    next.insert(card.0)
+                    brainDismissed = next.sorted()
+                        .joined(separator: ",")
+                }
+            }
+        }
+        if !dismissed.isEmpty {
+            Button("Show hidden brain cards again") {
+                brainDismissed = ""
+            }.font(.caption.bold()).foregroundColor(Graphite.platinum)
         }
     }
     private func brainCard(_ title: String, _ body: String) -> some View {

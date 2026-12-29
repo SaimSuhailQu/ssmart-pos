@@ -137,6 +137,20 @@ struct AdminPasswordView: View {
                     note = "Admin password saved on this phone."
                 }
             }
+            if AdminPassword.isSet {
+                Text("Forgot it? The signed-in owner can reset it here without the old password (owner Google/email re-verify = this signed-in session).")
+                    .font(.caption).foregroundColor(Graphite.slate)
+                PrimaryButton(
+                    title: "Forgot password — owner reset",
+                    disabled: next.count < 4 || !store.isOwner) {
+                    AdminPassword.set(next); next = ""; current = ""
+                    note = "Admin password reset by signed-in owner."
+                }
+                if !store.isOwner {
+                    Text("Sign in as the owner first to use owner reset.")
+                        .font(.caption).foregroundColor(Graphite.danger)
+                }
+            }
             if AdminPassword.isSet && !store.adminUnlocked {
                 PrimaryButton(title: "Unlock admin for old-record edits", disabled: current.isEmpty) {
                     note = store.unlockAdmin(current) ? "Admin unlocked." : "Admin password wrong."
@@ -154,6 +168,9 @@ struct PrinterSettingsView: View {
     @AppStorage("printer_host") private var host = ""
     @AppStorage("printer_port") private var port = "9100"
     @AppStorage("printer_relay") private var relay = ""
+    @AppStorage("printer_paper_mm") private var paperMM = "80"
+    @AppStorage("printer_auto_print") private var autoPrint = false
+    @AppStorage("printer_relay_pin") private var relayPIN = ""
     @State private var note = ""
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -168,7 +185,31 @@ struct PrinterSettingsView: View {
                 .background(Graphite.cardStart).clipShape(RoundedRectangle(cornerRadius: 10))
             TextField("Shop-computer relay address (optional)", text: $relay)
                 .padding(12).background(Graphite.cardStart).clipShape(RoundedRectangle(cornerRadius: 10))
-            PrimaryButton(title: "Save printer settings") { note = "Printer settings saved: \(host):\(port)" }
+            ChoiceRow(label: "Paper width (saved on this phone)",
+                      options: [("80", "80mm"), ("58", "58mm")],
+                      selection: Binding(get: { paperMM },
+                                         set: { paperMM = $0 ?? "80" }))
+            Toggle("Auto-print after every sale (shop computer relay)",
+                   isOn: $autoPrint)
+                .foregroundColor(Graphite.ink)
+            TextField("Relay PIN (pairing, optional)", text: $relayPIN)
+                .keyboardType(.numberPad).padding(12)
+                .background(Graphite.cardStart).clipShape(RoundedRectangle(cornerRadius: 10))
+            PrimaryButton(title: "Save printer settings") { note = "Printer settings saved: \(host):\(port), paper \(paperMM)mm" }
+            PrimaryButton(title: "Ping relay / printer") {
+                let target: (host: String, port: Int) = relay.isEmpty
+                    ? (host: host, port: Int(port) ?? 9100)
+                    : PrintRelay.parseRelay(relay)
+                note = "Pinging \(target.host):\(target.port)…"
+                PrintRelay.send(bytes: Data(), host: target.host,
+                                port: target.port) { message in
+                    note = message
+                }
+            }
+            PrimaryButton(title: "Forget relay pairing") {
+                relay = ""; relayPIN = ""
+                note = "Relay pairing forgotten on this phone."
+            }
             PrimaryButton(title: "Send test print to relay / Wi-Fi printer") {
                 let target: (host: String, port: Int) = relay.isEmpty
                     ? (host: host, port: Int(port) ?? 9100)
@@ -263,6 +304,12 @@ struct ShelfLabelsView: View {
             PrimaryButton(title: "Share shelf labels") {
                 shareText = store.shownProducts.map { "\($0.name) — Rs. \(Money.fmt($0.price))" }.joined(separator: "\n")
             }
+            PrimaryButton(title: "Share barcode labels") {
+                shareText = store.shownProducts
+                    .filter { !$0.barcode.isEmpty }
+                    .map { "\($0.name)\n|\($0.barcode)|\nRs. \(Money.fmt($0.price))" }
+                    .joined(separator: "\n\n")
+            }
         }.padding(14).graphiteCard()
         .sheet(item: Binding(get: { shareText.map { SheetKey(id: $0) } },
                              set: { if $0 == nil { shareText = nil } })) { _ in
@@ -317,13 +364,31 @@ struct VendorBulkImportView: View {
 }
 
 struct DemoModeView: View {
+    @AppStorage("demo_sale") private var demoSale = 10000.0
+    @AppStorage("demo_khata") private var demoKhata = 2500.0
+    @AppStorage("demo_cash") private var demoCash = 8000.0
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Demo mode — sample only").font(.headline).foregroundColor(Graphite.ink)
-            Text("TOTAL SALE Rs. 10,000 = Bills 7,000 + Unbilled cash 2,000 + Unbilled online 1,000. Demo numbers never touch shop data.")
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Demo mode — sample only, on this phone")
+                .font(.headline).foregroundColor(Graphite.ink)
+            Text("Demo numbers live only in this phone's settings. They never touch shop data, khata, or sale figures.")
                 .foregroundColor(Graphite.slate)
-            Text("Bill / Khata / Kharcha / Vendor buttons in the real app always have word labels.")
-                .foregroundColor(Graphite.slate)
+            Text("TOTAL SALE \(Money.rs(demoSale)) = Bills \(Money.fmt(demoSale * 0.7)) + Unbilled cash \(Money.fmt(demoSale * 0.2)) + Unbilled online \(Money.fmt(demoSale * 0.1))")
+                .foregroundColor(Graphite.platinum)
+            Text("Demo khata due \(Money.rs(demoKhata)) · Demo cash \(Money.rs(demoCash))")
+                .foregroundColor(Graphite.platinum)
+            HStack(spacing: 10) {
+                Button("Demo bill +500") { demoSale += 500 }
+                Button("Demo wasool −500") {
+                    demoKhata = max(0, demoKhata - 500)
+                    demoCash += 500
+                }
+            }.font(.subheadline.bold())
+                .foregroundColor(Graphite.success)
+            Button("Reset demo numbers") {
+                demoSale = 10000; demoKhata = 2500; demoCash = 8000
+            }.font(.subheadline.bold())
+                .foregroundColor(Graphite.danger)
         }.padding(14).graphiteCard()
     }
 }

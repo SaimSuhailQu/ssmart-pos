@@ -391,7 +391,22 @@ struct KhataDetailView: View {
                                 .graphiteCard()
                         }
                         ForEach(Array(person.entries.prefix(entryLimit))) { entry in
-                            entryRow(entry)
+                            SwipeDeleteRow(onDelete: {
+                                deleting = entry
+                            }) {
+                                entryRow(entry)
+                            }
+                            .contextMenu {
+                                Button("Edit entry",
+                                       systemImage: "pencil") {
+                                    editing = entry
+                                }
+                                Button("Delete entry",
+                                       systemImage: "trash",
+                                       role: .destructive) {
+                                    deleting = entry
+                                }
+                            }
                         }
                         if person.entries.count > entryLimit {
                             Button("Show more (\(person.entries.count - entryLimit) older)") {

@@ -69,6 +69,8 @@ struct SettingsView: View {
                     case "promote": PromoteQuickView()
                     case "activate": LicenseActivateView()
                     case "demo": DemoModeView()
+                    case "licensemanager": LicenseManagerView()
+                    case "autobackup": AutoBackupView()
                     default:
                         hub
                     }
@@ -113,6 +115,8 @@ struct SettingsView: View {
         case "promote": return "Promote quick khata"
         case "activate": return "License activation"
         case "demo": return "Demo mode"
+        case "licensemanager": return "License manager"
+        case "autobackup": return "Auto backup"
         default: return "Settings"
         }
     }
@@ -224,6 +228,14 @@ struct SettingsView: View {
             }
             row("play.rectangle", "Demo mode", "Sample numbers only.") {
                 page = "demo"
+            }
+            row("key.fill", "License manager",
+                "All device licenses: activate, extend, delete.") {
+                page = "licensemanager"
+            }
+            row("arrow.triangle.2.circlepath", "Auto backup",
+                "After sale · after closing · nightly to Drive.") {
+                page = "autobackup"
             }
             row("questionmark.circle", "Help — easy guide",
                 "Plain words for every screen.") {
@@ -1154,5 +1166,183 @@ struct DriveBackupSection: View {
         } catch {
             note = error.localizedDescription
         }
+    }
+}
+
+
+struct LicenseManagerView: View {
+    @EnvironmentObject var store: ShopStore
+    @State private var rows: [LicenseRow] = []
+    @State private var query = ""
+    @State private var note = ""
+    @State private var newCode = ""
+    @State private var newTier = "standard"
+    @State private var newDays = "365"
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("\(rows.count) licenses · \(rows.filter { $0.status == "active" }.count) active")
+                .font(.subheadline).foregroundColor(Graphite.slate)
+            SearchField(placeholder: "Search device code, status, tier",
+                        text: $query)
+            if rows.isEmpty {
+                Text("No licenses yet, or the list could not be read. Sign in as owner and pull to refresh.")
+                    .foregroundColor(Graphite.slate)
+                    .padding(14).graphiteCard()
+            }
+            ForEach(rows.filter {
+                query.isEmpty
+                    || "\($0.fingerprint) \($0.status) \($0.tier) \($0.deviceName)"
+                        .lowercased().contains(query.lowercased())
+            }) { row in
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(row.deviceName.isEmpty
+                         ? String(row.fingerprint.prefix(24)) + "…"
+                         : row.deviceName)
+                        .font(.subheadline.bold())
+                        .foregroundColor(Graphite.ink)
+                    Text("Status \(row.status) · Tier \(row.tier.isEmpty ? "—" : row.tier) · Expires \(row.expiresAt.isEmpty ? "—" : row.expiresAt)")
+                        .font(.caption).foregroundColor(Graphite.slate)
+                    HStack(spacing: 12) {
+                        Button(row.status == "active"
+                               ? "Deactivate" : "Reactivate") {
+                            Task {
+                                note = await store.setLicenseStatus(
+                                    row,
+                                    status: row.status == "active"
+                                        ? "inactive" : "active")
+                                rows = await store.loadLicenses()
+                            }
+                        }.font(.caption.bold())
+                            .foregroundColor(Graphite.platinum)
+                        Button("Extend 30 days") {
+                            Task {
+                                note = await store.extendLicense(
+                                    row, days: 30)
+                                rows = await store.loadLicenses()
+                            }
+                        }.font(.caption.bold())
+                            .foregroundColor(Graphite.success)
+                        Button("Delete") {
+                            Task {
+                                note = await store.deleteLicense(row)
+                                rows = await store.loadLicenses()
+                            }
+                        }.font(.caption.bold())
+                            .foregroundColor(Graphite.danger)
+                    }
+                }
+                .padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                .graphiteCard(radius: 12)
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Create license").font(.headline)
+                    .foregroundColor(Graphite.ink)
+                NoteField(label: "Device code", text: $newCode)
+                NoteField(label: "Tier (standard / enterprise)",
+                          text: $newTier)
+                AmountField(label: "Days", text: $newDays)
+                PrimaryButton(title: "Create license",
+                              disabled: newCode.isEmpty) {
+                    Task {
+                        note = await store.createLicense(
+                            code: newCode, tier: newTier,
+                            days: Int(newDays) ?? 365)
+                        rows = await store.loadLicenses()
+                    }
+                }
+            }.padding(14).graphiteCard()
+            if !note.isEmpty {
+                Text(note).foregroundColor(Graphite.success)
+            }
+        }
+        .task { rows = await store.loadLicenses() }
+    }
+}
+
+struct AutoBackupView: View {
+    @EnvironmentObject var store: ShopStore
+    @AppStorage("auto_backup_after_sale") private var afterSale = false
+    @AppStorage("auto_backup_after_closing") private var afterClosing = false
+    @AppStorage("auto_backup_nightly") private var nightly = false
+    @State private var note = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Auto backup to Google Drive. Needs Google sign-in (Settings → Google & Drive). Backups also keep a local history log below.")
+                .font(.subheadline).foregroundColor(Graphite.slate)
+            Toggle("Back up after every sale", isOn: $afterSale)
+            Toggle("Back up after daily closing", isOn: $afterClosing)
+            Toggle("Nightly backup (checked on app open)",
+                   isOn: $nightly)
+            PrimaryButton(title: "Back up to Drive now") {
+                Task {
+                    note = await AutoBackup.run(store: store,
+                                                reason: "manual")
+                }
+            }
+            if !note.isEmpty {
+                Text(note).foregroundColor(Graphite.success)
+            }
+            Text("BACKUP HISTORY").font(.caption.bold()).tracking(1.5)
+                .foregroundColor(Graphite.slate)
+            ForEach(AutoBackup.history(), id: \.self) { line in
+                Text(line).font(.caption)
+                    .foregroundColor(Graphite.slate)
+                    .padding(10).frame(maxWidth: .infinity,
+                                       alignment: .leading)
+                    .graphiteCard(radius: 10)
+            }
+        }
+        .tint(Graphite.success)
+        .foregroundColor(Graphite.ink)
+    }
+}
+
+enum AutoBackup {
+    static func history() -> [String] {
+        UserDefaults.standard.stringArray(
+            forKey: "ssmart_backup_history") ?? []
+    }
+    static func log(_ line: String) {
+        var lines = history()
+        lines.insert(line, at: 0)
+        UserDefaults.standard.set(Array(lines.prefix(30)),
+                                  forKey: "ssmart_backup_history")
+    }
+    @MainActor
+    static func run(store: ShopStore, reason: String) async -> String {
+        do {
+            guard let exported = await store.exportBackup() else {
+                return "Backup could not be prepared. Sign in as owner."
+            }
+            let data = exported.data
+            let stamp = KhataCore.isoPKT(Date())
+            let name = "ssmart-backup-\(reason)-\(stamp).json"
+            _ = try await DriveClient.uploadBackup(data: data,
+                                                   name: name)
+            log("\(stamp) · \(reason) · \(data.count) bytes · Drive OK")
+            return "Backup uploaded to Drive (\(reason)) and logged."
+        } catch {
+            log("\(KhataCore.isoPKT(Date())) · \(reason) · FAILED: \(error.localizedDescription)")
+            return "Backup failed: \(error.localizedDescription)"
+        }
+    }
+    @MainActor
+    static func maybeRun(store: ShopStore, reason: String) {
+        let key: String
+        switch reason {
+        case "sale": key = "auto_backup_after_sale"
+        case "closing": key = "auto_backup_after_closing"
+        default: key = "auto_backup_nightly"
+        }
+        guard UserDefaults.standard.bool(forKey: key) else { return }
+        if reason == "nightly" {
+            let today = DayKey.todayPKT().description
+            guard UserDefaults.standard.string(
+                forKey: "ssmart_nightly_backup_day") != today
+            else { return }
+            UserDefaults.standard.set(
+                today, forKey: "ssmart_nightly_backup_day")
+        }
+        Task { _ = await run(store: store, reason: reason) }
     }
 }

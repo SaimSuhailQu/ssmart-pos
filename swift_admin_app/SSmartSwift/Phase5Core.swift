@@ -89,7 +89,7 @@ public struct AskProduct {
 }
 
 public enum AskAction: String {
-    case khataLoan, khataWasool, vendorBill, vendorPayment
+    case khataLoan, khataWasool, vendorBill, vendorPayment, vendorOrder
     case expense, sale, unknown
 }
 
@@ -298,7 +298,7 @@ public enum AskParser {
                 ? "Add Rs. \(amt) udhaar to \(best.name)\(dateSuffix)"
                 : "Record Rs. \(amt) wasool from \(best.name)\(dateSuffix)"
             entry.confident = true
-        case .vendorBill, .vendorPayment:
+        case .vendorBill, .vendorPayment, .vendorOrder:
             let ranked = rank(namePart, vendors)
             guard let best = ranked.first else {
                 return unknown("No vendor matches \"\(namePart)\" — check the spelling, or add the vendor first. Nothing was guessed.")
@@ -308,7 +308,9 @@ public enum AskParser {
             entry.candidates = Array(ranked.dropFirst().prefix(3))
             entry.method = action == .vendorPayment
                 ? (namedMethod ?? "Cash") : nil
-            entry.preview = action == .vendorBill
+            entry.preview = action == .vendorOrder
+                ? "Order Rs. \(amt) stock from \(best.name) (bill, pay later)\(dateSuffix)"
+                : action == .vendorBill
                 ? "Add Rs. \(amt) bill to \(best.name)'s account\(dateSuffix)"
                 : "Pay Rs. \(amt) to \(best.name) (\(entry.method ?? "Cash"))\(dateSuffix)"
             entry.confident = true
@@ -610,7 +612,7 @@ public enum AskParser {
 // Vendor order/bill share one write path in Swift (add bill on the
 // open PO), exactly as the Flutter executor merges them.
 extension AskAction {
-    static var vendorOrderBill: AskAction { .vendorBill }
+    static var vendorOrderBill: AskAction { .vendorOrder }
 }
 
 // MARK: - Reports by words (brain_reports.dart, scoped port)
