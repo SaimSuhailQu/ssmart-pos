@@ -11,10 +11,22 @@ enum AppVersion {
 }
 
 enum Money {
-    static func fmt(_ value: Double) -> String {
+    // Static formatters: allocating one per money string was
+    // hundreds of allocations per list render.
+    private static let whole: NumberFormatter = {
         let f = NumberFormatter()
         f.numberStyle = .decimal
-        f.maximumFractionDigits = value == value.rounded() ? 0 : 2
+        f.maximumFractionDigits = 0
+        return f
+    }()
+    private static let fraction: NumberFormatter = {
+        let f = NumberFormatter()
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = 2
+        return f
+    }()
+    static func fmt(_ value: Double) -> String {
+        let f = value == value.rounded() ? whole : fraction
         return f.string(from: NSNumber(value: value)) ?? "0"
     }
     static func rs(_ value: Double) -> String { "Rs. \(fmt(value))" }

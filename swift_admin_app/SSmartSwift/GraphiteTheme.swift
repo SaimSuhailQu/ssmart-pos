@@ -164,9 +164,8 @@ struct AsciiBackground: View {
                 if wallpaperOn && !entry.isOff {
                     // ONE Text for the whole pattern, not ~60 row
                     // Texts re-laid-out on every render/scroll.
-                    Text(AsciiRowCache.shared.rows(
-                            entry: entry, size: geo.size)
-                            .joined(separator: "\n"))
+                    Text(AsciiRowCache.shared.joined(
+                            entry: entry, size: geo.size))
                         .font(.system(size: 9, design: .monospaced))
                         .foregroundColor(entry.ink.color)
                         .lineSpacing(4)
@@ -277,6 +276,20 @@ struct AsciiBackground: View {
 final class AsciiRowCache {
     static let shared = AsciiRowCache()
     private var cache: [String: [String]] = [:]
+    private var joinedCache: [String: String] = [:]
+    func joined(entry: AsciiDesignEntry, size: CGSize) -> String {
+        let key = "\(entry.id)|\(Int(size.width))x\(Int(size.height))"
+        lock.lock()
+        if let hit = joinedCache[key] { lock.unlock(); return hit }
+        lock.unlock()
+        let text = rows(entry: entry, size: size)
+            .joined(separator: "\n")
+        lock.lock()
+        if joinedCache.count > 24 { joinedCache.removeAll() }
+        joinedCache[key] = text
+        lock.unlock()
+        return text
+    }
     private let lock = NSLock()
     func rows(entry: AsciiDesignEntry, size: CGSize) -> [String] {
         let key = "\(entry.id)|\(Int(size.width))x\(Int(size.height))"

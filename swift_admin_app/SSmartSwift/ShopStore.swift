@@ -31,7 +31,26 @@ final class ShopStore: ObservableObject {
     @Published var movements: [MovementRow] = []
     @Published var transactions: [TransactionRow] = []
     @Published var itemsToBring: [ItemToBringRow] = []
-    @Published var pending: [PendingWrite] = [] { didSet { refreshShownProducts() } }
+    @Published var pending: [PendingWrite] = [] {
+        didSet {
+            cachedVisiblePending = nil
+            cachedPendingDeltas = nil
+            // Catalog rebuild+sort only when a product row changed;
+            // every khata/vendor pending change used to re-sort
+            // the whole 1,455-item catalog on the main thread.
+            let productKeys = { (rows: [PendingWrite]) in
+                rows.filter { $0.kind == .product }
+                    .map { "\($0.key)|\($0.confirmedOnServer)" }
+            }
+            if productKeys(oldValue) != productKeys(pending) {
+                refreshShownProducts()
+            }
+        }
+    }
+    private var cachedVisiblePending: [PendingWrite]?
+    private var cachedPendingDeltas:
+        (person: [String: Double], billed: [String: Double],
+         paid: [String: Double])?
     @Published var toast: String?
     @Published var loadedAt: Date?
     @Published var signedInEmail: String?
@@ -129,10 +148,10 @@ final class ShopStore: ObservableObject {
             return
         }
         loadInFlight = true
-        loading = true
+        if !dashboardReady { loading = true }
         let loadStart = Date()
         defer {
-            loading = false
+            if loading { loading = false }
             loadInFlight = false
             PerfTimings.shared.record(
                 "shop load",
@@ -186,9 +205,17 @@ final class ShopStore: ObservableObject {
             return
         }
         inputs = result.inputs
-        failedNodes = result.failedNodes
-        degradedNodes = result.degradedNodes
-        figuresComplete = result.figuresComplete
+        cachedVisiblePending = nil
+        cachedPendingDeltas = nil
+        if failedNodes != result.failedNodes {
+            failedNodes = result.failedNodes
+        }
+        if degradedNodes != result.degradedNodes {
+            degradedNodes = result.degradedNodes
+        }
+        if figuresComplete != result.figuresComplete {
+            figuresComplete = result.figuresComplete
+        }
         // Assign only changed collections: every @Published set
         // re-renders the visible page, and products also rebuilds
         // + sorts the 1,455-item catalog. Identical reloads
@@ -232,16 +259,20 @@ final class ShopStore: ObservableObject {
         if result.itemsToBring.count != itemsToBring.count {
             itemsToBring = result.itemsToBring
         }
-        loadedAt = Date()
+        if loadedAt == nil { loadedAt = Date() }
         // Confirmed overlay rows prune only when this snapshot
         // actually contains their exact key. A stale/cache
         // snapshot without the key keeps the saved row visible
         // and counted once — it can never vanish on reload.
         outbox.pruneConfirmed(
             snapshotKeys: Self.snapshotKeys(of: result))
-        pending = outbox.items
-        loadError = result.figuresComplete ? nil
+        if pending.map({ "\($0.key)|\($0.confirmedOnServer)" })
+            != outbox.items.map({ "\($0.key)|\($0.confirmedOnServer)" }) {
+            pending = outbox.items
+        }
+        let newLoadError: String? = result.figuresComplete ? nil
             : "Could not load \(result.failedNodes.joined(separator: ", ")). Figures may be incomplete."
+        if loadError != newLoadError { loadError = newLoadError }
         let snapshotInputs = inputsWithPending
         // Refresh/SSE often lands identical data: skip the
         // 30-day history recompute + dashboard re-render then.
@@ -260,9 +291,20 @@ final class ShopStore: ObservableObject {
         signatureParts.append(String(salesSum))
         signatureParts.append(String(khataSum))
         signatureParts.append(String(vendorSum))
+        // Method/date-sensitive terms: a cash->online edit or a
+        // date move with the same amount must still recompute.
+        signatureParts.append(String(snapshotInputs.sales.reduce(0.0) {
+            $0 + ($1.paymentMethod.contains("Bank") ? $1.total : 0)
+        }))
+        signatureParts.append(String(snapshotInputs.khata.reduce(0.0) {
+            $0 + ($1.paymentMethod.contains("Bank") ? $1.amount : 0)
+        }))
+        signatureParts.append(snapshotInputs.closings.last?.date ?? "")
+        signatureParts.append(String(snapshotInputs.expenses.reduce(0.0) {
+            $0 + $1.amount
+        }))
         let signature = signatureParts.joined(separator: "/")
         if signature == lastInputsSignature, dashboardReady {
-            objectWillChange.send()
             return
         }
         lastInputsSignature = signature
@@ -273,9 +315,8 @@ final class ShopStore: ObservableObject {
                                            summary: $0.summary) }
         }.value
         dashboardRows = rows
-        dashboardReady = true
+        if !dashboardReady { dashboardReady = true }
         BootMark.set("dashboard ready")
-        objectWillChange.send()
     }
 
 
@@ -345,9 +386,40 @@ final class ShopStore: ObservableObject {
     /// Pending/confirmed rows not already in the shown snapshot:
     /// counted once, from the overlay until the snapshot lands.
     var visiblePending: [PendingWrite] {
+        // Cached: shownSnapshotKeys is tens of thousands of
+        // strings; rebuilding it per row per render was the
+        // main hang on Khata/Vendor/Dashboard.
+        if let cachedVisiblePending { return cachedVisiblePending }
         let shown = Set(pending.map(\.key))
-        return outbox.visibleItems(snapshotKeys: shownSnapshotKeys)
+        let visible = outbox.visibleItems(
+            snapshotKeys: shownSnapshotKeys)
             .filter { shown.contains($0.key) }
+        cachedVisiblePending = visible
+        return visible
+    }
+
+    private var pendingDeltas:
+        (person: [String: Double], billed: [String: Double],
+         paid: [String: Double]) {
+        if let cachedPendingDeltas { return cachedPendingDeltas }
+        var person: [String: Double] = [:]
+        var billed: [String: Double] = [:]
+        var paid: [String: Double] = [:]
+        for item in visiblePending {
+            switch item.kind {
+            case .khata:
+                person[item.targetKey, default: 0] += item.khataDelta
+            case .vendorBill:
+                billed[item.targetKey, default: 0] += item.amount
+            case .vendorPayment:
+                paid[item.targetKey, default: 0] += item.amount
+            default:
+                break
+            }
+        }
+        let deltas = (person: person, billed: billed, paid: paid)
+        cachedPendingDeltas = deltas
+        return deltas
     }
 
     /// CI screenshot fixture only (env-gated, never in normal use):
@@ -567,7 +639,7 @@ final class ShopStore: ObservableObject {
     }
     /// Shown balance = server ledger + pending delta.
     func shownBalance(_ person: KhataPerson) -> Double {
-        person.balance + pendingForPerson(person.key).reduce(0) { $0 + $1.khataDelta }
+        person.balance + (pendingDeltas.person[person.key] ?? 0)
     }
     func pendingForPO(_ poKey: String?) -> [PendingWrite] {
         guard let poKey else { return [] }
@@ -577,12 +649,12 @@ final class ShopStore: ObservableObject {
         }
     }
     func shownBilled(_ account: VendorAccount) -> Double {
-        account.billed + pendingForPO(account.poKey)
-            .filter { $0.kind == .vendorBill }.reduce(0) { $0 + $1.amount }
+        account.billed
+            + (account.poKey.flatMap { pendingDeltas.billed[$0] } ?? 0)
     }
     func shownPaid(_ account: VendorAccount) -> Double {
-        account.paid + pendingForPO(account.poKey)
-            .filter { $0.kind == .vendorPayment }.reduce(0) { $0 + $1.amount }
+        account.paid
+            + (account.poKey.flatMap { pendingDeltas.paid[$0] } ?? 0)
     }
     func shownDue(_ account: VendorAccount) -> Double {
         max(0, shownBilled(account) - shownPaid(account))
@@ -600,9 +672,10 @@ final class ShopStore: ObservableObject {
                 if let first = parsed.first { byKey[item.targetKey] = first }
             }
         }
-        shownProducts = byKey.values.sorted {
-            $0.name.lowercased() < $1.name.lowercased()
-        }
+        shownProducts = byKey.values
+            .map { (key: $0.name.lowercased(), row: $0) }
+            .sorted { $0.key < $1.key }
+            .map(\.row)
         productCategories = ["ALL"] + Array(Set(
             shownProducts.map(\.category).filter { !$0.isEmpty })).sorted()
     }
@@ -619,10 +692,11 @@ final class ShopStore: ObservableObject {
     /// Pending bills first, then server transactions.
     var shownTransactions: [TransactionRow] {
         var out: [TransactionRow] = []
+        let knownIds = Set(transactions.map(\.saleId))
         for item in pending where item.kind == .sale {
             if let sale = item.payload["sale"] as? [String: Any] {
                 let saleId = LedgerJSON.string(sale["id"]) ?? item.key
-                if !transactions.contains(where: { $0.saleId == saleId }) {
+                if !knownIds.contains(saleId) {
                     out.append(TransactionRow(
                         saleId: saleId,
                         receipt: ReceiptData.parse(saleId: saleId, row: sale)))
@@ -718,7 +792,7 @@ final class ShopStore: ObservableObject {
                 what: "khata entry")
             await persistKhataBalance(customerKey: entry.customerId)
             show("Khata entry updated — proven on the server.")
-            await load(flush: false, force: true)
+            if reloadAfter { await load(flush: false, force: true) }
             return true
         } catch {
             show(error.localizedDescription)
@@ -1443,7 +1517,8 @@ final class ShopStore: ObservableObject {
     /// -> stays Pending with a plain reason, same key. Nothing
     /// is ever removed here; only explicit Discard removes.
     @discardableResult
-    private func send(_ item: PendingWrite, announce: Bool) async -> Bool {
+    private func send(_ item: PendingWrite, announce: Bool,
+                      reloadAfter: Bool = true) async -> Bool {
         var warnings: [String] = []
         let outcome = await OutboxFlusher.flushOne(
             store: outbox, item: item,
@@ -1851,10 +1926,17 @@ final class ShopStore: ObservableObject {
         defer { flushing = false }
         repeat {
             flushQueued = false
+            // One reload after the whole flush, not one full
+            // shop reload per landed item.
+            var anyLanded = false
             for item in outbox.unconfirmedItems {
-                await send(item, announce: manual)
+                if await send(item, announce: manual,
+                              reloadAfter: false) {
+                    anyLanded = true
+                }
             }
             pending = outbox.items
+            if anyLanded { await load(flush: false, force: true) }
         } while flushQueued
     }
 

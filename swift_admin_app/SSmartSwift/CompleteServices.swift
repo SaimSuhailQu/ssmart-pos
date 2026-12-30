@@ -606,19 +606,24 @@ final class LiveSync: NSObject, URLSessionDataDelegate {
 
     private func fireChange() {
         lock.lock()
-        // At most one reload per 10s, however chatty the streams.
-        if Date().timeIntervalSince(lastFire) < 10 {
-            lock.unlock(); return
-        }
-        lastFire = Date()
+        // Trailing-edge throttle: at most one reload per 10s,
+        // but a change inside the window still reloads when the
+        // window ends instead of waiting for the 120s poll.
+        let elapsed = Date().timeIntervalSince(lastFire)
+        let delay = elapsed < 10 ? (10 - elapsed) : 0.8
+        if elapsed >= 10 { lastFire = Date() }
         debounce?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            self?.onChange?()
+            guard let self else { return }
+            self.lock.lock()
+            self.lastFire = Date()
+            self.lock.unlock()
+            self.onChange?()
         }
         debounce = work
         lock.unlock()
         DispatchQueue.main.asyncAfter(
-            deadline: .now() + 0.8, execute: work)
+            deadline: .now() + delay, execute: work)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,

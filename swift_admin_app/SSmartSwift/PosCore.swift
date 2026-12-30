@@ -43,9 +43,9 @@ public struct ProductRow: Identifiable {
     public var costPrice: Double
     public var id2: String { key }
     public var searchableText: String {
-        "\(name) \(barcode.trimmingCharacters(in: .whitespaces)) "
+        ("\(name) \(barcode.trimmingCharacters(in: .whitespaces)) "
             + "\(category.trimmingCharacters(in: .whitespaces)) "
-            + "\(Int(price.rounded()))"
+            + "\(Int(price.rounded()))").lowercased()
     }
 }
 
@@ -75,7 +75,8 @@ public enum CatalogCore {
                 costPrice: row["cost_price"] != nil
                     ? LedgerJSON.number(row["cost_price"])
                     : LedgerJSON.number(row["costPrice"]))
-        }.sorted { $0.name.lowercased() < $1.name.lowercased() }
+        }.map { (key: $0.name.lowercased(), row: $0) }
+            .sorted { $0.key < $1.key }.map(\.row)
     }
 
     /// POS search: every typed word must match name/barcode/category/
@@ -86,7 +87,7 @@ public enum CatalogCore {
             .split(whereSeparator: { $0.isWhitespace }).map(String.init)
         if tokens.isEmpty { return products }
         return products.filter { product in
-            let hay = product.searchableText.lowercased()
+            let hay = product.searchableText
             return tokens.allSatisfy { hay.contains($0) }
         }
     }
@@ -865,9 +866,9 @@ public struct TransactionRow: Identifiable {
     public var day: DayKey? { DayKey.parse(receipt.timestampIso) }
     public var searchableText: String {
         let items = receipt.items.map(\.name).joined(separator: " ")
-        return "\(saleId) \(receipt.customerName ?? "") "
+        return ("\(saleId) \(receipt.customerName ?? "") "
             + "\(receipt.paymentMethod) \(items) "
-            + "\(Int(receipt.total.rounded()))"
+            + "\(Int(receipt.total.rounded()))").lowercased()
     }
 }
 
@@ -885,7 +886,7 @@ public enum TransactionCore {
             .split(whereSeparator: { $0.isWhitespace }).map(String.init)
         if tokens.isEmpty { return rows }
         return rows.filter { row in
-            let hay = row.searchableText.lowercased()
+            let hay = row.searchableText
             return tokens.allSatisfy { hay.contains($0) }
         }
     }

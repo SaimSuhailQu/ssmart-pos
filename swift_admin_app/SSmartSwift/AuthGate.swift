@@ -41,7 +41,20 @@ actor AuthSession {
 
     /// A live id token, refreshing from the Keychain refresh token
     /// when needed. Nil when signed out (anonymous preview reads).
+    private var refreshTask: Task<String?, Never>?
+
     func validIdToken() async -> String? {
+        if let idToken, expiresAt > Date().addingTimeInterval(60) { return idToken }
+        // One refresh in flight: dozens of concurrent node reads
+        // at token expiry used to stampede the refresh endpoint.
+        if let refreshTask { return await refreshTask.value }
+        let task = Task<String?, Never> { await self.refreshIdToken() }
+        refreshTask = task
+        defer { refreshTask = nil }
+        return await task.value
+    }
+
+    private func refreshIdToken() async -> String? {
         if let idToken, expiresAt > Date().addingTimeInterval(60) { return idToken }
         guard let refresh = Keychain.load("refreshToken") else { return nil }
         email = Keychain.load("email")

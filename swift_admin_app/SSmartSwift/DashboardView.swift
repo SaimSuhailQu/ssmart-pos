@@ -925,10 +925,7 @@ struct DashboardView: View {
     }
 
     private func format(_ value: Double) -> String {
-        let f = NumberFormatter()
-        f.numberStyle = .decimal
-        f.maximumFractionDigits = 0
-        return f.string(from: NSNumber(value: value.rounded())) ?? "0"
+        Money.fmt(value.rounded())
     }
 }
 

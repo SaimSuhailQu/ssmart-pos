@@ -1068,12 +1068,17 @@ struct VendorBillPhotoView: View {
 final class VendorBillPhotoCache {
     static let shared = VendorBillPhotoCache()
     private let cache = NSCache<NSString, UIImage>()
-    init() { cache.countLimit = 12 }
+    init() {
+        cache.countLimit = 8
+        cache.totalCostLimit = 48 * 1024 * 1024
+    }
     func image(for key: String) -> UIImage? {
         cache.object(forKey: key as NSString)
     }
     func store(_ image: UIImage, for key: String) {
-        cache.setObject(image, forKey: key as NSString)
+        let cost = Int(image.size.width * image.size.height
+            * image.scale * image.scale * 4)
+        cache.setObject(image, forKey: key as NSString, cost: cost)
     }
 }
 

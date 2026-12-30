@@ -85,7 +85,11 @@ actor BackendClient {
         if data == Data("null".utf8) { return nil }
         let body = stripHugeStrings
             ? HugeStringStripper.strip(data) : data
-        if stripHugeStrings { Self.diskSave(path, body) }
+        // Only top-level shop nodes are ever read back from disk;
+        // subnode saves (per-PO payments) leaked files + sync I/O.
+        if stripHugeStrings, Self.shopPaths.contains(path) {
+            Self.diskSave(path, body)
+        }
         return try JSONSerialization.jsonObject(with: body) as? [String: Any]
     }
 
@@ -139,13 +143,29 @@ actor BackendClient {
             at: dir, withIntermediateDirectories: true)
         return dir
     }
+    private static let diskQueue = DispatchQueue(
+        label: "ssmart.nodecache", qos: .utility)
+    private static var diskHashes: [String: Int] = [:]
+    private static let diskHashLock = NSLock()
     private static func diskSave(_ path: String, _ data: Data) {
+        // Hash-skip + background write: reading the whole cached
+        // file back and atomic-writing on the actor per load
+        // serialized every concurrent fetch behind disk I/O.
+        var hasher = Hasher()
+        hasher.combine(data.count)
+        hasher.combine(data.prefix(4096))
+        hasher.combine(data.suffix(4096))
+        let hash = hasher.finalize()
+        diskHashLock.lock()
+        let unchanged = diskHashes[path] == hash
+        if !unchanged { diskHashes[path] = hash }
+        diskHashLock.unlock()
+        if unchanged { return }
         let name = path.replacingOccurrences(of: "/", with: "_")
         let url = diskDir.appendingPathComponent(name)
-        // Every load rewrote every node to disk; skip identical.
-        if let existing = try? Data(contentsOf: url),
-           existing == data { return }
-        try? data.write(to: url, options: .atomic)
+        diskQueue.async {
+            try? data.write(to: url, options: .atomic)
+        }
     }
     private static func diskLoad(_ path: String) -> [String: Any]? {
         let name = path.replacingOccurrences(of: "/", with: "_")
@@ -208,6 +228,17 @@ actor BackendClient {
     /// Extracted payments are disk-cached (small JSON) so the
     /// first publish is instant and a failed refresh keeps the
     /// last good chain instead of wrong figures.
+    private static func vendorNameMap(
+        _ vendorsNode: [String: Any]?) -> [String: String] {
+        var map: [String: String] = [:]
+        for (key, row) in ShopData.rows(vendorsNode) {
+            if let name = ShopData.string(row["name"]) {
+                map[key] = name
+            }
+        }
+        return map
+    }
+
     private func fetchVendorPayments() async -> [VendorPaymentInput]? {
         do {
             let auth = try await token()
@@ -222,24 +253,33 @@ actor BackendClient {
             let poKeys = Array(keys.keys)
             var payments: [VendorPaymentInput] = []
             var failures = 0
+            // Bounded concurrency (6): unbounded N+1 held every
+            // PO's payment photos in memory at once. Vendor name
+            // comes from the cached vendors node, not a second
+            // request per PO.
+            let vendorNames = Self.vendorNameMap(
+                nodeCache["vendors"]?.value
+                    ?? Self.diskLoad("vendors"))
+            var index = 0
             await withTaskGroup(
-                of: (String, [String: Any]?, String?, Bool).self) { group in
-                for poKey in poKeys {
+                of: (String, [String: Any]?, Bool).self) { group in
+                func enqueueNext() {
+                    guard index < poKeys.count else { return }
+                    let poKey = poKeys[index]
+                    index += 1
                     group.addTask {
-                        // nil node = PO with no payments (fine);
-                        // a thrown error = incomplete list (not fine).
                         do {
                             let node = try await self.node(
                                 "purchase_orders/\(poKey)/payments")
-                            let name = try? await self.rawString(
-                                "purchase_orders/\(poKey)/vendor_name")
-                            return (poKey, node, name ?? nil, true)
+                            return (poKey, node, true)
                         } catch {
-                            return (poKey, nil, nil, false)
+                            return (poKey, nil, false)
                         }
                     }
                 }
-                for await (poKey, node, name, ok) in group {
+                for _ in 0..<min(6, poKeys.count) { enqueueNext() }
+                for await (poKey, node, ok) in group {
+                    enqueueNext()
                     if !ok { failures += 1; continue }
                     for (_, pay) in ShopData.rows(node) {
                         payments.append(VendorPaymentInput(
@@ -248,9 +288,8 @@ actor BackendClient {
                                 pay["payment_method"]),
                             timestamp: ShopData.string(
                                 pay["timestamp"]) ?? "",
-                            vendorName: name ?? ""))
+                            vendorName: vendorNames[poKey] ?? ""))
                     }
-                    _ = poKey
                 }
             }
             // A partial payments list would silently corrupt the
@@ -309,7 +348,7 @@ actor BackendClient {
         // lightweight payments fetch below on every load.
         var toFetch = paths
         if let hit = nodeCache["purchase_orders"],
-           Date().timeIntervalSince(hit.at) < 300 {
+           Date().timeIntervalSince(hit.at) < 900 {
             nodes["purchase_orders"] = hit.value
             toFetch.removeAll { $0 == "purchase_orders" }
         }
@@ -345,7 +384,12 @@ actor BackendClient {
         // Payments fetch runs beside the small nodes. 45s memory
         // cache so SSE/poll reloads don't re-download ~8 MB of
         // payment photos every change; pull-refresh forces fresh.
-        let paymentsFresh = !force && paymentsCache.map {
+        // 45s payments cache applies even to forced reloads:
+        // every write used to re-download ~8 MB of payment
+        // photos. A vendor write older than the window still
+        // refreshes on the next load/poll.
+        _ = force
+        let paymentsFresh = paymentsCache.map {
             Date().timeIntervalSince($0.at) < 45
         } ?? false
         async let paymentsTask: [VendorPaymentInput]? = paymentsFresh
