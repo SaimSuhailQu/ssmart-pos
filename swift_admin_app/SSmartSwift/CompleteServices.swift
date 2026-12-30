@@ -526,6 +526,7 @@ final class LiveSync: NSObject, URLSessionDataDelegate {
     private var stopped = false
     private var reconnectScheduled = false
     private var seenFirstEvent: Set<Int> = []
+    private var connectSerial = 0
     private var lastFire = Date.distantPast
     private let lock = NSLock()
 
@@ -564,6 +565,7 @@ final class LiveSync: NSObject, URLSessionDataDelegate {
             delegateQueue: OperationQueue())
         lock.lock()
         reconnectScheduled = false
+        connectSerial += 1
         seenFirstEvent = []
         parsers = [:]
         let oldSession = session
@@ -643,8 +645,14 @@ final class LiveSync: NSObject, URLSessionDataDelegate {
             lock.lock()
             let isFirst = !seenFirstEvent.contains(dataTask.taskIdentifier)
             if isFirst { seenFirstEvent.insert(dataTask.taskIdentifier) }
+            let reconnected = connectSerial > 1
             lock.unlock()
-            if event.isDataChange && !isFirst { fireChange() }
+            // First put after a REconnect is a fresh snapshot that
+            // may contain changes missed while disconnected —
+            // reload from it instead of ignoring it as initial.
+            if event.isDataChange && (!isFirst || reconnected) {
+                fireChange()
+            }
             if event.needsReconnect { scheduleReconnect() }
         }
     }
@@ -658,8 +666,10 @@ final class LiveSync: NSObject, URLSessionDataDelegate {
         let isCurrent = session === self.session
         lock.unlock()
         // Completions from an invalidated old session must not
-        // schedule anything (that was the reconnect storm).
-        if !isStopped && isCurrent && error != nil {
+        // schedule anything (that was the reconnect storm). A
+        // clean server close (error nil, e.g. token expiry) must
+        // reconnect too, or live sync silently dies.
+        if !isStopped && isCurrent {
             scheduleReconnect()
         }
     }

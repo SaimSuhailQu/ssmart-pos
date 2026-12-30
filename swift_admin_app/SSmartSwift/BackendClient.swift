@@ -67,7 +67,7 @@ actor BackendClient {
         // + unconditional retry re-downloaded it forever and
         // the dashboard never left "Loading shop figures".
         let isBig = path == "purchase_orders"
-        req.timeoutInterval = isBig ? 90 : 15
+        req.timeoutInterval = isBig ? 90 : 30
         req.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, response): (Data, URLResponse)
         do {

@@ -53,6 +53,10 @@ final class ShopStore: ObservableObject {
          paid: [String: Double])?
     @Published var toast: String?
     @Published var loadedAt: Date?
+    /// True while a network load runs: cached figures on screen
+    /// must say Updating, never pose as fresh (Sahib Khan showed
+    /// a saved Rs. 0 with no sign it was stale).
+    @Published var refreshing = false
     @Published var signedInEmail: String?
     @Published var dashboardRows: [DashboardHistoryRow] = []
     @Published var dashboardReady = false
@@ -114,6 +118,15 @@ final class ShopStore: ObservableObject {
         }
     }
 
+    /// Opening Khata/detail: refresh when the last fresh network
+    /// snapshot is old (or never landed), so a saved copy is
+    /// never the final word on a balance.
+    func refreshIfStale(seconds: TimeInterval = 45) async {
+        if let loadedAt,
+           Date().timeIntervalSince(loadedAt) < seconds { return }
+        await load(flush: false, force: true)
+    }
+
     @discardableResult
     func unlockAdmin(_ password: String) -> Bool {
         adminUnlocked = AdminPassword.verify(password)
@@ -148,10 +161,12 @@ final class ShopStore: ObservableObject {
             return
         }
         loadInFlight = true
+        refreshing = true
         if !dashboardReady { loading = true }
         let loadStart = Date()
         defer {
             if loading { loading = false }
+            refreshing = false
             loadInFlight = false
             PerfTimings.shared.record(
                 "shop load",
@@ -168,7 +183,7 @@ final class ShopStore: ObservableObject {
         // at once; network refresh replaces it when it lands.
         if !dashboardReady,
            let cached = await BackendClient.shared.cachedShopInputs() {
-            await apply(cached)
+            await apply(cached, fromDisk: true)
         }
         let result = await BackendClient.shared.loadShopInputs(
             force: force,
@@ -195,7 +210,8 @@ final class ShopStore: ObservableObject {
     private var lastInputsSignature = ""
     private var fullAppliedGeneration = -1
 
-    private func apply(_ result: BackendClient.LoadResult) async {
+    private func apply(_ result: BackendClient.LoadResult,
+                       fromDisk: Bool = false) async {
         // Never regress complete figures to an incomplete load
         // (e.g. vendor payments missing): keep last good rows,
         // say so plainly, no wrong opening ever shows.
@@ -259,7 +275,14 @@ final class ShopStore: ObservableObject {
         if result.itemsToBring.count != itemsToBring.count {
             itemsToBring = result.itemsToBring
         }
-        if loadedAt == nil { loadedAt = Date() }
+        // Freshness stamp only from a real network snapshot whose
+        // khata/sales nodes actually refreshed — disk cache and
+        // cache-fallback applies never move it.
+        if !fromDisk,
+           !result.degradedNodes.contains("customer_khata"),
+           !result.degradedNodes.contains("sales") {
+            loadedAt = Date()
+        }
         // Confirmed overlay rows prune only when this snapshot
         // actually contains their exact key. A stale/cache
         // snapshot without the key keeps the saved row visible
@@ -270,8 +293,17 @@ final class ShopStore: ObservableObject {
             != outbox.items.map({ "\($0.key)|\($0.confirmedOnServer)" }) {
             pending = outbox.items
         }
-        let newLoadError: String? = result.figuresComplete ? nil
-            : "Could not load \(result.failedNodes.joined(separator: ", ")). Figures may be incomplete."
+        let newLoadError: String?
+        if !result.figuresComplete {
+            newLoadError = "Could not load \(result.failedNodes.joined(separator: ", ")). Figures may be incomplete."
+        } else if result.degradedNodes.contains("customer_khata") {
+            // Cache fallback must never pose as fresh khata.
+            newLoadError = "Khata could not refresh — showing saved copy. Pull to retry."
+        } else if result.degradedNodes.contains("sales") {
+            newLoadError = "Sales could not refresh — showing saved copy. Pull to retry."
+        } else {
+            newLoadError = nil
+        }
         if loadError != newLoadError { loadError = newLoadError }
         let snapshotInputs = inputsWithPending
         // Refresh/SSE often lands identical data: skip the

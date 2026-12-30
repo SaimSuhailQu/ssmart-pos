@@ -58,6 +58,7 @@ struct KhataListView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
                     khataHeader
+                    FreshnessLabel()
                     totalCard
                     SearchField(
                         placeholder: "Search name, phone or quick khata...",
@@ -134,6 +135,7 @@ struct KhataListView: View {
             }
             .refreshable { await store.load(force: true) }
         }
+        .task { await store.refreshIfStale() }
         .overlay(alignment: .bottomTrailing) {
             Button { showNew = true } label: {
                 Label("Add Customer", systemImage: "plus.square.fill")
@@ -357,6 +359,28 @@ struct KhataListView: View {
 
 struct SheetKey: Identifiable { var id: String }
 
+/// Plain freshness line: a saved copy must never pose as fresh.
+struct FreshnessLabel: View {
+    @EnvironmentObject var store: ShopStore
+    var body: some View {
+        HStack(spacing: 6) {
+            if store.refreshing {
+                ProgressView().scaleEffect(0.7)
+                Text("Updating from server…")
+            } else if let at = store.loadedAt {
+                Text("Updated \(at.formatted(date: .omitted, time: .shortened))")
+            } else {
+                Text("Saved copy — updating…")
+            }
+            if let error = store.loadError {
+                Text(error).foregroundColor(Graphite.amber)
+            }
+        }
+        .font(.caption.bold()).foregroundColor(Graphite.slate)
+        .accessibilityLabel("Khata freshness")
+    }
+}
+
 struct KhataDetailView: View {
     @EnvironmentObject var store: ShopStore
     @Environment(\.dismiss) var dismiss
@@ -402,6 +426,7 @@ struct KhataDetailView: View {
                         }
                         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                         .graphiteCard()
+                        FreshnessLabel()
                         ReadOnlyNote()
                         HStack(spacing: 8) {
                             actionButton("Udhaar\ngoods", "cart.fill", Graphite.redAccent) {
@@ -464,7 +489,12 @@ struct KhataDetailView: View {
                 }
                 .padding(16)
             }
+            .refreshable { await store.load(force: true) }
         }
+        // Opening a person always re-checks the server: entries
+        // added on another device (or by Muse) must show here,
+        // never a saved balance posing as current.
+        .task { await store.load(flush: false, force: true) }
         .sheet(item: Binding(
             get: { entryKind.map { SheetKey(id: $0) } },
             set: { entryKind = $0?.id })) { sheet in
