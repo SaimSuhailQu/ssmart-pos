@@ -792,7 +792,7 @@ final class ShopStore: ObservableObject {
                 what: "khata entry")
             await persistKhataBalance(customerKey: entry.customerId)
             show("Khata entry updated — proven on the server.")
-            if reloadAfter { await load(flush: false, force: true) }
+            await load(flush: false, force: true)
             return true
         } catch {
             show(error.localizedDescription)
@@ -1542,7 +1542,7 @@ final class ShopStore: ObservableObject {
                     : "\(item.label) saved — proven on the server. "
                         + warnings.joined(separator: " "))
             }
-            await load(flush: false, force: true)
+            if reloadAfter { await load(flush: false, force: true) }
             return true
         case .heldDuplicate(let detail):
             if announce {
