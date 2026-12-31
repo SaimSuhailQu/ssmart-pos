@@ -149,7 +149,7 @@ struct RootView: View {
                     .overlay(RoundedRectangle(cornerRadius: 14)
                         .stroke(Color.white.opacity(0.14), lineWidth: 1))
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 78)
+                    .padding(.bottom, 68)
             }
         }
         .environmentObject(store)
@@ -280,10 +280,12 @@ struct RootView: View {
         .padding(.vertical, 6)
         .frostedSurface(radius: 999)
         .padding(.horizontal, 16)
-        // Lower: sits just above the home indicator instead
-        // of floating high over the page (user 2026-12-31).
+        // A little lower still: 10pt into the home-indicator
+        // safe area, labels remain fully tappable (user
+        // 2026-12-31, after v1.7.2).
         .padding(.bottom, 2)
-        .accessibilityLabel("Floating pill lower")
+        .offset(y: 10)
+        .accessibilityLabel("Floating pill lower still")
     }
 
     private func dockItem(_ icon: String, _ label: String,
