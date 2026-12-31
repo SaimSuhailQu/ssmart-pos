@@ -210,15 +210,42 @@ final class ShopStore: ObservableObject {
     private var lastInputsSignature = ""
     private var fullAppliedGeneration = -1
 
-    private func apply(_ result: BackendClient.LoadResult,
+    private func apply(_ incoming: BackendClient.LoadResult,
                        fromDisk: Bool = false) async {
-        // Never regress complete figures to an incomplete load
-        // (e.g. vendor payments missing): keep last good rows,
-        // say so plainly, no wrong opening ever shows.
+        var result = incoming
+        // Never regress complete figures to an incomplete load,
+        // but never freeze the whole app either: the old guard
+        // returned early, so fresh khata/people never applied
+        // and the vendor-payments warning sat on the Khata
+        // page. Merge last-good vendor payments (and any
+        // essential input that failed) into the fresh result,
+        // apply everything else, and mark it degraded — the
+        // pill says Cached, no banner over khata.
         if !result.figuresComplete, dashboardReady, figuresComplete {
-            degradedNodes = result.degradedNodes
-            loadError = "Vendor payments could not load — showing last good figures. Pull to retry."
-            return
+            if result.inputs.vendorPayments.isEmpty {
+                result.inputs.vendorPayments = inputs.vendorPayments
+            }
+            if result.inputs.sales.isEmpty {
+                result.inputs.sales = inputs.sales
+            }
+            if result.inputs.khata.isEmpty {
+                result.inputs.khata = inputs.khata
+                if result.people.isEmpty { result.people = people }
+            }
+            if result.inputs.closings.isEmpty {
+                result.inputs.closings = inputs.closings
+                if result.closings.isEmpty { result.closings = closings }
+            }
+            result.figuresComplete =
+                !result.inputs.vendorPayments.isEmpty
+                && !result.inputs.sales.isEmpty
+                && !result.inputs.closings.isEmpty
+            if result.figuresComplete {
+                result.failedNodes = []
+                if !result.degradedNodes.contains("vendor payments") {
+                    result.degradedNodes.append("vendor payments")
+                }
+            }
         }
         inputs = result.inputs
         cachedVisiblePending = nil

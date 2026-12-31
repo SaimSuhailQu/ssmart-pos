@@ -291,4 +291,19 @@ extension DayEngineTests {
         XCTAssertEqual(without.openingCash, 20000)
         XCTAssertEqual(without.openingOnline, 10000)
     }
+
+    /// Vendor payments lists are JSON arrays in RTDB when keys
+    /// are contiguous; casting only to a dictionary dropped
+    /// them and warned "Vendor payments could not load".
+    func testArrayShapedPaymentsNodeParses() {
+        let json = Data(#"[{"amount":500,"payment_method":"Cash","timestamp":"2026-12-27T10:00:00"},{"amount":300,"payment_method":"Bank Transfer","timestamp":"2026-12-27T11:00:00"}]"#.utf8)
+        let node = ShopData.nodeObject(json)
+        XCTAssertEqual(node?.count, 2)
+        let rows = ShopData.rows(node)
+        XCTAssertEqual(rows.reduce(0) { $0 + ShopData.number($1.row["amount"]) }, 800)
+        let po: [String: Any] = ["po1": ["vendor_name": "Test",
+            "payments": [["amount": 500, "payment_method": "Cash",
+                          "timestamp": "2026-12-27T10:00:00"]]]]
+        XCTAssertEqual(ShopData.parseVendorPayments(po).count, 1)
+    }
 }

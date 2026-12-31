@@ -90,7 +90,9 @@ actor BackendClient {
         if stripHugeStrings, Self.shopPaths.contains(path) {
             Self.diskSave(path, body)
         }
-        return try JSONSerialization.jsonObject(with: body) as? [String: Any]
+        // Array-shaped nodes (vendor payments lists) wrap to
+        // index-keyed objects instead of vanishing as nil.
+        return ShopData.nodeObject(body)
     }
 
     /// Fetch ONE stored string (a single bill photo) — never the
@@ -171,8 +173,7 @@ actor BackendClient {
         let name = path.replacingOccurrences(of: "/", with: "_")
         guard let data = try? Data(contentsOf:
             diskDir.appendingPathComponent(name)) else { return nil }
-        return try? JSONSerialization.jsonObject(with: data)
-            as? [String: Any]
+        return ShopData.nodeObject(data)
     }
 
     struct LoadResult {
@@ -244,7 +245,7 @@ actor BackendClient {
             let auth = try await token()
             var req = URLRequest(url: URL(string:
                 "\(BackendConfig.databaseURL)/purchase_orders.json?auth=\(auth)&shallow=true")!)
-            req.timeoutInterval = 15
+            req.timeoutInterval = 30
             req.cachePolicy = .reloadIgnoringLocalCacheData
             let (data, response) = try await URLSession.shared.data(for: req)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
@@ -252,7 +253,7 @@ actor BackendClient {
                     as? [String: Any] else { return nil }
             let poKeys = Array(keys.keys)
             var payments: [VendorPaymentInput] = []
-            var failures = 0
+            var failedKeys: [String] = []
             // Bounded concurrency (6): unbounded N+1 held every
             // PO's payment photos in memory at once. Vendor name
             // comes from the cached vendors node, not a second
@@ -277,10 +278,10 @@ actor BackendClient {
                         }
                     }
                 }
-                for _ in 0..<min(6, poKeys.count) { enqueueNext() }
+                for _ in 0..<min(4, poKeys.count) { enqueueNext() }
                 for await (poKey, node, ok) in group {
                     enqueueNext()
-                    if !ok { failures += 1; continue }
+                    if !ok { failedKeys.append(poKey); continue }
                     for (_, pay) in ShopData.rows(node) {
                         payments.append(VendorPaymentInput(
                             amount: ShopData.number(pay["amount"]),
@@ -292,9 +293,30 @@ actor BackendClient {
                     }
                 }
             }
-            // A partial payments list would silently corrupt the
-            // opening chain — only a complete list is usable.
-            guard failures == 0 else { return nil }
+            // One slow PO on shop internet used to fail the
+            // whole payments list (all-or-nothing) and put the
+            // "Vendor payments could not load" warning on every
+            // page. Retry only the failed POs once, gently.
+            for poKey in failedKeys {
+                do {
+                    let node = try await self.node(
+                        "purchase_orders/\(poKey)/payments")
+                    for (_, pay) in ShopData.rows(node) {
+                        payments.append(VendorPaymentInput(
+                            amount: ShopData.number(pay["amount"]),
+                            paymentMethod: ShopData.string(
+                                pay["payment_method"]),
+                            timestamp: ShopData.string(
+                                pay["timestamp"]) ?? "",
+                            vendorName: vendorNames[poKey] ?? ""))
+                    }
+                } catch {
+                    // A partial payments list would silently
+                    // corrupt the opening chain — only a
+                    // complete list is usable.
+                    return nil
+                }
+            }
             Self.diskSaveVendorPayments(payments)
             paymentsCache = (Date(), payments)
             return payments
@@ -425,6 +447,17 @@ actor BackendClient {
             // figures + vendor list are present.
             await fetch(big)
         }
+        // Payments derived from the full PO node are just as
+        // good: cache them so the next open never depends on
+        // the per-PO fetch succeeding first try.
+        if payments == nil,
+           let poNode = nodes["purchase_orders"] ?? nil {
+            let derived = ShopData.parseVendorPayments(poNode)
+            if !derived.isEmpty {
+                Self.diskSaveVendorPayments(derived)
+                paymentsCache = (Date(), derived)
+            }
+        }
         return Self.makeResult(
             nodes: nodes, failed: failed.sorted(),
             degraded: degraded.sorted(), vendorPayments: payments)
@@ -445,9 +478,16 @@ actor BackendClient {
             && nodes["sales"] != nil && nodes["customer_khata"] != nil
             && nodes["daily_closings"] != nil
         var failed = failed
-        if !figuresComplete,
+        // Name only what is actually missing: blaming vendor
+        // payments when sales/khata/closings timed out sent
+        // the warning to the wrong place.
+        if inputs.vendorPayments.isEmpty,
            !failed.contains("vendor payments") {
             failed.append("vendor payments")
+        }
+        for path in ["sales", "customer_khata", "daily_closings"]
+        where nodes[path] == nil && !failed.contains(path) {
+            failed.append(path)
         }
         inputs.khata = ShopData.parseKhata(nodes["customer_khata"] ?? nil,
                                            deletedNode: nodes["deleted_khata_entries"] ?? nil)

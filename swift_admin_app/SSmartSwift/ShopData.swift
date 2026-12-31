@@ -6,6 +6,26 @@ import Foundation
 /// tombstones), daily_closings, daily_cash_adjustments,
 /// cash_movements. Read-only; nothing here writes.
 enum ShopData {
+    /// RTDB REST returns a JSON array when a node's keys are
+    /// contiguous 0...n (most vendor `payments` lists) and an
+    /// object otherwise. Casting only to a dictionary silently
+    /// dropped every array-shaped payments list, so the
+    /// payments fetch came back partial/empty and the app
+    /// warned "Vendor payments could not load". Wrap arrays
+    /// as index-keyed objects so rows() sees every entry.
+    static func nodeObject(_ data: Data) -> [String: Any]? {
+        guard let parsed = try? JSONSerialization.jsonObject(with: data)
+        else { return nil }
+        if let map = parsed as? [String: Any] { return map }
+        if let list = parsed as? [Any] {
+            var out: [String: Any] = [:]
+            for (index, item) in list.enumerated() where !(item is NSNull) {
+                out[String(index)] = item
+            }
+            return out
+        }
+        return nil
+    }
     static func number(_ value: Any?) -> Double {
         if let n = value as? NSNumber { return n.doubleValue }
         if let s = value as? String { return Double(s) ?? 0 }

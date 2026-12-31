@@ -257,7 +257,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity).padding(14)
                     .graphiteCard()
             }
-            Text(AppVersion.label + " · Optimised build")
+            Text(AppVersion.label + " · Payments load fixed")
                 .font(.caption).foregroundColor(Graphite.slate)
         }
     }

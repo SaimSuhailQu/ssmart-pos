@@ -12,7 +12,7 @@ let package = Package(
     platforms: [.macOS(.v13), .iOS(.v17)],
     targets: [
         .target(name: "SSmartDayEngine", path: "SSmartSwift",
-                sources: ["DayEngine.swift", "LedgerCore.swift",
+                sources: ["DayEngine.swift", "ShopData.swift", "LedgerCore.swift",
                           "PosCore.swift", "Outbox.swift",
                           "Phase5Core.swift", "CompleteCore.swift"]),
         .testTarget(name: "DayEngineTests", dependencies: ["SSmartDayEngine"],
