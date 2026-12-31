@@ -132,6 +132,10 @@ struct FilterChip: View {
                         .font(.system(size: 10, weight: .heavy))
                 }
                 Text(title).font(.system(size: 12, weight: .bold))
+                    // Never squeeze into vertical letters when
+                    // the row is wider than the screen.
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
             .foregroundColor(selected ? Graphite.deep : Graphite.platinum)
             .padding(.horizontal, 14).padding(.vertical, 9)

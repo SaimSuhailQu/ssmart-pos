@@ -84,6 +84,10 @@ struct VendorListView: View {
                     Text("Swipe left or right to change vendor tab")
                         .font(.caption).foregroundColor(Graphite.slateDim)
                     if vendorTab == 0 {
+                        // Six chips are wider than the screen:
+                        // scroll sideways instead of squeezing
+                        // each label into vertical text.
+                        ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             ForEach([("all","All"),("payable","Payable"),
                                      ("cleared","Cleared")], id: \.0) { item in
@@ -100,6 +104,7 @@ struct VendorListView: View {
                                     statusFilter = item.0
                                 }
                             }
+                        }
                         }
                     }
                     if vendorTab == 2 {
