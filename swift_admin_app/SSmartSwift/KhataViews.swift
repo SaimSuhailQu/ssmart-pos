@@ -367,6 +367,10 @@ struct FreshnessLabel: View {
             if store.refreshing {
                 ProgressView().scaleEffect(0.7)
                 Text("Updating from server…")
+            } else if store.loadError != nil {
+                // Never "Updated <time>" beside a saved-copy
+                // warning — that pair read as fresh + stale.
+                Text("Saved copy")
             } else if let at = store.loadedAt {
                 Text("Updated \(at.formatted(date: .omitted, time: .shortened))")
             } else {

@@ -144,6 +144,7 @@ final class ShopStore: ObservableObject {
     // MARK: Load
 
     private var loadGeneration = 0
+    private var autoRetryCount = 0
 
     func load(flush: Bool = true, force: Bool = false) async {
         if ProcessInfo.processInfo.environment["SSMART_SCREENSHOT"] != nil {
@@ -202,6 +203,20 @@ final class ShopStore: ObservableObject {
         guard loadGeneration == generation else { return }
         fullAppliedGeneration = generation
         await apply(result)
+        // A saved-copy degrade must not sit until the user
+        // pulls: retry by itself a few times, then stop.
+        if degradedNodes.contains("customer_khata")
+            || degradedNodes.contains("sales") {
+            if autoRetryCount < 3 {
+                autoRetryCount += 1
+                Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: 8_000_000_000)
+                    await self?.load(flush: false, force: true)
+                }
+            }
+        } else {
+            autoRetryCount = 0
+        }
         if flush && canWrite && !pending.isEmpty {
             await flushOutbox(manual: false)
         }
@@ -325,9 +340,9 @@ final class ShopStore: ObservableObject {
             newLoadError = "Could not load \(result.failedNodes.joined(separator: ", ")). Figures may be incomplete."
         } else if result.degradedNodes.contains("customer_khata") {
             // Cache fallback must never pose as fresh khata.
-            newLoadError = "Khata could not refresh — showing saved copy. Pull to retry."
+            newLoadError = "Khata could not refresh — showing saved copy. Retrying by itself…"
         } else if result.degradedNodes.contains("sales") {
-            newLoadError = "Sales could not refresh — showing saved copy. Pull to retry."
+            newLoadError = "Sales could not refresh — showing saved copy. Retrying by itself…"
         } else {
             newLoadError = nil
         }

@@ -376,47 +376,80 @@ actor BackendClient {
         }
         let essential = toFetch.filter { $0 != "purchase_orders" }
         let big = toFetch.filter { $0 == "purchase_orders" }
-        func fetch(_ list: [String]) async {
+        func fetch(_ list: [String], concurrency: Int = 4) async {
+            // Bounded concurrency: 11 essential nodes + the
+            // payments fetch all at once on shop internet made
+            // single nodes (customer_khata, 400 KB) fail and
+            // degrade the whole load to a saved copy.
             await withTaskGroup(of: (String, [String: Any]?, Bool).self) { group in
-                for path in list {
+                var index = 0
+                func enqueueNext() {
+                    guard index < list.count else { return }
+                    let path = list[index]; index += 1
                     group.addTask {
                         do { return (path, try await self.node(path), true) }
                         catch { return (path, nil, false) }
                     }
                 }
+                for _ in 0..<min(concurrency, list.count) { enqueueNext() }
                 for await (path, value, ok) in group {
+                    enqueueNext()
                     if ok {
                         nodes[path] = value
                         nodeCache[path] = (Date(), value)
+                        degraded.removeAll { $0 == path }
+                        failed.removeAll { $0 == path }
                     } else if let hit = nodeCache[path] {
-                        // Cache fallback: figures stay complete,
-                        // no red banner for a refresh hiccup.
                         nodes[path] = hit.value
-                        degraded.append(path)
+                        if !degraded.contains(path) { degraded.append(path) }
                     } else if let disk = Self.diskLoad(path) {
                         nodes[path] = disk
-                        degraded.append(path)
+                        if !degraded.contains(path) { degraded.append(path) }
                     } else {
                         nodes[path] = nil
-                        failed.append(path)
+                        if !failed.contains(path) { failed.append(path) }
                     }
                 }
             }
         }
-        // Payments fetch runs beside the small nodes. 45s memory
-        // cache so SSE/poll reloads don't re-download ~8 MB of
-        // payment photos every change; pull-refresh forces fresh.
-        // 45s payments cache applies even to forced reloads:
-        // every write used to re-download ~8 MB of payment
-        // photos. A vendor write older than the window still
-        // refreshes on the next load/poll.
+        // Retry failed essential nodes sequentially, khata
+        // first, before declaring a saved-copy degrade. A
+        // timeout previously got NO retry at all, and the
+        // immediate in-node retry ran in the same congestion.
+        func retryEssential() async {
+            for round in 0..<RefreshRetryPolicy.maxRounds {
+                let order = RefreshRetryPolicy.retryOrder(
+                    failed: failed, degraded: degraded)
+                    .filter { essential.contains($0) }
+                if order.isEmpty { return }
+                try? await Task.sleep(nanoseconds: UInt64(
+                    RefreshRetryPolicy.backoffSeconds(round: round)
+                        * 1_000_000_000))
+                for path in order {
+                    if let value = try? await node(path) {
+                        nodes[path] = value
+                        nodeCache[path] = (Date(), value)
+                        degraded.removeAll { $0 == path }
+                        failed.removeAll { $0 == path }
+                    }
+                }
+            }
+        }
+        // Essential nodes first, alone: the payments fetch
+        // (shallow + per-PO photo-heavy subnodes) used to run
+        // beside them and starve customer_khata on shop
+        // internet. Cached payments still publish figures
+        // early below; fresh payments follow.
         _ = force
         let paymentsFresh = paymentsCache.map {
             Date().timeIntervalSince($0.at) < 45
         } ?? false
-        async let paymentsTask: [VendorPaymentInput]? = paymentsFresh
-            ? paymentsCache?.value : fetchVendorPayments()
-        await fetch(essential)
+        let priority = RefreshRetryPolicy.priorityNodes
+            .filter { essential.contains($0) }
+        let rest = essential.filter { !priority.contains($0) }
+        await fetch(priority)
+        await fetch(rest)
+        await retryEssential()
         let cachedPayments = Self.diskLoadVendorPayments()
         if !big.isEmpty || cachedPayments != nil, let onEssential {
             var partial = nodes
@@ -436,7 +469,8 @@ actor BackendClient {
                     vendorPayments: cachedPayments))
             }
         }
-        let freshPayments = await paymentsTask
+        let freshPayments = paymentsFresh
+            ? paymentsCache?.value : await fetchVendorPayments()
         let payments = freshPayments ?? cachedPayments
         if freshPayments == nil, cachedPayments != nil {
             degraded.append("vendor payments")

@@ -175,3 +175,23 @@ enum ShopData {
         }
     }
 }
+
+/// Refresh retry policy (v1.7.5): a single failed essential
+/// fetch must not degrade the whole load to a saved copy.
+/// Figure/khata-critical nodes retry sequentially (no
+/// contention) before any cache fallback is declared.
+enum RefreshRetryPolicy {
+    static let priorityNodes = ["customer_khata", "sales",
+        "daily_closings", "deleted_khata_entries", "customers"]
+    static let maxRounds = 2
+    static func retryOrder(failed: [String],
+                           degraded: [String]) -> [String] {
+        let bad = Set(failed + degraded)
+        return priorityNodes.filter { bad.contains($0) }
+            + (failed + degraded).filter {
+                !priorityNodes.contains($0) }
+    }
+    static func backoffSeconds(round: Int) -> Double {
+        round <= 0 ? 1 : 2.5
+    }
+}

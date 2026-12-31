@@ -257,7 +257,7 @@ struct SettingsView: View {
                     .frame(maxWidth: .infinity).padding(14)
                     .graphiteCard()
             }
-            Text(AppVersion.label + " · Payments load fixed")
+            Text(AppVersion.label + " · Khata refresh retry fixed")
                 .font(.caption).foregroundColor(Graphite.slate)
         }
     }

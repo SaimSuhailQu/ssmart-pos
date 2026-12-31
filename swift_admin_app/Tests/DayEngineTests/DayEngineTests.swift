@@ -306,4 +306,15 @@ extension DayEngineTests {
                           "timestamp": "2026-12-27T10:00:00"]]]]
         XCTAssertEqual(ShopData.parseVendorPayments(po).count, 1)
     }
+
+    /// One failed khata fetch must retry (khata first) before
+    /// the load degrades to a saved copy (v1.7.4 screenshot).
+    func testRefreshRetryOrderPutsKhataFirst() {
+        XCTAssertEqual(
+            RefreshRetryPolicy.retryOrder(
+                failed: ["products"],
+                degraded: ["sales", "customer_khata"]),
+            ["customer_khata", "sales", "products"])
+        XCTAssertEqual(RefreshRetryPolicy.maxRounds, 2)
+    }
 }
