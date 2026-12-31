@@ -1193,7 +1193,10 @@ extension DayEngine {
             let totals = dashboardTotals(day: day, inputs: inputs,
                                          openingCash: summary.openingCash,
                                          openingOnline: summary.openingOnline)
-            if totals.totalSale != 0 || totals.usedClosingRecord {
+            // Today always gets a row, even with Rs. 0 sale and
+            // no closing yet — otherwise the dashboard fell back
+            // to yesterday (31 Dec showed 30 Dec figures).
+            if i == 0 || totals.totalSale != 0 || totals.usedClosingRecord {
                 rows.append((day, totals, summary))
             }
         }

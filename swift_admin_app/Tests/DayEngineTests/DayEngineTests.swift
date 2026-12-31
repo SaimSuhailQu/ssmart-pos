@@ -317,4 +317,20 @@ extension DayEngineTests {
             ["customer_khata", "sales", "products"])
         XCTAssertEqual(RefreshRetryPolicy.maxRounds, 2)
     }
+
+    /// 31 Dec showed 30 Dec: history dropped a zero-sale today
+    /// with no closing, dashboard fell back to yesterday.
+    func testHistoryAlwaysIncludesZeroSaleToday() {
+        var inputs = ShopInputs()
+        inputs.closings = [
+            ClosingInput(id: "c30", date: "2026-12-30", total: 13420,
+                         cashAmount: 13420, onlineAmount: 0,
+                         timestamp: "2026-12-30T21:00:00"),
+        ]
+        let rows = DayEngine.history(today: DayKey(2026, 12, 31),
+                                     inputs: inputs)
+        XCTAssertEqual(rows.first?.day, DayKey(2026, 12, 31))
+        XCTAssertEqual(rows.first?.totals.totalSale, 0)
+        XCTAssertEqual(rows.dropFirst().first?.day, DayKey(2026, 12, 30))
+    }
 }

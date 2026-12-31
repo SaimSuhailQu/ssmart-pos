@@ -14,7 +14,9 @@ struct DashboardView: View {
     var page: String = "home"
     var signedInEmail: String?
     var onSignOut: () -> Void
-    @State private var selectedDay = DayKey.todayPKT()
+    // Computed, never stored: a stored day went stale when the
+    // app stayed alive across midnight (PKT).
+    private var selectedDay: DayKey { DayKey.todayPKT() }
     @State private var detailRow: DashboardHistoryRow?
     @State private var cashDetailOnline: Bool?
     /// A long-press on a tile must not also fire the tile's tap

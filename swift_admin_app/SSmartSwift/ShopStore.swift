@@ -348,6 +348,7 @@ final class ShopStore: ObservableObject {
         }
         if loadError != newLoadError { loadError = newLoadError }
         let snapshotInputs = inputsWithPending
+        let today = DayKey.todayPKT()
         // Refresh/SSE often lands identical data: skip the
         // 30-day history recompute + dashboard re-render then.
         var signatureParts: [String] = []
@@ -374,6 +375,9 @@ final class ShopStore: ObservableObject {
             $0 + ($1.paymentMethod.contains("Bank") ? $1.amount : 0)
         }))
         signatureParts.append(snapshotInputs.closings.last?.date ?? "")
+        // Date rollover: identical data on a new PKT day must
+        // still recompute, or rows stay ending yesterday.
+        signatureParts.append(today.description)
         signatureParts.append(String(snapshotInputs.expenses.reduce(0.0) {
             $0 + $1.amount
         }))
@@ -382,7 +386,6 @@ final class ShopStore: ObservableObject {
             return
         }
         lastInputsSignature = signature
-        let today = DayKey.todayPKT()
         let rows = await Task.detached(priority: .userInitiated) {
             DayEngine.history(today: today, inputs: snapshotInputs)
                 .map { DashboardHistoryRow(day: $0.day, totals: $0.totals,
