@@ -767,16 +767,18 @@ struct VendorEntrySheet: View {
                         }
                         Task { await save(duplicateAllowed: false) }
                     }
-                    Button("Cancel") { dismiss() }
+                    Button("Cancel") { dismissKeyboard(); dismiss() }
                         .foregroundColor(Graphite.platinum)
                         .frame(maxWidth: .infinity)
                 }
                 .padding(16)
             }
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private func save(duplicateAllowed: Bool) async {
+        dismissKeyboard()
         busy = true
         defer { busy = false }
         let trimmedNote = note.trimmingCharacters(in: .whitespaces)
@@ -786,15 +788,15 @@ struct VendorEntrySheet: View {
                 account: account, amount: amount,
                 notes: trimmedNote.isEmpty ? nil : trimmedNote,
                 bookDay: day == DayKey.todayPKT() ? nil : day,
-                duplicateAllowed: duplicateAllowed)
+                duplicateAllowed: duplicateAllowed, instant: true)
         } else {
             ok = await store.addVendorPayment(
                 account: account, amount: amount, method: method ?? "Cash",
                 notes: trimmedNote.isEmpty ? nil : trimmedNote,
                 bookDay: day == DayKey.todayPKT() ? nil : day,
-                duplicateAllowed: duplicateAllowed)
+                duplicateAllowed: duplicateAllowed, instant: true)
         }
-        if ok { dismiss() }
+        if ok { dismissKeyboard(); dismiss() }
     }
 }
 

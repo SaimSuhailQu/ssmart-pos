@@ -792,6 +792,7 @@ struct KhataEntrySheet: View {
     }
 
     private func save(duplicateAllowed: Bool) async {
+        dismissKeyboard()
         guard let method else { return }
         busy = true
         defer { busy = false }
@@ -803,8 +804,8 @@ struct KhataEntrySheet: View {
                 ? nil : note.trimmingCharacters(in: .whitespaces),
             bookDay: day == DayKey.todayPKT() ? nil : day,
             wasoolFor: kind == "wasool" ? wasoolFor : nil,
-            duplicateAllowed: duplicateAllowed)
-        if ok { dismiss() }
+            duplicateAllowed: duplicateAllowed, instant: true)
+        if ok { dismissKeyboard(); dismiss() }
     }
 }
 

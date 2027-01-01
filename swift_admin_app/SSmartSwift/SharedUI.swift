@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Easy labels + shared pieces for Phase 3 screens. Same Noir
 /// Graphite design: ASCII background, pattern-in-cards, green =
@@ -187,6 +188,12 @@ struct AmountField: View {
                 .background(Graphite.cardStart.opacity(Graphite.inputAlpha))
                 .clipShape(RoundedRectangle(cornerRadius: 14))
                 .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.10), lineWidth: 1))
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { dismissKeyboard() }
+            }
         }
     }
     var value: Double { Double(text.trimmingCharacters(in: .whitespaces)) ?? 0 }
@@ -387,4 +394,11 @@ struct Sparkline: View {
         }
         .accessibilityLabel("Sale history sparkline")
     }
+}
+
+/// Close keyboard immediately (payment/entry Save + Cancel).
+func dismissKeyboard() {
+    UIApplication.shared.sendAction(
+        #selector(UIResponder.resignFirstResponder),
+        to: nil, from: nil, for: nil)
 }

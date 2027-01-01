@@ -791,6 +791,15 @@ final class ShopStore: ObservableObject {
         }
     }
 
+    /// Instant entry: row is durably Pending + counted at once,
+    /// sheet/keyboard close immediately, server send runs behind
+    /// (serialized by flushOutbox, same key, pending-honest).
+    private func enqueueInstant(_ item: PendingWrite) -> Bool {
+        show("\(item.label) added — Pending, sending to server…")
+        Task { await flushOutbox(manual: true) }
+        return true
+    }
+
     // MARK: Khata writes
 
     /// One khata entry, instant-pending then server-verified.
@@ -800,7 +809,8 @@ final class ShopStore: ObservableObject {
                        amount: Double, method: String, notes: String?,
                        bookDay: DayKey?, wasoolFor: String?,
                        entryKey: String? = nil,
-                       duplicateAllowed: Bool = false) async -> Bool {
+                       duplicateAllowed: Bool = false,
+                       instant: Bool = false) async -> Bool {
         guard canWrite else {
             show("Sign in as the owner to save entries. Read-only mode.")
             return false
@@ -822,6 +832,7 @@ final class ShopStore: ObservableObject {
             duplicateAllowed: duplicateAllowed)
         outbox.upsert(item)
         pending = outbox.items
+        if instant { return enqueueInstant(item) }
         return await send(item, announce: true)
     }
 
@@ -977,7 +988,8 @@ final class ShopStore: ObservableObject {
     func addVendorBill(account: VendorAccount, amount: Double,
                        notes: String?, bookDay: DayKey?,
                        entryId: Int64? = nil,
-                       duplicateAllowed: Bool = false) async -> Bool {
+                       duplicateAllowed: Bool = false,
+                       instant: Bool = false) async -> Bool {
         guard canWrite else { show("Sign in as the owner to save. Read-only mode."); return false }
         guard let poKey = account.poKey else {
             show("This vendor has no account yet — add the first bill from New vendor.")
@@ -1000,6 +1012,7 @@ final class ShopStore: ObservableObject {
             duplicateAllowed: duplicateAllowed)
         outbox.upsert(item)
         pending = outbox.items
+        if instant { return enqueueInstant(item) }
         return await send(item, announce: true)
     }
 
@@ -1007,7 +1020,8 @@ final class ShopStore: ObservableObject {
     func addVendorPayment(account: VendorAccount, amount: Double,
                           method: String, notes: String?, bookDay: DayKey?,
                           paymentId: Int64? = nil,
-                          duplicateAllowed: Bool = false) async -> Bool {
+                          duplicateAllowed: Bool = false,
+                          instant: Bool = false) async -> Bool {
         guard canWrite else { show("Sign in as the owner to save. Read-only mode."); return false }
         guard let poKey = account.poKey else {
             show("This vendor has no account yet — add the first bill from New vendor.")
@@ -1030,6 +1044,7 @@ final class ShopStore: ObservableObject {
             duplicateAllowed: duplicateAllowed)
         outbox.upsert(item)
         pending = outbox.items
+        if instant { return enqueueInstant(item) }
         return await send(item, announce: true)
     }
 
