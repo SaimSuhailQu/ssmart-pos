@@ -318,6 +318,25 @@ extension DayEngineTests {
         XCTAssertEqual(RefreshRetryPolicy.maxRounds, 2)
     }
 
+    /// 2 Jan: fresh khata sat under "Updating / saved copy"
+    /// while 8.5 MB payments + 32 MB purchase_orders loaded
+    /// behind it. Vendor phase is background-only and its
+    /// state never brands khata stale.
+    func testVendorPhaseNeverBrandsKhataStale() {
+        XCTAssertNil(KhataFreshnessPolicy.error(
+            degraded: ["vendor payments"], failed: []))
+        XCTAssertNil(KhataFreshnessPolicy.error(
+            degraded: [], failed: ["vendor payments"]))
+        XCTAssertNotNil(KhataFreshnessPolicy.error(
+            degraded: ["customer_khata"], failed: []))
+        XCTAssertFalse(RefreshRetryPolicy.vendorRefreshDue(
+            paymentsAge: 60, purchaseOrdersAge: 60))
+        XCTAssertTrue(RefreshRetryPolicy.vendorRefreshDue(
+            paymentsAge: 181, purchaseOrdersAge: 60))
+        XCTAssertTrue(RefreshRetryPolicy.vendorRefreshDue(
+            paymentsAge: nil, purchaseOrdersAge: 60))
+    }
+
     /// 31 Dec showed 30 Dec: history dropped a zero-sale today
     /// with no closing, dashboard fell back to yesterday.
     func testHistoryAlwaysIncludesZeroSaleToday() {

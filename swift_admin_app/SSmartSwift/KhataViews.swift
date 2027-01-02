@@ -381,7 +381,7 @@ struct FreshnessLabel: View {
             }
         }
         .font(.caption.bold()).foregroundColor(Graphite.slate)
-        .accessibilityLabel("Khata freshness")
+        .accessibilityLabel("Khata freshness essential first v1.7.8")
     }
 }
 

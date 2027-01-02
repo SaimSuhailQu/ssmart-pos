@@ -194,4 +194,32 @@ enum RefreshRetryPolicy {
     static func backoffSeconds(round: Int) -> Double {
         round <= 0 ? 1 : 2.5
     }
+    /// Vendor phase (8.5 MB payments + 32 MB purchase_orders
+    /// live) must never hold the essential khata load hostage:
+    /// it refreshes in the background, at most this often.
+    static let paymentsRefreshSeconds: TimeInterval = 180
+    static let purchaseOrdersRefreshSeconds: TimeInterval = 900
+    static func vendorRefreshDue(paymentsAge: TimeInterval?,
+                                 purchaseOrdersAge: TimeInterval?) -> Bool {
+        (paymentsAge ?? .infinity) > paymentsRefreshSeconds
+            || (purchaseOrdersAge ?? .infinity)
+                > purchaseOrdersRefreshSeconds
+    }
+}
+
+/// What the Khata page may claim: only a khata/sales failure
+/// puts a saved-copy warning over khata. Vendor payments still
+/// loading in the background is a dashboard Incomplete state,
+/// never "Khata could not refresh" (2 Jan screenshot).
+enum KhataFreshnessPolicy {
+    static func error(degraded: [String], failed: [String]) -> String? {
+        if degraded.contains("customer_khata")
+            || failed.contains("customer_khata") {
+            return "Khata could not refresh — showing saved copy. Retrying by itself…"
+        }
+        if degraded.contains("sales") || failed.contains("sales") {
+            return "Sales could not refresh — showing saved copy. Retrying by itself…"
+        }
+        return nil
+    }
 }

@@ -194,10 +194,16 @@ final class ShopStore: ObservableObject {
                 // big vendor download.
                 Task { @MainActor [weak self] in
                     guard let self,
-                          self.loadGeneration == generation,
-                          self.fullAppliedGeneration != generation
+                          self.loadGeneration == generation
                     else { return }
                     await self.apply(partial)
+                    // Essential khata/sales landed: Updating ends
+                    // here even while vendor payments / the
+                    // 32 MB purchase_orders refresh behind it.
+                    if !self.degradedNodes.contains("customer_khata"),
+                       !self.degradedNodes.contains("sales") {
+                        self.refreshing = false
+                    }
                 }
             })
         guard loadGeneration == generation else { return }
@@ -335,17 +341,12 @@ final class ShopStore: ObservableObject {
             != outbox.items.map({ "\($0.key)|\($0.confirmedOnServer)" }) {
             pending = outbox.items
         }
-        let newLoadError: String?
-        if !result.figuresComplete {
-            newLoadError = "Could not load \(result.failedNodes.joined(separator: ", ")). Figures may be incomplete."
-        } else if result.degradedNodes.contains("customer_khata") {
-            // Cache fallback must never pose as fresh khata.
-            newLoadError = "Khata could not refresh — showing saved copy. Retrying by itself…"
-        } else if result.degradedNodes.contains("sales") {
-            newLoadError = "Sales could not refresh — showing saved copy. Retrying by itself…"
-        } else {
-            newLoadError = nil
-        }
+        // Only khata/sales failure warns over khata; vendor
+        // payments refreshing behind essential data must not
+        // brand fresh khata a saved copy.
+        let newLoadError = KhataFreshnessPolicy.error(
+            degraded: result.degradedNodes,
+            failed: result.failedNodes)
         if loadError != newLoadError { loadError = newLoadError }
         let snapshotInputs = inputsWithPending
         let today = DayKey.todayPKT()

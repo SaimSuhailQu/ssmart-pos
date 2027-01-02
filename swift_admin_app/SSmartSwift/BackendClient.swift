@@ -15,6 +15,18 @@ actor BackendClient {
     /// after this phone's own write).
     private var nodeCache: [String: (at: Date, value: [String: Any]?)] = [:]
     private var paymentsCache: (at: Date, value: [VendorPaymentInput])?
+    private var vendorRefreshInFlight = false
+    /// Bounded session: URLSession.shared waits for connectivity
+    /// and trickles on weak shop signal for minutes, which read
+    /// as Updating forever. Fail fast; retry policy recovers.
+    private static let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.waitsForConnectivity = false
+        config.timeoutIntervalForRequest = 20
+        config.timeoutIntervalForResource = 100
+        config.httpMaximumConnectionsPerHost = 4
+        return URLSession(configuration: config)
+    }()
 
     private func token() async throws -> String {
         if let signedIn = await AuthSession.shared.validIdToken() {
@@ -29,7 +41,7 @@ actor BackendClient {
             req.timeoutInterval = 10
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = Data(#"{"returnSecureToken":true}"#.utf8)
-            let (data, response) = try await URLSession.shared.data(for: req)
+            let (data, response) = try await Self.session.data(for: req)
             guard (response as? HTTPURLResponse)?.statusCode == 200 else {
                 throw NSError(domain: "SSmartSwift", code: 401, userInfo: [
                     NSLocalizedDescriptionKey: "Shop sign-in for reading failed. Check internet and tap Retry."])
@@ -67,15 +79,19 @@ actor BackendClient {
         // + unconditional retry re-downloaded it forever and
         // the dashboard never left "Loading shop figures".
         let isBig = path == "purchase_orders"
-        req.timeoutInterval = isBig ? 90 : 30
+        // customer_khata is ~410 KB live: 15s is generous and a
+        // dead connection fails into the sequential retry fast
+        // instead of holding Updating for 30s+ per round.
+        req.timeoutInterval = isBig ? 90
+            : (path.hasSuffix("/payments") ? 20 : 15)
         req.cachePolicy = .reloadIgnoringLocalCacheData
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await URLSession.shared.data(for: req)
+            (data, response) = try await Self.session.data(for: req)
         } catch let error as URLError where error.code == .timedOut || isBig {
             throw error // never retry a timeout or the big node
         } catch {
-            (data, response) = try await URLSession.shared.data(for: req)
+            (data, response) = try await Self.session.data(for: req)
         }
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             throw NSError(domain: "SSmartSwift", code: http.statusCode,
@@ -107,7 +123,7 @@ actor BackendClient {
         var req = URLRequest(url: url)
         req.timeoutInterval = 30
         req.cachePolicy = .reloadIgnoringLocalCacheData
-        let (data, response) = try await URLSession.shared.data(for: req)
+        let (data, response) = try await Self.session.data(for: req)
         if let http = response as? HTTPURLResponse, http.statusCode != 200 {
             throw NSError(domain: "SSmartSwift", code: http.statusCode,
                           userInfo: [NSLocalizedDescriptionKey:
@@ -247,7 +263,7 @@ actor BackendClient {
                 "\(BackendConfig.databaseURL)/purchase_orders.json?auth=\(auth)&shallow=true")!)
             req.timeoutInterval = 30
             req.cachePolicy = .reloadIgnoringLocalCacheData
-            let (data, response) = try await URLSession.shared.data(for: req)
+            let (data, response) = try await Self.session.data(for: req)
             guard (response as? HTTPURLResponse)?.statusCode == 200,
                   let keys = try JSONSerialization.jsonObject(with: data)
                     as? [String: Any] else { return nil }
@@ -375,7 +391,6 @@ actor BackendClient {
             toFetch.removeAll { $0 == "purchase_orders" }
         }
         let essential = toFetch.filter { $0 != "purchase_orders" }
-        let big = toFetch.filter { $0 == "purchase_orders" }
         func fetch(_ list: [String], concurrency: Int = 4) async {
             // Bounded concurrency: 11 essential nodes + the
             // payments fetch all at once on shop internet made
@@ -441,60 +456,101 @@ actor BackendClient {
         // internet. Cached payments still publish figures
         // early below; fresh payments follow.
         _ = force
-        let paymentsFresh = paymentsCache.map {
-            Date().timeIntervalSince($0.at) < 45
-        } ?? false
         let priority = RefreshRetryPolicy.priorityNodes
             .filter { essential.contains($0) }
         let rest = essential.filter { !priority.contains($0) }
         await fetch(priority)
         await fetch(rest)
         await retryEssential()
-        let cachedPayments = Self.diskLoadVendorPayments()
-        if !big.isEmpty || cachedPayments != nil, let onEssential {
-            var partial = nodes
-            if partial["purchase_orders"] == nil {
-                partial["purchase_orders"] =
-                    nodeCache["purchase_orders"]?.value
-                    ?? Self.diskLoad("purchase_orders")
+        let cachedPayments = paymentsCache?.value
+            ?? Self.diskLoadVendorPayments()
+        if nodes["purchase_orders"] == nil {
+            nodes["purchase_orders"] =
+                nodeCache["purchase_orders"]?.value
+                ?? Self.diskLoad("purchase_orders")
+        }
+        // Essential result returns NOW. Vendor payments
+        // (~8.5 MB of photo-heavy subnodes live) and the full
+        // purchase_orders node (~32 MB) refresh in the
+        // background and publish through the same callback —
+        // waiting for them before returning kept "Updating
+        // from server / saved copy" on Khata for minutes on
+        // shop internet and queued every retry behind them
+        // (2 Jan screenshot), even though customer_khata
+        // itself is ~410 KB and reads in under a second.
+        let essentialResult = Self.makeResult(
+            nodes: nodes, failed: failed.sorted(),
+            degraded: degraded.sorted(),
+            vendorPayments: cachedPayments)
+        onEssential?(essentialResult)
+        let paymentsAge = paymentsCache.map {
+            Date().timeIntervalSince($0.at) }
+        let poAge = nodeCache["purchase_orders"].map {
+            Date().timeIntervalSince($0.at) }
+        if RefreshRetryPolicy.vendorRefreshDue(
+            paymentsAge: paymentsAge, purchaseOrdersAge: poAge),
+           !vendorRefreshInFlight {
+            vendorRefreshInFlight = true
+            let snapshotNodes = nodes
+            let snapshotFailed = failed
+            let snapshotDegraded = degraded
+            Task {
+                await self.refreshVendorPhase(
+                    nodes: snapshotNodes, failed: snapshotFailed,
+                    degraded: snapshotDegraded,
+                    onUpdate: onEssential)
             }
-            // Publish early ONLY with a payments list (cached or
-            // full-PO). Never publish opening figures without
-            // vendor payments — that was the Rs. 250,371 bug.
-            if cachedPayments != nil
-                || partial["purchase_orders"] != nil {
-                onEssential(Self.makeResult(
-                    nodes: partial, failed: failed.sorted(),
-                    degraded: degraded.sorted(),
-                    vendorPayments: cachedPayments))
+        }
+        return essentialResult
+    }
+
+    /// Background vendor phase: fresh payments + full PO node,
+    /// merged over the essential snapshot that spawned it and
+    /// published via callback. Caches update either way, so
+    /// the next essential load starts from fresh vendor data.
+    private func refreshVendorPhase(
+        nodes: [String: [String: Any]?], failed: [String],
+        degraded: [String],
+        onUpdate: (@Sendable (LoadResult) -> Void)?
+    ) async {
+        defer { vendorRefreshInFlight = false }
+        var nodes = nodes
+        var degraded = degraded
+        let cachedPayments = paymentsCache?.value
+            ?? Self.diskLoadVendorPayments()
+        var payments = cachedPayments
+        let paymentsAge = paymentsCache.map {
+            Date().timeIntervalSince($0.at) }
+        if (paymentsAge ?? .infinity)
+            > RefreshRetryPolicy.paymentsRefreshSeconds {
+            if let fresh = await fetchVendorPayments() {
+                payments = fresh
+            } else if cachedPayments != nil,
+                      !degraded.contains("vendor payments") {
+                degraded.append("vendor payments")
             }
         }
-        let freshPayments = paymentsFresh
-            ? paymentsCache?.value : await fetchVendorPayments()
-        let payments = freshPayments ?? cachedPayments
-        if freshPayments == nil, cachedPayments != nil {
-            degraded.append("vendor payments")
+        let poAge = nodeCache["purchase_orders"].map {
+            Date().timeIntervalSince($0.at) }
+        if (poAge ?? .infinity)
+            > RefreshRetryPolicy.purchaseOrdersRefreshSeconds {
+            if let po = try? await node("purchase_orders") {
+                nodes["purchase_orders"] = po
+                nodeCache["purchase_orders"] = (Date(), po)
+            }
         }
-        if !big.isEmpty {
-            // Vendor bills/photos behind the figures. A failure
-            // here degrades to cache/disk, never a banner while
-            // figures + vendor list are present.
-            await fetch(big)
-        }
-        // Payments derived from the full PO node are just as
-        // good: cache them so the next open never depends on
-        // the per-PO fetch succeeding first try.
         if payments == nil,
            let poNode = nodes["purchase_orders"] ?? nil {
             let derived = ShopData.parseVendorPayments(poNode)
             if !derived.isEmpty {
                 Self.diskSaveVendorPayments(derived)
                 paymentsCache = (Date(), derived)
+                payments = derived
             }
         }
-        return Self.makeResult(
+        onUpdate?(Self.makeResult(
             nodes: nodes, failed: failed.sorted(),
-            degraded: degraded.sorted(), vendorPayments: payments)
+            degraded: degraded.sorted(), vendorPayments: payments))
     }
 
     private static func makeResult(
